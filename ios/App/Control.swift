@@ -94,7 +94,7 @@ struct JobRows: View {
     @Environment(Model.self) private var model
     let live: Live
     var goTo: ([[Double]]) -> Void = { _ in }
-    var draw: (() -> Void)?
+    var draw: ((Bool) -> Void)?
     @State private var adding = false
     @State private var text = ""
     @State private var shares: [String: Int] = [:]
@@ -104,7 +104,7 @@ struct JobRows: View {
         if !live.areas.isEmpty || runs {
             Section(t("Search an area")) {
                 ForEach(live.areas) { job("areas", $0) }
-                if runs, let draw { Button(t("Draw an area on the map"), systemImage: "skew", action: draw) }
+                if runs, let draw { Button(t("Draw an area on the map"), systemImage: "skew") { draw(false) } }
             }.task(id: "\(live.cellsVersion / 20) \(live.areas.map(\.id))") { await measure() }
         }
         if !live.tasks.isEmpty || runs {
@@ -118,9 +118,11 @@ struct JobRows: View {
                 Button(t("Cancel"), role: .cancel) {}
             }
         }
-        if live.staff, !live.grounds.isEmpty {
+        let shown = live.staff ? live.grounds : []
+        if !shown.isEmpty || (draw != nil && live.can.ground && live.info.status == "active") {
             Section(t("Searched without the app")) {
-                ForEach(live.grounds) { g in
+                if let draw, live.info.status == "active" { Button(t("Mark it on the map"), systemImage: "skew") { if model.joined { draw(true) } else { model.asking = .join } } }
+                ForEach(shown) { g in
                     HStack {
                         Button { goTo(g.polygon) } label: {
                             VStack(alignment: .leading, spacing: 2) {
@@ -296,7 +298,7 @@ struct Invite: View {
                 } footer: { Text(t(Self.hints[role]!)) }
                 Section {
                     if let url = links[role] {
-                        if let q = qr(url.absoluteString) { Image(uiImage: q).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 220).padding(12).background(.white, in: .rect(cornerRadius: 16)).frame(maxWidth: .infinity).accessibilityLabel(t("QR code")) }
+                        QR(text: url.absoluteString)
                         ShareLink(item: url, subject: Text(t("Help find {name}", ["name": model.live?.info.name ?? ""])), message: Text(t("Help find {name}", ["name": model.live?.info.name ?? ""]))) { Label(t("Share"), systemImage: "square.and.arrow.up") }
                         Button(t("Copy link"), systemImage: "doc.on.doc") { UIPasteboard.general.url = url; model.toast = t("Link copied") }
                     } else { Button(t("Create a link"), systemImage: "link") { Task { await make() } } }
@@ -329,10 +331,17 @@ struct Invite: View {
         }
         await load()
     }
-    private func qr(_ text: String) -> UIImage? {
+}
+
+struct QR: View {
+    let text: String
+    private var picture: UIImage? {
         let f = CIFilter.qrCodeGenerator()
         f.message = Data(text.utf8)
         return f.outputImage.flatMap { CIContext().createCGImage($0, from: $0.extent) }.map { UIImage(cgImage: $0) }
+    }
+    var body: some View {
+        if let picture { Image(uiImage: picture).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 220).padding(12).background(.white, in: .rect(cornerRadius: 16)).frame(maxWidth: .infinity).accessibilityLabel(t("QR code")) }
     }
 }
 

@@ -12,6 +12,7 @@ import SwiftUI
                 .environment(\.locale, Texts.locale)
                 .onOpenURL { model.opened($0) }
                 .sheet(item: $model.asking) { ask in Group { switch ask { case .join: Join(); case .terms: Terms()
+                    case .reset(let code): NavigationStack { Secret(kind: .reset(code)) { model.asking = nil } }
                     case .register: NavigationStack { Account(register: true, note: t("Create an account first, then the invitation is used by itself.")) { model.asking = nil }.toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { model.asking = nil } } } } } }.environment(model) }
                 .overlay(alignment: .top) { Toast().environment(model) }
         }
@@ -62,6 +63,7 @@ struct Emergency: View {
 struct Home: View {
     @Environment(Model.self) private var model
     @State private var profile = false
+    @State private var starting = false
     @State private var width = 0.0
 
     var body: some View {
@@ -79,11 +81,17 @@ struct Home: View {
                                     if !c.seen_place.isEmpty { Text(c.seen_place).font(.subheadline).foregroundStyle(.secondary) }
                                 }
                                 Spacer()
+                                if c.listed == false { Text(t("Waiting for approval")).font(.footnote).foregroundStyle(.orange) }
                                 if c.live > 0 { Label("\(c.live)", systemImage: "figure.walk").font(.subheadline.weight(.semibold)).foregroundStyle(.green) }
                             }.padding(.vertical, 4).contentShape(.rect)
                         }.buttonStyle(.plain)
                     }
+                    Button(t("Someone is missing"), systemImage: "plus") { if model.me?.email != nil || model.me?.admin == true { starting = true } else { model.asking = .register } }
                 }
+                let closed = model.list.filter { $0.status != "active" && $0.deleted_t == nil }
+                if !closed.isEmpty { Section(t("Closed")) { ForEach(closed) { c in Button { model.solo = false; model.open(c.id) } label: { HStack { Text(c.name); Spacer(); Text(c.status == "found" ? t("Found") : t("Closed")).foregroundStyle(.secondary) }.contentShape(.rect) }.buttonStyle(.plain) } } }
+                let gone = model.list.filter { $0.deleted_t != nil }
+                if !gone.isEmpty { Section(t("Deleted, can be restored")) { ForEach(gone) { c in HStack { Text(c.name); Spacer(); Button(t("Restore")) { Task { await model.attempt { try await model.server.post("/api/cases/\(c.id)/restore") }; await model.refresh() } }.buttonStyle(.bordered) } } } }
                 Section { Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets()) }
                     footer: { Text(t("Don’t wait. This site supports the police search, it doesn’t replace it.")) }
             }
@@ -93,6 +101,7 @@ struct Home: View {
             .navigationTitle(t("Search Together"))
             .refreshable { await model.refresh() }
             .toolbar { Button { profile = true } label: { Image(systemName: "person.crop.circle") }.accessibilityLabel(t("Profile")) }
+            .sheet(isPresented: $starting) { CaseForm(old: nil).environment(model) }
             .sheet(isPresented: $profile) { Profile().environment(model) }
         }
     }
@@ -183,6 +192,9 @@ struct Account: View {
                     if await model.account(register ? "/api/register" : "/api/login", body) { done() }
                 }
             }.disabled(email.isEmpty || password.isEmpty)
+            if !register, model.mail {
+                Button(t("Forgotten password")) { Task { if await model.attempt({ try await model.server.post("/api/forgot", ["email": email]) }) { model.toast = t("If this address has an account, a link is on its way. It works for an hour.") } } }.disabled(email.isEmpty)
+            }
         }
         .navigationTitle(register ? t("Register") : t("Sign in"))
         .onAppear { if model.me?.anon != true { name = model.me?.name ?? "" } }
@@ -198,13 +210,21 @@ struct Profile: View {
         NavigationStack {
             Form {
                 if model.joined {
-                    Section { LabeledContent(t("Your name"), value: model.me?.anon == true ? t("Anonymous") : model.me?.name ?? "")
-                        if let e = model.me?.email { LabeledContent(t("E-mail"), value: e) } }
+                    Section { NavigationLink { EditMe() } label: { LabeledContent(t("Your name"), value: model.me?.anon == true ? t("Anonymous") : model.me?.name ?? "") }
+                        if let e = model.me?.email {
+                            NavigationLink { Secret(kind: .email) } label: { LabeledContent(t("E-mail"), value: e) }
+                            if model.me?.verified != true, model.mail { Button(t("Send the link again")) { Task { if await model.attempt({ try await model.server.post("/api/me/verify") }) { model.toast = t("Sent. Check your e-mail.") } } } }
+                            NavigationLink(t("Change password")) { Secret(kind: .password) }
+                            NavigationLink(t("Signed-in devices")) { Devices() }
+                            NavigationLink(t("Use on another device")) { DeviceLink() }
+                            Button(t("Sign out")) { Task { await model.signOut(); dismiss() } }
+                        } }
                     if model.me?.email == nil {
                         Section { NavigationLink(t("Register")) { Account(register: true) { dismiss() } }; NavigationLink(t("Sign in")) { Account(register: false) { dismiss() } } }
                             footer: { Text(t("Without an account you can’t get this profile back.")) }
                     }
-                    Section { Button(t("Delete my profile"), role: .destructive) { deleting = true } }
+                    if model.me?.admin != true { Section { NavigationLink(t("Operator key")) { Secret(kind: .key) } } }
+                    Section { FileButton(title: t("Download my data"), icon: "square.and.arrow.down", path: "/api/me/data", name: "my-data.json"); Button(t("Delete my profile"), role: .destructive) { deleting = true } }
                 } else {
                     Section { Button(t("Join")) { dismiss(); model.asking = .join }; NavigationLink(t("Sign in")) { Account(register: false) { dismiss() } } }
                 }

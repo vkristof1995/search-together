@@ -3,9 +3,9 @@ import Foundation
 public struct Me: Decodable, Equatable, Sendable {
     public let id: String?
     public let name: String?, email: String?, phone: String?
-    public let anon: Bool?, terms: Bool?
+    public let anon: Bool?, terms: Bool?, verified: Bool?, admin: Bool?, avatar: String?
 }
-public struct Config: Decodable, Sendable { public let terms: String }
+public struct Config: Decodable, Sendable { public let terms: String, mail: Bool? }
 
 public struct Summary: Decodable, Identifiable, Equatable, Sendable {
     public let id, name: String
@@ -13,6 +13,7 @@ public struct Summary: Decodable, Identifiable, Equatable, Sendable {
     public let seen_at, seen_lat, seen_lng: Double
     public let seen_place, status: String
     public let live: Int
+    public let listed: Bool?, deleted_t: Double?
 }
 public struct Case: Decodable, Equatable, Sendable {
     public let id, name: String
@@ -21,6 +22,16 @@ public struct Case: Decodable, Equatable, Sendable {
     public let seen_at, seen_lat, seen_lng: Double
     public let notice: String?, vague: Bool?
     public let status: String
+    public let listed: Bool?
+}
+/// Who sees what. 0: anyone, 1: joined volunteers, 2: volunteers approved by the team, 3: the team.
+public struct Settings: Codable, Equatable, Sendable {
+    public var place, health, people, ground, reports, chat: Int
+    public var review, hide_closed: Bool
+    /// The same as in `server/privacy.mjs`.
+    public static let open = Settings(place: 0, health: 0, people: 0, ground: 0, reports: 0, chat: 1, review: false, hide_closed: true)
+    public static let balanced = Settings(place: 0, health: 3, people: 1, ground: 0, reports: 1, chat: 1, review: true, hide_closed: true)
+    public static let protected = Settings(place: 2, health: 3, people: 3, ground: 2, reports: 2, chat: 2, review: true, hide_closed: true)
 }
 /// What this person may see. The server has already removed the rest.
 public struct Can: Decodable, Equatable, Sendable { public let details, place, health, people, ground, reports, chat: Bool }
@@ -72,27 +83,33 @@ public struct Live: Sendable {
     public let can: Can
     public let role: String?, mine: [String]
     public private(set) var pins: [Pin], resources: [Resource], areas: [Job], tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
-    public private(set) var team: [Member], offers: [Help]
+    public private(set) var team: [Member], offers: [Help], settings: Settings?
     /// Runs this search: admin or moderator.
     public var staff: Bool { role == "admin" || role == "moderator" }
     public private(set) var searchers: [Searcher] = []
     public private(set) var cells: [Cell: Int] = [:]
+    /// When each square was last walked, in milliseconds.
+    public private(set) var walked: [Cell: Double] = [:]
     /// Changes with every new square, so the picture of the ground is only redrawn when needed.
     public private(set) var cellsVersion = 0
 
     struct Whole: Decodable {
         let `case`: Case, can: Can, role: String?, mine: [String]
         let pins: [Pin], resources: [Resource], areas, tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
-        let team: [Member]?, offers: [Help]?
+        let team: [Member]?, offers: [Help]?, settings: Settings?
     }
 
     public init(whole: Data, cells list: Data, searchers: Data) throws {
         let d = JSONDecoder(), w = try d.decode(Whole.self, from: whole)
         (info, can, role, mine) = (w.case, w.can, w.role, w.mine)
         (pins, resources, areas, tasks, grounds, messages, stats) = (w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats)
-        (team, offers) = (w.team ?? [], w.offers ?? [])
+        (team, offers, settings) = (w.team ?? [], w.offers ?? [], w.settings)
         self.searchers = try d.decode([Searcher].self, from: searchers)
-        for c in try d.decode([[Double]].self, from: list) where c.count >= 3 { cells[Cell(Int(c[0]), Int(c[1]))] = Int(c[2]) }
+        for c in try d.decode([[Double]].self, from: list) where c.count >= 3 {
+            let at = Cell(Int(c[0]), Int(c[1]))
+            cells[at] = Int(c[2])
+            if c.count > 3 { walked[at] = c[3] }
+        }
     }
 
     private struct Moved: Decodable { let t: Double, set: [Searcher], gone: [Int], origin: [Double]?, at: [Double] }
@@ -135,7 +152,7 @@ public struct Live: Sendable {
         case "cells":
             let c = (try value() as Squares).c
             var x = 0, y = 0
-            for i in stride(from: 0, to: c.count - 2, by: 3) { x += c[i]; y += c[i + 1]; cells[Cell(x, y)] = c[i + 2] }
+            for i in stride(from: 0, to: c.count - 2, by: 3) { x += c[i]; y += c[i + 1]; cells[Cell(x, y)] = c[i + 2]; walked[Cell(x, y)] = nowMs() }
             cellsVersion += 1
         default: break
         }
@@ -143,7 +160,7 @@ public struct Live: Sendable {
 
     /// Ground covered by this phone shows at once, even without signal.
     public mutating func cover(_ list: [Cell]) {
-        for c in list where cells[c] == nil { cells[c] = 1 }
+        for c in list { if cells[c] == nil { cells[c] = 1 }; walked[c] = nowMs() }
         if !list.isEmpty { cellsVersion += 1 }
     }
 }

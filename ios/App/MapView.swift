@@ -3,12 +3,13 @@ import SearchCore
 import SwiftUI
 
 struct MapView: UIViewRepresentable {
-    let live: Live
+    let live: Live?
     var me: Fix?
     var photo: UIImage?
     var satellite = false
     var follow = 0 // changes when the map should jump to my position
     var showJobs = false
+    var layers = Layers()
     var covered = UIEdgeInsets.zero // by the panel; the center of the map is the middle of the rest
     var focus: Focus? // a place or an outline to show, whenever it changes
     var draft: [CLLocationCoordinate2D] = [] // corners of the area being drawn
@@ -39,8 +40,8 @@ struct MapView: UIViewRepresentable {
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
         for case let g as UITapGestureRecognizer in m.gestureRecognizers ?? [] where g.numberOfTapsRequired == 2 { tap.require(toFail: g) }
         m.addGestureRecognizer(tap)
-        let at = me.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) } ?? CLLocationCoordinate2D(latitude: live.info.seen_lat, longitude: live.info.seen_lng)
-        m.setCenter(at, zoomLevel: live.info.vague == true ? 11 : 14, animated: false)
+        let at = me.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) } ?? live.map { CLLocationCoordinate2D(latitude: $0.info.seen_lat, longitude: $0.info.seen_lng) } ?? center?.wrappedValue ?? CLLocationCoordinate2D()
+        m.setCenter(at, zoomLevel: live?.info.vague == true ? 11 : live == nil ? 12 : 14, animated: false)
         return m
     }
     func updateUIView(_ m: MLNMapView, context: Context) {
@@ -64,7 +65,7 @@ struct MapView: UIViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
         var view: MapView?, style: URL?, ready = false, follow = 0, focus: Focus?
-        private var drawnCells = -1, drawnPhoto: UIImage?
+        private var drawnCells: [Int] = [], drawnPhoto: UIImage?
 
         @objc func tapped(_ g: UITapGestureRecognizer) {
             guard let m = g.view as? MLNMapView, let v = view else { return }
@@ -74,12 +75,12 @@ struct MapView: UIViewRepresentable {
             if let id = hit.compactMap({ $0.attribute(forKey: "id") as? String }).first { v.onPin?(id) }
         }
         func mapView(_ m: MLNMapView, didFinishLoading s: MLNStyle) {
-            ready = true; drawnCells = -1; drawnPhoto = nil
+            ready = true; drawnCells = []; drawnPhoto = nil
             let anchor = s.layer(withIdentifier: "overlay-anchor")
             func source(_ id: String) -> MLNShapeSource { let x = MLNShapeSource(identifier: id, shape: nil); s.addSource(x); return x }
             func below(_ l: MLNStyleLayer) { if let anchor { s.insertLayer(l, below: anchor) } else { s.addLayer(l) } }
 
-            let grounds = source("grounds"), areas = source("areas"), people = source("people"), pins = source("pins"), seen = source("seen"), me = source("me"), offers = source("offers"), draft = source("draft"), corners = source("corners")
+            let grounds = source("grounds"), areas = source("areas"), people = source("people"), pins = source("pins"), seen = source("seen"), me = source("me"), offers = source("offers"), draft = source("draft"), corners = source("corners"), rings = source("rings")
             // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
             let ground = MLNFillStyleLayer(identifier: "ground-fill", source: grounds)
             ground.fillColor = NSExpression(forConstantValue: UIColor(resource: .ground))
@@ -94,6 +95,21 @@ struct MapView: UIViewRepresentable {
             area.lineColor = NSExpression(format: "TERNARY(status == 'done', %@, TERNARY(status == 'taken', %@, %@))", UIColor(resource: .live), UIColor(resource: .go), UIColor(resource: .ink))
             area.lineWidth = NSExpression(forConstantValue: 2.5)
             below(area)
+
+            let ring = MLNLineStyleLayer(identifier: "ring", source: rings)
+            ring.lineColor = NSExpression(forConstantValue: UIColor(resource: .ink))
+            ring.lineOpacity = NSExpression(forConstantValue: 0.5)
+            ring.lineWidth = NSExpression(forConstantValue: 1.5)
+            below(ring)
+            let far = MLNSymbolStyleLayer(identifier: "ring-label", source: rings)
+            far.text = NSExpression(forKeyPath: "label")
+            far.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
+            far.textFontSize = NSExpression(forConstantValue: 13)
+            far.textColor = NSExpression(forConstantValue: UIColor(resource: .ink))
+            far.textHaloColor = NSExpression(forConstantValue: UIColor(resource: .solid))
+            far.textHaloWidth = NSExpression(forConstantValue: 2)
+            far.predicate = NSPredicate(format: "label != nil")
+            s.addLayer(far)
 
             func dot(_ id: String, _ src: MLNSource, _ color: NSExpression, _ radius: Double) {
                 let l = MLNCircleStyleLayer(identifier: id, source: src)
@@ -137,8 +153,8 @@ struct MapView: UIViewRepresentable {
         func mapViewRegionIsChanging(_ m: MLNMapView) { view?.center?.wrappedValue = m.centerCoordinate }
 
         func draw(_ m: MLNMapView) {
-            guard ready, let v = view, let s = m.style else { return }
-            let l = v.live
+            guard ready, let v = view, let s = m.style, let l = v.live else { return }
+            let on = v.layers, since = on.recent ? nowMs() - 86_400_000 : 0
             func set(_ id: String, _ shapes: [MLNShape & MLNFeature]) { (s.source(withIdentifier: id) as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes) }
             func point(_ lat: Double, _ lng: Double, _ a: [String: any Sendable] = [:]) -> MLNPointFeature {
                 let f = MLNPointFeature(); f.coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lng); f.attributes = a; return f
@@ -147,20 +163,26 @@ struct MapView: UIViewRepresentable {
                 var c = (p + p.prefix(1)).filter { $0.count == 2 }.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
                 return MLNPolygonFeature(coordinates: &c, count: UInt(c.count))
             }
-            set("grounds", l.grounds.filter { $0.status == "verified" }.map { polygon($0.polygon) })
-            set("areas", v.showJobs ? l.areas.compactMap { a in a.polygon.map { let f = polygon($0); f.attributes = ["name": a.name ?? "", "status": a.status]; return f } } : [])
-            set("offers", v.showJobs && l.staff ? l.offers.map { point($0.lat, $0.lng) } : [])
+            set("grounds", l.grounds.filter { $0.status == "verified" && ($0.t ?? since) >= since }.map { polygon($0.polygon) })
+            set("areas", v.showJobs && on.jobs ? l.areas.compactMap { a in a.polygon.map { let f = polygon($0); f.attributes = ["name": a.name ?? "", "status": a.status]; return f } } : [])
+            set("offers", v.showJobs && on.offers && l.staff ? l.offers.map { point($0.lat, $0.lng) } : [])
             set("draft", v.draft.count > 2 ? [polygon(v.draft.map { [$0.latitude, $0.longitude] })] : [])
             set("corners", v.draft.map { point($0.latitude, $0.longitude) })
-            set("people", l.searchers.filter { !(v.me != nil && l.mine.contains($0.id)) }.map { point($0.lat, $0.lng, ["live": $0.live]) })
+            set("people", l.searchers.filter { on.people && !(v.me != nil && l.mine.contains($0.id)) }.map { point($0.lat, $0.lng, ["live": $0.live]) })
             set("pins", l.pins.compactMap { p in
-                guard let lat = p.lat, let lng = p.lng, p.hidden != true, p.status != "rejected" else { return nil }
+                guard on.pins, let lat = p.lat, let lng = p.lng, p.hidden != true, p.status != "rejected" else { return nil }
                 return point(lat, lng, ["id": p.id, "urgent": p.type == "sos" && p.status == "open"])
             })
             set("seen", v.center != nil ? [] : [point(l.info.seen_lat, l.info.seen_lng, ["label": l.info.vague == true ? t("Somewhere around here") : t("Last seen here")])])
             set("me", v.me.map { [point($0.lat, $0.lng)] } ?? [])
             if drawnPhoto == nil || drawnPhoto !== v.photo { s.setImage(round(v.photo), forName: "face"); drawnPhoto = v.photo }
-            if drawnCells != l.cellsVersion { drawnCells = l.cellsVersion; heat(s, l.cells) }
+            let rings = on.rings && l.info.vague != true && v.center == nil ? [1.0, 3, 5] : []
+            set("rings", rings.map { km in
+                let k = km * 1000 / 111_195, c = cos(l.info.seen_lat * .pi / 180)
+                return polygon((0..<72).map { i in let a = Double(i) * .pi / 36; return [l.info.seen_lat + k * sin(a), l.info.seen_lng + k * cos(a) / c] })
+            } + rings.map { point(l.info.seen_lat + $0 * 1000 / 111_195, l.info.seen_lng, ["label": "\(Int($0)) km"]) })
+            let picture = [l.cellsVersion, on.heat ? 1 : 0, on.recent ? 1 : 0]
+            if drawnCells != picture { drawnCells = picture; heat(s, !on.heat ? [:] : on.recent ? l.cells.filter { l.walked[$0.key] ?? 0 >= since } : l.cells) }
         }
 
         private func round(_ photo: UIImage?) -> UIImage {
@@ -215,5 +237,15 @@ struct MapView: UIViewRepresentable {
             layer.rasterFadeDuration = NSExpression(forConstantValue: 0)
             if let line = s.layer(withIdentifier: "ground-line") { s.insertLayer(layer, below: line) } else { s.addLayer(layer) }
         }
+    }
+}
+
+/// Only a map, to choose a place before the search exists.
+struct PlaceMap: View {
+    @Binding var center: CLLocationCoordinate2D
+    @State private var focus: MapView.Focus?
+    var body: some View {
+        MapView(live: nil, focus: focus, center: $center)
+            .task { try? await Task.sleep(for: .seconds(0.3)); focus = .init(at: [center]) } // the form learns the place a moment later
     }
 }

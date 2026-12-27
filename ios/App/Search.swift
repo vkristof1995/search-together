@@ -23,12 +23,13 @@ struct Search: View {
     @State private var focus: MapView.Focus?
     @State private var pin: Pin?
     @State private var draft: [CLLocationCoordinate2D]?
+    @State private var walkedBefore = false // the outline is ground searched without the app, not a new task
     @State private var naming = false
     @State private var noticing = false
     @State private var text = ""
     @State private var halfOpen = false
 
-    enum Sheet: String, Identifiable { case details, start, report, sos, found, chat, jobs, offer, control, invite, log; var id: Self { self } }
+    enum Sheet: String, Identifiable { case details, start, report, sos, found, chat, jobs, offer, control, invite, log, edit, privacy, contact, track, close, backups, layers, ground; var id: Self { self } }
 
     var body: some View {
         NavigationStack {
@@ -52,11 +53,19 @@ struct Search: View {
                 case .sos: Report(type: "sos")
                 case .found: Report(type: "found")
                 case .chat: Page(title: t("Chat")) { ChatView() }
-                case .jobs: Page(title: t("Tasks")) { if let live = model.live { List { JobRows(live: live) } } }.presentationDetents([.medium, .large])
+                case .jobs: Page(title: t("Tasks")) { if let live = model.live { List { JobRows(live: live, draw: { before in sheet = nil; walkedBefore = before; draft = [] }) } } }.presentationDetents([.medium, .large])
                 case .offer: Offer()
                 case .control: control
                 case .invite: Invite()
                 case .log: LogPage()
+                case .edit: CaseForm(old: model.live?.info)
+                case .privacy: Privacy()
+                case .contact: ContactForm()
+                case .track: TrackForm()
+                case .close: CloseForm()
+                case .backups: Backups()
+                case .layers: LayerForm()
+                case .ground: GroundForm(polygon: outline) { draft = nil }
                 }
             }.environment(model)
         }
@@ -68,7 +77,7 @@ struct Search: View {
         .alert(t("New area"), isPresented: $naming) {
             TextField(t("Area name"), text: $text)
             Button(t("Save")) {
-                let corners = (draft ?? []).map { [$0.latitude, $0.longitude] }, name = text
+                let corners = outline, name = text
                 Task { if await model.act("POST", "areas", ["name": name, "polygon": corners]) { draft = nil } }
             }
             Button(t("Cancel"), role: .cancel) {}
@@ -80,11 +89,12 @@ struct Search: View {
         }
     }
 
+    private var outline: [[Double]] { (draft ?? []).map { [$0.latitude, $0.longitude] } }
     /// Room for the chat as a third column.
     private var roomy: Bool { size.width >= 1000 }
 
     private func map(_ live: Live) -> some View {
-        MapView(live: live, me: model.position, photo: photo, satellite: satellite, follow: follow, showJobs: wide || sheet == .jobs || model.walk != nil || draft != nil,
+        MapView(live: live, me: model.position, photo: photo, satellite: satellite, follow: follow, showJobs: wide || sheet == .jobs || model.walk != nil || draft != nil || live.staff, layers: model.layers,
                 covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: panelHeight, right: 0),
                 focus: focus, draft: draft ?? [], onTap: draft == nil ? nil : { draft?.append($0) }, onPin: { id in pin = live.pins.first { $0.id == id } })
             .ignoresSafeArea()
@@ -104,16 +114,37 @@ struct Search: View {
             ToolbarItem(placement: .topBarLeading) { Button(t("Back"), systemImage: "chevron.backward") { model.leave() } }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Button(satellite ? t("Map") : t("Satellite"), systemImage: satellite ? "map" : "globe.europe.africa") { satellite.toggle() }.keyboardShortcut("k")
+            Menu(t("Map layers"), systemImage: "square.3.layers.3d") {
+                Button(satellite ? t("Map") : t("Satellite"), systemImage: satellite ? "map" : "globe.europe.africa") { satellite.toggle() }.keyboardShortcut("k")
+                Button(t("Map layers"), systemImage: "square.3.layers.3d") { sheet = .layers }
+            }
             if model.position != nil { Button(t("On map"), systemImage: "location") { follow += 1 }.keyboardShortcut("l") }
             if roomy { Button(t("Chat"), systemImage: chat ? "bubble.right.fill" : "bubble.right") { chat.toggle() }.keyboardShortcut("j") }
             if let live = model.live, live.staff {
                 Menu(t("Coordination"), systemImage: "person.2.badge.gearshape") {
                     if !wide { Button(t("Coordination"), systemImage: "list.bullet") { if section == .details { section = .reports }; sheet = .control } }
-                    if live.info.status == "active" { Button(t("Draw an area on the map"), systemImage: "skew") { draft = [] }.keyboardShortcut("d") }
+                    if live.info.status == "active" { Button(t("Draw an area on the map"), systemImage: "skew") { walkedBefore = false; draft = [] }.keyboardShortcut("d") }
                     Button(t("Announcement"), systemImage: "megaphone") { text = live.info.notice ?? ""; noticing = true }
                     Button(t("Invite"), systemImage: "person.badge.plus") { sheet = .invite }.keyboardShortcut("i")
-                    Button(t("Log"), systemImage: "clock.arrow.circlepath") { sheet = .log }
+                    Section {
+                        Button(t("Edit details"), systemImage: "pencil") { sheet = .edit }.keyboardShortcut("e")
+                        Button(t("Add a link or phone number"), systemImage: "phone.badge.plus") { sheet = .contact }
+                        if live.role == "admin" { Button(t("Who sees what"), systemImage: "eye") { sheet = .privacy } }
+                    }
+                    Section {
+                        Button(t("Log"), systemImage: "clock.arrow.circlepath") { sheet = .log }
+                        if live.info.status == "active" { Button(t("Add a recorded track"), systemImage: "point.topleft.down.to.point.bottomright.curvepath") { sheet = .track } }
+                    }
+                    if live.role == "admin" {
+                        Section {
+                            if live.info.status == "active" { Button(t("Close the search"), systemImage: "checkmark.circle") { sheet = .close } }
+                            else {
+                                Button(t("Backup and deletion"), systemImage: "archivebox") { sheet = .backups }
+                                Button(t("Reopen"), systemImage: "arrow.counterclockwise") { Task { await model.act("POST", "status", ["status": "active"]) } }
+                            }
+                            if model.me?.admin == true { Button(live.info.listed == true ? t("Remove from list") : t("Approve"), systemImage: "list.bullet.rectangle") { Task { await model.act("POST", "listed", ["listed": live.info.listed != true]) } } }
+                        }
+                    }
                 }
             }
         }
@@ -126,7 +157,7 @@ struct Search: View {
                 Button(t("Cancel")) { draft = nil }.keyboardShortcut(.cancelAction)
                 Button(t("Undo"), systemImage: "arrow.uturn.backward") { draft?.removeLast() }.disabled(corners.isEmpty).keyboardShortcut("z")
                 Spacer()
-                Button(t("Save")) { text = ""; naming = true }.buttonStyle(.borderedProminent).disabled(corners.count < 3)
+                Button(t("Save")) { if walkedBefore { sheet = .ground } else { text = ""; naming = true } }.buttonStyle(.borderedProminent).disabled(corners.count < 3)
             }.buttonStyle(.bordered).buttonBorderShape(.capsule)
         }.padding(18).glass(32)
     }
@@ -140,7 +171,7 @@ struct Search: View {
             if let lat = p.lat, let lng = p.lng { focus = .init(at: [.init(latitude: lat, longitude: lng)]) }
             if sheet == nil { pin = p } else { sheet = nil; Task { try? await Task.sleep(for: .seconds(0.6)); pin = p } } // one sheet has to go before the next comes
         }
-        case .jobs: JobRows(live: live, goTo: { p in sheet = nil; focus = .init(at: p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { sheet = nil; draft = [] })
+        case .jobs: JobRows(live: live, goTo: { p in sheet = nil; focus = .init(at: p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { before in sheet = nil; walkedBefore = before; draft = [] })
         case .people: PeopleRows(live: live, goTo: { sheet = nil; focus = .init(at: [$0]) }, invite: { sheet = .invite })
         }
     }
@@ -190,8 +221,8 @@ struct Search: View {
             if let walk = model.walk { recording(walk) }
             else if live.info.status == "active" {
                 Button { if !model.joined { model.asking = .join } else if live.can.ground { sheet = .start } else { ask() } } label: {
-                    Text(live.can.ground || !model.joined ? t("Start searching") : t("Ask to join")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
-                }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                    Text(live.role == "pending" ? t("Waiting for approval") : live.can.ground ? t("Start searching") : t("Ask to join")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
+                }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(live.role == "pending")
             }
             if live.info.status == "active" {
                 HStack(alignment: .top) {
@@ -258,11 +289,10 @@ struct Start: View {
     @Environment(\.dismiss) private var dismiss
     @State private var mode = Mode.foot
     @State private var people = 1
-    private let names: [Mode: String] = [.foot: "On foot", .dog: "With a dog", .bike: "By bike", .car: "By car"]
     var body: some View {
         Page(title: t("Start searching")) {
             Form {
-                Section { Picker(t("How"), selection: $mode) { ForEach(Mode.allCases, id: \.self) { Text(t(names[$0]!)).tag($0) } }.pickerStyle(.inline).labelsHidden() }
+                Section { ModePicker(mode: $mode) }
                 Section { Stepper(value: $people, in: 1...500) { LabeledContent(t("How many of you are there?"), value: "\(people)") } } footer: { Text(t("One phone is enough for a group.")) }
                 Section {
                     Button { Task { dismiss(); await model.start(mode, people: people) } } label: { Text(t("Start searching")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
@@ -286,7 +316,7 @@ struct Report: View {
     @State private var camera = false
     @State private var busy = false
     private static let types = [("sighting", "I saw them", "eye"), ("clue", "Clue, object", "magnifyingglass"), ("danger", "Danger", "exclamationmark.triangle"),
-                                ("camera", "Camera", "video"), ("building", "Checked building", "house"), ("other", "Other", "info.circle")]
+                                ("camera", "Camera", "video"), ("building", "Checked building", "house"), ("meeting", "Meeting point", "flag"), ("other", "Other", "info.circle")]
     private var needsText: Bool { ["sighting", "clue", "other"].contains(type) && text.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
@@ -376,9 +406,14 @@ struct DetailRows: View {
     let live: Live
     var reports = true
     let open: (Search.Sheet) -> Void
+    @State private var weather: Weather?
+    struct Weather: Decodable { let temp, min: Double; let sunset: String }
     var body: some View {
         let c = live.info
         if let n = c.notice, !n.isEmpty { Section { Label(n, systemImage: "megaphone.fill").font(.headline) } }
+        if c.listed == false {
+            Section { VStack(alignment: .leading, spacing: 4) { Text(t("Only reachable by link")).font(.headline); Text(t("It appears on the public list once the site operator approves it. You can share the link in the meantime.")).font(.subheadline) } }
+        }
         Section { HStack { Spacer(); Face(photo: c.photo, size: 150); Spacer() }.listRowBackground(Color.clear) }
         Section {
             row(t("Last seen"), when(c.seen_at) + (c.seen_place.isEmpty ? "" : "\n\(c.seen_place)"))
@@ -386,6 +421,15 @@ struct DetailRows: View {
             row(t("Health"), c.health)
             if !c.description.isEmpty { Text(c.description) }
             row(t("Police case number"), c.police_ref)
+            if let w = weather { row(t("Weather on site"), t("{temp}°, {min}° at night · dark from {sunset}", ["temp": Int(w.temp.rounded()), "min": Int(w.min.rounded()), "sunset": w.sunset])) }
+        }.task(id: c.id) {
+            struct Answer: Decodable { let weather: Weather? }
+            weather = (try? await model.server.get("/api/cases/\(c.id)/weather", as: Answer.self))?.weather
+        }
+        Section {
+            ShareLink(item: model.server.url("/s/\(c.id)"), subject: Text(t("Help find {name}", ["name": c.name])), message: Text(t("Help find {name}", ["name": c.name]))) { Label(t("Share"), systemImage: "square.and.arrow.up") }
+            Link(destination: model.server.url("/poster/\(c.id)")) { Label(t("Poster"), systemImage: "printer") }
+            if live.staff { FileButton(title: t("GPX for rescue teams"), icon: "square.and.arrow.down", path: "/api/cases/\(c.id)/gpx", name: "search.gpx") }
         }
         Section {
             Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets())
@@ -393,12 +437,14 @@ struct DetailRows: View {
                 if r.kind == "phone", let u = URL(string: "tel:\(r.value.filter { $0.isNumber || $0 == "+" })") { Link(destination: u) { Label(r.title, systemImage: "phone") } }
                 else if let u = URL(string: r.value), ["http", "https"].contains(u.scheme) { Link(destination: u) { Label(r.title, systemImage: "link") } }
                 else { row(r.title, r.value) }
-            }
+            }.onDelete(perform: !live.staff ? nil : { set in for i in set { let id = live.resources[i].id; Task { await model.act("DELETE", "resources/\(id)") } } })
         }
         if c.status == "active" {
             Section {
                 Button { open(.jobs) } label: { Label(t("Tasks"), systemImage: "checklist") }
-                Button { if model.joined { open(.offer) } else { model.asking = .join } } label: { Label(t("Offer other help"), systemImage: "hands.sparkles") }
+                let mine = live.offers.first { $0.mine }
+                Button { if model.joined { open(.offer) } else { model.asking = .join } } label: { Label(mine == nil ? t("Offer other help") : t("Your offer of help"), systemImage: "hands.sparkles") }
+                if let mine { Button(t("Withdraw my offer"), systemImage: "xmark", role: .destructive) { Task { await model.act("DELETE", "offers/\(mine.id)") } } }
             }
         }
         if reports, live.can.reports || live.pins.contains(where: { $0.mine == true }) {
@@ -413,6 +459,12 @@ struct DetailRows: View {
                         if p.type == "sos", p.mine == true, p.status == "open" { Button(t("Done")) { Task { await model.change("pins", p.id, "done") } }.buttonStyle(.bordered) }
                     }
                 }
+            }
+        }
+        Section {
+            DisclosureGroup(t("How to search safely")) {
+                ForEach(["Don’t go alone, and tell someone where you are heading.", "Take a charged phone, a torch, water and a high-visibility vest.", "Look into thickets, ditches, sheds and under cars. Stop now and then, call their name, and listen.",
+                         "If you find an object, don’t touch it. Photograph it, report it, and call 112.", "Only enter private land with permission.", "If you find them: call 112, stay with them, keep them warm. Don’t post photos of them."], id: \.self) { Text(t($0)).font(.subheadline) }
             }
         }
     }
@@ -484,6 +536,11 @@ struct Offer: View {
     var body: some View {
         Page(title: t("Offer other help")) {
             Form {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack { ForEach(["Dog", "Drone", "Search by boat", "Off-road vehicle", "Transport", "Accommodation", "Camera footage", "First aid", "Food", "Posters", "Phone calls"], id: \.self) { w in
+                        Button(t(w)) { if !text.contains(t(w)) { text = [text, t(w)].filter { !$0.isEmpty }.joined(separator: ", ") } }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    } }
+                }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 TextField(t("Dog, boat, transport, camera footage, anything"), text: $text, axis: .vertical).lineLimit(2...6)
                 Section { TextField(t("Phone number"), text: $phone).keyboardType(.phonePad).textContentType(.telephoneNumber) }
                     footer: { Text(t("Only the team sees it, so they can call you. Deleted when the search ends.")) }
@@ -498,7 +555,8 @@ struct Offer: View {
                 }.disabled(text.isEmpty || phone.isEmpty)
             }
             .onAppear {
-                phone = model.me?.phone ?? ""
+                let old = model.live?.offers.first { $0.mine }
+                (text, phone) = (old?.text ?? text, old?.phone ?? model.me?.phone ?? "")
                 if let c = model.live?.info { center = CLLocationCoordinate2D(latitude: model.position?.lat ?? c.seen_lat, longitude: model.position?.lng ?? c.seen_lng) }
             }
         }

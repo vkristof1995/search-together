@@ -1,0 +1,435 @@
+import CoreLocation
+import PhotosUI
+import SearchCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Forms that start, describe, protect and close a search, and what surrounds them.
+
+/// A form in a sheet with cancel and confirm, that stays open when the server says no.
+struct FormPage<Content: View>: View {
+    @Environment(Model.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let title: String, button: String
+    var ready = true
+    let submit: () async -> Bool
+    @ViewBuilder let content: Content
+    @State private var busy = false
+    var body: some View {
+        NavigationStack {
+            Form { content }
+                .scrollDismissesKeyboard(.interactively)
+                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(button) { busy = true; Task { if await submit() { dismiss() }; busy = false } }.disabled(busy || !ready)
+                    }
+                }
+                .overlay(alignment: .top) { Toast() }
+        }.interactiveDismissDisabled(busy)
+    }
+}
+
+struct PhotoField: View {
+    @Environment(Model.self) private var model
+    let label: String, old: String?
+    @Binding var photo: Data?
+    @State private var picked: PhotosPickerItem?
+    var body: some View {
+        let shown = photo
+        PhotosPicker(selection: $picked, matching: .images) {
+            HStack(spacing: 14) {
+                if let shown, let i = UIImage(data: shown) { Image(uiImage: i).resizable().scaledToFill().frame(width: 60, height: 60).clipShape(.circle) } else { Face(photo: old, size: 60) }
+                Text(label)
+            }
+        }
+        .onChange(of: picked) { _, item in Task { if let d = try? await item?.loadTransferable(type: Data.self), let i = UIImage(data: d) { photo = shrink(i) } } }
+    }
+}
+
+struct PlaceField: View {
+    @Binding var center: CLLocationCoordinate2D
+    var body: some View {
+        PlaceMap(center: $center).frame(height: 240).listRowInsets(EdgeInsets())
+            .overlay { Image(systemName: "mappin").font(.largeTitle).foregroundStyle(.red).offset(y: -16).allowsHitTesting(false) }
+    }
+}
+
+/// Starts a new search (`old` is nil) or changes the details of one.
+struct CaseForm: View {
+    @Environment(Model.self) private var model
+    let old: Case?
+    @State private var name = ""
+    @State private var age = ""
+    @State private var seen = Date.now
+    @State private var place = ""
+    @State private var clothing = ""
+    @State private var text = ""
+    @State private var health = ""
+    @State private var police = ""
+    @State private var photo: Data?
+    @State private var center = CLLocationCoordinate2D(latitude: 47.4979, longitude: 19.0402)
+    @State private var allowed = false
+    var body: some View {
+        FormPage(title: old == nil ? t("Someone is missing") : t("Edit details"), button: old == nil ? t("Start the search") : t("Save"), ready: !name.trimmingCharacters(in: .whitespaces).isEmpty && (old != nil || allowed), submit: save) {
+            if old == nil { Section { Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets()) } footer: { Text(t("Don’t wait. This site supports the police search, it doesn’t replace it.")) } }
+            Section {
+                PhotoField(label: t("Picture"), old: old?.photo, photo: $photo)
+                TextField(t("Name"), text: $name)
+                TextField(t("Age"), text: $age).keyboardType(.numberPad)
+            }
+            Section(t("Last seen")) {
+                DatePicker(t("When"), selection: $seen, in: ...Date.now)
+                TextField(t("Town, street, landmark"), text: $place)
+                PlaceField(center: $center)
+            }
+            Section {
+                TextField(t("Clothing"), text: $clothing, axis: .vertical)
+                TextField(t("Height, hair, distinguishing marks, where they may be heading"), text: $text, axis: .vertical).lineLimit(3...10)
+                TextField(t("Police case number"), text: $police)
+            }
+            Section { TextField(t("Health"), text: $health, axis: .vertical) } footer: { Text(t("Under “Who sees what” you decide who can read this. By default only the team.")) }
+            if old == nil {
+                Section { Toggle(t("I am a relative, or acting at their request"), isOn: $allowed) }
+                    footer: { Text(t("I may share these details and the photo, and I know that they become public. We don’t look for people who are fleeing abuse. Misuse gets reported.")) }
+            }
+        }
+        .task {
+            if let c = old {
+                (name, age, seen, place) = (c.name, c.age.map(String.init) ?? "", Date(timeIntervalSince1970: c.seen_at / 1000), c.seen_place)
+                (clothing, text, health, police) = (c.clothing, c.description, c.health, c.police_ref)
+                center = .init(latitude: c.seen_lat, longitude: c.seen_lng)
+            } else if let p = CLLocationManager().location { center = p.coordinate }
+        }
+    }
+    private func save() async -> Bool {
+        struct Made: Decodable { let id: String }
+        return await model.attempt {
+            var b: [String: any Sendable] = ["name": name, "age": Int(age).map { $0 as any Sendable } ?? NSNull(), "seen_at": (min(seen, .now).timeIntervalSince1970 * 1000).rounded(), "seen_lat": center.latitude, "seen_lng": center.longitude,
+                                             "seen_place": place, "clothing": clothing, "description": text, "health": health, "police_ref": police]
+            if let photo { b["photo"] = try await model.upload(photo) }
+            if let old { try await model.server.post("/api/cases/\(old.id)", b, method: "PATCH") }
+            else { let m: Made = try model.server.decode(await model.server.post("/api/cases", b)); await model.refresh(); model.open(m.id) }
+        }
+    }
+}
+
+struct Privacy: View {
+    @Environment(Model.self) private var model
+    @State private var s = Settings.balanced
+    private let presets: [(String, String, Settings)] = [("Open", "For a well-known, simple search", .open), ("Balanced", "Health and unchecked reports stay with the team", .balanced), ("Protected", "If someone may want to harm them: strangers see neither the place nor the map", .protected)]
+    var body: some View {
+        FormPage(title: t("Who sees what"), button: t("Save"), submit: {
+            await model.act("POST", "settings", ["place": s.place, "health": s.health, "people": s.people, "ground": s.ground, "reports": s.reports, "chat": s.chat, "review": s.review, "hide_closed": s.hide_closed])
+        }) {
+            Section {
+                ForEach(presets, id: \.0) { name, hint, preset in
+                    Button { s = preset } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) { Text(t(name)).font(.headline); Text(t(hint)).font(.footnote).foregroundStyle(.secondary) }
+                            Spacer()
+                            if s == preset { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        }.contentShape(.rect)
+                    }.buttonStyle(.plain).accessibilityAddTraits(s == preset ? .isSelected : [])
+                }
+            } footer: { Text(t("Anyone can join, even anonymously. If someone dangerous may be watching, choose “approved volunteers”.")) }
+            Section(t("Fine-tune")) {
+                level("Exact place last seen", $s.place); level("Health", $s.health); level("Where searchers are", $s.people)
+                level("Searched ground, tasks", $s.ground); level("Reports", $s.reports); level("Chat", $s.chat, from: 1)
+            }
+            Section { Toggle(t("The team checks reports first"), isOn: $s.review) } footer: { Text(t("Volunteers see a sighting only after it is confirmed.")) }
+            Section { Toggle(t("Hide everything once closed"), isOn: $s.hide_closed) } footer: { Text(t("Name, photo and map disappear for everyone but the team.")) }
+        }.onAppear { s = model.live?.settings ?? s }
+    }
+    private func level(_ name: String, _ value: Binding<Int>, from: Int = 0) -> some View {
+        Picker(t(name), selection: value) { ForEach(from..<4, id: \.self) { Text(t(["Everyone", "Joined volunteers", "Approved volunteers", "Team"][$0])).tag($0) } }
+    }
+}
+
+struct ContactForm: View {
+    @Environment(Model.self) private var model
+    @State private var kind = "link"
+    @State private var title = ""
+    @State private var value = ""
+    @State private var staff = false
+    var body: some View {
+        FormPage(title: t("New contact"), button: t("Add"), ready: !title.isEmpty && !value.isEmpty, submit: { await model.act("POST", "resources", ["kind": kind, "title": title, "value": value, "staff": staff]) }) {
+            Picker("", selection: $kind) { Text("Link").tag("link"); Text(t("Phone")).tag("phone"); Text(t("Information")).tag("note") }.pickerStyle(.segmented).labelsHidden()
+            TextField(t("Facebook group, detective, shelter…"), text: $title)
+            TextField(t("Link, number or text"), text: $value, axis: kind == "note" ? .vertical : .horizontal).keyboardType(kind == "link" ? .URL : kind == "phone" ? .phonePad : .default).textInputAutocapitalization(kind == "link" ? .never : nil)
+            Toggle(t("Only visible to the team"), isOn: $staff)
+        }.presentationDetents([.medium, .large])
+    }
+}
+
+/// Ground that others walked without the app, after its outline was drawn.
+struct GroundForm: View {
+    @Environment(Model.self) private var model
+    let polygon: [[Double]], done: () -> Void
+    @State private var note = ""
+    @State private var people = 1
+    @State private var at = Date.now
+    var body: some View {
+        FormPage(title: t("Searched without the app"), button: t("Save"), ready: !note.trimmingCharacters(in: .whitespaces).isEmpty, submit: {
+            let ok = await model.act("POST", "grounds", ["polygon": polygon, "note": note, "people": people, "late": max(0, (Date.now.timeIntervalSince(at) * 1000).rounded())])
+            if ok { done() }
+            return ok
+        }) {
+            Section(t("Who searched here?")) { TextField(t("Village seniors, volunteer firefighters…"), text: $note, axis: .vertical) }
+            Section {
+                Stepper(value: $people, in: 1...500) { LabeledContent(t("How many?"), value: "\(people)") }
+                DatePicker(t("When"), selection: $at, in: ...Date.now)
+            } footer: { Text(model.live?.staff == true ? "" : t("It counts as searched once the team has confirmed it.")) }
+        }.presentationDetents([.medium, .large])
+    }
+}
+
+struct TrackForm: View {
+    @Environment(Model.self) private var model
+    @State private var mode = Mode.foot
+    @State private var points: [Fix] = []
+    @State private var file: String?
+    @State private var choosing = false
+    var body: some View {
+        FormPage(title: t("Add a recorded track"), button: t("Add"), ready: points.count > 1, submit: {
+            await model.act("POST", "tracks", ["mode": mode.rawValue, "people": 1, "points": points.map { ["lat": $0.lat, "lng": $0.lng, "t": $0.t] }])
+        }) {
+            Section { ModePicker(mode: $mode) } footer: { Text(t("From a handheld GPS, a sports watch or a dog collar. The ground it covered appears on the map.")) }
+            Button(file ?? t("Choose a GPX file"), systemImage: "point.topleft.down.to.point.bottomright.curvepath") { choosing = true }
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType(filenameExtension: "gpx") ?? .xml, .xml]) { r in
+            guard case .success(let url) = r else { return }
+            let open = url.startAccessingSecurityScopedResource()
+            defer { if open { url.stopAccessingSecurityScopedResource() } }
+            points = (try? Data(contentsOf: url)).map(Gpx.points) ?? []
+            file = url.lastPathComponent
+            if points.count < 2 { model.toast = t("There is no track with times in this file") }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+struct ModePicker: View {
+    @Binding var mode: Mode
+    var body: some View {
+        Picker("", selection: $mode) { ForEach(Mode.allCases, id: \.self) { Label(t(modeNames[$0]!), systemImage: modeIcons[$0]!).tag($0) } }.pickerStyle(.inline).labelsHidden()
+    }
+}
+let modeNames: [Mode: String] = [.foot: "On foot", .dog: "With a dog", .bike: "By bike", .car: "By car"]
+let modeIcons: [Mode: String] = [.foot: "figure.walk", .dog: "dog", .bike: "bicycle", .car: "car"]
+
+struct CloseForm: View {
+    @Environment(Model.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var backup = true
+    @State private var busy = false
+    var body: some View {
+        Page(title: t("Close the search")) {
+            Form {
+                Section { Text(t("GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains.")) }
+                Section { Toggle(t("Save everything first"), isOn: $backup) } footer: { Text(t("Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.")) }
+                Section {
+                    Button(t("Found"), systemImage: "heart") { close("found") }.tint(Color(.green))
+                    Button(t("Close without a reason"), systemImage: "xmark.circle") { close("closed") }
+                } footer: { Text(t("Everyone sees “Found” or “Closed”. If the news is bad, choose the second one, and tell the family first.")) }
+            }.disabled(busy).overlay(alignment: .top) { Toast() }
+        }
+    }
+    private func close(_ status: String) { busy = true; Task { if await model.act("POST", "status", ["status": status, "backup": backup]) { dismiss() }; busy = false } }
+}
+
+/// Backups of a closed search. Deleting is only offered once the saved file has been checked.
+struct Backups: View {
+    @Environment(Model.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    private struct Archive: Decodable, Identifiable { let id, sha256: String; let t: Double, size: Int, checked, current: Bool }
+    @State private var list: [Archive] = []
+    @State private var loaded = false
+    @State private var busy = false
+    @State private var saving: Zip?
+    @State private var choosing = false
+    @State private var deleting = false
+    var body: some View {
+        Page(title: t("Backup and deletion")) {
+            List {
+                if loaded, list.isEmpty { Text(t("There is no backup of this search yet.")) }
+                ForEach(list) { a in
+                    Section {
+                        Button { Task { await download(a) } } label: {
+                            Label { VStack(alignment: .leading) { Text(when(a.t)); Text("\(ByteCountFormatter.string(fromByteCount: Int64(a.size), countStyle: .file))\(a.checked ? " · \(t("saved copy checked"))" : "")").font(.footnote).foregroundStyle(.secondary) } } icon: { Image(systemName: "square.and.arrow.down") }
+                        }
+                        VStack(alignment: .leading) { Text(t("Fingerprint (SHA-256)")).font(.footnote).foregroundStyle(.secondary); Text(a.sha256).font(.caption.monospaced()).textSelection(.enabled) }
+                    }
+                }
+                Section {
+                    if let last = list.first, !last.current { Text(t("Something changed since the last backup.")).foregroundStyle(.orange) }
+                    if loaded, list.first?.current != true { Button(t("Make a backup"), systemImage: "archivebox") { run { list = try model.server.decode(await model.server.post("\(url)/archives")) } } }
+                    if !list.isEmpty, !ready { Button(t("Check the saved file"), systemImage: "checkmark.shield") { choosing = true } }
+                    if ready { Button(t("Delete from the server"), systemImage: "trash", role: .destructive) { deleting = true } }
+                } footer: { Text(ready ? t("The file contains personal data. Keep it safe, and only give it to the authorities.") : list.isEmpty ? "" : t("Download the backup and pick the saved file here. Once it is complete, the search can be deleted from the server.")) }
+            }
+            .disabled(busy).overlay { if busy { ProgressView() } }.overlay(alignment: .top) { Toast() }
+            .task { run { list = try await model.server.get("\(url)/archives"); loaded = true } }
+            .fileExporter(isPresented: Binding { saving != nil } set: { if !$0 { saving = nil } }, document: saving, contentType: .zip, defaultFilename: "search-together") { _ in }
+            .fileImporter(isPresented: $choosing, allowedContentTypes: [.zip]) { r in if case .success(let u) = r { check(u) } }
+            .confirmationDialog(t("Delete from the server"), isPresented: $deleting, titleVisibility: .visible) {
+                Button(t("Delete for good"), role: .destructive) { run { try await model.server.post(url, method: "DELETE"); dismiss(); model.leave() } }
+            } message: { Text(t("Everything about this search disappears for everyone. For 30 days the site operator can still restore it, then only your saved file remains.")) }
+        }
+    }
+    private var url: String { "/api/cases/\(model.caseId ?? "")" }
+    private var ready: Bool { list.first?.current == true && list.allSatisfy(\.checked) }
+    private func run(_ work: @escaping () async throws -> Void) { busy = true; Task { await model.attempt(work); busy = false } }
+    private func download(_ a: Archive) async { busy = true; await model.attempt { saving = Zip(data: try await model.server.send("GET", "\(url)/archives/\(a.id)", nil)) }; busy = false }
+    private func check(_ file: URL) {
+        let open = file.startAccessingSecurityScopedResource()
+        defer { if open { file.stopAccessingSecurityScopedResource() } }
+        guard let d = try? Data(contentsOf: file, options: .mappedIfSafe), let id = receipt(of: d), list.contains(where: { $0.id == id }) else { model.toast = t("This is not the complete backup. Download it again."); return }
+        let size = d.count
+        run { list = try model.server.decode(await model.server.post("\(url)/archives/\(id)/check", ["receipt": id, "size": size])) }
+    }
+    struct Zip: FileDocument {
+        static let readableContentTypes = [UTType.zip]
+        let data: Data
+        init(data: Data) { self.data = data }
+        init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
+        func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+    }
+}
+
+struct Layers: Codable, Equatable { var heat = true, recent = false, people = true, pins = true, jobs = true, rings = false, offers = true }
+
+struct LayerForm: View {
+    @Environment(Model.self) private var model
+    var body: some View {
+        @Bindable var model = model
+        Page(title: t("Map layers")) {
+            Form {
+                Toggle(t("Searched ground"), isOn: $model.layers.heat)
+                Toggle(t("Only the last 24 hours"), isOn: $model.layers.recent)
+                Toggle(t("Searchers"), isOn: $model.layers.people)
+                Toggle(t("Reports"), isOn: $model.layers.pins)
+                Toggle(t("Areas"), isOn: $model.layers.jobs)
+                Toggle(t("Distance circles"), isOn: $model.layers.rings)
+                if model.live?.staff == true { Toggle(t("Offers of help"), isOn: $model.layers.offers) }
+            }
+        }.presentationDetents([.medium, .large])
+    }
+}
+
+struct Devices: View {
+    @Environment(Model.self) private var model
+    private struct Device: Decodable, Identifiable { let id: Int, device: String?, last_t: Double?, current: Bool }
+    @State private var list: [Device] = []
+    var body: some View {
+        List(list) { d in
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(d.device.flatMap { $0.isEmpty ? nil : $0 } ?? t("Unknown device"))
+                    Text(d.current ? t("this device") : t("last used {when}", ["when": when(d.last_t ?? 0)])).font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !d.current { Button(t("Sign out")) { Task { await model.attempt { try await model.server.post("/api/me/devices/\(d.id)", method: "DELETE") }; await load() } }.buttonStyle(.bordered) }
+            }
+        }.navigationTitle(t("Signed-in devices")).task { await load() }
+    }
+    private func load() async { await model.attempt { list = try await model.server.get("/api/me/devices") } }
+}
+
+struct DeviceLink: View {
+    @Environment(Model.self) private var model
+    @State private var url: URL?
+    private struct Made: Decodable { let code: String }
+    var body: some View {
+        Form {
+            Text(t("Scan it with the other phone, or open the link there. Works once, for 15 minutes. Don’t give it to anyone: they could act in your name."))
+            if let url { QR(text: url.absoluteString); Button(t("Copy link"), systemImage: "doc.on.doc") { UIPasteboard.general.url = url; model.toast = t("Link copied") } }
+        }.navigationTitle(t("Use on another device"))
+            .task { if url == nil { await model.attempt { let m: Made = try model.server.decode(await model.server.post("/api/me/link")); url = model.server.url("/join/\(m.code)") } } }
+    }
+}
+
+/// Changing the password, the e-mail address, or choosing a new password from a link.
+struct Secret: View {
+    enum Kind { case password, email, reset(String), key }
+    @Environment(Model.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let kind: Kind
+    var done: () -> Void = {}
+    @State private var email = ""
+    @State private var old = ""
+    @State private var new = ""
+    var body: some View {
+        Form {
+            switch kind {
+            case .password: SecureField(t("Current password"), text: $old).textContentType(.password); fresh
+            case .reset: fresh
+            case .email:
+                TextField(t("New e-mail address"), text: $email).textContentType(.emailAddress).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField(t("Password"), text: $old).textContentType(.password)
+            case .key: Section { SecureField(t("Key"), text: $old) } footer: { Text(t("The site operator can edit every search and approves new ones.")) }
+            }
+            Button(t("Save")) { Task { if await save() { dismiss(); done() } } }
+        }.navigationTitle(title)
+    }
+    private var fresh: some View { Section { SecureField(t("New password"), text: $new).textContentType(.newPassword) } footer: { Text(t("At least 10 characters. A few random words are easy to remember.") + "\n" + t("All your other devices will be signed out.")) } }
+    private var title: String { switch kind { case .password: t("Change password"); case .reset: t("New password"); case .email: t("Change e-mail address"); case .key: t("Operator key") } }
+    private func save() async -> Bool {
+        await model.attempt {
+            switch kind {
+            case .password: try await model.server.post("/api/me/password", ["old": old, "password": new])
+            case .reset(let code): try await model.server.post("/api/links/\(code)", ["password": new]); await model.refresh()
+            case .email: model.me = try model.server.decode(await model.server.post("/api/me/email", ["email": email, "password": old]))
+            case .key: model.me = try model.server.decode(await model.server.post("/api/admin", ["key": old.trimmingCharacters(in: .whitespaces)])); await model.refresh()
+            }
+        }
+    }
+}
+
+struct EditMe: View {
+    @Environment(Model.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var phone = ""
+    @State private var anon = false
+    @State private var photo: Data?
+    var body: some View {
+        Form {
+            Section {
+                Toggle(t("Anonymously"), isOn: $anon.animation())
+                if !anon { PhotoField(label: model.me?.avatar == nil ? t("Profile picture") : t("Change picture"), old: model.me?.avatar, photo: $photo); TextField(t("Your name"), text: $name).textContentType(.name) }
+            } footer: { Text(t("Nobody can see your name, not even the team. Your location is still on the map while you search. You can switch any time, and it applies to your earlier posts too.")) }
+            Section { TextField(t("Phone number"), text: $phone).textContentType(.telephoneNumber).keyboardType(.phonePad) } footer: { Text(t("Only the team of this search can see it, to reach you in an emergency.")) }
+            Button(t("Save")) {
+                Task {
+                    if await model.attempt({
+                        let avatar: any Sendable = if let photo, !anon { try await model.upload(photo) } else { model.me?.avatar.map { $0 as any Sendable } ?? NSNull() }
+                        model.me = try model.server.decode(await model.server.post("/api/me", ["name": name, "anon": anon, "phone": phone, "avatar": avatar]))
+                    }) { dismiss() }
+                }
+            }.disabled(!anon && name.trimmingCharacters(in: .whitespaces).isEmpty)
+        }.navigationTitle(t("Profile")).onAppear { (name, phone, anon) = (model.me?.name ?? "", model.me?.phone ?? "", model.me?.anon == true) }
+    }
+}
+
+/// A file from the server, handed to the share sheet.
+struct FileButton: View {
+    @Environment(Model.self) private var model
+    let title: String, icon: String, path: String, name: String
+    @State private var file: URL?
+    var body: some View {
+        if let file { ShareLink(item: file) { Label(t("Share"), systemImage: "square.and.arrow.up") } }
+        else {
+            Button(title, systemImage: icon) {
+                Task {
+                    await model.attempt {
+                        let u = URL.temporaryDirectory.appending(path: name)
+                        try await model.server.send("GET", path, nil).write(to: u, options: .completeFileProtection)
+                        file = u
+                    }
+                }
+            }
+        }
+    }
+}

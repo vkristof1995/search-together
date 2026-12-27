@@ -19,6 +19,13 @@ private func live() throws -> Live {
     #expect(abs(Geo.coverage(square) { $0.x < middle.x } - 0.5) < 0.1)
 }
 
+@Test func readsRecordedTracksAndBackups() {
+    let gpx = #"<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="47.5" lon="19.1"><time>2026-12-01T10:00:00Z</time></trkpt><trkpt lat="47.6" lon="19.2"><time>2026-12-01T10:00:01Z</time></trkpt><trkpt lat="47.7" lon="19.3"><time>2026-12-01T10:00:05.500Z</time></trkpt><trkpt lat="1" lon="1"/></trkseg></trk></gpx>"#
+    let p = Gpx.points(Data(gpx.utf8))
+    #expect(p.map(\.lat) == [47.5, 47.7] && p[1].t - p[0].t == 5500)
+    #expect(receipt(of: Data("PK...search-together:aB_9-x".utf8)) == "aB_9-x" && receipt(of: Data("PK".utf8)) == nil)
+}
+
 @Test func appliesMovementAndSquares() throws {
     var l = try live()
     try l.apply("moved", Data(#"{"t":9,"set":[],"gone":[2],"origin":[4750000,1905000],"at":[1,10,-20,42]}"#.utf8))

@@ -33,7 +33,11 @@ import SwiftUI
     private var lastUpload = 0.0
     private var stream: Task<Void, Never>?
 
-    enum Ask: Identifiable { case join, terms, register; var id: Self { self } }
+    enum Ask: Identifiable { case join, terms, register, reset(String); var id: String { "\(self)" } }
+    var layers = UserDefaults.standard.data(forKey: "layers").flatMap { try? JSONDecoder().decode(Layers.self, from: $0) } ?? Layers() {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(layers), forKey: "layers") }
+    }
+    var mail = false
     var joined: Bool { me?.id != nil }
 
     init() {
@@ -70,7 +74,7 @@ import SwiftUI
     func refresh() async {
         do {
             let c: Config = try await server.get("/api/config")
-            terms = c.terms
+            (terms, mail) = (c.terms, c.mail == true)
             me = try await server.get("/api/me")
             list = try await server.get("/api/overview")
             online = true
@@ -94,6 +98,14 @@ import SwiftUI
         if ok { continueInvitation() }
         if ok, let caseId { open(caseId) }
         return ok
+    }
+    func signOut() async {
+        await attempt { try await server.post("/api/logout") }
+        leave()
+    }
+    func upload(_ photo: Data) async throws -> String {
+        struct Made: Decodable { let photo: String }
+        return (try server.decode(await server.send("POST", "/api/photos", photo)) as Made).photo
     }
     func deleteProfile(password: String) async -> Bool {
         let ok = await attempt { try await server.post("/api/me", ["password": password], method: "DELETE") }
@@ -123,8 +135,11 @@ import SwiftUI
     }
     private func useLink(_ code: String) async {
         struct Used: Decodable { let case_id: String? }
+        struct Link: Decodable { let kind: String }
         invitation = nil
         do {
+            let link: Link = try await server.get("/api/links/\(code)")
+            if link.kind == "reset" { asking = .reset(code); return }
             let u: Used = try server.decode(await server.post("/api/links/\(code)"))
             await refresh()
             if let id = u.case_id { solo = true; open(id) }
