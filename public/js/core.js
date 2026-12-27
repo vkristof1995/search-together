@@ -32,7 +32,7 @@ export async function api(method, url, body) {
     r = await fetch(url, { method, signal: ctl.signal, body: body instanceof Blob ? body : body && JSON.stringify(body) });
     data = await r.json().catch((e) => { if (r.ok) throw e; return {}; });
   } catch {
-    throw Object.assign(new Error(t('No internet connection')), { offline: true });
+    throw Object.assign(new Error(t('Can’t reach the server')), { offline: true });
   } finally { clearTimeout(timer); }
   if (!r.ok) throw Object.assign(new Error(data.error ? t(data.error, translated(data.params)) : t('Error ({code})', { code: r.status })), { code: r.status });
   return data;

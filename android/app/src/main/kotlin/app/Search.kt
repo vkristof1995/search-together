@@ -109,7 +109,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
         Emergency()
     }
     if (live == null) return Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.Center) {
-        if (model.online) CircularProgressIndicator() else Text(t("No internet connection"))
+        if (model.online) CircularProgressIndicator() else Text(t("Can’t reach the server"))
         Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), Modifier.align(Alignment.TopStart).padding(12.dp), leave)
     }
 
@@ -373,7 +373,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             Action(Icons.Default.Sos, t("Help"), c.error, c.onError) { open("sos") }
         }
         val note = when {
-            !model.online -> t(if (walk == null) "No internet connection" else "No signal, your phone is recording")
+            !model.online -> t(if (walk == null) "Can’t reach the server" else "No signal, your phone is recording")
             walk == null && model.waiting + model.unsent > 0 -> t("Waiting to be sent: {n}", "n" to model.waiting + model.unsent)
             else -> null
         }

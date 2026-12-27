@@ -41,7 +41,7 @@ class HttpServer(val base: String, private val userAgent: String, cookies: Cooki
     override suspend fun send(method: String, path: String, body: ByteArray?): String = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(url(path)).method(method, if (method == "GET") null else (body ?: ByteArray(0)).toRequestBody()).build()
         val (code, text) = try { (if (path == "/api/photos") photos else client).newCall(request).execute().use { it.code to it.body.string() } }
-            catch (_: IOException) { throw ApiError(null, "No internet connection") }
+            catch (_: IOException) { throw ApiError(null, "Can’t reach the server") }
         if (code in 200..299) return@withContext text
         val o = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
         val message = o?.get("error")?.jsonPrimitive?.content ?: throw ApiError(code, "Error ({code})", mapOf("code" to "$code"))
@@ -50,10 +50,10 @@ class HttpServer(val base: String, private val userAgent: String, cookies: Cooki
 
     /** A file of any size. It has no time limit as long as data keeps coming. */
     suspend fun download(path: String, to: OutputStream) = withContext(Dispatchers.IO) {
-        val answer = try { live.newCall(Request.Builder().url(url(path)).build()).execute() } catch (_: IOException) { throw ApiError(null, "No internet connection") }
+        val answer = try { live.newCall(Request.Builder().url(url(path)).build()).execute() } catch (_: IOException) { throw ApiError(null, "Can’t reach the server") }
         answer.use { r ->
             if (!r.isSuccessful) throw ApiError(r.code, "Error ({code})", mapOf("code" to "${r.code}"))
-            try { r.body.byteStream().copyTo(to) } catch (_: IOException) { throw ApiError(null, "No internet connection") }
+            try { r.body.byteStream().copyTo(to) } catch (_: IOException) { throw ApiError(null, "Can’t reach the server") }
         }
         Unit
     }

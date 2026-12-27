@@ -25,7 +25,7 @@ class CoreTest {
             if (loseAnswer) { loseAnswer = false; throw offline }
             return """{"id":"s1","every":2000,"photo":"x.jpg"}"""
         }
-        val offline = ApiError(null, "No internet connection")
+        val offline = ApiError(null, "Can’t reach the server")
     }
 
     @Test fun agreesWithTheServer() {

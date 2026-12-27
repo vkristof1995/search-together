@@ -100,7 +100,7 @@ class Model(private val app: Application) {
         scope.launch {
             resumeWalk()
             scope.launch { for (p in fixes) take(p) } // one consumer, so the points stay in order
-            while (true) { sync(); delay(8000) }
+            while (true) { sync(); if (!online && caseId == null && visible) refresh(); delay(8000) }
         }
     }
 
@@ -138,7 +138,7 @@ class Model(private val app: Application) {
             return true
         }
         if (!Push.allowed(app)) { toast = t("Notifications are blocked. Allow them in the settings of your phone or browser."); return false }
-        val address = Push.address() ?: run { toast = t(if (online) "Google Play services are missing or don’t answer, so this phone can’t get notifications." else "No internet connection"); return false }
+        val address = Push.address() ?: run { toast = t(if (online) "Google Play services are missing or don’t answer, so this phone can’t get notifications." else "Can’t reach the server"); return false }
         return attempt { signUp(address) }
     }
     /** Google may change the address of the phone. */

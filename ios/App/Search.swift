@@ -41,7 +41,7 @@ struct Search: View {
                     }
                 }
                 else if model.online { ProgressView() }
-                else { ContentUnavailableView(t("No internet connection"), systemImage: "wifi.slash") }
+                else { ContentUnavailableView(t("Can’t reach the server"), systemImage: "wifi.slash") }
             }
             .toolbar { tools }
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -266,7 +266,7 @@ struct Search: View {
             }.foregroundStyle(.red)
         }
     }
-    private var offline: some View { Label(model.walk == nil ? t("No internet connection") : t("No signal, your phone is recording"), systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary) }
+    private var offline: some View { Label(model.walk == nil ? t("Can’t reach the server") : t("No signal, your phone is recording"), systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary) }
     private func ask() { Task { if let id = model.caseId { await model.attempt { try await model.server.post("/api/cases/\(id)/join"); model.toast = t("Sent. The team will let you in.") } } } }
 
     private func recording(_ w: Walk) -> some View {

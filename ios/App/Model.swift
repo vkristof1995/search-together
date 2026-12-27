@@ -16,6 +16,7 @@ import SwiftUI
     private(set) var canPush = false
     private(set) var pushOn = UserDefaults.standard.bool(forKey: "push") { didSet { UserDefaults.standard.set(pushOn, forKey: "push") } }
     private var pushedFor: String?
+    private var visible = false
     var live: Live?
     var caseId: String?
     var online = true
@@ -59,7 +60,7 @@ import SwiftUI
         }
         Task {
             await resumeWalk()
-            while true { await sync(); try? await Task.sleep(for: .seconds(8)) }
+            while true { await sync(); if !online, caseId == nil, visible { await refresh() }; try? await Task.sleep(for: .seconds(8)) }
         }
     }
 
@@ -97,7 +98,7 @@ import SwiftUI
             return true
         }
         guard let token = await Push.register() else {
-            if !quietly { toast = await Push.blocked() ? t("Notifications are blocked. Allow them in the settings of your phone or browser.") : t("No internet connection") }
+            if !quietly { toast = await Push.blocked() ? t("Notifications are blocked. Allow them in the settings of your phone or browser.") : t("Can’t reach the server") }
             return false
         }
         #if DEBUG
@@ -151,6 +152,7 @@ import SwiftUI
     }
     func leave() { stream?.cancel(); live = nil; caseId = nil; Task { await refresh() } }
     func active(_ on: Bool) {
+        visible = on
         if !on { stream?.cancel(); return }
         Task { await refresh() }
         if let caseId { open(caseId) }

@@ -6,7 +6,7 @@ public struct APIError: Error, Equatable, Sendable {
     public let message: String
     public let params: [String: String]
     public init(code: Int?, message: String, params: [String: String] = [:]) { self.code = code; self.message = message; self.params = params }
-    public static let offline = APIError(code: nil, message: "No internet connection")
+    public static let offline = APIError(code: nil, message: "Can’t reach the server")
     /// Worth sending again later. Everything else in the 4xx range is final.
     public var temporary: Bool { guard let code else { return true }; return code == 428 || code == 429 || code >= 500 }
 }

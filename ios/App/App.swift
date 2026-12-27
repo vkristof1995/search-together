@@ -75,7 +75,7 @@ struct Home: View {
     var body: some View {
         NavigationStack {
             List {
-                if !model.online { Label(t("No internet connection"), systemImage: "wifi.slash").foregroundStyle(.secondary) }
+                if !model.online { Label(t("Can’t reach the server"), systemImage: "wifi.slash").foregroundStyle(.secondary) }
                 if let n = model.found { Label { Text(t("People found so far: {n}", ["n": n])) } icon: { Image(systemName: "heart.fill").foregroundStyle(.green) }.font(.headline) }
                 Section {
                     ForEach(model.list.filter { $0.status == "active" }) { c in
