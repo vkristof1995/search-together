@@ -35,6 +35,11 @@ struct Search: View {
         NavigationStack {
             Group {
                 if let live = model.live { map(live) }
+                else if let walk = model.walk { // restarted without signal: the walk goes on and can be finished
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) { gpsWarning; recording(walk); if !model.online { offline }; Emergency() }.padding(20).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                    }
+                }
                 else if model.online { ProgressView() }
                 else { ContentUnavailableView(t("No internet connection"), systemImage: "wifi.slash") }
             }
@@ -236,12 +241,7 @@ struct Search: View {
                 Spacer()
                 if !wide { Image(systemName: "chevron.up").foregroundStyle(.tertiary).accessibilityHidden(true) }
             }
-            if let text = model.gpsProblem {
-                VStack(spacing: 8) {
-                    Label(text, systemImage: "location.slash").font(.subheadline)
-                    if text != t("No GPS signal. Move out under the open sky.") { Button(t("Open Settings")) { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } }
-                }.foregroundStyle(.red)
-            }
+            gpsWarning
             if let walk = model.walk { recording(walk) }
             else if live.info.status == "active" {
                 Button { if !model.joined { model.asking = .join } else if live.can.ground { sheet = .start } else { ask() } } label: {
@@ -256,30 +256,39 @@ struct Search: View {
                     action("light.beacon.max", t("Help"), .red, .sos)
                 }
             }
-            if !model.online { Label(model.walk == nil ? t("No internet connection") : t("No signal, your phone is recording"), systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary) }
+            if !model.online { offline }
             else if model.waiting + model.unsent > 0, model.walk == nil { Text(t("Waiting to be sent: {n}", ["n": model.waiting + model.unsent])).font(.footnote).foregroundStyle(.secondary) }
         }
     }
+    @ViewBuilder private var gpsWarning: some View {
+        if let text = model.gpsProblem {
+            VStack(spacing: 8) {
+                Label(text, systemImage: "location.slash").font(.subheadline)
+                if text != t("No GPS signal. Move out under the open sky.") { Button(t("Open Settings")) { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } }
+            }.foregroundStyle(.red)
+        }
+    }
+    private var offline: some View { Label(model.walk == nil ? t("No internet connection") : t("No signal, your phone is recording"), systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary) }
     private func ask() { Task { if let id = model.caseId { await model.attempt { try await model.server.post("/api/cases/\(id)/join"); model.toast = t("Sent. The team will let you in.") } } } }
 
     private func recording(_ w: Walk) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 24) {
+            HStack(spacing: 16) {
                 VStack(alignment: .leading) {
-                    Text(Date(timeIntervalSince1970: w.started / 1000), style: .timer).font(.title.bold().monospacedDigit())
+                    Text(Date(timeIntervalSince1970: w.started / 1000), style: .timer).font(.title.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
                     Text(t("time")).font(.footnote).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading) {
-                    Text(km(model.meters)).font(.title.bold().monospacedDigit())
+                    Text(km(model.meters)).font(.title.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
                     Text(t("searched")).font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Button { finishing = true } label: { Text(t("Finish")).font(.headline).padding(.horizontal, 8).padding(.vertical, 8) }
+                Button { finishing = true } label: { Text(t("Finish")).font(.headline).fixedSize().padding(.horizontal, 8).padding(.vertical, 8) }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(.red)
             }
             if model.position == nil && model.gpsProblem == nil { Text(t("Looking for GPS signal…")).font(.footnote).foregroundStyle(.secondary) }
             else { Text(t("Your walk is recorded even when the screen is off.")).font(.footnote).foregroundStyle(.secondary) }
-            if model.gap > 1 { Text(t("Recording was interrupted for {n} min. That part is not on the map.", ["n": model.gap])).font(.footnote).foregroundStyle(.orange) }
+            if model.gap > 1 { Text(t("Recording was interrupted for {n} min. That part is not on the map.", ["n": model.gap])).font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         }
     }
     private func action(_ icon: String, _ label: String, _ tint: Color?, _ to: Sheet) -> some View {
@@ -290,7 +299,7 @@ struct Search: View {
                 if let tint { Button(action: go) { picture }.buttonStyle(.borderedProminent).tint(tint) }
                 else { Button(action: go) { picture }.buttonStyle(.bordered).tint(.primary) }
             }.buttonBorderShape(.circle).controlSize(.large).accessibilityLabel(label)
-            Text(label).font(.footnote).accessibilityHidden(true)
+            Text(label).font(.footnote).lineLimit(1).minimumScaleFactor(0.7).accessibilityHidden(true)
         }.frame(maxWidth: .infinity)
     }
 }

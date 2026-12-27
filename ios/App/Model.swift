@@ -201,6 +201,7 @@ import SwiftUI
                     try live?.apply(name, data)
                 }
             } catch let e as APIError where e.code == 404 {
+                if walk?.caseId == id { gps.stop(); try? await walks.finish(); (walk, recorder, position) = (nil, nil, nil) } // no search, nothing to record for
                 say(e); leave(); return
             } catch { online = false }
             if Task.isCancelled { return }

@@ -103,6 +103,7 @@ struct Home: View {
             .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
             .overlay { if !model.loaded { ProgressView() } }
             .navigationTitle(t("Search Together"))
+            .navigationBarTitleDisplayMode(width > 712 ? .inline : .large) // a large title would stand far from the centred list
             .refreshable { await model.refresh() }
             .toolbar { Button { profile = true } label: { Image(systemName: "person.crop.circle") }.accessibilityLabel(t("Profile")) }
             .sheet(isPresented: $starting) { CaseForm(old: nil).environment(model) }

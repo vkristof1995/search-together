@@ -58,7 +58,9 @@ public final class HTTPServer: Server {
             let task = Task {
                 do {
                     let (bytes, response) = try await live.bytes(for: request)
-                    guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw APIError.offline }
+                    let code = (response as? HTTPURLResponse)?.statusCode
+                    if code == 404 { throw APIError(code: 404, message: "No such search", params: [:]) } // deleted, so trying again is pointless
+                    guard code == 200 else { throw APIError.offline }
                     var name = ""
                     for try await line in bytes.lines { // skips empty lines; the server sends every event as one data line
                         if line.hasPrefix("event: ") { name = String(line.dropFirst(7)) }

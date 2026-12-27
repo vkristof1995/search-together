@@ -98,6 +98,14 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     LaunchedEffect(live?.info?.id, live?.info?.card) { if (live != null) model.drawCard(context) }
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(model.alerts) { if (model.alerts > 0) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+    val walk = model.walk
+    // Restarted without signal: the walk goes on and can be finished.
+    if (live == null && walk != null) return Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp).widthIn(max = 560.dp), Arrangement.spacedBy(16.dp)) {
+        model.gpsProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Recording(walk)
+        if (!model.online) Hint(t("No signal, your phone is recording"))
+        Emergency()
+    }
     if (live == null) return Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.Center) {
         if (model.online) CircularProgressIndicator() else Text(t("No internet connection"))
         Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), Modifier.align(Alignment.TopStart).padding(12.dp), leave)
@@ -380,7 +388,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     var asking by rememberSaveable { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         val clock = if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60)
-        for ((value, label) in listOf(clock to t("time"), km(model.meters) to t("searched"))) Column(Modifier.padding(end = 24.dp)) { Text(value, style = MaterialTheme.typography.headlineMedium); Hint(label) }
+        for ((value, label) in listOf(clock to t("time"), km(model.meters) to t("searched"))) Column(Modifier.padding(end = 16.dp)) { Text(value, style = MaterialTheme.typography.headlineMedium, maxLines = 1, softWrap = false); Hint(label) }
         Spacer(Modifier.weight(1f))
         Button({ asking = true }, Modifier.heightIn(min = 56.dp), colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError)) { Text(t("Finish"), style = MaterialTheme.typography.titleMedium) }
     }

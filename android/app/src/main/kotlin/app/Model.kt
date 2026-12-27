@@ -241,7 +241,8 @@ class Model(private val app: Application) {
                     live = live?.apply(name, data)
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: ApiError) { if (e.code == 404) { say(e); leave(); return }; if (e.code == null) online = false }
+            // a search that is gone takes its walk with it
+            catch (e: ApiError) { if (e.code == 404) { if (walk?.caseId == id) { withContext(Dispatchers.IO) { walks.finish() }; stopped() }; say(e); leave(); return }; if (e.code == null) online = false }
             catch (e: IOException) { if (e.message != "reload") online = false }
             if (live == null) try { live = load(id) } catch (_: ApiError) {} // the stream may be blocked where the rest works
             delay(Random.nextLong(2000, 6000))
