@@ -64,7 +64,6 @@ class Model(private val app: Application) {
     var loaded by mutableStateOf(false); private set
     var live by mutableStateOf<Live?>(null); private set
     var caseId by mutableStateOf<String?>(null); private set
-    /** Opened from the link of one search: the others stay out of the way, so nobody reports in the wrong place. */
     var online by mutableStateOf(true); private set
     var toast by mutableStateOf<String?>(null)
     var asking by mutableStateOf<Ask?>(null)

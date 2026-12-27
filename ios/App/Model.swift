@@ -13,7 +13,6 @@ import SwiftUI
     var loaded = false
     var live: Live?
     var caseId: String?
-    /// Opened from the link of one search: the others stay out of the way, so nobody reports in the wrong place.
     var online = true
     var toast: String?
     var asking: Ask?
