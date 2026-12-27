@@ -4,7 +4,7 @@ import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { gzip as gzipCb } from 'node:zlib';
+import { gunzip as gunzipCb, gzip as gzipCb } from 'node:zlib';
 import { Zip, collect, photosOf, report } from './archive.mjs';
 import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
@@ -66,7 +66,7 @@ const passwordOf = (v) => {
   need(v.length <= 200, 'Too long: {field} (max. {max} characters)', 400, { field: 'password', max: 200 });
   return v;
 };
-const gzip = promisify(gzipCb);
+const gzip = promisify(gzipCb), gunzip = promisify(gunzipCb);
 const KEEP_DELETED = 30 * DAY; // until then the site operator can bring back a deleted search
 const KEEP_CLOSED = 365 * DAY; // personal data must not stay forever
 // Date of the current terms and privacy notice (public/js/legal.js). Change it when they change, and everybody is asked again.
@@ -588,18 +588,19 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   };
   // Whoever loads the lists after an update was sent must not get an answer from before it.
   const forget = (cid) => { for (const k of ready.keys()) if (k.startsWith(cid)) ready.delete(k); };
-  const packed = async (res, body) => {
+  const packed = async (req, res, body) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Encoding', 'gzip');
-    res.end(await body);
+    res.setHeader('Vary', 'Accept-Encoding');
+    if (packs(req)) res.setHeader('Content-Encoding', 'gzip');
+    res.end(packs(req) ? await body : await gunzip(await body));
     return res;
   };
-  on('GET', '/api/cases/:cid/cells', {}, ({ c, can, res }) => (!can.ground ? []
-    : packed(res, shared(`${c.id} cells`, () => db.all('SELECT x,y,passes,t FROM cells WHERE case_id=?', c.id).map((r) => [r.x, r.y, r.passes, r.t])))));
-  on('GET', '/api/cases/:cid/searchers', {}, ({ c, user, staff, can, res }) => {
+  on('GET', '/api/cases/:cid/cells', {}, ({ c, can, req, res }) => (!can.ground ? []
+    : packed(req, res, shared(`${c.id} cells`, () => db.all('SELECT x,y,passes,t FROM cells WHERE case_id=?', c.id).map((r) => [r.x, r.y, r.passes, r.t])))));
+  on('GET', '/api/cases/:cid/searchers', {}, ({ c, user, staff, can, req, res }) => {
     const kind = kindOf(user, staff, can);
     if (kind === 'own') return user ? searchersOf(c.id).filter((s) => s.user_id === user.id).map((s) => searcherView(s, 'joined')) : [];
-    return packed(res, shared(`${c.id} searchers ${kind}`, () => searchersOf(c.id).map((s) => searcherView(s, kind))));
+    return packed(req, res, shared(`${c.id} searchers ${kind}`, () => searchersOf(c.id).map((s) => searcherView(s, kind))));
   });
   on('GET', '/api/cases/:cid/weather', {}, async ({ c }) => ({ weather: await weather(c.seen_lat, c.seen_lng) }));
   // The picture shown when the link is shared. A browser of the team draws it; it is thrown away when the data changes.

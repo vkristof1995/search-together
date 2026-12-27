@@ -730,3 +730,17 @@ test('a closed search does not stay forever', async (t) => {
   await w.app.tidy();
   assert.equal(w.app.db.get('SELECT 1 AS n FROM cases'), undefined);
 });
+
+test('the big lists arrive unpacked for a client that does not accept gzip', async (t) => {
+  const w = await world(t, { privacy: 'open' }), { id: sid } = await w.start(w.anna);
+  await w.anna.walk(sid, HOME, 60);
+  for (const list of ['cells', 'searchers']) {
+    const get = (enc) => fetch(`http://127.0.0.1:${w.app.server.address().port}${w.url}/${list}`, { headers: { 'accept-encoding': enc } });
+    const plain = await get('identity'), packed = await get('gzip');
+    assert.equal(plain.headers.get('content-encoding'), null);
+    assert.equal(packed.headers.get('content-encoding'), 'gzip');
+    const rows = await plain.json();
+    assert.deepEqual(rows, await packed.json());
+    assert.ok(rows.length > 0);
+  }
+});
