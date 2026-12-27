@@ -170,7 +170,7 @@ function drawAlert() {
   $('#alert').hidden = !p;
   if (!p) return;
   $('#alert').className = p.type;
-  put('#alert', html`${icon(PINS[p.type].icon)}<b>${p.type === 'sos' ? t('{who} needs help', { who: who(p.author) ?? t('A searcher') }) : t('Someone reported finding them')}</b>
+  put('#alert', html`${icon(PINS[p.type].icon)}<b>${p.type === 'sos' ? t('{who} needs help', { who: who(p.author) ?? t('A searcher') }) : p.quiet ? t('Found? Only the organisers know') : t('Someone reported finding them')}</b>
     ${p.hidden ? '' : html`<button class="btn sm" data-act="pin-goto" data-id="${p.id}">${t('Show')}</button>`}<button class="mini" data-act="mute" data-id="${p.id}" aria-label="${t('Hide')}">${icon('x')}</button>`);
 }
 
@@ -308,6 +308,7 @@ const ACT = {
   photo: (id) => D.photo(id),
   'pin-goto'(id) { const p = S.data.pins.find((x) => x.id === id); D.closeDialog(); S.view = 'pins'; S.open = false; draw(); drawMap(); M.goTo(p.lat, p.lng, 17); },
   'pin-status': async (id, d) => { await api('PATCH', `${url()}/pins/${id}`, { status: d.v }); D.closeDialog(); },
+  async 'pin-tell'(id) { if (await D.confirmBox(t('Tell everyone?'), t('Every searcher sees that somebody was found, but not where. This can’t be undone.'), t('Tell everyone'))) await api('POST', `${url()}/pins/${id}/tell`); },
   async 'pin-del'(id) { if (await D.confirmBox(t('Delete this report?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/pins/${id}`); },
   mute: (id) => { muted.add(id); drawAlert(); },
   'area-goto'(id) { const a = S.data.areas.find((x) => x.id === id); S.open = false; draw(); M.fit(a.polygon, 17); },

@@ -99,6 +99,10 @@ try {
     await phone.locator('#toast.on').waitFor();
     await phone.waitForTimeout(3200);
     await shot(phone, 'phone-7-offline');
+    await act(phone, 'found').click();
+    assert.ok(await phone.locator('dialog [name=tell][value=""]').isChecked(), 'discreet by default');
+    await shot(phone, 'phone-13-found');
+    await act(phone, 'close').click();
     await act(phone, 'stop').click();
     await submit(phone);
     assert.ok(await queued() >= 3, 'the finished search still waits on the phone');
@@ -158,6 +162,14 @@ try {
     assert.equal(await desk.locator('.pin.offer').count(), 1);
     assert.ok(all > 5);
     await desk.locator('[name=query]').fill('');
+    // Kinds of help are recognised by other words too, but only at the beginning of a word.
+    const kinds = await desk.evaluate(async (lang) => {
+      const { HELP, helpIcon } = await import('/js/core.js'), texts = lang === 'hu'
+        ? ['Van egy csónakom', 'Kisrepülővel felszállok', 'Helikopterrel jövök', 'Kisbusszal elviszek 8 embert', 'Két embernek van szobám', 'Átadom a kapum felvételeit', 'Hőkamerás drón']
+        : ['I have a kayak', 'I can fly a small airplane', 'Helicopter pilot', 'I can drive 8 people', 'A room for two', 'Recordings of my gate', 'Drone'];
+      return texts.map((text) => helpIcon({ text, name: '' })).concat(HELP.length);
+    }, lang);
+    assert.deepEqual(kinds, ['sailboat', 'plane', 'plane', 'car', 'bed', 'cctv', 'drone', 12]);
     await desk.locator('#offer-chips button').nth(1).click();
     await shot(desk, 'desktop-3-filter');
     await desk.locator('#offers [data-act="offer-open"]').first().click();
@@ -286,8 +298,16 @@ try {
     await phone.getByText('ping-123').waitFor({ timeout: 5000 });
     await shot(phone, 'phone-12-chat');
   });
-  await step('"found" alerts everyone without revealing the place', async () => {
+  await step('"found" goes to the organisers first; they tell everyone, without the place', async () => {
     await people[2].call('POST', `${caseUrl}/pins`, { type: 'found', text: 'secret-spot', lat: home.lat, lng: home.lng });
+    await desk.locator('#alert.found').waitFor({ timeout: 5000 });
+    await phone.waitForTimeout(1000);
+    assert.ok(await phone.locator('#alert').isHidden(), 'searchers do not learn it from an alert');
+    await tab(desk, 'pins');
+    await desk.locator('#view [data-act="pin-open"]', { hasText: 'secret-spot' }).click();
+    await shot(desk, 'desktop-11-found-quiet');
+    await act(desk, 'pin-tell').click();
+    await submit(desk);
     await phone.locator('#alert.found').waitFor({ timeout: 5000 });
     assert.ok(!(await phone.content()).includes('secret-spot'));
     await desk.locator('#alert.found').waitFor();

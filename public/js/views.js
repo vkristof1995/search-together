@@ -100,7 +100,7 @@ function info() {
     </div>
     <div class="group">
       ${row(html`<span class="t two"><b>${live() ? t('{n} searching now', { n: live() }) : t('Nobody is searching right now')}</b><small>${t('{n} people helped · {km2} km² searched', { n: stats.helpers, km2: km2.toLocaleString(lang, { maximumFractionDigits: 1 }) })}</small></span>`, 'tab', 'people')}
-      ${active() ? row(html`<span class="t"><b>${offerTitle()}</b><small>${t('Dog, drone, food, posters, anything')}</small></span>`, 'offer') : ''}
+      ${active() ? row(html`<span class="t"><b>${offerTitle()}</b><small>${t('Dog, boat, transport, camera footage, anything')}</small></span>`, 'offer') : ''}
       ${w ? html`<div class="fact"><small>${t('Weather on site')}</small><p>${t('{temp}°, {min}° at night · dark from {sunset}', { temp: Math.round(w.temp), min: Math.round(w.min), sunset: w.sunset })}</p></div>` : ''}
     </div>
     <div class="group"><div class="row"><a href="tel:112"><span class="t"><b>112</b><small>${t('If you found them, or someone is in trouble')}</small></span><span class="tint">${icon('phone')}</span></a></div>${resources.map(resource)}
@@ -137,6 +137,7 @@ export function pinCard(p) {
     ${p.text ? html`<p class="big">${p.text}</p>` : ''}
     <p class="hint">${when(p.t)}${p.author && html` · ${who(p.author)}`} · ${PIN_STATUS[p.status]}</p>
     <div class="duo"><button type="button" class="btn" data-act="pin-goto" data-id="${p.id}">${t('On map')}</button><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}">${t('Directions')}</a></div>
+    ${p.quiet ? html`<p class="hint">${icon('lock')} ${t('Only the organisers and the sender know about this.')}</p>${staff ? html`<button type="button" class="btn" data-act="pin-tell" data-id="${p.id}">${t('Tell everyone')}</button>` : ''}` : ''}
     ${staff ? html`<div class="duo">${p.status !== 'verified' ? set('verified', t('Confirm')) : ''}${p.status !== 'rejected' ? set('rejected', t('Rule out')) : ''}</div>` : ''}
     ${(staff || (p.mine && p.type === 'sos')) && p.status !== 'done' ? set('done', p.type === 'sos' ? t('Resolved') : t('Settled')) : ''}
     ${staff || p.mine ? html`<button type="button" class="btn bad" data-act="pin-del" data-id="${p.id}">${t('Delete')}</button>` : ''}`;

@@ -236,9 +236,9 @@ test('volunteers can neither read nor write the team channel', async (t) => {
   assert.deepEqual((await w.client().ok('GET', w.url)).messages, []);
 });
 
-test('"found": everyone is alerted, but only the team and the author see the place', async (t) => {
+test('"found": told to everyone, only the team and the author see the place', async (t) => {
   const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga'), live = await other.stream(w.cid);
-  await vol.ok('POST', `${w.url}/pins`, { type: 'found', text: 'By the creek', ...HOME });
+  await vol.ok('POST', `${w.url}/pins`, { type: 'found', text: 'By the creek', tell: true, ...HOME });
   assert.equal((await live.next('alert')).type, 'found');
   const pin = async (c) => (await c.ok('GET', w.url)).pins[0];
   assert.equal((await pin(other)).lat, undefined);
@@ -246,6 +246,28 @@ test('"found": everyone is alerted, but only the team and the author see the pla
   assert.equal((await pin(vol)).lat, HOME.lat);
   assert.equal((await pin(w.anna)).lat, HOME.lat);
   assert.equal((await w.anna.ok('GET', w.url)).case.status, 'active', 'a report alone does not close the search');
+});
+
+test('"found": unless told otherwise only the team learns about it, and the team decides when the others do', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga');
+  const live = await other.stream(w.cid), team = await w.anna.stream(w.cid);
+  const { id } = await vol.ok('POST', `${w.url}/pins`, { type: 'found', text: 'By the creek', ...HOME });
+  assert.equal((await team.next('alert')).id, id);
+  const pins = async (c) => (await c.ok('GET', w.url)).pins;
+  assert.deepEqual(await pins(other), [], 'no trace of it for the other searchers');
+  assert.deepEqual(await pins(w.client()), []);
+  assert.equal((await pins(vol))[0].quiet, true);
+  assert.equal((await pins(w.anna))[0].quiet, true);
+  // Neither the alert nor the place may reach the others: the next alert they get is a later call for help.
+  await vol.ok('POST', `${w.url}/pins`, { type: 'sos', text: '', ...HOME });
+  assert.equal((await live.next('alert')).type, 'sos');
+  assert.equal((await vol.call('POST', `${w.url}/pins/${id}/tell`)).status, 403);
+  await w.anna.ok('POST', `${w.url}/pins/${id}/tell`);
+  assert.equal((await live.next('alert')).type, 'found');
+  const seen = (await pins(other)).find((p) => p.type === 'found');
+  assert.equal(seen.hidden, true);
+  assert.equal(seen.lat, undefined);
+  assert.equal((await w.anna.call('POST', `${w.url}/pins/${id}/tell`)).status, 409);
 });
 
 test('closing a search stops tracking and deletes personal tracks', async (t) => {

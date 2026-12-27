@@ -4,7 +4,7 @@ import path from 'node:path';
 
 const names = `log-out mail share-2 settings arrow-up battery-low bed bike camera car cctv chevron-down chevron-right dog download drone ellipsis external-link eye flag
 footprints heart heart-handshake heart-pulse house info layers link list-checks lock map-pin message-circle moon navigation
-pencil phone plus printer radio sailboat search shield siren smartphone soup trash-2 triangle-alert truck undo-2 user-plus
+pencil phone plane plus printer radio sailboat search shield siren smartphone soup trash-2 triangle-alert truck undo-2 user-plus
 user-round users-round x`.split(/\s+/);
 
 const src = process.argv[2];

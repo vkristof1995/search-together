@@ -65,6 +65,7 @@ const passwordOf = (v) => {
   return v;
 };
 const IDLE_MS = 365 * 86400_000; // a device not used for this long is signed out
+const QUIET = 2;
 const isStaff = (role) => role === 'admin' || role === 'moderator';
 
 export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, lan = null, now = Date.now, weather = fetchWeather, limits = true }) {
@@ -95,13 +96,14 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const PIN = 'SELECT p.*, u.name AS author, u.avatar FROM pins p JOIN people u ON u.id=p.user_id';
   const MSG = 'SELECT m.*, u.name AS author, u.avatar FROM messages m JOIN people u ON u.id=m.user_id';
   // Place, text and photo of "found" and team-only reports go to the team and the author only.
+  // staff: 0 = public, 1 = team only (others learn that somebody was found), QUIET = nobody else learns anything.
   const pinView = ({ user_id, case_id, author, avatar, ...p }, user, staff, can) => {
     const mine = user?.id === user_id;
     if (!staff && !mine && (!can.reports || (can.review && p.status === 'open' && p.type !== 'found' && !SAFETY.includes(p.type)))) return null;
     if (p.staff && !staff && !mine) {
-      return p.type === 'found' ? { id: p.id, type: p.type, status: p.status, t: p.t, hidden: true } : null;
+      return p.type === 'found' && p.staff !== QUIET ? { id: p.id, type: p.type, status: p.status, t: p.t, hidden: true } : null;
     }
-    return { ...p, staff: !!p.staff, mine, waiting: mine && !staff && can.review && p.status === 'open' && !SAFETY.includes(p.type) && p.type !== 'found', author: user ? author : null, avatar: user ? avatar : null };
+    return { ...p, staff: !!p.staff, quiet: p.staff === QUIET, mine, waiting: mine && !staff && can.review && p.status === 'open' && !SAFETY.includes(p.type) && p.type !== 'found', author: user ? author : null, avatar: user ? avatar : null };
   };
   const msgView = ({ case_id, user_id, ...m }, user, staff, roles) => ({
     ...m, staff: !!m.staff, mine: user_id === user.id, role: roles.get(user_id) ?? null, ...(staff ? { user_id } : {}),
@@ -736,13 +738,23 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const type = oneOf(body.type, PIN_TYPES, 'type'), pos = position(body);
     const pin = {
       id: id(), case_id: c.id, user_id: user.id, type, text: text(body.text, 1500, 'description', ['sighting', 'clue', 'other'].includes(type)),
-      photo: await photoOf(body.photo), ...pos, staff: type === 'found' || (body.staff && type !== 'sos') ? 1 : 0, t: now() - lateness(body.late),
+      photo: await photoOf(body.photo), ...pos, staff: type === 'found' ? (body.tell === true ? 1 : QUIET) : body.staff && type !== 'sos' ? 1 : 0, t: now() - lateness(body.late),
     };
     if (staff && !pin.staff && !SAFETY.includes(type)) pin.status = 'verified'; // the team’s own reports need no check
     db.insert('pins', pin);
     changed(c.id, 'pins');
-    if (type === 'sos' || type === 'found') eachStream(c.id, (s, u, st, r, can) => { if (can.reports) push(s, 'alert', { id: pin.id, type }); });
+    if (type === 'sos' || type === 'found') alertAbout(c.id, pin, (st) => st || pin.staff !== QUIET);
     return { id: pin.id };
+  });
+  const alertAbout = (cid, pin, to) => eachStream(cid, (s, u, st, r, can) => { if (can.reports && to(st)) push(s, 'alert', { id: pin.id, type: pin.type }); });
+  // The team decides when the others learn that somebody was found. It cannot be taken back.
+  on('POST', '/api/cases/:cid/pins/:xid/tell', { staff: true }, ({ c, p, user }) => {
+    const pin = getPin(c, p.xid);
+    need(pin.type === 'found' && pin.staff === QUIET, 'Everyone knows already', 409);
+    db.run('UPDATE pins SET staff=1 WHERE id=?', pin.id);
+    log(c.id, user, 'told everyone that somebody was found');
+    changed(c.id, 'pins');
+    alertAbout(c.id, pin, (st) => !st);
   });
   const getPin = (c, pid) => { const x = db.get('SELECT * FROM pins WHERE id=? AND case_id=?', pid, c.id); need(x, 'It is already gone', 404); return x; };
   on('PATCH', '/api/cases/:cid/pins/:xid', { user: true }, ({ c, p, user, staff, body }) => {

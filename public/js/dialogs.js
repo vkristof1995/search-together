@@ -170,9 +170,12 @@ export const report = () => dialog(t('What are you reporting?'), html`
   ${submitBtn(t('Submit'))}`, (d) => ({ body: { type: d.type, text: d.text, staff: !!d.staff }, file: fileOf(d) }));
 export const urgent = (type) => dialog(type === 'sos' ? t('Are you in trouble?') : t('Did you find them?'), html`
   <a class="btn big red" href="tel:112">${icon('phone')}<span>${t('Call 112')}</span></a>
-  <p>${type === 'sos' ? t('Call 112 first. If you also report it here, other searchers can see where you are.') : t('Call 112 first and stay with them. If you also report it here, only the team sees the exact place. Others only see that a report came in.')}</p>
+  <p>${type === 'sos' ? t('Call 112 first. If you also report it here, other searchers can see where you are.') : t('Call 112 first and stay with them. Only the organisers see the exact place.')}</p>
+  ${type === 'found' ? html`<h2>${t('Who should know now?')}</h2><div class="pick one">
+    <label><input type="radio" name="tell" value="" checked><span><b>${t('Only the organisers')}</b><small>${t('They tell the family first, then the others.')}</small></span></label>
+    <label><input type="radio" name="tell" value="1"><span><b>${t('Everyone')}</b><small>${t('Only if they are well. Searchers see that somebody was found, but not where.')}</small></span></label></div>` : ''}
   ${field('text', t('What happened?'), { max: 1500, rows: 2 })}
-  ${submitBtn(type === 'sos' ? t('Ask searchers for help') : t('Report that I found them'), type === 'sos' ? 'solid' : 'green')}`, (d) => ({ body: { type, text: d.text }, file: null }));
+  ${submitBtn(type === 'sos' ? t('Ask searchers for help') : t('Report that I found them'), type === 'sos' ? 'solid' : 'green')}`, (d) => ({ body: { type, text: d.text, ...(type === 'found' ? { tell: !!d.tell } : {}) }, file: null }));
 export const pin = (p) => dialog(PINS[p.type].long, pinCard(p));
 export const photo = (f) => dialog(t('Photo'), html`<img class="full" src="/photos/${f}" alt="${t('Large photo')}">`);
 
@@ -271,7 +274,8 @@ export const taskForm = () => dialog(t('New task'), html`${field('text', t('What
 export const areaForm = (polygon) => dialog(t('New area'), html`${field('name', t('Area name'), { max: 60, req: true, ph: t('Creek, north side') })}${submitBtn(t('Save'))}`, (d) => api('POST', `/api/cases/${S.caseId}/areas`, { ...d, polygon }));
 export const closeForm = () => dialog(t('Close the search'), html`<p>${t('GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains.')}</p>
   ${check('backup', t('Save everything first'), t('Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.'), true)}
-  <button class="btn big green" name="status" value="found">${icon('heart')}<span>${t('Found')}</span></button><button class="btn big" name="status" value="closed">${t('Close for another reason')}</button>`,
+  <button class="btn big green" name="status" value="found">${icon('heart')}<span>${t('Found')}</span></button><button class="btn big" name="status" value="closed">${t('Close without a reason')}</button>
+  <p class="hint">${t('Everyone sees “Found” or “Closed”. If the news is bad, choose the second one, and tell the family first.')}</p>`,
 async (d) => { await api('POST', `/api/cases/${S.caseId}/status`, { status: d.status, backup: !!d.backup }); return { backup: !!d.backup }; });
 
 // Backups of a closed search. Deleting is only offered once the saved file has been checked.
