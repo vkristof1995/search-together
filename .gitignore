@@ -6,3 +6,12 @@ data-dev/
 data-old*/
 .env
 notes/
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/
+ios/build/
+android/.gradle/
+android/.kotlin/
+android/**/build/
+android/local.properties
