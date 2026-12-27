@@ -101,20 +101,20 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
         ExtendedFloatingActionButton({ Text(t("Someone is missing")) }, { Icon(Icons.Default.Add, t("Someone is missing")) }, { if (model.me?.email != null || model.me?.admin == true) open("new") else model.asking = Model.Ask.REGISTER })
     }) { padding ->
         PullToRefreshBox(busy, { scope.launch { busy = true; model.refresh(); busy = false } }, Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
-            LazyVerticalGrid(GridCells.Adaptive(360.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = if (wide) 16.dp else 0.dp, end = if (wide) 16.dp else 0.dp, bottom = padding.calculateBottomPadding() + 96.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 0.dp)) {
-                if (!model.online) item(span = whole) { Item({ Text(t("Can’t reach the server")) }, supportingContent = { Text(t("The app keeps trying by itself.")) }, leadingContent = { Icon(Icons.Default.WifiOff, null, tint = MaterialTheme.colorScheme.error) }, trailingContent = { FilledTonalButton({ scope.launch { busy = true; model.refresh(); busy = false } }) { Text(t("Try again")) } }) }
+            LazyVerticalGrid(GridCells.Adaptive(360.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = padding.calculateBottomPadding() + 96.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!model.online) item(span = whole) { Panel { Item({ Text(t("Can’t reach the server")) }, supportingContent = { Text(t("The app keeps trying by itself.")) }, leadingContent = { Icon(Icons.Default.WifiOff, null, tint = MaterialTheme.colorScheme.error) }, trailingContent = { FilledTonalButton({ scope.launch { busy = true; model.refresh(); busy = false } }) { Text(t("Try again")) } }) } }
                 if (!model.loaded) item(span = whole) { Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { CircularProgressIndicator() } }
-                model.found?.let { n -> item(span = whole) { Item({ Text(t("People found so far: {n}", "n" to n)) }, leadingContent = { Icon(Icons.Default.Favorite, null, tint = androidx.compose.ui.res.colorResource(R.color.green)) }) } }
-                items(model.list.filter { it.status == "active" }, { it.id }) { c -> if (wide) Card { Entry(c) } else Entry(c) }
+                model.found?.let { n -> item(span = whole) { Panel { Item({ Text(t("People found so far: {n}", "n" to n), style = MaterialTheme.typography.titleMedium) }, leadingContent = { Icon(Icons.Default.Favorite, null, tint = androidx.compose.ui.res.colorResource(R.color.green)) }) } } }
+                items(model.list.filter { it.status == "active" }, { it.id }) { c -> Panel { Entry(c) } }
                 val closed = model.list.filter { it.status != "active" && it.deleted_t == null }
                 if (closed.isNotEmpty()) item(span = whole) { Heading(t("Closed")) }
-                items(closed, { it.id }) { c -> Item({ Text(c.name) }, Modifier.clickable { model.open(c.id) }, trailingContent = { Text(t(if (c.status == "found") "Found" else "Closed")) }) }
+                items(closed, { it.id }) { c -> Panel { Item({ Text(c.name) }, Modifier.clickable { model.open(c.id) }, leadingContent = { Face(c.photo, 40.dp) }, trailingContent = { Text(t(if (c.status == "found") "Found" else "Closed")) }) } }
                 val gone = model.list.filter { it.deleted_t != null }
                 if (gone.isNotEmpty()) item(span = whole) { Heading(t("Deleted, can be restored")) }
-                items(gone, { it.id }) { c -> Item({ Text(c.name) }, trailingContent = { OutlinedButton({ model.launch { attempt { server.send("POST", "/api/cases/${c.id}/restore") }; refresh() } }) { Text(t("Restore")) } }) }
+                items(gone, { it.id }) { c -> Panel { Item({ Text(c.name) }, trailingContent = { OutlinedButton({ model.launch { attempt { server.send("POST", "/api/cases/${c.id}/restore") }; refresh() } }) { Text(t("Restore")) } }) } }
                 item(span = whole) {
-                    Column(Modifier.padding(if (wide) 0.dp else 16.dp).padding(top = 8.dp).wrapContentWidth(Alignment.Start).widthIn(max = 480.dp), Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(top = 8.dp).wrapContentWidth(Alignment.Start).widthIn(max = 480.dp), Arrangement.spacedBy(8.dp)) {
                         Emergency()
                         Text(t("Don’t wait. This site supports the police search, it doesn’t replace it."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -129,7 +129,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
         { Text(c.name + (c.age?.let { ", $it" } ?: ""), style = MaterialTheme.typography.titleMedium) },
         Modifier.clickable { model.open(c.id) },
         supportingContent = { Column { Text(t("Last seen {when}", "when" to time(c.seen_at)) + if (c.seen_place.isEmpty()) "" else "\n" + c.seen_place); if (c.listed == false) Text(t("Waiting for approval"), color = MaterialTheme.colorScheme.tertiary) } },
-        leadingContent = { Face(c.photo, 56.dp) },
-        trailingContent = { if (c.live > 0) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.AutoMirrored.Filled.DirectionsWalk, t("Searching")); Text("${c.live}") } },
+        leadingContent = { Face(c.photo, 72.dp) },
+        trailingContent = if (c.live > 0) ({ Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.tertiaryContainer) { Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) { Icon(Icons.AutoMirrored.Filled.DirectionsWalk, t("Searching"), Modifier.size(18.dp)); Text("${c.live}", style = MaterialTheme.typography.labelLarge) } } }) else null,
     )
 }

@@ -27,7 +27,7 @@ Both apps can also run a search: drawing areas, checking reports, invitations an
 - Honest about GPS: show when the signal is lost or permission is missing. Never show ground as covered when it was not.
 - No analytics, no advertising, no crash reporting service. Nothing goes to third parties except map tiles and, for those who turn them on, notifications through Apple or Google.
 - Ask for notifications only when somebody turns them on, never at the start. Which Firebase project to use comes from the server (`push.android` in `/api/config`).
-- MapLibre Native on both, with the same map sources as `public/js/style.js`.
+- The map is the phone's own on iOS (MapKit). Android draws the map of the web page (`public/js/style.js`) with MapLibre Native. Everything about a search is drawn in `MapView.swift` and `MapPane.kt`, and nothing else knows which map is behind it.
 - The server address is a build setting. The default is a local server; addresses of real servers do not belong in this repository.
 - Texts: the English text is the key. Translations, colors and the icon are in `shared/` and every build generates what it needs from there.
 - Plain HTTP is allowed for a local server in debug builds only.

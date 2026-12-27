@@ -758,5 +758,6 @@ export default {
   "Edit profile": "Profil szerkesztése",
   "The app keeps trying by itself.": "Az app magától újra próbálkozik.",
   "Try again": "Újra",
-  "You will sign in with the new address.": "Ezután az új címmel tudsz belépni."
+  "You will sign in with the new address.": "Ezután az új címmel tudsz belépni.",
+  "My position": "A helyem"
 };

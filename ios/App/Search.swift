@@ -234,10 +234,10 @@ struct Search: View {
                             Text(live.info.name).font(.title3.bold()).lineLimit(2)
                             Text(live.info.status == "active" ? t("{n} searching now", ["n": live.stats.live]) : t("Closed")).font(.subheadline).foregroundStyle(.secondary)
                         }
+                        Spacer(minLength: 0)
+                        if !wide { Image(systemName: "chevron.up").foregroundStyle(.tertiary).accessibilityHidden(true) }
                     }.contentShape(.rect)
                 }.buttonStyle(.plain).accessibilityHint(t("Details"))
-                Spacer()
-                if !wide { Image(systemName: "chevron.up").foregroundStyle(.tertiary).accessibilityHidden(true) }
             }
             gpsWarning
             if let walk = model.walk { recording(walk) }

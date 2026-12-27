@@ -1,7 +1,9 @@
-import MapLibre
+import CoreImage
+import MapKit
 import SearchCore
 import SwiftUI
 
+/// Apple's map with everything about a search on it.
 struct MapView: UIViewRepresentable {
     let live: Live?
     var me: Fix?
@@ -18,8 +20,6 @@ struct MapView: UIViewRepresentable {
     var center: Binding<CLLocationCoordinate2D>?
     @Environment(\.colorScheme) private var scheme
 
-    private var style: URL { Bundle.main.url(forResource: satellite ? "map-photo" : scheme == .dark ? "map-dark" : "map-light", withExtension: "json")! }
-
     struct Focus: Equatable {
         let id = UUID()
         let at: [CLLocationCoordinate2D]
@@ -27,217 +27,297 @@ struct MapView: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeUIView(context: Context) -> MLNMapView {
-        let m = MLNMapView(frame: .zero, styleURL: style)
+    func makeUIView(context: Context) -> MKMapView {
+        let m = MKMapView(frame: .zero)
         m.delegate = context.coordinator
-        m.allowsRotating = false
-        m.allowsTilting = false
-        m.compassView.isHidden = true
-        m.logoView.isHidden = true
-        m.automaticallyAdjustsContentInset = false
-        m.contentInset = covered
-        m.maximumZoomLevel = 19
+        m.isRotateEnabled = false
+        m.isPitchEnabled = false
+        m.showsCompass = false
+        m.insetsLayoutMarginsFromSafeArea = false
+        m.layoutMargins = covered
+        m.setCameraZoomRange(.init(minCenterCoordinateDistance: 150), animated: false)
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
-        for case let g as UITapGestureRecognizer in m.gestureRecognizers ?? [] where g.numberOfTapsRequired == 2 { tap.require(toFail: g) }
         m.addGestureRecognizer(tap)
+        context.coordinator.tap = tap
         let at = me.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) } ?? live.map { CLLocationCoordinate2D(latitude: $0.info.seen_lat, longitude: $0.info.seen_lng) } ?? center?.wrappedValue ?? CLLocationCoordinate2D()
-        m.setCenter(at, zoomLevel: live?.info.vague == true ? 11 : live == nil ? 12 : 14, animated: false)
+        let metres = live?.info.vague == true ? 12_000.0 : live == nil ? 5000 : 1500
+        m.setRegion(MKCoordinateRegion(center: at, latitudinalMeters: metres, longitudinalMeters: metres), animated: false)
         return m
     }
-    func updateUIView(_ m: MLNMapView, context: Context) {
+    func updateUIView(_ m: MKMapView, context: Context) {
         let c = context.coordinator
-        if c.style != style { if c.style != nil { c.ready = false; m.styleURL = style }; c.style = style }
-        if c.follow != follow, let me { m.setCenter(CLLocationCoordinate2D(latitude: me.lat, longitude: me.lng), zoomLevel: max(16, m.zoomLevel), animated: true) }
+        c.view = self
+        if c.satellite != satellite {
+            c.satellite = satellite
+            if satellite { m.preferredConfiguration = MKHybridMapConfiguration(elevationStyle: .flat) }
+            else { let plain = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted); plain.showsTraffic = false; m.preferredConfiguration = plain }
+        }
+        if m.layoutMargins != covered { m.layoutMargins = covered }
+        c.drawing(onTap != nil, m)
+        if c.follow != follow, let me { go(m, CLLocationCoordinate2D(latitude: me.lat, longitude: me.lng)) }
         c.follow = follow
-        // Corners tapped quickly must not count as a double tap, or as a tap and drag that zooms.
-        for g in m.gestureRecognizers ?? [] where (g as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 || (g as? UILongPressGestureRecognizer)?.numberOfTapsRequired == 1 { g.isEnabled = onTap == nil }
-        if m.contentInset != covered { m.setContentInset(covered, animated: false, completionHandler: nil) }
-        m.attributionButtonPosition = covered.left > 0 ? .bottomRight : .topLeft
         if let focus, focus != c.focus {
-            let edges = UIEdgeInsets(top: 70, left: 50, bottom: 50, right: 50)
-            if focus.at.count > 1 { var p = focus.at; m.setVisibleCoordinates(&p, count: UInt(p.count), edgePadding: edges, animated: true) }
-            else if let p = focus.at.first { m.setCenter(p, zoomLevel: max(16, m.zoomLevel), animated: true) }
+            if focus.at.count > 1 {
+                let all = focus.at.map(MKMapPoint.init).reduce(MKMapRect.null) { $0.union(MKMapRect(origin: $1, size: MKMapSize())) }
+                m.setVisibleMapRect(all, edgePadding: UIEdgeInsets(top: 70, left: 50, bottom: 50, right: 50), animated: true)
+            } else if let p = focus.at.first { go(m, p) }
         }
         c.focus = focus
-        c.view = self
-        c.draw(m)
+        c.draw(m, dark: scheme == .dark)
+    }
+    /// Moves there, and closer if the map shows more than the surroundings.
+    private func go(_ m: MKMapView, _ to: CLLocationCoordinate2D) {
+        let now = m.region.span.latitudeDelta * 111_195, metres = min(now, 600)
+        m.setRegion(MKCoordinateRegion(center: to, latitudinalMeters: metres, longitudinalMeters: 1), animated: true)
     }
 
-    @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
-        var view: MapView?, style: URL?, ready = false, follow = 0, focus: Focus?
-        private var drawnCells: [Int] = [], drawnPhoto: UIImage?
+    /// Something at one point. The kinds are listed from the bottom to the top.
+    enum Kind: Int { case ring, area, person, offer, pin, seen, corner, me }
+    struct Look: Equatable { var color: UIColor?, label: String?, name: String? }
+    final class Spot: NSObject, MKAnnotation {
+        @objc dynamic var coordinate: CLLocationCoordinate2D
+        let id: String, kind: Kind
+        var look: Look
+        init(_ id: String, _ kind: Kind, _ at: CLLocationCoordinate2D, _ look: Look) { (self.id, self.kind, coordinate, self.look) = (id, kind, at, look) }
+    }
+    /// An outline on the ground. They are drawn in the order of `rank`.
+    final class Shape: MKPolygon {
+        var id = "", rank = 1, fill: UIColor?, line: UIColor?, width = 0.0, dashed = false
+    }
 
+    @MainActor final class Coordinator: NSObject, MKMapViewDelegate {
+        var view: MapView?, satellite: Bool?, follow = 0, focus: Focus?, tap: UITapGestureRecognizer?
+        private var spots: [String: Spot] = [:], shapes: [String: Shape] = [:]
+        private var heat: Heat?, drawnCells: [Int] = [], drawnPhoto: UIImage?, dark: Bool?, isDrawing: Bool?
+
+        /// While an area is being drawn, corners tapped quickly must not count as a double tap that zooms, nor open a pin.
+        func drawing(_ on: Bool, _ m: MKMapView) {
+            guard isDrawing != on else { return }
+            isDrawing = on
+            tap?.isEnabled = on
+            func all(_ v: UIView, _ depth: Int) -> [UIGestureRecognizer] { (v.gestureRecognizers ?? []) + (depth == 0 ? [] : v.subviews.flatMap { all($0, depth - 1) }) }
+            for g in all(m, 2) where g !== tap && ((g as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 || (g as? UILongPressGestureRecognizer)?.numberOfTapsRequired == 1) { g.isEnabled = !on }
+            for s in spots.values { m.view(for: s)?.isEnabled = !on && s.kind == .pin }
+        }
         @objc func tapped(_ g: UITapGestureRecognizer) {
-            guard let m = g.view as? MLNMapView, let v = view else { return }
-            let p = g.location(in: m)
-            if let onTap = v.onTap { onTap(m.convert(p, toCoordinateFrom: m)); return }
-            let hit = m.visibleFeatures(in: CGRect(x: p.x - 16, y: p.y - 16, width: 32, height: 32), styleLayerIdentifiers: ["pins"])
-            if let id = hit.compactMap({ $0.attribute(forKey: "id") as? String }).first { v.onPin?(id) }
+            guard let m = g.view as? MKMapView else { return }
+            view?.onTap?(m.convert(g.location(in: m), toCoordinateFrom: m))
         }
-        func mapView(_ m: MLNMapView, didFinishLoading s: MLNStyle) {
-            ready = true; drawnCells = []; drawnPhoto = nil
-            let anchor = s.layer(withIdentifier: "overlay-anchor")
-            func source(_ id: String) -> MLNShapeSource { let x = MLNShapeSource(identifier: id, shape: nil); s.addSource(x); return x }
-            func below(_ l: MLNStyleLayer) { if let anchor { s.insertLayer(l, below: anchor) } else { s.addLayer(l) } }
+        func mapView(_ m: MKMapView, didSelect a: any MKAnnotation) {
+            m.deselectAnnotation(a, animated: false)
+            if let s = a as? Spot, s.kind == .pin { view?.onPin?(s.id) }
+        }
+        func mapViewDidChangeVisibleRegion(_ m: MKMapView) { view?.center?.wrappedValue = m.centerCoordinate }
 
-            let grounds = source("grounds"), areas = source("areas"), people = source("people"), pins = source("pins"), seen = source("seen"), me = source("me"), offers = source("offers"), draft = source("draft"), corners = source("corners"), rings = source("rings")
-            // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
-            let ground = MLNFillStyleLayer(identifier: "ground-fill", source: grounds)
-            ground.fillColor = NSExpression(forConstantValue: UIColor(resource: .ground))
-            ground.fillOpacity = NSExpression(forConstantValue: 0.32)
-            below(ground)
-            let edge = MLNLineStyleLayer(identifier: "ground-line", source: grounds)
-            edge.lineColor = NSExpression(forConstantValue: UIColor(resource: .ground))
-            edge.lineWidth = NSExpression(forConstantValue: 2)
-            edge.lineDashPattern = NSExpression(forConstantValue: [2, 2])
-            below(edge)
-            let area = MLNLineStyleLayer(identifier: "area-line", source: areas)
-            area.lineColor = NSExpression(format: "TERNARY(status == 'done', %@, TERNARY(status == 'taken', %@, %@))", UIColor(resource: .live), UIColor(resource: .go), UIColor(resource: .ink))
-            area.lineWidth = NSExpression(forConstantValue: 2.5)
-            below(area)
+        func mapView(_ m: MKMapView, viewFor a: any MKAnnotation) -> MKAnnotationView? {
+            guard let s = a as? Spot else { return nil }
+            let v = m.dequeueReusableAnnotationView(withIdentifier: "spot") as? SpotView ?? SpotView(annotation: a, reuseIdentifier: "spot")
+            v.annotation = a
+            v.show(s, view?.photo)
+            v.isEnabled = s.kind == .pin && isDrawing != true
+            return v
+        }
+        func mapView(_ m: MKMapView, rendererFor o: any MKOverlay) -> MKOverlayRenderer {
+            if let h = o as? Heat { return HeatRenderer(h) }
+            guard let s = o as? Shape else { return MKOverlayRenderer(overlay: o) }
+            let r = MKPolygonRenderer(polygon: s)
+            r.fillColor = s.fill
+            r.strokeColor = s.line
+            r.lineWidth = s.width
+            r.lineJoin = .round
+            if s.dashed { r.lineDashPattern = [6, 5] }
+            return r
+        }
 
-            let ring = MLNLineStyleLayer(identifier: "ring", source: rings)
-            ring.lineColor = NSExpression(forConstantValue: UIColor(resource: .ink))
-            ring.lineOpacity = NSExpression(forConstantValue: 0.5)
-            ring.lineWidth = NSExpression(forConstantValue: 1.5)
-            below(ring)
-            let far = MLNSymbolStyleLayer(identifier: "ring-label", source: rings)
-            far.text = NSExpression(forKeyPath: "label")
-            far.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
-            far.textFontSize = NSExpression(forConstantValue: 13)
-            far.textColor = NSExpression(forConstantValue: UIColor(resource: .ink))
-            far.textHaloColor = NSExpression(forConstantValue: UIColor(resource: .solid))
-            far.textHaloWidth = NSExpression(forConstantValue: 2)
-            far.predicate = NSPredicate(format: "label != nil")
-            s.addLayer(far)
-
-            func dot(_ id: String, _ src: MLNSource, _ color: NSExpression, _ radius: Double) {
-                let l = MLNCircleStyleLayer(identifier: id, source: src)
-                l.circleColor = color
-                l.circleRadius = NSExpression(forConstantValue: radius)
-                l.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
-                l.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
-                s.addLayer(l)
+        func draw(_ m: MKMapView, dark: Bool) {
+            guard let v = view, let l = v.live else { return }
+            if self.dark != dark { // the colours of what is drawn do not change by themselves
+                self.dark = dark
+                m.removeOverlays(Array(shapes.values)); shapes = [:]; drawnCells = []
             }
-            dot("people", people, NSExpression(format: "TERNARY(live == YES, %@, %@)", UIColor(resource: .live), UIColor(resource: .gone)), 7)
-            let name = MLNSymbolStyleLayer(identifier: "area-name", source: areas)
-            name.text = NSExpression(forKeyPath: "name")
-            name.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
-            name.textFontSize = NSExpression(forConstantValue: 14)
-            name.textColor = NSExpression(forConstantValue: UIColor(resource: .ink))
-            name.textHaloColor = NSExpression(forConstantValue: UIColor(resource: .solid))
-            name.textHaloWidth = NSExpression(forConstantValue: 2)
-            s.addLayer(name)
-            let shape = MLNFillStyleLayer(identifier: "draft", source: draft)
-            shape.fillColor = NSExpression(forConstantValue: UIColor(resource: .go))
-            shape.fillOpacity = NSExpression(forConstantValue: 0.2)
-            s.addLayer(shape)
-            dot("corners", corners, NSExpression(forConstantValue: UIColor(resource: .go)), 7)
-            dot("offers", offers, NSExpression(forConstantValue: UIColor(resource: .teal)), 7)
-            dot("pins", pins, NSExpression(format: "TERNARY(urgent == YES, %@, %@)", UIColor(resource: .red), UIColor(resource: .violet)), 8)
-            let face = MLNSymbolStyleLayer(identifier: "seen", source: seen)
-            face.iconImageName = NSExpression(forConstantValue: "face")
-            face.iconAllowsOverlap = NSExpression(forConstantValue: true)
-            face.text = NSExpression(forKeyPath: "label")
-            face.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
-            face.textFontSize = NSExpression(forConstantValue: 14)
-            face.textAnchor = NSExpression(forConstantValue: "top")
-            face.textOffset = NSExpression(forConstantValue: NSValue(cgVector: CGVector(dx: 0, dy: 2)))
-            face.textColor = NSExpression(forConstantValue: UIColor(resource: .ink))
-            face.textHaloColor = NSExpression(forConstantValue: UIColor(resource: .solid))
-            face.textHaloWidth = NSExpression(forConstantValue: 2)
-            face.textAllowsOverlap = NSExpression(forConstantValue: true)
-            s.addLayer(face)
-            dot("me", me, NSExpression(forConstantValue: UIColor(resource: .go)), 9)
-            draw(m)
-        }
-        func mapViewRegionIsChanging(_ m: MLNMapView) { view?.center?.wrappedValue = m.centerCoordinate }
-
-        func draw(_ m: MLNMapView) {
-            guard ready, let v = view, let s = m.style, let l = v.live else { return }
             let on = v.layers, since = on.recent ? nowMs() - 86_400_000 : 0
-            func set(_ id: String, _ shapes: [MLNShape & MLNFeature]) { (s.source(withIdentifier: id) as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes) }
-            func point(_ lat: Double, _ lng: Double, _ a: [String: any Sendable] = [:]) -> MLNPointFeature {
-                let f = MLNPointFeature(); f.coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lng); f.attributes = a; return f
+            var points: [Spot] = [], outlines: [Shape] = []
+            func at(_ lat: Double, _ lng: Double) -> CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lng) }
+            func spot(_ id: String, _ kind: Kind, _ p: CLLocationCoordinate2D, _ color: UIColor? = nil, label: String? = nil, name: String? = nil) { points.append(Spot(id, kind, p, Look(color: color, label: label, name: name))) }
+            func outline(_ id: String, _ p: [CLLocationCoordinate2D], rank: Int, fill: UIColor? = nil, line: UIColor? = nil, width: Double = 0, dashed: Bool = false) {
+                guard p.count > 2 else { return }
+                let s = Shape(coordinates: p, count: p.count)
+                (s.rank, s.fill, s.line, s.width, s.dashed) = (rank, fill, line, width, dashed)
+                var h = Hasher(); for c in p { h.combine(c.latitude); h.combine(c.longitude) }
+                s.id = "\(id) \(h.finalize())"
+                outlines.append(s)
             }
-            func polygon(_ p: [[Double]]) -> MLNPolygonFeature {
-                var c = (p + p.prefix(1)).filter { $0.count == 2 }.map { CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) }
-                return MLNPolygonFeature(coordinates: &c, count: UInt(c.count))
+            func corners(_ p: [[Double]]) -> [CLLocationCoordinate2D] { p.filter { $0.count == 2 }.map { at($0[0], $0[1]) } }
+
+            // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
+            for (i, g) in l.grounds.enumerated() where g.status == "verified" && (g.t ?? since) >= since {
+                outline("ground \(i)", corners(g.polygon), rank: 1, fill: UIColor(resource: .ground).withAlphaComponent(0.32), line: UIColor(resource: .ground), width: 2, dashed: true)
             }
-            set("grounds", l.grounds.filter { $0.status == "verified" && ($0.t ?? since) >= since }.map { polygon($0.polygon) })
-            set("areas", v.showJobs && on.jobs ? l.areas.compactMap { a in a.polygon.map { let f = polygon($0); f.attributes = ["name": a.name ?? "", "status": a.status]; return f } } : [])
-            set("offers", v.showJobs && on.offers && l.staff ? l.offers.map { point($0.lat, $0.lng) } : [])
-            set("draft", v.draft.count > 2 ? [polygon(v.draft.map { [$0.latitude, $0.longitude] })] : [])
-            set("corners", v.draft.map { point($0.latitude, $0.longitude) })
-            set("people", l.searchers.filter { on.people && !(v.me != nil && l.mine.contains($0.id)) }.map { point($0.lat, $0.lng, ["live": $0.live]) })
-            set("pins", l.pins.compactMap { p in
-                guard on.pins, let lat = p.lat, let lng = p.lng, p.hidden != true, p.status != "rejected" else { return nil }
-                return point(lat, lng, ["id": p.id, "urgent": p.type == "sos" && p.status == "open"])
-            })
-            set("seen", v.center != nil ? [] : [point(l.info.seen_lat, l.info.seen_lng, ["label": l.info.vague == true ? t("Somewhere around here") : t("Last seen here")])])
-            set("me", v.me.map { [point($0.lat, $0.lng)] } ?? [])
-            if drawnPhoto == nil || drawnPhoto !== v.photo { s.setImage(round(v.photo), forName: "face"); drawnPhoto = v.photo }
-            let rings = on.rings && l.info.vague != true && v.center == nil ? [1.0, 3, 5] : []
-            set("rings", rings.map { km in
-                let k = km * 1000 / 111_195, c = cos(l.info.seen_lat * .pi / 180)
-                return polygon((0..<72).map { i in let a = Double(i) * .pi / 36; return [l.info.seen_lat + k * sin(a), l.info.seen_lng + k * cos(a) / c] })
-            } + rings.map { point(l.info.seen_lat + $0 * 1000 / 111_195, l.info.seen_lng, ["label": "\(Int($0)) km"]) })
+            if v.showJobs && on.jobs {
+                for (i, a) in l.areas.enumerated() {
+                    guard let p = a.polygon.map(corners), p.count > 2 else { continue }
+                    outline("area \(i) \(a.status)", p, rank: 2, line: a.status == "done" ? UIColor(resource: .live) : a.status == "taken" ? UIColor(resource: .go) : UIColor(resource: .ink), width: 2.5)
+                    if let name = a.name, !name.isEmpty { spot("area \(i)", .area, at(p.map(\.latitude).reduce(0, +) / Double(p.count), p.map(\.longitude).reduce(0, +) / Double(p.count)), label: name) }
+                }
+            }
+            if v.showJobs && on.offers && l.staff { for (i, o) in l.offers.enumerated() { spot("offer \(i)", .offer, at(o.lat, o.lng), UIColor(resource: .teal)) } }
+            outline("draft", v.draft, rank: 4, fill: UIColor(resource: .go).withAlphaComponent(0.2), line: UIColor(resource: .go), width: 2)
+            for (i, c) in v.draft.enumerated() { spot("corner \(i)", .corner, c, UIColor(resource: .go)) }
+            for s in l.searchers where on.people && !(v.me != nil && l.mine.contains(s.id)) { spot("person \(s.id)", .person, at(s.lat, s.lng), s.live ? UIColor(resource: .live) : UIColor(resource: .gone), name: t("Searchers")) }
+            for p in l.pins where on.pins && p.hidden != true && p.status != "rejected" {
+                if let lat = p.lat, let lng = p.lng { spot(p.id, .pin, at(lat, lng), p.type == "sos" && p.status == "open" ? UIColor(resource: .red) : UIColor(resource: .violet), name: t("Reports")) }
+            }
+            if v.center == nil { spot("seen", .seen, at(l.info.seen_lat, l.info.seen_lng), label: l.info.vague == true ? t("Somewhere around here") : t("Last seen here")) }
+            if let me = v.me { spot("me", .me, at(me.lat, me.lng), UIColor(resource: .go), name: t("My position")) }
+            if on.rings && l.info.vague != true && v.center == nil {
+                for km in [1.0, 3, 5] {
+                    let k = km * 1000 / 111_195, c = cos(l.info.seen_lat * .pi / 180)
+                    outline("ring \(km)", (0..<72).map { let a = Double($0) * .pi / 36; return at(l.info.seen_lat + k * sin(a), l.info.seen_lng + k * cos(a) / c) }, rank: 3, line: UIColor(resource: .ink).withAlphaComponent(0.5), width: 1.5)
+                    spot("ring \(km)", .ring, at(l.info.seen_lat + k, l.info.seen_lng), label: "\(Int(km)) km")
+                }
+            }
+            place(points, m)
+
+            // What has not changed stays, so that nothing flickers.
+            let wanted = Dictionary(outlines.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            m.removeOverlays(shapes.filter { wanted[$0.key] == nil }.map(\.value))
+            shapes = shapes.filter { wanted[$0.key] != nil }
+            for (id, s) in wanted where shapes[id] == nil { shapes[id] = s; add(s, s.rank, m) }
+
             let picture = [l.cellsVersion, on.heat ? 1 : 0, on.recent ? 1 : 0]
-            if drawnCells != picture { drawnCells = picture; heat(s, !on.heat ? [:] : on.recent ? l.cells.filter { l.walked[$0.key] ?? 0 >= since } : l.cells) }
+            if drawnCells != picture {
+                drawnCells = picture
+                if let heat { m.removeOverlay(heat) }
+                heat = Heat(!on.heat ? [:] : on.recent ? l.cells.filter { l.walked[$0.key] ?? 0 >= since } : l.cells)
+                if let heat { add(heat, 0, m) }
+            }
         }
+        private func add(_ o: any MKOverlay, _ rank: Int, _ m: MKMapView) {
+            let there = m.overlays(in: .aboveRoads)
+            m.insertOverlay(o, at: there.firstIndex { ($0 as? Shape)?.rank ?? 0 > rank } ?? there.count, level: .aboveRoads)
+        }
+        private func place(_ points: [Spot], _ m: MKMapView) {
+            let wanted = Dictionary(points.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), newPhoto = drawnPhoto !== view?.photo
+            drawnPhoto = view?.photo
+            m.removeAnnotations(spots.filter { wanted[$0.key] == nil }.map(\.value))
+            spots = spots.filter { wanted[$0.key] != nil }
+            var fresh: [Spot] = []
+            for (id, s) in wanted {
+                guard let old = spots[id] else { spots[id] = s; fresh.append(s); continue }
+                if old.coordinate.latitude != s.coordinate.latitude || old.coordinate.longitude != s.coordinate.longitude { UIView.animate(withDuration: 0.3) { old.coordinate = s.coordinate } }
+                if old.look != s.look || (newPhoto && s.kind == .seen) { old.look = s.look; (m.view(for: old) as? SpotView)?.show(old, view?.photo) }
+            }
+            m.addAnnotations(fresh)
+        }
+    }
+}
 
-        private func round(_ photo: UIImage?) -> UIImage {
-            UIGraphicsImageRenderer(size: CGSize(width: 52, height: 52)).image { c in
-                let r = CGRect(x: 0, y: 0, width: 52, height: 52), inner = r.insetBy(dx: 3, dy: 3)
-                UIColor.white.setFill(); UIBezierPath(ovalIn: r).fill()
-                UIBezierPath(ovalIn: inner).addClip()
-                UIColor.systemRed.setFill(); c.fill(inner)
-                guard let photo, photo.size.width > 0 else { return }
-                let k = max(inner.width / photo.size.width, inner.height / photo.size.height), w = photo.size.width * k, h = photo.size.height * k
-                photo.draw(in: CGRect(x: inner.midX - w / 2, y: inner.midY - h / 2, width: w, height: h))
-            }
-        }
+/// A dot, a photo or a short text on the map.
+private final class SpotView: MKAnnotationView {
+    private let dot = UIView(), face = UIImageView(), label = Tag()
+    override init(annotation: (any MKAnnotation)?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        for v in [dot, face, label] as [UIView] { addSubview(v) }
+        dot.layer.borderColor = UIColor.white.cgColor
+        dot.layer.borderWidth = 2.5
+        face.contentMode = .scaleAspectFill
+        face.clipsToBounds = true
+        face.layer.borderColor = UIColor.white.cgColor
+        face.layer.borderWidth = 3
+        face.backgroundColor = .systemRed
+        for v in [dot, self] { v.isUserInteractionEnabled = v === self }
+        displayPriority = .required
+        collisionMode = .none
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
 
-        /// One pixel per grid square, smoothed and laid on the map as an image, as on the web.
-        private func heat(_ s: MLNStyle, _ cells: [Cell: Int]) {
-            if let l = s.layer(withIdentifier: "heat") { s.removeLayer(l) }
-            if let x = s.source(withIdentifier: "heat") { s.removeSource(x) }
-            guard let first = cells.keys.first else { return }
-            var x0 = first.x, x1 = first.x, y0 = first.y, y1 = first.y
-            for c in cells.keys { x0 = min(x0, c.x); x1 = max(x1, c.x); y0 = min(y0, c.y); y1 = max(y1, c.y) }
-            var k = 0
-            while max(x1 - x0, y1 - y0) >> k > 1400 { k += 1 }
-            let gx = (x0 >> k) - 2, gy = (y0 >> k) - 2, w = (x1 >> k) - gx + 3, h = (y1 >> k) - gy + 3
-            let colors = [UIColor(resource: .heat1), UIColor(resource: .heat2), UIColor(resource: .heat3), UIColor(resource: .heat4)].map { color -> [Double] in
-                var (r, g, b, a) = (CGFloat(), CGFloat(), CGFloat(), CGFloat())
-                color.getRed(&r, green: &g, blue: &b, alpha: &a)
-                return [r, g, b, a].map { ($0 * 255).rounded() }
-            }
-            var level = [Int](repeating: 0, count: w * h)
-            for (c, passes) in cells { let i = ((c.y >> k) - gy) * w + (c.x >> k) - gx; level[i] = max(level[i], min(max(passes, 1), 4)) }
-            var px = [UInt8](repeating: 0, count: w * h * 4)
-            for i in 0..<(w * h) where level[i] > 0 {
-                let c = colors[level[i] - 1], a = c[3] / 255
-                for j in 0..<3 { px[i * 4 + j] = UInt8(c[j] * a) }
-                px[i * 4 + 3] = UInt8(c[3])
-            }
-            guard let provider = CGDataProvider(data: Data(px) as CFData),
-                  let small = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return }
-            let up = max(1, min(6, 3000 / max(w, h))), f = UIGraphicsImageRendererFormat()
-            f.scale = 1
-            let big = UIGraphicsImageRenderer(size: CGSize(width: w * up, height: h * up), format: f).image { c in
-                c.cgContext.interpolationQuality = .high
-                UIImage(cgImage: small).draw(in: CGRect(x: 0, y: 0, width: w * up, height: h * up))
-            }
-            let n = Double(1 << k)
-            func corner(_ x: Int, _ y: Int) -> CLLocationCoordinate2D { let c = Geo.center(Double(x) * n - 0.5, Double(y) * n - 0.5); return CLLocationCoordinate2D(latitude: c.lat, longitude: c.lng) }
-            let source = MLNImageSource(identifier: "heat", coordinateQuad: MLNCoordinateQuad(topLeft: corner(gx, gy), bottomLeft: corner(gx, gy + h), bottomRight: corner(gx + w, gy + h), topRight: corner(gx + w, gy)), image: big)
-            s.addSource(source)
-            let layer = MLNRasterStyleLayer(identifier: "heat", source: source)
-            layer.rasterFadeDuration = NSExpression(forConstantValue: 0)
-            if let line = s.layer(withIdentifier: "ground-line") { s.insertLayer(layer, below: line) } else { s.addLayer(layer) }
+    func show(_ s: MapView.Spot, _ photo: UIImage?) {
+        let size: CGFloat = switch s.kind { case .me: 22; case .pin: 20; case .person, .offer, .corner: 18; case .seen: 52; case .ring, .area: 0 }
+        bounds = CGRect(x: 0, y: 0, width: max(size, 44), height: max(size, 44)) // big enough for a finger
+        let middle = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
+        dot.isHidden = s.kind == .seen || size == 0
+        dot.frame = middle
+        dot.layer.cornerRadius = size / 2
+        dot.backgroundColor = s.look.color
+        dot.layer.shadowOpacity = 0.25; dot.layer.shadowRadius = 2; dot.layer.shadowOffset = CGSize(width: 0, height: 1)
+        face.isHidden = s.kind != .seen
+        face.frame = middle
+        face.layer.cornerRadius = size / 2
+        face.image = photo
+        label.isHidden = s.look.label == nil
+        label.text = s.look.label
+        label.sizeToFit()
+        label.center = CGPoint(x: bounds.midX, y: size == 0 ? bounds.midY : middle.maxY + 4 + label.bounds.height / 2)
+        zPriority = MKAnnotationViewZPriority(Float(100 + s.kind.rawValue * 100))
+        isAccessibilityElement = true
+        accessibilityLabel = s.look.label ?? s.look.name
+        accessibilityTraits = s.kind == .pin ? .button : .staticText
+    }
+}
+private final class Tag: UILabel {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        font = .systemFont(ofSize: 13, weight: .semibold)
+        textColor = UIColor(resource: .ink)
+        textAlignment = .center
+        backgroundColor = UIColor(resource: .solid).withAlphaComponent(0.88)
+        layer.cornerRadius = 9
+        clipsToBounds = true
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func sizeThatFits(_ size: CGSize) -> CGSize { let s = super.sizeThatFits(size); return CGSize(width: s.width + 14, height: s.height + 4) }
+}
+
+/// Where people have walked: one pixel per grid square, smoothed, as on the web.
+private final class Heat: NSObject, MKOverlay {
+    let picture: CGImage, boundingMapRect: MKMapRect
+    var coordinate: CLLocationCoordinate2D { MKMapPoint(x: boundingMapRect.midX, y: boundingMapRect.midY).coordinate }
+
+    init?(_ cells: [Cell: Int]) {
+        guard let first = cells.keys.first else { return nil }
+        var x0 = first.x, x1 = first.x, y0 = first.y, y1 = first.y
+        for c in cells.keys { x0 = min(x0, c.x); x1 = max(x1, c.x); y0 = min(y0, c.y); y1 = max(y1, c.y) }
+        var k = 0
+        while max(x1 - x0, y1 - y0) >> k > 1400 { k += 1 }
+        let gx = (x0 >> k) - 2, gy = (y0 >> k) - 2, w = (x1 >> k) - gx + 3, h = (y1 >> k) - gy + 3
+        let colors = [UIColor(resource: .heat1), UIColor(resource: .heat2), UIColor(resource: .heat3), UIColor(resource: .heat4)].map { color -> [Double] in
+            var (r, g, b, a) = (CGFloat(), CGFloat(), CGFloat(), CGFloat())
+            color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return [r, g, b, a].map { ($0 * 255).rounded() }
         }
+        var level = [Int](repeating: 0, count: w * h)
+        for (c, passes) in cells { let i = ((c.y >> k) - gy) * w + (c.x >> k) - gx; level[i] = max(level[i], min(max(passes, 1), 4)) }
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        for i in 0..<(w * h) where level[i] > 0 {
+            let c = colors[level[i] - 1], a = c[3] / 255
+            for j in 0..<3 { px[i * 4 + j] = UInt8(c[j] * a) }
+            px[i * 4 + 3] = UInt8(c[3])
+        }
+        guard let provider = CGDataProvider(data: Data(px) as CFData),
+              let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        let n = Double(1 << k)
+        func corner(_ x: Int, _ y: Int) -> MKMapPoint { let c = Geo.center(Double(x) * n - 0.5, Double(y) * n - 0.5); return MKMapPoint(CLLocationCoordinate2D(latitude: c.lat, longitude: c.lng)) }
+        let a = corner(gx, gy), b = corner(gx + w, gy + h)
+        let up = max(1, min(6, 3000 / max(w, h))) // enlarged once and smoothly; the map would do it for every tile, and roughly
+        guard let big = CGContext(data: nil, width: w * up, height: h * up, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        big.interpolationQuality = .high
+        big.draw(image, in: CGRect(x: 0, y: 0, width: w * up, height: h * up))
+        guard let steps = big.makeImage() else { return nil }
+        let soft = CIImage(cgImage: steps).applyingGaussianBlur(sigma: Double(up) * 0.7)
+        picture = CIContext().createCGImage(soft, from: CGRect(x: 0, y: 0, width: w * up, height: h * up)) ?? steps
+        boundingMapRect = MKMapRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+    }
+}
+private final class HeatRenderer: MKOverlayRenderer {
+    private let picture: CGImage
+    init(_ h: Heat) { picture = h.picture; super.init(overlay: h) }
+    override func draw(_ part: MKMapRect, zoomScale: MKZoomScale, in c: CGContext) {
+        let r = rect(for: overlay.boundingMapRect)
+        c.interpolationQuality = .high
+        c.translateBy(x: 0, y: r.minY + r.maxY) // pictures are drawn from the bottom up
+        c.scaleBy(x: 1, y: -1)
+        c.draw(picture, in: r)
     }
 }
 
