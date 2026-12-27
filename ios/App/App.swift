@@ -10,7 +10,6 @@ import SwiftUI
             Group { if model.caseId == nil { Home() } else { Search() } }
                 .environment(model)
                 .environment(\.locale, Texts.locale)
-                .tint(.blue)
                 .onOpenURL { model.opened($0) }
                 .sheet(item: $model.asking) { ask in Group { switch ask { case .join: Join(); case .terms: Terms() } }.environment(model) }
                 .overlay(alignment: .top) { Toast().environment(model) }
@@ -62,6 +61,7 @@ struct Emergency: View {
 struct Home: View {
     @Environment(Model.self) private var model
     @State private var profile = false
+    @State private var width = 0.0
 
     var body: some View {
         NavigationStack {
@@ -86,6 +86,8 @@ struct Home: View {
                 Section { Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets()) }
                     footer: { Text(t("Don’t wait. This site supports the police search, it doesn’t replace it.")) }
             }
+            .contentMargins(.horizontal, max(16, (width - 680) / 2), for: .scrollContent) // lines stay readable in a wide window
+            .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
             .overlay { if !model.loaded { ProgressView() } }
             .navigationTitle(t("Search Together"))
             .refreshable { await model.refresh() }

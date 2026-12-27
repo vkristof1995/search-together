@@ -8,4 +8,4 @@ Kotlin and Jetpack Compose, no Google Play services. `core` holds everything tha
     ./gradlew :app:assembleRelease -Pserver=https://example.org
 
 Needs JDK 21 and the Android SDK (`ANDROID_HOME`). `check` is the shrunk release app, installable without the release key.
-The texts and map styles come from `native/`; run `node native/assets.mjs` after changing them.
+Texts, colors, icon and map styles come from `shared/`, with every build. Node is needed for that.

@@ -1,3 +1,6 @@
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -20,10 +23,30 @@ android {
         // The shrunk app, installable without the release key and with access to a local server.
         create("check") { initWith(getByName("release")); signingConfig = signingConfigs.getByName("debug"); matchingFallbacks += "release" }
     }
-    sourceSets["main"].assets.directories.add("../../native") // the dictionary and the map styles, shared with iOS
     sourceSets["check"].res.directories.add("src/debug/res")
-    androidResources { ignoreAssetsPattern = "!*.mjs" }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+}
+
+/** Texts, colors, icon and map styles, from shared/. */
+abstract class Shared : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val script: RegularFileProperty
+    @get:OutputDirectory abstract val res: DirectoryProperty
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+    @TaskAction fun run() {
+        val out = temporaryDir.apply { deleteRecursively(); mkdirs() }
+        exec.exec { commandLine("node", script.get().asFile.path, "android", out.path) }
+        for (dir in listOf(res, assets)) dir.get().asFile.let { it.deleteRecursively(); out.resolve(if (dir === res) "res" else "assets").copyRecursively(it) }
+    }
+}
+val shared = tasks.register<Shared>("shared") {
+    script = rootProject.file("../shared/build.mjs")
+    sources.from(rootProject.fileTree("../shared"), rootProject.file("../public/js/style.js"))
+}
+androidComponents.onVariants { v ->
+    v.sources.res?.addGeneratedSourceDirectory(shared, Shared::res)
+    v.sources.assets?.addGeneratedSourceDirectory(shared, Shared::assets)
 }
 kotlin { jvmToolchain(21) }
 dependencies {

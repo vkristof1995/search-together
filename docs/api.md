@@ -7,7 +7,7 @@ What a client of the server needs to know. The web page, the iOS app and the And
 - JSON in, JSON out. Times are milliseconds since 1970, positions are `lat`/`lng`, polygons are `[[lat, lng], …]` (3–100 corners, max. 10 km²).
 - **Signing in is a cookie** called `st` (HttpOnly, one year). There is no token header. Keep it across restarts, in protected storage. The device name in the profile comes from `User-Agent`.
 - Do not send an `Origin` header, or make it match the host.
-- Errors: `{ "error": "English text with {field}", "params": { "field": "name" } }`. The English text is the key of the dictionary in `public/js/hu.js`; translate it, then fill in the parameters (translate their values too).
+- Errors: `{ "error": "English text with {field}", "params": { "field": "name" } }`. The English text is the key of the dictionary in `shared/texts/hu.json`; translate it, then fill in the parameters (translate their values too).
 
 | Code | Meaning | What to do |
 |---|---|---|

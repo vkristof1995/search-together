@@ -5,6 +5,9 @@
   "version": "0.1.0",
   "engines": { "node": ">=22.13" },
   "scripts": {
+    "shared": "node shared/build.mjs web",
+    "prestart": "npm run -s shared",
+    "pree2e": "npm run -s shared",
     "start": "node server.mjs",
     "test": "node --no-warnings --test test/*.test.mjs",
     "e2e": "node --no-warnings tools/e2e.mjs",

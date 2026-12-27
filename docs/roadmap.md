@@ -29,6 +29,8 @@
 ## In progress
 
 - [ ] Native iOS and Android apps, recording with the screen off, see [phone apps](native.md)
+- [ ] Tablets, Mac and the folding iPhone: layouts of their own, and a control room for the organisers
+- [ ] Giving access by link or to an existing user, with a role for each search, also in the apps
 
 ## Next, if real use asks for it
 
@@ -39,6 +41,7 @@
 5. Reports by SMS or phone for people without internet
 6. Synonyms in the search of offers ("tea" also finds food)
 7. More languages; other emergency numbers than 112
+8. Signing in with Apple and Google. Needs developer accounts of the operator and a check of the identity token on the server
 
 ## Left out on purpose
 

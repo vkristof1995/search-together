@@ -28,7 +28,7 @@ Running a search (drawing areas, checking reports, team, settings, backup) stays
 - No analytics, no advertising, no crash reporting service, no push service. Nothing goes to third parties except map tiles.
 - MapLibre Native on both, with the same map sources as `public/js/style.js`.
 - The server address is a build setting. The default is a local server; addresses of real servers do not belong in this repository.
-- Texts: the English text is the key. Generate the Hungarian from `public/js/hu.js` instead of translating again.
+- Texts: the English text is the key. Translations, colors and the icon are in `shared/` and every build generates what it needs from there.
 - Plain HTTP is allowed for a local server in debug builds only.
 - Few dependencies. The logic (geo, queue, live updates, access) is separate from the screens and tested without a device.
 

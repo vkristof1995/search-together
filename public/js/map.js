@@ -1,6 +1,7 @@
 import { AttributionControl, LngLatBounds, Map as GlMap, Marker, setWorkerUrl } from '/vendor/maplibre/maplibre-gl.mjs';
 import { GRID, cellCenter, polygonCells, toCell } from '/geo.js';
 import { t } from './i18n.js';
+import COLORS from './colors.js';
 import { mapStyle } from './style.js';
 import { isMine } from './track.js';
 import { $, PINS, S, face, helpIcon, html, icon, matches, wide, who } from './core.js';
@@ -26,21 +27,21 @@ map.on('style.load', () => {
   ready = true;
   const dark = night.matches || satellite;
   for (const k of Object.keys(shapes)) map.addSource(k, { type: 'geojson', data: collection(shapes[k]) });
-  const color = ['match', ['get', 'status'], 'done', dark ? '#4cd471' : '#1f9d47', 'taken', dark ? '#5eb0ff' : '#0a6cff', dark ? '#ffffff' : '#1d1d1f'];
+  const color = ['match', ['get', 'status'], 'done', dark ? '#4cd471' : '#1f9d47', 'taken', dark ? '#5eb0ff' : COLORS.go[0], dark ? '#ffffff' : '#1d1d1f'];
   // Searched without the app: the same color as measured coverage, but flat and dashed, because it is somebody's word.
-  map.addLayer({ id: 'ground-fill', type: 'fill', source: 'grounds', filter: ['==', ['get', 'status'], 'verified'], paint: { 'fill-color': '#ff9f0a', 'fill-opacity': 0.32 } }, 'overlay-anchor');
+  map.addLayer({ id: 'ground-fill', type: 'fill', source: 'grounds', filter: ['==', ['get', 'status'], 'verified'], paint: { 'fill-color': COLORS.ground[0], 'fill-opacity': 0.32 } }, 'overlay-anchor');
   map.addLayer({ id: 'ground-line', type: 'line', source: 'grounds', paint: { 'line-color': dark ? '#ffb340' : '#c25e00', 'line-width': 2, 'line-dasharray': [2, 2] } }, 'overlay-anchor');
   map.addLayer({ id: 'area-fill', type: 'fill', source: 'areas', paint: { 'fill-color': color, 'fill-opacity': 0.1 } }, 'overlay-anchor');
   map.addLayer({ id: 'area-line', type: 'line', source: 'areas', paint: { 'line-color': color, 'line-width': 2.5 }, layout: { 'line-join': 'round' } }, 'overlay-anchor');
   map.addLayer({ id: 'ring', type: 'line', source: 'rings', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': dark ? '#ffffff' : '#1d1d1f', 'line-width': 1.5, 'line-opacity': 0.5, 'line-dasharray': [3, 3] } }, 'overlay-anchor');
   map.addLayer({ id: 'ring-l', type: 'symbol', source: 'rings', filter: ['==', ['geometry-type'], 'Point'], layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 13 }, paint: { 'text-color': dark ? '#ffffff' : '#1d1d1f', 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 } });
-  map.addLayer({ id: 'draft-fill', type: 'fill', source: 'draft', paint: { 'fill-color': '#0a6cff', 'fill-opacity': 0.15 } });
-  map.addLayer({ id: 'draft-line', type: 'line', source: 'draft', paint: { 'line-color': '#0a6cff', 'line-width': 2.5 } });
+  map.addLayer({ id: 'draft-fill', type: 'fill', source: 'draft', paint: { 'fill-color': COLORS.go[0], 'fill-opacity': 0.15 } });
+  map.addLayer({ id: 'draft-line', type: 'line', source: 'draft', paint: { 'line-color': COLORS.go[0], 'line-width': 2.5 } });
   map.addLayer({
     id: 'area-l', type: 'symbol', source: 'areas', layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 14, 'text-max-width': 7 },
     paint: { 'text-color': color, 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 },
   });
-  map.addLayer({ id: 'crowd', type: 'circle', source: 'crowd', paint: { 'circle-radius': 6, 'circle-color': ['case', ['get', 'live'], '#0a6cff', '#8e8e93'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
+  map.addLayer({ id: 'crowd', type: 'circle', source: 'crowd', paint: { 'circle-radius': 6, 'circle-color': ['case', ['get', 'live'], COLORS.go[0], COLORS.gone[0]], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
   heat.draw();
 });
 const setShape = (id, features) => { shapes[id] = features; if (ready) map.getSource(id)?.setData(collection(features)); };
@@ -49,7 +50,7 @@ const polygon = (pts, properties = {}) => ({ type: 'Feature', properties, geomet
 // ---- coverage heatmap ----
 // One color, one meaning: people have searched here. The stronger it is, the more often.
 // One pixel per grid square, smoothed and laid on the map as an image, so it moves with the map by itself.
-const HEAT = [null, [255, 159, 10, 120], [255, 129, 10, 165], [255, 96, 20, 200], [245, 66, 20, 225]];
+const HEAT = [null, ...['heat1', 'heat2', 'heat3', 'heat4'].map((k) => [1, 3, 5, 7].map((i) => parseInt(COLORS[k][0].slice(i, i + 2), 16)))];
 export const heat = {
   k: 0, timer: 0,
   soon() { this.timer ||= setTimeout(() => { this.timer = 0; this.draw(); }, 250); },

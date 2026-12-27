@@ -1,5 +1,5 @@
 // Texts are written in English in the code; other languages come from a dictionary keyed by the English text.
-// To add a language: copy hu.js, translate it, and register it here.
+// To add a language: copy shared/texts/hu.json, translate it, run npm run shared, and register it here.
 import hu from './hu.js';
 
 const DICTS = { hu };

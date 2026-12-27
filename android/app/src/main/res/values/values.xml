@@ -1,5 +1,1 @@
-<resources>
-    <string name="app">Search Together</string>
-    <color name="icon">#FF5A1F</color>
-    <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar" />
-</resources>
+<resources><style name="App" parent="@android:style/Theme.Material.Light.NoActionBar" /></resources>

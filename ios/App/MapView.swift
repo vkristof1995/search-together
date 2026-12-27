@@ -9,6 +9,7 @@ struct MapView: UIViewRepresentable {
     var satellite = false
     var follow = 0 // changes when the map should jump to my position
     var showJobs = false
+    var covered = UIEdgeInsets.zero // by the panel; the center of the map is the middle of the rest
     var center: Binding<CLLocationCoordinate2D>?
     @Environment(\.colorScheme) private var scheme
 
@@ -22,7 +23,8 @@ struct MapView: UIViewRepresentable {
         m.allowsTilting = false
         m.compassView.isHidden = true
         m.logoView.isHidden = true
-        m.attributionButtonPosition = .topLeft
+        m.automaticallyAdjustsContentInset = false
+        m.contentInset = covered
         m.maximumZoomLevel = 19
         let at = me.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) } ?? CLLocationCoordinate2D(latitude: live.info.seen_lat, longitude: live.info.seen_lng)
         m.setCenter(at, zoomLevel: live.info.vague == true ? 11 : 14, animated: false)
@@ -33,6 +35,8 @@ struct MapView: UIViewRepresentable {
         if c.style != style { if c.style != nil { c.ready = false; m.styleURL = style }; c.style = style }
         if c.follow != follow, let me { m.setCenter(CLLocationCoordinate2D(latitude: me.lat, longitude: me.lng), zoomLevel: max(16, m.zoomLevel), animated: true) }
         c.follow = follow
+        if m.contentInset != covered { m.setContentInset(covered, animated: false, completionHandler: nil) }
+        m.attributionButtonPosition = covered.left > 0 ? .bottomRight : .topLeft
         c.view = self
         c.draw(m)
     }
@@ -50,16 +54,16 @@ struct MapView: UIViewRepresentable {
             let grounds = source("grounds"), areas = source("areas"), people = source("people"), pins = source("pins"), seen = source("seen"), me = source("me")
             // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
             let ground = MLNFillStyleLayer(identifier: "ground-fill", source: grounds)
-            ground.fillColor = NSExpression(forConstantValue: UIColor.systemOrange)
+            ground.fillColor = NSExpression(forConstantValue: UIColor(resource: .ground))
             ground.fillOpacity = NSExpression(forConstantValue: 0.32)
             below(ground)
             let edge = MLNLineStyleLayer(identifier: "ground-line", source: grounds)
-            edge.lineColor = NSExpression(forConstantValue: UIColor.systemOrange)
+            edge.lineColor = NSExpression(forConstantValue: UIColor(resource: .ground))
             edge.lineWidth = NSExpression(forConstantValue: 2)
             edge.lineDashPattern = NSExpression(forConstantValue: [2, 2])
             below(edge)
             let area = MLNLineStyleLayer(identifier: "area-line", source: areas)
-            area.lineColor = NSExpression(forConstantValue: UIColor.systemBlue)
+            area.lineColor = NSExpression(forConstantValue: UIColor(resource: .go))
             area.lineWidth = NSExpression(forConstantValue: 2.5)
             below(area)
 
@@ -71,8 +75,8 @@ struct MapView: UIViewRepresentable {
                 l.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
                 s.addLayer(l)
             }
-            dot("people", people, NSExpression(format: "TERNARY(live == YES, %@, %@)", UIColor.systemGreen, UIColor.systemGray), 7)
-            dot("pins", pins, NSExpression(format: "TERNARY(urgent == YES, %@, %@)", UIColor.systemRed, UIColor.systemPurple), 8)
+            dot("people", people, NSExpression(format: "TERNARY(live == YES, %@, %@)", UIColor(resource: .live), UIColor(resource: .gone)), 7)
+            dot("pins", pins, NSExpression(format: "TERNARY(urgent == YES, %@, %@)", UIColor(resource: .red), UIColor(resource: .violet)), 8)
             let face = MLNSymbolStyleLayer(identifier: "seen", source: seen)
             face.iconImageName = NSExpression(forConstantValue: "face")
             face.iconAllowsOverlap = NSExpression(forConstantValue: true)
@@ -85,7 +89,7 @@ struct MapView: UIViewRepresentable {
             face.textHaloWidth = NSExpression(forConstantValue: 2)
             face.textAllowsOverlap = NSExpression(forConstantValue: true)
             s.addLayer(face)
-            dot("me", me, NSExpression(forConstantValue: UIColor.systemBlue), 9)
+            dot("me", me, NSExpression(forConstantValue: UIColor(resource: .go)), 9)
             draw(m)
         }
         func mapViewRegionIsChanging(_ m: MLNMapView) { view?.center?.wrappedValue = m.centerCoordinate }
@@ -136,7 +140,11 @@ struct MapView: UIViewRepresentable {
             var k = 0
             while max(x1 - x0, y1 - y0) >> k > 1400 { k += 1 }
             let gx = (x0 >> k) - 2, gy = (y0 >> k) - 2, w = (x1 >> k) - gx + 3, h = (y1 >> k) - gy + 3
-            let colors: [[Double]] = [[255, 159, 10, 120], [255, 129, 10, 165], [255, 96, 20, 200], [245, 66, 20, 225]]
+            let colors = [UIColor(resource: .heat1), UIColor(resource: .heat2), UIColor(resource: .heat3), UIColor(resource: .heat4)].map { color -> [Double] in
+                var (r, g, b, a) = (CGFloat(), CGFloat(), CGFloat(), CGFloat())
+                color.getRed(&r, green: &g, blue: &b, alpha: &a)
+                return [r, g, b, a].map { ($0 * 255).rounded() }
+            }
             var level = [Int](repeating: 0, count: w * h)
             for (c, passes) in cells { let i = ((c.y >> k) - gy) * w + (c.x >> k) - gx; level[i] = max(level[i], min(max(passes, 1), 4)) }
             var px = [UInt8](repeating: 0, count: w * h * 4)

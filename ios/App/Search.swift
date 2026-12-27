@@ -10,6 +10,12 @@ struct Search: View {
     @State private var photo: UIImage?
     @State private var sheet: Sheet?
     @State private var finishing = false
+    @State private var size = CGSize.zero
+    @State private var panelHeight = 0.0
+
+    /// Enough room for the panel beside the map: iPad, Mac, an unfolded Duo, a phone on its side. Decided by the window, not the device.
+    private var wide: Bool { size.width >= 600 }
+    private let side = 360.0
 
     enum Sheet: String, Identifiable { case details, start, report, sos, found, chat, jobs, offer; var id: Self { self } }
 
@@ -17,10 +23,14 @@ struct Search: View {
         NavigationStack {
             Group {
                 if let live = model.live {
-                    MapView(live: live, me: model.position, photo: photo, satellite: satellite, follow: follow, showJobs: sheet == .jobs || model.walk != nil).ignoresSafeArea()
+                    MapView(live: live, me: model.position, photo: photo, satellite: satellite, follow: follow, showJobs: wide || sheet == .jobs || model.walk != nil,
+                            covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: panelHeight, right: 0)).ignoresSafeArea()
                         .accessibilityLabel(t("Map"))
                         .task(id: live.info.photo) { await loadPhoto(live.info.photo) }
-                        .overlay(alignment: .bottom) { panel(live) }
+                        .overlay(alignment: .bottom) {
+                            if !wide { panel(live).padding(18).glass(32).padding(.horizontal, 10).frame(maxWidth: 560).onGeometryChange(for: Double.self) { $0.size.height } action: { panelHeight = $0 } }
+                        }
+                        .overlay(alignment: .leading) { if wide { sidePanel(live) } }
                 } else if model.online { ProgressView() }
                 else { ContentUnavailableView(t("No internet connection"), systemImage: "wifi.slash") }
             }
@@ -29,12 +39,13 @@ struct Search: View {
                     ToolbarItem(placement: .topBarLeading) { Button(t("Back"), systemImage: "chevron.backward") { model.leave() } }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button(satellite ? t("Map") : t("Satellite"), systemImage: satellite ? "map" : "globe.europe.africa") { satellite.toggle() }
-                    if model.position != nil { Button(t("On map"), systemImage: "location") { follow += 1 } }
+                    Button(satellite ? t("Map") : t("Satellite"), systemImage: satellite ? "map" : "globe.europe.africa") { satellite.toggle() }.keyboardShortcut("k")
+                    if model.position != nil { Button(t("On map"), systemImage: "location") { follow += 1 }.keyboardShortcut("l") }
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .sheet(item: $sheet) { s in
             Group {
                 switch s {
@@ -60,10 +71,19 @@ struct Search: View {
         photo = UIImage(data: d)
     }
 
+    private func sidePanel(_ live: Live) -> some View {
+        List {
+            Section { panel(live).padding(.top, 6).listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden) }
+            DetailRows(live: live, open: { sheet = $0 })
+        }
+        .scrollContentBackground(.hidden).contentMargins(.horizontal, 14, for: .scrollContent).contentMargins(.top, 12, for: .scrollContent)
+        .clipShape(.rect(cornerRadius: 32)).frame(width: side).glass(32).padding(.leading, 10).padding(.bottom, 10)
+    }
+
     private func panel(_ live: Live) -> some View {
         VStack(spacing: 14) {
             HStack(spacing: 12) {
-                Button { sheet = .details } label: {
+                Button { if !wide { sheet = .details } } label: {
                     HStack(spacing: 12) {
                         Face(photo: live.info.photo, size: 52)
                         VStack(alignment: .leading, spacing: 2) {
@@ -73,7 +93,7 @@ struct Search: View {
                     }.contentShape(.rect)
                 }.buttonStyle(.plain).accessibilityHint(t("Details"))
                 Spacer()
-                Image(systemName: "chevron.up").foregroundStyle(.tertiary).accessibilityHidden(true)
+                if !wide { Image(systemName: "chevron.up").foregroundStyle(.tertiary).accessibilityHidden(true) }
             }
             if let text = model.gpsProblem {
                 VStack(spacing: 8) {
@@ -98,7 +118,6 @@ struct Search: View {
             if !model.online { Label(model.walk == nil ? t("No internet connection") : t("No signal, your phone is recording"), systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary) }
             else if model.waiting + model.unsent > 0, model.walk == nil { Text(t("Waiting to be sent: {n}", ["n": model.waiting + model.unsent])).font(.footnote).foregroundStyle(.secondary) }
         }
-        .padding(18).glass(32).padding(.horizontal, 10).frame(maxWidth: 560)
     }
     private func ask() { Task { if let id = model.caseId { await model.attempt { try await model.server.post("/api/cases/\(id)/join"); model.toast = t("Sent. The team will let you in.") } } } }
 
@@ -143,7 +162,7 @@ struct Page<Content: View>: View {
     var body: some View {
         NavigationStack {
             content.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Close")) { dismiss() } } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Close")) { dismiss() }.keyboardShortcut(.cancelAction) } }
         }
     }
 }
@@ -261,49 +280,51 @@ struct Camera: UIViewControllerRepresentable {
 struct Details: View {
     @Environment(Model.self) private var model
     let open: (Search.Sheet) -> Void
+    var body: some View {
+        Page(title: model.live?.info.name ?? "") { if let live = model.live { List { DetailRows(live: live, open: open) } } }
+    }
+}
+
+struct DetailRows: View {
+    @Environment(Model.self) private var model
+    let live: Live, open: (Search.Sheet) -> Void
     private let names = ["sighting": "Sighting", "clue": "Clue, object", "camera": "Camera", "building": "Checked building", "danger": "Danger", "meeting": "Meeting point", "other": "Other", "sos": "Needs help", "found": "Found?"]
     private let states = ["open": "To be checked", "verified": "Confirmed", "rejected": "Ruled out", "done": "Settled"]
     var body: some View {
-        Page(title: model.live?.info.name ?? "") {
-            if let live = model.live {
-                let c = live.info
-                List {
-                    if let n = c.notice, !n.isEmpty { Section { Label(n, systemImage: "megaphone.fill").font(.headline) } }
-                    Section { HStack { Spacer(); Face(photo: c.photo, size: 150); Spacer() }.listRowBackground(Color.clear) }
-                    Section {
-                        row(t("Last seen"), when(c.seen_at) + (c.seen_place.isEmpty ? "" : "\n\(c.seen_place)"))
-                        row(t("Clothing"), c.clothing)
-                        row(t("Health"), c.health)
-                        if !c.description.isEmpty { Text(c.description) }
-                        row(t("Police case number"), c.police_ref)
-                    }
-                    Section {
-                        Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-                        ForEach(live.resources) { r in
-                            if r.kind == "phone", let u = URL(string: "tel:\(r.value.filter { $0.isNumber || $0 == "+" })") { Link(destination: u) { Label(r.title, systemImage: "phone") } }
-                            else if let u = URL(string: r.value), ["http", "https"].contains(u.scheme) { Link(destination: u) { Label(r.title, systemImage: "link") } }
-                            else { row(r.title, r.value) }
-                        }
-                    }
-                    if c.status == "active" {
-                        Section {
-                            Button { open(.jobs) } label: { Label(t("Tasks"), systemImage: "checklist") }
-                            Button { if model.joined { open(.offer) } else { model.asking = .join } } label: { Label(t("Offer other help"), systemImage: "hands.sparkles") }
-                        }
-                    }
-                    if live.can.reports || live.pins.contains(where: { $0.mine == true }) {
-                        Section(t("Reports")) {
-                            if live.pins.isEmpty { Text(t("No reports yet")).foregroundStyle(.secondary) }
-                            ForEach(live.pins) { p in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack { Text(t(names[p.type] ?? "Other")).font(.headline); Spacer(); Text(t(states[p.status] ?? "")).font(.footnote).foregroundStyle(.secondary) }
-                                    if let x = p.text, !x.isEmpty { Text(x) }
-                                    if let f = p.photo { AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 220).clipShape(.rect(cornerRadius: 12)) }
-                                    Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "")).font(.footnote).foregroundStyle(.secondary)
-                                    if p.type == "sos", p.mine == true, p.status == "open" { Button(t("Done")) { Task { await model.change("pins", p.id, "done") } }.buttonStyle(.bordered) }
-                                }
-                            }
-                        }
+        let c = live.info
+        if let n = c.notice, !n.isEmpty { Section { Label(n, systemImage: "megaphone.fill").font(.headline) } }
+        Section { HStack { Spacer(); Face(photo: c.photo, size: 150); Spacer() }.listRowBackground(Color.clear) }
+        Section {
+            row(t("Last seen"), when(c.seen_at) + (c.seen_place.isEmpty ? "" : "\n\(c.seen_place)"))
+            row(t("Clothing"), c.clothing)
+            row(t("Health"), c.health)
+            if !c.description.isEmpty { Text(c.description) }
+            row(t("Police case number"), c.police_ref)
+        }
+        Section {
+            Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            ForEach(live.resources) { r in
+                if r.kind == "phone", let u = URL(string: "tel:\(r.value.filter { $0.isNumber || $0 == "+" })") { Link(destination: u) { Label(r.title, systemImage: "phone") } }
+                else if let u = URL(string: r.value), ["http", "https"].contains(u.scheme) { Link(destination: u) { Label(r.title, systemImage: "link") } }
+                else { row(r.title, r.value) }
+            }
+        }
+        if c.status == "active" {
+            Section {
+                Button { open(.jobs) } label: { Label(t("Tasks"), systemImage: "checklist") }
+                Button { if model.joined { open(.offer) } else { model.asking = .join } } label: { Label(t("Offer other help"), systemImage: "hands.sparkles") }
+            }
+        }
+        if live.can.reports || live.pins.contains(where: { $0.mine == true }) {
+            Section(t("Reports")) {
+                if live.pins.isEmpty { Text(t("No reports yet")).foregroundStyle(.secondary) }
+                ForEach(live.pins) { p in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack { Text(t(names[p.type] ?? "Other")).font(.headline); Spacer(); Text(t(states[p.status] ?? "")).font(.footnote).foregroundStyle(.secondary) }
+                        if let x = p.text, !x.isEmpty { Text(x) }
+                        if let f = p.photo { AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 220).clipShape(.rect(cornerRadius: 12)) }
+                        Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "")).font(.footnote).foregroundStyle(.secondary)
+                        if p.type == "sos", p.mine == true, p.status == "open" { Button(t("Done")) { Task { await model.change("pins", p.id, "done") } }.buttonStyle(.bordered) }
                     }
                 }
             }
@@ -366,7 +387,7 @@ struct Chat: View {
                     HStack {
                         TextField(t("Message"), text: $text, axis: .vertical).lineLimit(1...5).padding(12).background(.quaternary, in: .rect(cornerRadius: 22))
                         Button { let x = text; text = ""; Task { await model.send("messages", ["text": x]) } } label: { Image(systemName: "arrow.up.circle.fill").font(.largeTitle) }
-                            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityLabel(t("Send"))
+                            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityLabel(t("Send")).keyboardShortcut(.return)
                     }.padding(10).background(.bar)
                 }
             } else { ContentUnavailableView(t("The team has to approve you first"), systemImage: "bubble.left") }

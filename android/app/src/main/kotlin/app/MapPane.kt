@@ -1,5 +1,6 @@
 package app
 
+import android.content.Context
 import android.graphics.*
 import android.view.Gravity
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -40,13 +41,6 @@ import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
-
-private const val ORANGE = 0xFFFF9500.toInt()
-private const val BLUE = 0xFF007AFF.toInt()
-private const val GREEN = 0xFF34C759.toInt()
-private const val GRAY = 0xFF8E8E93.toInt()
-private const val RED = 0xFFFF3B30.toInt()
-private const val PURPLE = 0xFFAF52DE.toInt()
 
 /** `onCenter`: the map picks a place, so it reports its center and leaves the photo out. `bottom`: pixels covered by the sheet. */
 @Composable fun MapPane(
@@ -89,7 +83,7 @@ private const val PURPLE = 0xFFAF52DE.toInt()
     AndroidView({ view }, modifier.semantics { contentDescription = t("Map") })
 
     val name = if (satellite) "map-photo" else if (isSystemInDarkTheme()) "map-dark" else "map-light"
-    LaunchedEffect(map, name) { style = null; map?.setStyle(Style.Builder().fromUri("asset://$name.json")) { layers(it); style = it } }
+    LaunchedEffect(map, name) { style = null; map?.setStyle(Style.Builder().fromUri("asset://$name.json")) { layers(it, context); style = it } }
     LaunchedEffect(map, bottom) {
         val m = map ?: return@LaunchedEffect
         val edge = with(density) { 12.dp.roundToPx() }
@@ -103,7 +97,7 @@ private const val PURPLE = 0xFFAF52DE.toInt()
         if (follow != jumped && me != null) m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(me.lat, me.lng), max(16.0, m.cameraPosition.zoom)))
         jumped = follow
     }
-    LaunchedEffect(style, photo) { style?.addImage("face", round(photo, density.density)) }
+    LaunchedEffect(style, photo) { style?.addImage("face", round(photo, density.density, context.getColor(R.color.red))) }
     LaunchedEffect(style, live, me, showJobs) {
         val s = style ?: return@LaunchedEffect
         fun set(id: String, list: List<Feature>) = s.getSourceAs<GeoJsonSource>(id)?.setGeoJson(FeatureCollection.fromFeatures(list))
@@ -119,7 +113,7 @@ private const val PURPLE = 0xFFAF52DE.toInt()
     }
     LaunchedEffect(style, live.cells) {
         val s = style ?: return@LaunchedEffect
-        val heat = withContext(Dispatchers.Default) { heat(live.cells) }
+        val heat = withContext(Dispatchers.Default) { heat(live.cells, listOf(R.color.heat1, R.color.heat2, R.color.heat3, R.color.heat4).map(context::getColor)) }
         if (!s.isFullyLoaded) return@LaunchedEffect
         s.removeLayer("heat"); s.removeSource("heat")
         if (heat != null) {
@@ -129,30 +123,31 @@ private const val PURPLE = 0xFFAF52DE.toInt()
     }
 }
 
-private fun layers(s: Style) {
+private fun layers(s: Style, context: Context) {
+    fun shade(id: Int) = context.getColor(id)
     for (id in listOf("grounds", "areas", "people", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
     fun below(l: Layer) = if (s.getLayer("overlay-anchor") != null) s.addLayerBelow(l, "overlay-anchor") else s.addLayer(l)
     // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
-    below(FillLayer("ground-fill", "grounds").withProperties(fillColor(ORANGE), fillOpacity(0.32f)))
-    below(LineLayer("ground-line", "grounds").withProperties(lineColor(ORANGE), lineWidth(2f), lineDasharray(arrayOf(2f, 2f))))
-    below(LineLayer("area-line", "areas").withProperties(lineColor(BLUE), lineWidth(2.5f)))
+    below(FillLayer("ground-fill", "grounds").withProperties(fillColor(shade(R.color.ground)), fillOpacity(0.32f)))
+    below(LineLayer("ground-line", "grounds").withProperties(lineColor(shade(R.color.ground)), lineWidth(2f), lineDasharray(arrayOf(2f, 2f))))
+    below(LineLayer("area-line", "areas").withProperties(lineColor(shade(R.color.go)), lineWidth(2.5f)))
     fun dot(id: String, fill: PropertyValue<*>, radius: Float) =
         s.addLayer(CircleLayer(id, id).withProperties(fill, circleRadius(radius), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
-    dot("people", circleColor(switchCase(eq(get("live"), literal(true)), color(GREEN), color(GRAY))), 7f)
-    dot("pins", circleColor(switchCase(eq(get("urgent"), literal(true)), color(RED), color(PURPLE))), 8f)
+    dot("people", circleColor(switchCase(eq(get("live"), literal(true)), color(shade(R.color.live)), color(shade(R.color.gone)))), 7f)
+    dot("pins", circleColor(switchCase(eq(get("urgent"), literal(true)), color(shade(R.color.red)), color(shade(R.color.violet)))), 8f)
     s.addLayer(SymbolLayer("seen", "seen").withProperties(
         iconImage("face"), iconAllowOverlap(true), textField(get("label")), textFont(arrayOf("Noto Sans Bold")), textSize(14f), textAnchor(Property.TEXT_ANCHOR_TOP),
         textOffset(arrayOf(0f, 2f)), textHaloColor(Color.WHITE), textHaloWidth(2f), textAllowOverlap(true),
     ))
-    dot("me", circleColor(BLUE), 9f)
+    dot("me", circleColor(shade(R.color.go)), 9f)
 }
 
-private fun round(photo: Bitmap?, density: Float): Bitmap {
+private fun round(photo: Bitmap?, density: Float, red: Int): Bitmap {
     val size = (52 * density).toInt(); val edge = 3 * density
     val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888); val c = Canvas(out)
     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     c.drawCircle(size / 2f, size / 2f, size / 2f, p)
-    p.color = RED
+    p.color = red
     if (photo != null) p.shader = BitmapShader(photo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
         val k = (size - 2 * edge) / min(photo.width, photo.height)
         setLocalMatrix(Matrix().apply { setScale(k, k); postTranslate((size - photo.width * k) / 2, (size - photo.height * k) / 2) })
@@ -162,13 +157,13 @@ private fun round(photo: Bitmap?, density: Float): Bitmap {
 }
 
 /** One pixel per grid square, smoothed and laid on the map as an image, as on the web. */
-private fun heat(cells: Map<Cell, Int>): Pair<LatLngQuad, Bitmap>? {
+private fun heat(cells: Map<Cell, Int>, shades: List<Int>): Pair<LatLngQuad, Bitmap>? {
     if (cells.isEmpty()) return null
     val x0 = cells.keys.minOf { it.x }; val x1 = cells.keys.maxOf { it.x }; val y0 = cells.keys.minOf { it.y }; val y1 = cells.keys.maxOf { it.y }
     var k = 0
     while (max(x1 - x0, y1 - y0) shr k > 1400) k++
     val gx = (x0 shr k) - 2; val gy = (y0 shr k) - 2; val w = (x1 shr k) - gx + 3; val h = (y1 shr k) - gy + 3
-    val colors = intArrayOf(0, Color.argb(120, 255, 159, 10), Color.argb(165, 255, 129, 10), Color.argb(200, 255, 96, 20), Color.argb(225, 245, 66, 20))
+    val colors = intArrayOf(0, *shades.toIntArray())
     val level = IntArray(w * h)
     for ((c, passes) in cells) { val i = ((c.y shr k) - gy) * w + (c.x shr k) - gx; level[i] = max(level[i], passes.coerceIn(1, 4)) }
     val small = Bitmap.createBitmap(IntArray(w * h) { colors[level[it]] }, w, h, Bitmap.Config.ARGB_8888)

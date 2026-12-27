@@ -6,4 +6,4 @@ Swift and SwiftUI, iOS 17 or later. `Core` holds everything that can be tested w
     xcodegen generate && open SearchTogether.xcodeproj        # uses http://localhost:8480
 
 The server is the build setting `SERVER`, written as `https:/$()/example.org`, because `//` starts a comment there.
-The texts and map styles come from `native/`; run `node native/assets.mjs` after changing them.
+Texts, colors, icon and map styles come from `shared/`, with every build. Node is needed for that.
