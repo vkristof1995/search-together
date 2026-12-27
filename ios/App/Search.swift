@@ -350,15 +350,15 @@ struct Report: View {
     @State private var photo: Data?
     @State private var camera = false
     @State private var busy = false
-    private static let types = [("sighting", "I saw them", "eye"), ("clue", "Clue, object", "magnifyingglass"), ("danger", "Danger", "exclamationmark.triangle"),
-                                ("camera", "Camera", "video"), ("building", "Checked building", "house"), ("meeting", "Meeting point", "flag"), ("other", "Other", "info.circle")]
+    private static let types = [("sighting", "I saw them", "eye.fill", Color.blue), ("clue", "Clue, object", "magnifyingglass", .purple), ("danger", "Danger", "exclamationmark.triangle.fill", .orange),
+                                ("camera", "Camera", "video.fill", .gray), ("building", "Checked building", "house.fill", .brown), ("meeting", "Meeting point", "flag.fill", .green), ("other", "Other", "ellipsis", .teal)]
     private var needsText: Bool { ["sighting", "clue", "other"].contains(type) && text.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         Page(title: type == "sos" ? t("Are you in trouble?") : type == "found" ? t("I found them") : t("What are you reporting?")) {
             if let type { form(type) } else {
                 List(Self.types, id: \.0) { item in
-                    Button { type = item.0 } label: { Label(t(item.1), systemImage: item.2).padding(.vertical, 6) }.foregroundStyle(.primary)
+                    Button { type = item.0 } label: { HStack { Entry(t(item.1), item.2, item.3); Spacer(); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true) }.padding(.vertical, 5).contentShape(.rect) }.foregroundStyle(.primary)
                 }
             }
         }.sheet(isPresented: $camera) { Camera { photo = shrink($0) }.ignoresSafeArea() }

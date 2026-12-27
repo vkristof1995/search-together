@@ -40,7 +40,7 @@ struct MapView: UIViewRepresentable {
         m.addGestureRecognizer(tap)
         context.coordinator.tap = tap
         let at = me.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) } ?? live.map { CLLocationCoordinate2D(latitude: $0.info.seen_lat, longitude: $0.info.seen_lng) } ?? center?.wrappedValue ?? CLLocationCoordinate2D()
-        let metres = live?.info.vague == true ? 12_000.0 : live == nil ? 5000 : 1500
+        let metres = live?.info.vague == true ? 12_000.0 : live == nil ? 5000 : center != nil ? 700 : 1500
         m.setRegion(MKCoordinateRegion(center: at, latitudinalMeters: metres, longitudinalMeters: metres), animated: false)
         return m
     }

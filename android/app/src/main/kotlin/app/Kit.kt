@@ -131,6 +131,8 @@ import okhttp3.Request
     leadingContent: (@Composable () -> Unit)? = null, trailingContent: (@Composable () -> Unit)? = null,
 ) = ListItem(modifier = modifier, overlineContent = overlineContent, supportingContent = supportingContent, leadingContent = leadingContent, trailingContent = trailingContent,
     colors = ListItemDefaults.colors(containerColor = Color.Transparent), content = title)
+/** A card around the lines that belong together. */
+@Composable fun Panel(content: @Composable ColumnScope.() -> Unit) = Card(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer), content = content)
 /** A line that does something. */
 @Composable fun Go(title: String, icon: ImageVector, hint: String? = null, danger: Boolean = false, onClick: () -> Unit) {
     val c = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified
@@ -219,7 +221,7 @@ fun shared(text: String): Intent = Intent.createChooser(Intent(Intent.ACTION_SEN
 /** The emergency number is always one tap away. */
 @Composable fun Emergency(modifier: Modifier = Modifier) {
     val go = starter()
-    Button({ go(dial("112")) }, modifier.fillMaxWidth().heightIn(min = 56.dp), colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError)) {
+    Button({ go(dial("112")) }, modifier.fillMaxWidth().heightIn(min = 56.dp), colors = ButtonDefaults.buttonColors(Color(0xFFD70022), Color.White)) {
         Icon(Icons.Default.Call, null); Spacer(Modifier.width(8.dp)); Text(t("Call 112"), style = MaterialTheme.typography.titleMedium)
     }
 }
