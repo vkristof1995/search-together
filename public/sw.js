@@ -53,6 +53,21 @@ async function tile(req) {
   return r;
 }
 
+// Notifications. Something newer about the same thing takes the place of the older one, and makes a sound again.
+self.addEventListener('push', (e) => {
+  const m = e.data?.json() ?? {};
+  e.waitUntil(self.registration.showNotification(m.title ?? '', { body: m.body, tag: m.tag, renotify: !!m.tag, icon: '/icon-180.png', badge: '/icon-180.png', data: { url: m.url ?? '/' }, ...(m.urgent ? { vibrate: [300, 100, 300, 100, 300] } : {}) }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data.url, location.origin);
+  if (url.origin !== location.origin) return;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((all) => {
+    const open = all.find((c) => new URL(c.url).pathname === url.pathname);
+    return open ? open.focus() : self.clients.openWindow(url.href);
+  }));
+});
+
 self.addEventListener('fetch', (e) => {
   const { request: req } = e, url = new URL(req.url);
   if (req.method !== 'GET') return;

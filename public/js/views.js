@@ -108,6 +108,7 @@ function info() {
     </div>
     <div class="group"><div class="row"><a href="tel:112"><span class="t"><b>112</b><small>${t('If you found them, or someone is in trouble')}</small></span><span class="tint">${icon('phone')}</span></a></div>${resources.map(resource)}
       ${staff ? html`<div class="row"><button class="add" data-act="add-resource">${t('Add a link or phone number')}</button></div>` : ''}</div>
+    ${btn('follow', t('Notifications'), { ic: 'bell', cls: 'big' })}
     <div class="duo">${btn('share', t('Share'))}<a class="btn" href="/poster/${c.id}" target="_blank"><span>${t('Poster')}</span></a></div>
     <details class="group"><summary>${t('How to search safely')}${icon('chevron-down')}</summary><ul>
       <li>${t('Don’t go alone, and tell someone where you are heading.')}</li>

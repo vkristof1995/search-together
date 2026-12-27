@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createDecipheriv, createECDH, createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +9,7 @@ import net from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 import { TERMS, createApp } from '../server/app.mjs';
 import { openDb } from '../server/db.mjs';
+import { encrypt, isPushService } from '../server/push.mjs';
 import { createMailer } from '../server/mail.mjs';
 import { cellCenter, distance, polygonCoverage, searchedCells, toCell } from '../public/geo.js';
 
@@ -837,4 +838,121 @@ test('an operator invites another one by link, and can take the right back', asy
   assert.equal((await eve.ok('GET', w.url)).role, null);
   assert.equal((await w.anna.call('POST', `/api/links/${theirs}`)).status, 404);
   assert.deepEqual((await boss.ok('GET', '/api/operators')).map((u) => u.name), ['Boss']);
+});
+
+// ---- notifications ----
+async function pushWorld(t) {
+  const sent = [], gone = new Set(), pusher = { info: { web: 'key' }, send: async (d, m) => { sent.push({ to: d.address.split('/').pop(), ...m }); return !gone.has(d.address.split('/').pop()); } };
+  const w = await world(t, { pusher }), ecdh = createECDH('prime256v1');
+  const sub = (c, name, lang = 'en') => c.ok('POST', '/api/me/push', { kind: 'web', lang, address: `https://fcm.googleapis.com/fcm/send/${name}`, p256dh: ecdh.generateKeys('base64url'), auth: randomBytes(16).toString('base64url') });
+  // What was sent since the last look, as "who: text".
+  const news = async () => { await new Promise((ok) => setTimeout(ok, 40)); return sent.splice(0).map((m) => `${m.to}: ${m.body}`).sort(); };
+  const invite = async (c, role) => { const { code } = await w.anna.ok('POST', `${w.url}/invites`, { role }); await c.ok('POST', `/api/links/${code}`); };
+  return { ...w, sub, news, invite, sent, gone };
+}
+
+test('a notification is encrypted for one browser, and only known push services are called', () => {
+  const browser = createECDH('prime256v1'), pub = browser.generateKeys(), auth = randomBytes(16);
+  const box = encrypt('árvíztűrő', pub.toString('base64url'), auth.toString('base64url'));
+  const salt = box.subarray(0, 16), theirs = box.subarray(21, 86), data = box.subarray(86), h = (k, s, i, n) => Buffer.from(hkdfSync('sha256', k, s, i, n));
+  const ikm = h(browser.computeSecret(theirs), auth, Buffer.concat([Buffer.from('WebPush: info\0'), pub, theirs]), 32);
+  const d = createDecipheriv('aes-128-gcm', h(ikm, salt, 'Content-Encoding: aes128gcm\0', 16), h(ikm, salt, 'Content-Encoding: nonce\0', 12));
+  d.setAuthTag(data.subarray(-16));
+  const plain = Buffer.concat([d.update(data.subarray(0, -16)), d.final()]);
+  assert.equal(plain.at(-1), 2);
+  assert.equal(plain.subarray(0, -1).toString(), 'árvíztűrő');
+  assert.ok(isPushService('https://web.push.apple.com/abc') && isPushService('https://updates.push.services.mozilla.com/wpush/v2/x'));
+  for (const bad of ['http://fcm.googleapis.com/x', 'https://127.0.0.1/', 'https://fcm.googleapis.com.evil.com/', 'https://fcm.googleapis.com:8080/', 'https://evilpush.apple.com.x/', null]) assert.ok(!isPushService(bad), String(bad));
+});
+
+test('searchers only hear what concerns them, the team hears what it has to do', async (t) => {
+  const w = await pushWorld(t), near = await w.person('Near'), far = await w.person('Far'), idle = await w.person('Idle'), stranger = await w.person('Stranger');
+  for (const [c, n] of [[w.anna, 'anna'], [near, 'near'], [far, 'far'], [idle, 'idle'], [stranger, 'stranger']]) await w.sub(c, n);
+  const a = await w.start(near), b = await w.start(far), i = await w.start(idle);
+  await near.walk(a.id, HOME, 30); await far.walk(b.id, east(9000), 30); await idle.walk(i.id, HOME, 30);
+  await idle.ok('POST', `/api/sessions/${i.id}/stop`);
+  await w.news();
+
+  await w.anna.ok('PATCH', w.url, { notice: 'We meet at 14:00' });
+  assert.deepEqual(await w.news(), ['far: We meet at 14:00', 'idle: We meet at 14:00', 'near: We meet at 14:00'], 'everybody who helped, but not a stranger or the sender');
+  await w.anna.ok('PATCH', w.url, { notice: 'We meet at 14:00' });
+  assert.deepEqual(await w.news(), [], 'the same announcement is not repeated');
+
+  await idle.ok('POST', `${w.url}/pins`, { type: 'sos', ...HOME });
+  assert.deepEqual(await w.news(), ['anna: Call for help! Somebody needs you.', 'near: Call for help near you!']);
+  const { id } = await near.ok('POST', `${w.url}/pins`, { type: 'sighting', text: 'secret place', ...HOME });
+  assert.deepEqual(await w.news(), ['anna: New report to check: Sighting']);
+  await w.anna.ok('PATCH', `${w.url}/pins/${id}`, { status: 'verified' });
+  assert.deepEqual(await w.news(), ['near: The team confirmed your report. Thank you!']);
+
+  const square = [HOME, east(200), { lat: HOME.lat + 0.002, lng: HOME.lng }].map((q) => [q.lat, q.lng]);
+  await w.anna.ok('POST', `${w.url}/areas`, { name: 'Old mill', polygon: square });
+  assert.deepEqual(await w.news(), ['near: New area to search: Old mill']);
+
+  await near.ok('POST', `${w.url}/pins`, { type: 'found', ...HOME, text: 'by the river' });
+  assert.deepEqual(await w.news(), ['anna: Somebody reports: found. Check it at once.'], 'the others do not learn it from the phone');
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'closed' });
+  assert.equal((await w.news()).length, 3);
+});
+
+test('relatives choose what they hear about; a find is never a surprise', async (t) => {
+  const w = await pushWorld(t), mum = await w.person('Mum'), vol = await w.person('Vili'), mod = await w.person('Mod');
+  await w.invite(mum, 'family'); await w.invite(mod, 'moderator');
+  await w.sub(mum, 'mum', 'hu'); await w.sub(vol, 'vol');
+  const on = async (c) => (await c.ok('GET', `${w.url}/follow`)).topics.filter((x) => x.on).map((x) => x.id), all = async (c) => (await c.ok('GET', `${w.url}/follow`)).topics.map((x) => x.id);
+  assert.deepEqual(await on(mum), ['notice', 'mine']);
+  assert.deepEqual(await all(mum), ['notice', 'mine', 'safety', 'tasks', 'end', 'chat', 'reports', 'progress']);
+  assert.deepEqual([await on(vol), (await all(vol)).includes('reports')], [[], false], 'has not taken part yet');
+  await w.anna.ok('POST', `${w.url}/pins`, { type: 'found', ...HOME, tell: true });
+  assert.deepEqual(await w.news(), []);
+
+  await mum.ok('POST', `${w.url}/follow`, { topics: ['notice', 'reports', 'chat', 'progress', 'team', 'nonsense'] });
+  assert.deepEqual(await on(mum), ['notice', 'chat', 'reports', 'progress'], 'the team’s topics are not theirs');
+  await w.anna.ok('POST', `${w.url}/pins`, { type: 'clue', text: 'a hat', ...HOME });
+  await w.start(vol);
+  await vol.ok('POST', `${w.url}/messages`, { text: 'hello' });
+  await w.anna.ok('POST', `${w.url}/messages`, { text: 'for the team', staff: true });
+  assert.deepEqual(await w.news(), ['mum: Vili: hello', 'mum: Új ellenőrzött bejelentés: Nyom, tárgy', 'mum: Valaki elindult keresni.'].sort());
+  // Rights are checked every time: whoever loses the role stops hearing about it.
+  const id = (await w.anna.ok('GET', w.url)).team.find((m) => m.role === 'family').user_id;
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: id, role: 'blocked' });
+  await vol.ok('POST', `${w.url}/messages`, { text: 'again' });
+  assert.deepEqual(await w.news(), []);
+});
+
+test('notifications end with the device, and somebody can be told when a person goes missing nearby', async (t) => {
+  const w = await pushWorld(t), boss = await w.person('Boss'), neighbour = await w.person('Neighbour'), away = await w.person('Away');
+  await boss.ok('POST', '/api/admin', { key: 'secret' });
+  for (const [c, n] of [[boss, 'boss'], [neighbour, 'neighbour'], [away, 'away']]) await w.sub(c, n);
+  await neighbour.ok('POST', '/api/me/nearby', { lat: 47.7123, lng: 18.9321, km: 10 });
+  await away.ok('POST', '/api/me/nearby', { lat: 46.1, lng: 20.1, km: 25 });
+  assert.deepEqual((await neighbour.ok('GET', '/api/me/push')).nearby, { lat: 47.7, lng: 18.95, km: 10 }, 'only a rounded place is stored');
+  const { id } = await w.anna.ok('POST', '/api/cases', { name: 'Nagy Pál', seen_at: w.clock.t, seen_lat: HOME.lat, seen_lng: HOME.lng });
+  assert.deepEqual(await w.news(), ['boss: A new search is waiting for your approval.']);
+  await boss.ok('POST', `/api/cases/${id}/listed`, { listed: true });
+  assert.deepEqual(await w.news(), ['neighbour: Missing near you. Can you help search?']);
+
+  await w.sub(neighbour, 'neighbour2');
+  assert.equal((await neighbour.call('POST', '/api/me/push', { kind: 'web', address: 'https://example.com/x', p256dh: 'x', auth: 'x' })).status, 400);
+  assert.equal((await neighbour.call('POST', '/api/me/push', { kind: 'ios', address: 'a'.repeat(64) })).status, 400, 'no key from Apple on this server');
+  w.gone.add('neighbour2');
+  const find = async () => { await boss.ok('POST', `/api/cases/${id}/listed`, { listed: false }); await boss.ok('POST', `/api/cases/${id}/listed`, { listed: true }); return w.news(); };
+  assert.equal((await find()).length, 1, 'one address for each device');
+  assert.deepEqual(await find(), [], 'a device that is gone is forgotten');
+  await w.sub(neighbour, 'n3');
+  await neighbour.ok('POST', '/api/logout');
+  assert.deepEqual(await find(), []);
+});
+
+test('silence from somebody who went out is noticed once', async (t) => {
+  const w = await pushWorld(t), vol = await w.person('Vili');
+  await w.sub(w.anna, 'anna'); await w.sub(vol, 'vol');
+  const s = await w.start(vol);
+  await vol.walk(s.id, HOME, 30);
+  await w.news();
+  w.app.silent();
+  assert.deepEqual(await w.news(), []);
+  w.clock.t += 32 * 60_000;
+  w.app.silent(); w.app.silent();
+  assert.deepEqual(await w.news(), ['anna: No signal from Vili for half an hour. Are they all right?', 'vol: We have not heard from you for half an hour. If you are done, finish the search in the app.']);
 });

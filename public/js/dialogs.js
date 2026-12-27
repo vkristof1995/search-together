@@ -121,8 +121,65 @@ export async function profile() {
     ${me.email ? html`<h2>${t('Account')}</h2>${me.verified || !S.config.mail ? '' : html`<p class="warn">${t('Your e-mail address is not confirmed yet.')} ${link('verify', t('Send the link again'))}</p>`}
       <div class="group">${row('change-email', me.email)}${row('change-password', t('Change password'))}${row('devices', t('Signed-in devices'))}${row('device-link', t('Use on another device'))}${row('logout', t('Sign out'), 'log-out')}</div>`
     : html`<div class="notice"><b>${t('You are helping without an account')}</b><p>${t('Register to keep your profile when you change phones, and to start or coordinate searches.')}</p><button type="button" class="btn go" data-act="register">${t('Register')}</button></div>`}
-    ${me.admin ? html`<div class="group">${row('operators', t('Operators'))}</div>` : ''}
+    <div class="group">${row('notifications', t('Notifications'))}${me.admin ? row('operators', t('Operators')) : ''}</div>
     <div class="links">${link('lang', t('Language: English'))}${me.admin ? '' : link('admin-key', t('Operator key'))}${me.email ? '' : link('logout', t('Leave'))}<a class="lnk" href="/api/me/data" download>${t('Download my data')}</a>${link('delete-me', t('Delete my profile'))}<a class="lnk" href="/terms" target="_blank">${t('Terms of use')}</a><a class="lnk" href="/privacy" target="_blank">${t('Privacy notice')}</a></div>`, saveMe);
+}
+// ---- notifications ----
+const TOPICS = {
+  notice: [t('Announcements'), () => ''],
+  mine: [t('What concerns you'), () => t('Your report was confirmed, you got a role, the team lost your signal')],
+  safety: [t('Calls for help, dangers, meeting points'), () => nearOnly()],
+  tasks: [t('New areas and tasks'), () => nearOnly()],
+  end: [t('Somebody was found, or the search is over'), () => (S.data.role === 'family' ? t('Off for relatives unless you turn it on: this news should come from a person, not from a phone.') : '')],
+  chat: [t('Chat messages'), () => ''],
+  reports: [t('Confirmed reports'), () => ''],
+  progress: [t('Progress of the search'), () => t('Somebody goes out searching, an area is done')],
+  team: [t('Work for the team'), () => t('Reports to check, offers, requests to join, lost signals')],
+};
+const nearOnly = () => (['admin', 'moderator', 'family'].includes(S.data.role) ? '' : t('Only near you, while you are searching'));
+const apple = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const canNotify = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+// Why this browser cannot show any, or nothing if it can.
+const obstacle = () => (canNotify() ? Notification.permission === 'denied' ? t('Notifications are blocked. Allow them in the settings of your phone or browser.') : ''
+  : apple ? t('On an iPhone, add this page to the home screen first (Share → Add to Home Screen), then open it from there.') : t('This browser can’t show notifications.'));
+async function subscribe() {
+  const why = obstacle();
+  if (why || await Notification.requestPermission() !== 'granted') throw new Error(why || obstacle() || t('Notifications are blocked. Allow them in the settings of your phone or browser.'));
+  const reg = await navigator.serviceWorker.ready, key = S.config.push?.web;
+  if (!key) throw new Error(t('This browser can’t show notifications.'));
+  const bytes = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  const make = () => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+  // A subscription made for another server key has to go first.
+  const sub = await make().catch(async (e) => { const old = await reg.pushManager.getSubscription(); if (!old) throw e; await old.unsubscribe(); return make(); });
+  const { endpoint, keys } = sub.toJSON();
+  await api('POST', '/api/me/push', { kind: 'web', address: endpoint, ...keys, lang });
+}
+async function unsubscribe() {
+  await api('DELETE', '/api/me/push');
+  if (canNotify()) await (await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription())?.unsubscribe();
+}
+const subscribed = async () => canNotify() && Notification.permission === 'granted' && !!await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() && (await api('GET', '/api/me/push')).on;
+// What to hear about in this search. Saving also turns them on for this device.
+export async function follow() {
+  const [{ topics }, on] = await Promise.all([api('GET', `/api/cases/${S.caseId}/follow`), subscribed()]), why = obstacle();
+  // Somebody who has not taken part yet starts with the usual ones, and decides here.
+  const fresh = !topics.some((x) => x.on);
+  return dialog(t('Notifications'), html`${why ? html`<p class="warn">${why}</p>` : ''}<p>${t('What do you want to hear about?')}</p>
+    ${topics.map((x) => check(x.id, TOPICS[x.id][0], TOPICS[x.id][1](), x.on || (fresh && !on && ['notice', 'mine'].includes(x.id))))}${submitBtn(on || why ? t('Save') : t('Turn on notifications'))}`, async (d) => {
+    await api('POST', `/api/cases/${S.caseId}/follow`, { topics: topics.map((x) => x.id).filter((k) => d[k]) });
+    if (!on && !why) await subscribe();
+  });
+}
+// For this device, and for searches that do not exist yet.
+export async function notifications(where) {
+  const [{ nearby }, on] = await Promise.all([api('GET', '/api/me/push'), subscribed()]), why = obstacle();
+  return dialog(t('Notifications'), html`${why ? html`<p class="warn">${why}</p>` : check('on', t('Notifications on this device'), '', on)}
+    <label class="sel box"><span>${t('Tell me when somebody goes missing near me')}</span><select name="km"><option value="">${t('Off')}</option>${[10, 25, 50, 100].map((km) => html`<option value="${km}" ${nearby?.km === km ? html`selected` : ''}>${t('Within {km} km', { km })}</option>`)}</select></label>
+    <p class="hint">${t('Your place is stored rounded to about 5 km.')}</p>${submitBtn(t('Save'))}`, async (d) => {
+    if (!d.km) { if (nearby) await api('POST', '/api/me/nearby', { km: null }); }
+    else if (Number(d.km) !== nearby?.km) await api('POST', '/api/me/nearby', { ...await where(), km: Number(d.km) });
+    if (!why && !!d.on !== on) await (d.on ? subscribe() : unsubscribe());
+  });
 }
 export const newPassword = (submit, old) => dialog(old ? t('Change password') : t('New password'), html`${old ? field('old', t('Current password'), { type: 'password', req: true, ac: 'current-password' }) : ''}
   ${field('password', t('New password'), { type: 'password', req: true, ac: 'new-password', hint: t('At least 10 characters. A few random words are easy to remember.') })}
@@ -291,7 +348,7 @@ export const resourceForm = () => dialog(t('New contact'), html`
   ${field('title', t('Title'), { max: 80, req: true, ph: t('Facebook group, detective, shelter…') })}${field('value', t('Link, number or text'), { max: 1000, req: true })}
   ${check('staff', t('Only visible to the team'))}${submitBtn(t('Add'))}`,
 (d) => api('POST', `/api/cases/${S.caseId}/resources`, { ...d, staff: !!d.staff }));
-export const noticeForm = () => dialog(t('Announcement'), html`<p>${t('Everyone sees it highlighted at the top of the details.')}</p>${field('notice', t('Text'), { value: S.data.case.notice, max: 500, rows: 3, hint: t('Leave empty to remove it.') })}${submitBtn(t('Publish'))}`,
+export const noticeForm = () => dialog(t('Announcement'), html`<p>${t('Everyone sees it highlighted at the top of the details.')} ${t('Everyone who takes part gets it as a notification too.')}</p>${field('notice', t('Text'), { value: S.data.case.notice, max: 500, rows: 3, hint: t('Leave empty to remove it.') })}${submitBtn(t('Publish'))}`,
   (d) => api('PATCH', `/api/cases/${S.caseId}`, { notice: d.notice }));
 export const taskForm = () => dialog(t('New task'), html`${field('text', t('What needs doing?'), { req: true, ph: t('Posters to the train station') })}${submitBtn(t('Post it'))}`, (d) => api('POST', `/api/cases/${S.caseId}/tasks`, d));
 export const areaForm = (polygon) => dialog(t('New area'), html`${field('name', t('Area name'), { max: 60, req: true, ph: t('Creek, north side') })}${submitBtn(t('Save'))}`, (d) => api('POST', `/api/cases/${S.caseId}/areas`, { ...d, polygon }));

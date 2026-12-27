@@ -9,6 +9,8 @@ import { Zip, collect, photosOf, report } from './archive.mjs';
 import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
 import { LEVELS, FLAGS, PRESETS, access, caseView, levelOf, settingsOf } from './privacy.mjs';
+import { createNotifier } from './notify.mjs';
+import { isPushService } from './push.mjs';
 import { sharePage } from './share.mjs';
 import { translator } from './text.mjs';
 import { fetchWeather } from './weather.mjs';
@@ -27,6 +29,8 @@ const CSP = `default-src 'self'; img-src 'self' data: blob: ${TILES}; style-src 
 export const PIN_TYPES = ['sighting', 'clue', 'danger', 'camera', 'building', 'meeting', 'other', 'sos', 'found'];
 const SAFETY = ['danger', 'meeting', 'sos']; // shown at once, without waiting for the team
 const RANK = { pending: 1, trusted: 2, family: 3, moderator: 4, admin: 5 };
+const PIN_NAME = { sighting: 'Sighting', clue: 'Clue, object', danger: 'Danger', camera: 'Camera', building: 'Checked building', meeting: 'Meeting point', other: 'Other' };
+const ROLE_NAME = { admin: 'admin', moderator: 'moderator', family: 'close relative' };
 const LIVE_MS = 3 * 60_000; // until then someone counts as searching right now
 const LOST_MS = 3 * 3600_000; // until then we show where their signal was lost
 
@@ -76,7 +80,7 @@ const QUIET = 2;
 const isStaff = (role) => role === 'admin' || role === 'moderator';
 const byAdmin = (role) => isStaff(role) || role === 'family'; // only admins give and take these
 
-export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, lan = null, now = Date.now, weather = fetchWeather, limits = true, backups = false, operator = {} }) {
+export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, pusher = null, lan = null, now = Date.now, weather = fetchWeather, limits = true, backups = false, operator = {} }) {
   if (!PRESETS[privacy]) throw new Error(`Unknown privacy preset: ${privacy}`);
   const photoDir = path.join(dataDir, 'photos');
   const archiveDir = path.join(dataDir, 'archives');
@@ -166,6 +170,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   const push = (s, event, data) => write(s, frame(event, data));
   const canSee = (c, user, role) => access(c, levelOf(user, role), privacy, role === 'family');
+  const notify = createNotifier({ db, pusher, now, canSee, roleOf });
   // Who is behind a connection is remembered until somebody's profile, rights or a search changes.
   const audience = (s) => {
     if (s.epoch !== db.epoch()) {
@@ -269,10 +274,25 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     room?.streams.delete(s);
     if (room && !room.streams.size) { clearTimeout(room.timer); rooms.delete(s.caseId); }
   };
+  // Somebody went out and has not been heard of for half an hour: an empty battery, or an accident. Told once for each silence.
+  const SILENT = 30 * 60_000, missed = new Map();
+  const silent = () => {
+    const rows = db.all('SELECT id, case_id, user_id, last_t FROM sessions WHERE ended IS NULL AND last_t<? AND last_t>?', now() - SILENT, now() - SILENT - 10 * 60_000);
+    for (const s of rows) {
+      if (missed.get(s.id) === s.last_t) continue;
+      missed.set(s.id, s.last_t);
+      const c = db.get("SELECT * FROM cases WHERE id=? AND status='active' AND deleted_t IS NULL", s.case_id);
+      if (!c) continue;
+      notify.tell(c, { topic: 'team', text: 'No signal from {name} for half an hour. Are they all right?', params: { name: shown({ id: s.user_id }) }, but: s.user_id, tag: `silent-${s.id}` });
+      notify.tell(c, { topic: 'mine', to: s.user_id, text: 'We have not heard from you for half an hour. If you are done, finish the search in the app.', tag: `silent-${s.id}` });
+    }
+    if (missed.size > 5000) missed.clear();
+  };
   const beat = setInterval(() => {
     const ping = frame('ping', now());
     for (const s of [...streams]) write(s, ping);
     for (const cid of rooms.keys()) moved(cid, true); // this is how people who lost signal turn grey
+    silent();
   }, 15_000).unref();
 
   // ---- rate limits ----
@@ -352,7 +372,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // Approved searches that ended with somebody found, also those deleted since.
   const COUNTS = "status='found' AND listed=1 AND demo=0";
   const foundSoFar = () => db.get(`SELECT (SELECT count(*) FROM cases WHERE ${COUNTS}) + coalesce((SELECT n FROM totals WHERE name='found'), 0) AS n`).n;
-  on('GET', '/api/config', {}, () => ({ found: foundSoFar(), httpsUrl, mail: !!mail, lanPort: lan?.port ?? null, terms: TERMS, operator }));
+  on('GET', '/api/config', {}, () => ({ found: foundSoFar(), push: pusher?.info ?? {}, httpsUrl, mail: !!mail, lanPort: lan?.port ?? null, terms: TERMS, operator }));
   on('GET', '/api/me', {}, ({ user }) => (user ? meView(user) : { id: null }));
   on('POST', '/api/me', {}, ({ req, user, body, res, ip }) => {
     const anon = body.anon ? 1 : 0, phone = text(body.phone, 30, 'phone number');
@@ -383,9 +403,39 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     res.setHeader('Content-Disposition', 'attachment; filename="my-data.json"');
     const { pass, ...profile } = db.get('SELECT * FROM users WHERE id=?', user.id), mine = (table) => db.all(`SELECT * FROM ${table} WHERE user_id=?`, user.id);
     return {
-      profile, devices: db.all('SELECT device, last_t FROM tokens WHERE user_id=?', user.id), roles: mine('roles'), reports: mine('pins'), messages: mine('messages'), offers: mine('offers'), grounds: mine('grounds'),
+      profile, devices: db.all('SELECT device, last_t FROM tokens WHERE user_id=?', user.id), roles: mine('roles'), reports: mine('pins'), messages: mine('messages'), offers: mine('offers'), grounds: mine('grounds'), notifications: mine('follows'), nearby: mine('nearby'),
       searches: mine('sessions').map((s) => ({ ...s, points: db.all('SELECT t, lat, lng, acc FROM points WHERE session_id=? ORDER BY t', s.id) })),
     };
+  });
+  // notifications
+  on('POST', '/api/me/push', { user: true }, ({ user, token, body }) => {
+    limit(`push:${user.id}`, 60, 3600_000);
+    const kind = oneOf(body.kind, Object.keys(pusher?.info ?? {}), 'kind'), lang = body.lang === 'hu' ? 'hu' : 'en';
+    let keys = {};
+    if (kind === 'web') {
+      need(isPushService(body.address), 'Invalid value: {field}', 400, { field: 'address' });
+      const size = (v) => (typeof v === 'string' && v.length < 200 ? Buffer.from(v, 'base64url').length : 0);
+      need(size(body.p256dh) === 65 && size(body.auth) === 16, 'Invalid value: {field}', 400, { field: 'key' });
+      keys = { p256dh: body.p256dh, auth: body.auth };
+    } else {
+      need(typeof body.address === 'string' && (kind === 'ios' ? /^[0-9a-f]{64,200}$/ : /^[\w:-]{50,400}$/).test(body.address), 'Invalid value: {field}', 400, { field: 'address' });
+      if (kind === 'ios') keys = { sandbox: body.sandbox === true };
+    }
+    db.run('DELETE FROM pushes WHERE token=?', token); // one address for each device
+    db.run('INSERT OR REPLACE INTO pushes(address,kind,keys,lang,user_id,token,t) VALUES(?,?,?,?,?,?,?)', body.address, kind, JSON.stringify(keys), lang, user.id, token, now());
+  });
+  on('DELETE', '/api/me/push', { user: true }, ({ token }) => { db.run('DELETE FROM pushes WHERE token=?', token); });
+  on('GET', '/api/me/push', { user: true }, ({ user, token }) => ({ on: !!db.get('SELECT 1 FROM pushes WHERE token=?', token), nearby: db.get('SELECT lat, lng, km FROM nearby WHERE user_id=?', user.id) ?? null }));
+  on('POST', '/api/me/nearby', { user: true }, ({ user, body }) => {
+    if (body.km === null) { db.run('DELETE FROM nearby WHERE user_id=?', user.id); return; }
+    const { lat, lng } = position(body), about = (x) => Math.round(x * 20) / 20;
+    db.run('INSERT OR REPLACE INTO nearby VALUES(?,?,?,?)', user.id, about(lat), about(lng), oneOf(body.km, [10, 25, 50, 100], 'distance'));
+  });
+  on('GET', '/api/cases/:cid/follow', { user: true }, ({ c, user, role }) => ({ topics: notify.settings(c, user, role) }));
+  on('POST', '/api/cases/:cid/follow', { user: true }, ({ c, user, role, body }) => {
+    need(Array.isArray(body.topics), 'Invalid value: {field}', 400, { field: 'topics' });
+    notify.choose(c, user, role, body.topics);
+    return { topics: notify.settings(c, user, role) };
   });
   on('POST', '/api/me/link', { user: true }, ({ user }) => {
     return { code: newLink({ kind: 'device', user_id: user.id }, 15 * 60_000) };
@@ -476,7 +526,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.tx(() => {
       db.run('DELETE FROM points WHERE session_id IN (SELECT id FROM sessions WHERE user_id=?)', user.id);
       db.run('UPDATE sessions SET ended=COALESCE(ended,?), lat=NULL, lng=NULL WHERE user_id=?', now(), user.id);
-      for (const table of ['cell_users', 'roles', 'offers', 'links']) db.run(`DELETE FROM ${table} WHERE user_id=?`, user.id);
+      for (const table of ['cell_users', 'roles', 'offers', 'links', 'follows', 'nearby']) db.run(`DELETE FROM ${table} WHERE user_id=?`, user.id);
       db.run("UPDATE users SET name='', anon=1, avatar=NULL, phone='', admin=0, email=NULL, pass=NULL, verified=0 WHERE id=?", user.id);
     });
     dropPhoto(user.avatar);
@@ -586,6 +636,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       db.insert('roles', { case_id: c.id, user_id: user.id, role: 'admin' });
       log(c.id, user, 'started the search');
     });
+    if (c.listed) notify.missing(c, user.id); else notify.waiting(c);
     return { id: c.id };
   });
   // What a stranger sees: the poster and the pictures made for sharing contain nothing else.
@@ -654,6 +705,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.insert('roles', { case_id: c.id, user_id: user.id, role: 'pending' });
     changed(c.id, 'team');
     roleChanged(c.id, user.id);
+    notify.tell(c, { topic: 'team', text: '{name} asks to join.', params: { name: shown(user) }, but: user.id });
   });
   on('PATCH', '/api/cases/:cid', { staff: true }, ({ c, user, body }) => {
     const f = caseFields(body, user, c);
@@ -665,7 +717,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     if (c.photo && c.photo !== f.photo) dropPhoto(c.photo);
     dropCard(c);
     if (body.notice === undefined) log(c.id, user, 'edited the details');
-    else if (f.notice) log(c.id, user, 'posted an announcement: {detail}', f.notice);
+    else if (f.notice) {
+      log(c.id, user, 'posted an announcement: {detail}', f.notice);
+      if (f.notice !== c.notice) notify.tell(c, { topic: 'notice', text: '{text}', params: { text: f.notice }, urgent: true, but: user.id });
+    }
     else log(c.id, user, 'removed the announcement');
     changed(c.id, 'case');
   });
@@ -728,6 +783,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     if (body.backup && status !== 'active') await archive(c, user, apply); else db.tx(apply);
     dropCard(c);
     reloadAll(c.id);
+    // Rights as they were a moment ago: closing hides the search from most of the people who helped.
+    if (status !== c.status) notify.tell(c.status === 'active' ? c : { ...c, status }, { topic: status === 'active' ? 'notice' : 'end', text: { active: 'The search goes on. Can you help again?', found: 'Found. The search is over. Thank you for your help.', closed: 'The search is over. Thank you for your help.' }[status], but: user.id });
   });
   on('GET', '/api/cases/:cid/archives', { caseAdmin: true }, ({ c }) => archives(c.id));
   on('POST', '/api/cases/:cid/archives', { caseAdmin: true }, async ({ c, user }) => {
@@ -757,6 +814,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.run('UPDATE cases SET listed=? WHERE id=?', body.listed ? 1 : 0, c.id);
     log(c.id, user, body.listed ? 'approved the search for the public list' : 'took the search off the public list');
     changed(c.id, 'case');
+    if (body.listed && !c.listed && c.status === 'active') {
+      notify.tell(c, { topic: 'team', text: 'The search is on the public list now.', but: user.id });
+      notify.missing(c, user.id);
+    }
   });
   // Admins can only delete what has been saved: every backup must be checked, and the last one must be up to date.
   // An admin may be involved in what happened, so for 30 days the site operator can still bring the search back.
@@ -870,6 +931,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     changed(c.id, 'team');
     moved(c.id);
     roleChanged(c.id, target.id);
+    if (next && next !== 'blocked' && next !== cur) notify.tell(c, { topic: 'mine', to: target.id, but: user.id, text: next === 'trusted' ? 'The team let you in.' : 'Your role in this search: {role}', params: { role: { tr: ROLE_NAME[next] } } });
   });
   on('POST', '/api/cases/:cid/resources', { staff: true }, ({ c, user, body }) => {
     const kind = oneOf(body.kind, ['link', 'phone', 'note'], 'kind'), title = text(body.title, 80, 'title', true);
@@ -898,7 +960,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const s = { id: key, case_id: c.id, user_id: user.id, mode: oneOf(body.mode, Object.keys(MODES), 'mode'), people: headcount(body.people), started: now() - lateness(body.late) };
     // One person searches in one place at a time.
     for (const o of db.all('UPDATE sessions SET ended=? WHERE user_id=? AND ended IS NULL RETURNING case_id', now(), user.id)) moved(o.case_id);
+    const quiet = !db.get('SELECT 1 FROM sessions WHERE case_id=? AND started>?', c.id, now() - 3600_000);
     db.insert('sessions', s);
+    if (quiet && !body.late) notify.tell(c, { topic: 'progress', text: 'Somebody is out searching.', but: user.id });
     return { id: s.id, started: s.started };
   });
   const mySession = (sid, user) => {
@@ -986,8 +1050,25 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.insert('pins', pin);
     changed(c.id, 'pins');
     if (type === 'sos' || type === 'found') alertAbout(c.id, pin, (st) => st || pin.staff !== QUIET);
+    aboutPin(c, pin, user);
     return { id: pin.id };
   });
+  const shown = (user) => db.get('SELECT name FROM people WHERE id=?', user.id).name;
+  // Text and place of a report can be hidden from some of those who are told, so notifications only say what kind it is.
+  const aboutPin = (c, { type, status, staff, user_id: but, ...pin }) => {
+    const tag = `pin-${pin.id}`, urgent = true;
+    if (type === 'sos') {
+      notify.tell(c, { topic: 'team', text: 'Call for help! Somebody needs you.', but, tag, urgent });
+      notify.tell(c, { topic: 'safety', text: 'Call for help near you!', near: pin, unless: 'team', but, tag, urgent });
+    } else if (type === 'found') {
+      notify.tell(c, { topic: 'team', text: 'Somebody reports: found. Check it at once.', but, tag, urgent });
+      if (staff !== QUIET) notify.tell(c, { topic: 'end', text: 'Somebody was found. The team will tell you more.', but, tag, unless: 'team', urgent });
+    } else if (staff) notify.tell(c, { topic: 'team', text: 'New report for the team: {type}', params: { type: { tr: PIN_NAME[type] } }, but, tag });
+    else if (type === 'danger') notify.tell(c, { topic: 'safety', text: 'Danger near you. Look at the map.', near: pin, but, tag, urgent });
+    else if (type === 'meeting') notify.tell(c, { topic: 'safety', text: 'New meeting point. Look at the map.', but, tag });
+    else if (status === 'verified') notify.tell(c, { topic: 'reports', text: 'New confirmed report: {type}', params: { type: { tr: PIN_NAME[type] } }, but, tag });
+    else notify.tell(c, { topic: 'team', text: 'New report to check: {type}', params: { type: { tr: PIN_NAME[type] } }, but, tag });
+  };
   const alertAbout = (cid, pin, to) => eachStream(cid, (s, u, st, r, can) => { if (can.reports && to(st)) push(s, 'alert', { id: pin.id, type: pin.type }); });
   // The team decides when the others learn that somebody was found. It cannot be taken back.
   on('POST', '/api/cases/:cid/pins/:xid/tell', { staff: true }, ({ c, p, user }) => {
@@ -997,6 +1078,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     log(c.id, user, 'told everyone that somebody was found');
     changed(c.id, 'pins');
     alertAbout(c.id, pin, (st) => !st);
+    notify.tell(c, { topic: 'end', text: 'Somebody was found. The team will tell you more.', but: user.id, tag: `pin-${pin.id}`, urgent: true });
   });
   const getPin = (c, pid) => { const x = db.get('SELECT * FROM pins WHERE id=? AND case_id=?', pid, c.id); need(x, 'It is already gone', 404); return x; };
   on('PATCH', '/api/cases/:cid/pins/:xid', { user: true }, ({ c, p, user, staff, body }) => {
@@ -1004,6 +1086,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(staff || (pin.user_id === user.id && pin.type === 'sos' && status === 'done'), 'You are not allowed to do this', 403);
     db.run('UPDATE pins SET status=? WHERE id=?', status, pin.id);
     if (staff) log(c.id, user, 'set a report to: {detail}', status);
+    if (staff && status === 'verified' && pin.status === 'open' && !SAFETY.includes(pin.type) && pin.type !== 'found') {
+      if (!pin.staff) notify.tell(c, { topic: 'reports', text: 'New confirmed report: {type}', params: { type: { tr: PIN_NAME[pin.type] } }, but: pin.user_id, tag: `pin-${pin.id}` });
+      if (pin.user_id !== user.id) notify.tell(c, { topic: 'mine', to: pin.user_id, text: 'The team confirmed your report. Thank you!', tag: `pin-${pin.id}` });
+    }
     changed(c.id, 'pins');
   });
   on('DELETE', '/api/cases/:cid/pins/:xid', { user: true }, ({ c, p, user, staff }) => {
@@ -1027,12 +1113,15 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.insert('areas', { id: id(), case_id: c.id, name, polygon, t: now() });
     log(c.id, user, 'new area: {detail}', name);
     changed(c.id, 'areas');
+    const at = JSON.parse(polygon), mid = (i) => at.reduce((n, q) => n + q[i], 0) / at.length;
+    notify.tell(c, { topic: 'tasks', text: 'New area to search: {name}', params: { name }, near: { lat: mid(0), lng: mid(1) }, but: user.id });
   });
   on('POST', '/api/cases/:cid/tasks', { staff: true, open: true }, ({ c, user, body }) => {
     const what = text(body.text, 200, 'task', true);
     db.insert('tasks', { id: id(), case_id: c.id, text: what, t: now() });
     log(c.id, user, 'new task: {detail}', what);
     changed(c.id, 'tasks');
+    notify.tell(c, { topic: 'tasks', text: 'New task: {name}', params: { name: what }, near: true, but: user.id });
   });
   for (const kind of ['areas', 'tasks']) {
     on('PATCH', `/api/cases/:cid/${kind}/:xid`, { user: true, open: true }, ({ c, p, user, staff, can, body }) => {
@@ -1045,6 +1134,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       const who = { open: null, taken: user.id, done: row.user_id ?? user.id }[status];
       db.run(`UPDATE ${kind} SET status=?, user_id=? WHERE id=?`, status, who, row.id);
       changed(c.id, kind);
+      if (status === 'done' && row.status !== 'done') notify.tell(c, { topic: 'progress', text: 'Done: {name}', params: { name: row.name ?? row.text }, but: user.id, tag: row.id });
     });
     on('DELETE', `/api/cases/:cid/${kind}/:xid`, { staff: true }, ({ c, p, user }) => {
       db.run(`DELETE FROM ${kind} WHERE id=? AND case_id=?`, p.xid, c.id);
@@ -1059,6 +1149,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(can.ground, 'The team has to approve you first', 403);
     db.insert('grounds', { id: id(), case_id: c.id, user_id: user.id, polygon: outline(body.polygon), people: headcount(body.people), note: text(body.note, 300, 'description', true), status: staff ? 'verified' : 'open', t: now() - lateness(body.late, 60 * DAY) });
     changed(c.id, 'grounds', 'stats');
+    if (!staff) notify.tell(c, { topic: 'team', text: 'Somebody reports searched ground. Please check it.', but: user.id, tag: 'ground' });
   });
   on('PATCH', '/api/cases/:cid/grounds/:xid', { staff: true }, ({ c, p, user }) => {
     need(db.run("UPDATE grounds SET status='verified' WHERE id=? AND case_id=?", p.xid, c.id).changes, 'It is already gone', 404);
@@ -1080,6 +1171,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.run('DELETE FROM offers WHERE case_id=? AND user_id=?', c.id, user.id);
     db.insert('offers', { id: id(), case_id: c.id, user_id: user.id, text: what, phone, ...position(body), t: now() - lateness(body.late) });
     changed(c.id, 'offers');
+    notify.tell(c, { topic: 'team', text: '{name} offers help.', params: { name: shown(user) }, but: user.id, tag: 'offers' });
   });
   on('PATCH', '/api/cases/:cid/offers/:xid', { staff: true }, ({ c, p, body }) => {
     const done = db.run('UPDATE offers SET status=? WHERE id=? AND case_id=?', oneOf(body.status, ['open', 'contacted'], 'status'), p.xid, c.id);
@@ -1104,6 +1196,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.insert('messages', m);
     const row = db.get(`${MSG} WHERE m.id=?`, m.id), roles = roleMap(c.id);
     eachStream(c.id, (s, u, st, r, can2) => { if (can2.chat && (!m.staff || st)) push(s, 'message', msgView(row, u, st, roles)); });
+    if (m.staff) notify.tell(c, { topic: 'team', text: 'Team chat – {name}: {text}', params: { name: shown(user), text: m.text || '📷' }, but: user.id, tag: 'team-chat' });
+    else notify.tell(c, { topic: 'chat', text: '{name}: {text}', params: { name: shown(user), text: m.text || '📷' }, but: user.id });
     return { id: m.id };
   });
   on('DELETE', '/api/cases/:cid/messages/:xid', { user: true }, ({ c, p, user, staff }) => {
@@ -1278,5 +1372,5 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     server.close(() => { db.close(); ok(); });
     server.closeAllConnections();
   });
-  return { server, db, close, tidy };
+  return { server, db, close, tidy, silent };
 }

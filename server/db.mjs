@@ -78,6 +78,16 @@ CREATE TABLE IF NOT EXISTS log(
 CREATE TABLE IF NOT EXISTS archives(
   id TEXT PRIMARY KEY, case_id TEXT REFERENCES cases(id) ON DELETE SET NULL, t INTEGER NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL,
   stamp TEXT NOT NULL, checked_t INTEGER);
+-- Devices that get notifications. Signing out on a device ends them there.
+CREATE TABLE IF NOT EXISTS pushes(
+  address TEXT PRIMARY KEY, kind TEXT NOT NULL, keys TEXT NOT NULL DEFAULT '{}', lang TEXT NOT NULL DEFAULT 'en',
+  user_id TEXT NOT NULL REFERENCES users(id), token TEXT NOT NULL REFERENCES tokens(token) ON DELETE CASCADE, t INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS pushes_user ON pushes(user_id);
+-- What somebody wants to hear about in one search, once they have changed it.
+CREATE TABLE IF NOT EXISTS follows(
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id), topics TEXT NOT NULL, PRIMARY KEY(case_id, user_id));
+-- Who wants to know when somebody goes missing near them. A rounded place, never their exact one.
+CREATE TABLE IF NOT EXISTS nearby(user_id TEXT PRIMARY KEY REFERENCES users(id), lat REAL NOT NULL, lng REAL NOT NULL, km INTEGER NOT NULL);
 -- Numbers that outlive the searches they came from. Nothing about anybody.
 CREATE TABLE IF NOT EXISTS totals(name TEXT PRIMARY KEY, n INTEGER NOT NULL);
 `;

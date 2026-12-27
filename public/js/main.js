@@ -282,6 +282,8 @@ const ACT = {
   async 'drop-device'(id) { await api('DELETE', `/api/me/devices/${id}`); await D.devices(); },
   async 'admin-key'() { if (await D.adminKey()) { toast(t('You are signed in as operator')); afterMe(); } },
   operators: D.operators,
+  async notifications() { if (await D.notifications(locate)) toast(t('Saved')); },
+  async follow() { if (await needMe(t('Choose how the team sees you.')) && await D.follow()) toast(t('Saved')); },
   async 'invite-operator'() { const { code } = await api('POST', '/api/operators'); D.showLink(t('Invite an operator'), t('Send it only to the person you mean. Works once, for 24 hours. They will need an account.'), `${location.origin}/join/${code}`); },
   async 'drop-operator'(id) { if (await D.confirmBox(t('Remove this operator?'), t('They keep their account and their role in single searches.'), t('Remove'), 'red')) await api('DELETE', `/api/operators/${id}`); await D.operators(); },
   async 'device-link'() { const { code } = await api('POST', '/api/me/link'); D.showLink(t('Use on another device'), t('Scan it with the other phone, or open the link there. Works once, for 15 minutes. Don’t give it to anyone: they could act in your name.'), `${location.origin}/join/${code}`); },
