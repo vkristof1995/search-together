@@ -1,0 +1,125 @@
+package core
+
+import java.io.File
+import java.nio.file.Files
+import kotlin.math.abs
+import kotlin.test.*
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
+
+class CoreTest {
+    private fun folder() = Files.createTempDirectory("walks").toFile()
+    private fun fix(i: Int) = Fix(47.5 + i * 1e-4, 19.0, 5.0, i * 6000L)
+
+    private class Fake : Server {
+        var fail: ApiError? = null; var loseAnswer = false
+        val calls = mutableListOf<String>(); val times = mutableListOf<Long>(); val bodies = mutableListOf<JsonObject>()
+        override suspend fun send(method: String, path: String, body: ByteArray?): String {
+            fail?.let { throw it }
+            calls += path
+            if (path != "/api/photos") {
+                val o = json.parseToJsonElement(String(body!!)).jsonObject
+                bodies += o
+                o["points"]?.jsonArray?.forEach { times += it.jsonObject["t"]!!.jsonPrimitive.long }
+            }
+            if (loseAnswer) { loseAnswer = false; throw offline }
+            return """{"id":"s1","every":2000,"photo":"x.jpg"}"""
+        }
+        val offline = ApiError(null, "No internet connection")
+    }
+
+    @Test fun agreesWithTheServer() {
+        val v = json.parseToJsonElement(File("../../test/vectors/geo.json").readText()).jsonObject
+        fun JsonElement.nums() = jsonArray.map { it.jsonPrimitive.double }
+        fun JsonElement.d(k: String) = jsonObject[k]!!.jsonPrimitive.double
+        fun JsonElement.fix() = Fix(d("lat"), d("lng"), d("acc"), d("t").toLong())
+        fun JsonElement.cell() = jsonArray.let { Cell(it[0].jsonPrimitive.int, it[1].jsonPrimitive.int) }
+        for (e in v["toCell"]!!.jsonArray.map { it.jsonObject }) {
+            val c = e["cell"]!!.cell(); val (lat, lng) = Geo.center(c.x.toDouble(), c.y.toDouble()); val m = e["center"]!!.nums()
+            assertEquals(c, Geo.cell(e["lat"]!!.jsonPrimitive.double, e["lng"]!!.jsonPrimitive.double))
+            assertTrue(abs(lat - m[0]) < 1e-9 && abs(lng - m[1]) < 1e-9)
+        }
+        for (e in v["distance"]!!.jsonArray.map { it.jsonObject }) {
+            val a = e["from"]!!.nums(); val b = e["to"]!!.nums()
+            assertEquals(e["meters"]!!.jsonPrimitive.double, Geo.distance(a[0], a[1], b[0], b[1]), 1e-3)
+        }
+        val cases = v["searchedCells"]!!.jsonArray.map { it.jsonObject }
+        assertTrue(cases.size >= 14)
+        for (e in cases) {
+            val prev = e["prev"]?.takeIf { it !is JsonNull }?.fix()
+            assertEquals(e["cells"]!!.jsonArray.map { it.cell() }, Geo.searchedCells(prev, e["next"]!!.fix(), Mode.valueOf(e["mode"]!!.jsonPrimitive.content)), e["name"].toString())
+        }
+    }
+
+    @Test fun aWalkWithoutSignalSurvivesARestart() = runBlocking {
+        val dir = folder(); val server = Fake().apply { fail = offline }
+        val a = WalkStore(dir)
+        a.start("c", Mode.foot, 1)
+        for (i in 0 until 900) a.add(fix(i))
+        assertEquals(WalkStore.Outcome.Later, a.upload(server, 50))
+
+        val b = WalkStore(dir) // the app was killed
+        assertNotNull(b.current)
+        assertEquals(900, b.waiting())
+        b.add(fix(900))
+        b.finish()
+        server.fail = null
+        assertEquals(WalkStore.Outcome.Idle, b.upload(server, null))
+        assertEquals((0..900).map { it * 6000L }, server.times)
+        assertEquals(listOf("/api/cases/c/sessions") + List(3) { "/api/sessions/s1/points" } + "/api/sessions/s1/stop", server.calls)
+        assertEquals(0, dir.list()!!.size)
+    }
+
+    @Test fun aHalfWrittenLineLosesOnlyItself() {
+        val dir = folder(); val a = WalkStore(dir); val w = a.start("c", Mode.foot, 1)
+        a.add(fix(0))
+        File(dir, "${w.once}.points").appendText("""{"lat":47.""")
+        val b = WalkStore(dir)
+        b.add(fix(1))
+        assertEquals(listOf(fix(0), fix(1)), b.points(w))
+    }
+
+    @Test fun aLostAnswerIsSentAgainAndARejectionIsFinal() = runBlocking {
+        val server = Fake(); val store = WalkStore(folder())
+        store.start("c", Mode.foot, 1)
+        store.upload(server, null)
+        store.add(fix(0))
+        server.loseAnswer = true
+        assertEquals(WalkStore.Outcome.Later, store.upload(server, null))
+        assertEquals(1, store.waiting())
+        server.fail = ApiError(503, "no")
+        assertEquals(WalkStore.Outcome.Later, store.upload(server, null))
+        server.fail = ApiError(410, "no")
+        assertEquals(WalkStore.Outcome.Rejected("no"), store.upload(server, null))
+        assertNull(store.current)
+    }
+
+    @Test fun outboxKeepsWhatCouldNotBeSent() = runBlocking {
+        val dir = folder(); val server = Fake(); val box = Outbox(dir)
+        box.add("/x", buildJsonObject { put("text", "a") }, byteArrayOf(1))
+        server.fail = ApiError(503, "no")
+        assertEquals(emptyList(), box.flush(server))
+        assertEquals(1, box.count)
+        server.fail = null
+        assertEquals(emptyList(), Outbox(dir).flush(server))
+        assertEquals("x.jpg", server.bodies[0]["photo"]!!.jsonPrimitive.content)
+        assertEquals(32, server.bodies[0]["once"]!!.jsonPrimitive.content.length)
+        box.add("/x", buildJsonObject { put("text", "b") })
+        server.fail = ApiError(403, "no")
+        assertEquals(listOf("no"), box.flush(server))
+        assertEquals(0, dir.list()!!.size)
+    }
+
+    @Test fun appliesMovementAndSquares() {
+        val whole = """{"case":{"id":"c","name":"A","age":null,"seen_at":1,"seen_lat":47,"seen_lng":19,"status":"active"},"can":{"review":true,"details":true,"place":true,"health":false,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[{"id":"p","type":"found","status":"open","t":1,"hidden":true}],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":1,"meters":3493,"cells":7}}"""
+        val people = """[{"n":1,"id":"a","meters":5,"t":1,"lat":47,"lng":19,"live":true,"name":null},{"n":2,"id":"b","meters":5,"t":1,"lat":47,"lng":19,"live":true}]"""
+        var l = Live.load(whole, "[[10,20,2,123]]", people)
+        l = l.apply("moved", """{"t":9,"set":[],"gone":[2],"origin":[4750000,1905000],"at":[1,10,-20,42]}""")
+        assertEquals(1, l.searchers.size)
+        assertEquals(47.5001, l.searchers[0].lat, 1e-9); assertEquals(19.0498, l.searchers[0].lng, 1e-9)
+        l = l.apply("moved", """{"t":9,"set":[],"gone":[],"origin":null,"at":[]}""").apply("cells", """{"t":9,"c":[100,200,1,1,-1,3]}""").apply("new", "{}")
+        assertEquals(mapOf(Cell(10, 20) to 2, Cell(100, 200) to 1, Cell(101, 199) to 3), l.cells)
+        l = l.cover(listOf(Cell(10, 20), Cell(5, 5)))
+        assertEquals(2, l.cells[Cell(10, 20)]); assertEquals(1, l.cells[Cell(5, 5)])
+    }
+}

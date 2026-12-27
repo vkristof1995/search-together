@@ -1,0 +1,74 @@
+package core
+
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import okhttp3.CookieJar
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+/** code null: no answer at all. The message is an English text, the key of the dictionary. */
+class ApiError(val code: Int?, override val message: String, val params: Map<String, String> = emptyMap()) : Exception(message) {
+    /** Worth sending again later. Everything else in the 4xx range is final. */
+    val temporary get() = code == null || code == 428 || code == 429 || code >= 500
+}
+
+interface Server { suspend fun send(method: String, path: String, body: ByteArray? = null): String }
+
+suspend fun Server.post(path: String, method: String = "POST", body: JsonObjectBuilder.() -> Unit = {}) = send(method, path, buildJsonObject(body).toString().toByteArray())
+inline fun <reified T> decode(text: String): T = try { json.decodeFromString<T>(text) } catch (e: IllegalArgumentException) { throw ApiError(500, "Server error") }
+
+/** `userAgent` must contain the word Android: the list of signed-in devices is made from it. */
+class HttpServer(val base: String, private val userAgent: String, cookies: CookieJar) : Server {
+    val client = OkHttpClient.Builder().cookieJar(cookies).callTimeout(20, TimeUnit.SECONDS)
+        .addInterceptor { it.proceed(it.request().newBuilder().header("User-Agent", userAgent).build()) }.build()
+    private val photos = client.newBuilder().callTimeout(120, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
+    private val live = client.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build() // a ping comes every 15 seconds
+
+    fun url(path: String) = base.trimEnd('/') + path
+
+    override suspend fun send(method: String, path: String, body: ByteArray?): String = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url(path)).method(method, if (method == "GET") null else (body ?: ByteArray(0)).toRequestBody()).build()
+        val (code, text) = try { (if (path == "/api/photos") photos else client).newCall(request).execute().use { it.code to it.body.string() } }
+            catch (_: IOException) { throw ApiError(null, "No internet connection") }
+        if (code in 200..299) return@withContext text
+        val o = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+        val message = o?.get("error")?.jsonPrimitive?.content ?: throw ApiError(code, "Error ({code})", mapOf("code" to "$code"))
+        throw ApiError(code, message, (o["params"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.content } ?: emptyMap())
+    }
+
+    /** Server-sent events until the connection breaks. */
+    fun events(caseId: String) = callbackFlow<Pair<String, String>> {
+        val call = live.newCall(Request.Builder().url(url("/api/cases/$caseId/stream")).build())
+        Thread {
+            try {
+                call.execute().use { r ->
+                    if (r.code == 404) throw ApiError(404, "No such search")
+                    if (!r.isSuccessful) throw IOException("${r.code}")
+                    var name = ""
+                    val source = r.body.source()
+                    while (true) {
+                        val line = source.readUtf8Line() ?: break
+                        if (line.startsWith("event: ")) name = line.substring(7)
+                        else if (line.startsWith("data: ")) trySendBlocking(name to line.substring(6))
+                    }
+                }
+                close()
+            } catch (e: Exception) { close(e) }
+        }.start()
+        awaitClose { call.cancel() }
+    }.flowOn(Dispatchers.IO)
+}
+
+/** The server stores things with the same key only once, so sending again after a lost answer is safe. */
+fun onceKey() = UUID.randomUUID().toString().replace("-", "")

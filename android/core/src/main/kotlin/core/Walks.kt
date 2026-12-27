@@ -1,0 +1,188 @@
+package core
+
+import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+
+@Serializable data class Walk(
+    val once: String, val caseId: String, val mode: Mode, val people: Int, val started: Long,
+    val sid: String? = null, val done: Boolean = false,
+    /** How many bytes of the points file the server has already received. */
+    val sent: Long = 0,
+)
+
+/** Written whole or not at all, so an empty battery cannot leave half a file. */
+fun File.replace(data: ByteArray) {
+    val tmp = File(path + ".tmp")
+    FileOutputStream(tmp).use { it.write(data); it.fd.sync() }
+    check(tmp.renameTo(this)) { "Could not write $name" }
+}
+
+/**
+ * Walks on the phone's disk. Every point is appended to a file before anything else happens to it, so neither a
+ * killed app nor an empty battery loses more than the last line. Each walk has a small `.json` and a `.points` file.
+ */
+class WalkStore(private val dir: File, private val now: () -> Long = System::currentTimeMillis) {
+    sealed interface Outcome { data object Idle : Outcome; data object Later : Outcome; data class Rejected(val why: String) : Outcome }
+
+    private val walks: MutableList<Walk>
+    private var out: FileOutputStream? = null
+    private val sending = Mutex()
+    @Volatile var every = 0L; private set
+
+    init {
+        dir.mkdirs()
+        walks = dir.listFiles { f -> f.extension == "json" }.orEmpty()
+            .mapNotNull { runCatching { json.decodeFromString<Walk>(it.readText()) }.getOrNull() }.sortedBy { it.started }.toMutableList()
+    }
+
+    private fun file(w: Walk, ext: String) = File(dir, "${w.once}.$ext")
+    private fun save(w: Walk) = file(w, "json").replace(json.encodeToString(w).toByteArray())
+    @Synchronized private fun update(once: String, change: (Walk) -> Walk) {
+        val i = walks.indexOfFirst { it.once == once }
+        if (i >= 0) { walks[i] = change(walks[i]); save(walks[i]) }
+    }
+    @Synchronized private fun first() = walks.firstOrNull()
+
+    val current: Walk? @Synchronized get() = walks.lastOrNull { !it.done }
+
+    @Synchronized fun start(caseId: String, mode: Mode, people: Int): Walk {
+        finish()
+        val w = Walk(onceKey(), caseId, mode, people, now())
+        file(w, "points").writeBytes(ByteArray(0))
+        save(w)
+        walks += w
+        return w
+    }
+
+    @Synchronized fun add(p: Fix) {
+        val w = current ?: return
+        val o = out ?: FileOutputStream(file(w, "points"), true).also {
+            out = it
+            // A line cut in half by an empty battery must not swallow the next one.
+            if (file(w, "points").length() > 0) it.write('\n'.code)
+        }
+        o.write((json.encodeToString(p) + "\n").toByteArray())
+        o.fd.sync()
+    }
+
+    @Synchronized fun finish() {
+        val w = current ?: return
+        out?.close(); out = null
+        update(w.once) { it.copy(done = true) }
+    }
+
+    fun points(w: Walk) = read(w, 0, Int.MAX_VALUE).first
+
+    /** Number of points the server does not have yet. */
+    fun waiting(): Int { val all = synchronized(this) { walks.toList() }; return all.sumOf { read(it, it.sent, Int.MAX_VALUE).first.size } }
+
+    private fun read(w: Walk, from: Long, max: Int): Pair<List<Fix>, Long> {
+        val f = file(w, "points")
+        if (!f.exists() || f.length() <= from) return emptyList<Fix>() to from
+        val data = RandomAccessFile(f, "r").use { r -> r.seek(from); ByteArray((r.length() - from).toInt()).also(r::readFully) }
+        val points = mutableListOf<Fix>(); var start = 0
+        while (points.size < max) {
+            var i = start
+            while (i < data.size && data[i] != '\n'.code.toByte()) i++
+            if (i >= data.size) break
+            runCatching { json.decodeFromString<Fix>(String(data, start, i - start)) }.getOrNull()?.let(points::add)
+            start = i + 1
+        }
+        return points to from + start
+    }
+
+    @Serializable private data class Started(val id: String)
+    @Serializable private data class Answer(val every: Long = 0)
+
+    /** Uploads the walks in the order they were made. Safe to call at any time and as often as you like. */
+    suspend fun upload(server: Server, battery: Int?): Outcome {
+        if (!sending.tryLock()) return Outcome.Idle
+        try {
+            while (true) {
+                val once = first()?.once ?: return Outcome.Idle
+                try {
+                    val f = first()!!
+                    if (f.sid == null) {
+                        val s = decode<Started>(server.post("/api/cases/${f.caseId}/sessions") {
+                            put("mode", f.mode.name); put("people", f.people); put("once", f.once); put("late", maxOf(0, now() - f.started))
+                        })
+                        update(once) { it.copy(sid = s.id) }
+                    }
+                    while (true) {
+                        val w = first()!!
+                        val (points, end) = read(w, w.sent, 400)
+                        if (points.isEmpty()) break
+                        val a = decode<Answer>(server.post("/api/sessions/${w.sid}/points") {
+                            put("now", now()); put("battery", battery); put("points", json.encodeToJsonElement(points))
+                        })
+                        every = a.every
+                        update(once) { it.copy(sent = end) }
+                    }
+                    val w = first()!!
+                    if (!w.done) return Outcome.Idle
+                    if (read(w, w.sent, 1).first.isNotEmpty()) continue // points that arrived in the meantime
+                    server.post("/api/sessions/${w.sid}/stop")
+                    remove(once)
+                } catch (e: ApiError) {
+                    if (e.temporary) return Outcome.Later
+                    remove(once)
+                    return Outcome.Rejected(e.message)
+                } catch (e: java.io.IOException) { return Outcome.Later } // the disk is full, for example
+            }
+        } finally { sending.unlock() }
+    }
+
+    @Synchronized private fun remove(once: String) {
+        val w = walks.firstOrNull { it.once == once } ?: return
+        if (!w.done) { out?.close(); out = null }
+        file(w, "json").delete(); file(w, "points").delete()
+        walks.remove(w)
+    }
+}
+
+/** Reports and messages. Everything is written to disk first and removed when the server has it. */
+class Outbox(private val dir: File, private val now: () -> Long = System::currentTimeMillis) {
+    @Serializable private data class Item(val path: String, val body: JsonObject, val at: Long, val photo: Boolean)
+    private val lock = Mutex()
+    init { dir.mkdirs() }
+
+    private fun files() = dir.listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }
+    val count get() = files().size
+
+    /** `photo`: JPEG, already shrunk and without metadata. */
+    fun add(path: String, body: JsonObject, photo: ByteArray? = null) {
+        val at = now(); val name = "$at-${onceKey().take(6)}"
+        photo?.let { File(dir, "$name.jpg").replace(it) } // first, so an item never exists without its picture
+        File(dir, "$name.json").replace(json.encodeToString(Item(path, JsonObject(body + ("once" to JsonPrimitive(onceKey()))), at, photo != null)).toByteArray())
+    }
+
+    @Serializable private data class Uploaded(val photo: String)
+
+    /** Returns the messages of what the server refused for good. */
+    suspend fun flush(server: Server): List<String> {
+        if (!lock.tryLock()) return emptyList()
+        try {
+            val refused = mutableListOf<String>()
+            for (f in files()) {
+                val picture = File(dir, f.nameWithoutExtension + ".jpg")
+                val item = runCatching { json.decodeFromString<Item>(f.readText()) }.getOrNull()
+                if (item != null) try {
+                    val extra = mutableMapOf<String, JsonElement>()
+                    if (item.photo) extra["photo"] = JsonPrimitive(decode<Uploaded>(server.send("POST", "/api/photos", picture.readBytes())).photo)
+                    extra["late"] = JsonPrimitive(maxOf(0, now() - item.at))
+                    server.send("POST", item.path, JsonObject(item.body + extra).toString().toByteArray())
+                } catch (e: ApiError) {
+                    if (e.temporary) return refused
+                    refused += e.message
+                }
+                f.delete(); picture.delete()
+            }
+            return refused
+        } finally { lock.unlock() }
+    }
+}
