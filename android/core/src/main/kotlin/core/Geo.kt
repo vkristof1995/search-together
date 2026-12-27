@@ -50,7 +50,7 @@ object Geo {
         }
     }
 
-    private fun inside(lat: Double, lng: Double, poly: List<List<Double>>): Boolean {
+    fun inside(lat: Double, lng: Double, poly: List<List<Double>>): Boolean {
         var inside = false; var j = poly.lastIndex
         for (i in poly.indices) {
             val (yi, xi) = poly[i]; val (yj, xj) = poly[j]

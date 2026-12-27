@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         loadTexts(this) // the language may have changed since the process started
         if (state == null) link(intent)
-        setContent { CompositionLocalProvider(LocalModel provides model) { Theme { Root(); AskForNotifications() } } }
+        setContent { CompositionLocalProvider(LocalModel provides model) { Theme { Root(); AskForNotifications(); AskForPlace() } } }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); link(intent) }
     /** From a link, or from a notification that was tapped. */
@@ -105,6 +105,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (!model.online) item(span = whole) { Panel { Item({ Text(t("Can’t reach the server")) }, supportingContent = { Text(t("The app keeps trying by itself.")) }, leadingContent = { Icon(Icons.Default.WifiOff, null, tint = MaterialTheme.colorScheme.error) }, trailingContent = { FilledTonalButton({ scope.launch { busy = true; model.refresh(); busy = false } }) { Text(t("Try again")) } }) } }
                 if (!model.loaded) item(span = whole) { Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { CircularProgressIndicator() } }
+                items(model.duty.sorted(), { "duty$it" }, { GridItemSpan(maxLineSpan) }) { id -> Available(id, model.list.firstOrNull { it.id == id }?.let { t("You are available in the search for {name}", "name" to it.name) } ?: t("You are available")) }
                 model.found?.let { n -> item(span = whole) { Panel { Item({ Text(t("People found so far: {n}", "n" to n), style = MaterialTheme.typography.titleMedium) }, leadingContent = { Icon(Icons.Default.Favorite, null, tint = androidx.compose.ui.res.colorResource(R.color.green)) }) } } }
                 items(model.list.filter { it.status == "active" }, { it.id }) { c -> Panel { Entry(c) } }
                 val closed = model.list.filter { it.status != "active" && it.deleted_t == null }

@@ -22,7 +22,7 @@ Both apps can also run a search: drawing areas, checking reports, invitations an
 ## Rules
 
 - One screen answers one question. The main button is "Start searching"; the emergency number is always one tap away.
-- **Location only while recording.** Never ask for "Always". iOS: "While using the app" with the background location mode and the blue indicator. Android: a foreground service of type `location`, started while the app is visible, with a notification that shows it is on and can stop it. Say why before the system asks.
+- **Location only while recording, or while the person is available to the team** (they turned that on themselves, and turn it off in one tap: on the home page, in the search, on Android in the notification too). Never ask for "Always". While somebody only waits, the phone measures rarely (iOS: to about a hundred metres, Android: once a minute) and only the newest place is sent, never a queue. iOS: "While using the app" with the background location mode and the blue indicator. Android: a foreground service of type `location`, started while the app is visible, with a notification that shows it is on and can stop it. Say why before the system asks.
 - Points are on disk before they are uploaded. Killing the app, restarting the phone or an empty battery must not lose a walk. When the app opens again, it continues or offers to finish it, and says so if there was a gap.
 - Honest about GPS: show when the signal is lost or permission is missing. Never show ground as covered when it was not.
 - No analytics, no advertising, no crash reporting service. Nothing goes to third parties except map tiles and, for those who turn them on, notifications through Apple or Google.

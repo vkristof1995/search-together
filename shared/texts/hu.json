@@ -805,5 +805,8 @@
   "They are not available right now. Call them.": "Most nem elérhető. Hívd fel!",
   "The team has called it off in the meantime": "A stáb közben lemondta",
   "It is already settled": "Ez már lezárult",
-  "Sent by the team": "A stáb kérései"
+  "Sent by the team": "A stáb kérései",
+  "The team sees where you are, also with the screen off.": "A stáb látja, hol vagy, kikapcsolt képernyővel is.",
+  "You are available in the search for {name}": "Elérhető vagy {name} keresésében",
+  "Your position is recorded while you are searching, also with the screen off, and others see where you have looked. If you say that you are available, the team sees where you are until you turn it off.": "Keresés közben rögzíti a helyzetedet, kikapcsolt képernyővel is, és a többiek látják, merre néztél már körül. Ha elérhetőnek jelölöd magad, a stáb látja, hol vagy, amíg ki nem kapcsolod."
 }

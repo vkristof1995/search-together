@@ -62,7 +62,15 @@ public struct Member: Decodable, Identifiable, Equatable, Sendable {
 }
 public struct Help: Decodable, Identifiable, Equatable, Sendable {
     public let id, text, phone, status, name: String
-    public let lat, lng, t: Double, mine: Bool
+    public var lat, lng: Double, at_t: Double?
+    public let t: Double, mine: Bool, ready: Bool?, order: Order?
+    /// Where the team asked them to go. They decide every time.
+    public struct Order: Decodable, Identifiable, Equatable, Sendable {
+        public let id, text, status: String, lat, lng, t: Double
+    }
+    public enum Job: Sendable { case free, asked, moving }
+    /// What somebody the team may send is doing; nil: they may only be called. A finished or refused request leaves them free for the next one.
+    public var job: Job? { ready != true ? nil : order?.status == "sent" ? .asked : order?.status == "accepted" ? .moving : .free }
 }
 public struct Message: Decodable, Identifiable, Equatable, Sendable {
     public let id, text: String
@@ -86,6 +94,8 @@ public struct Live: Sendable {
     public let role: String?, mine: [String]
     public private(set) var pins: [Pin], resources: [Resource], areas: [Job], tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
     public private(set) var team: [Member], offers: [Help], settings: Settings?
+    /// My offer, when the team may send me somewhere.
+    public var duty: Help? { info.status == "active" ? offers.first { $0.mine && $0.ready == true } : nil }
     /// Runs this search: admin or moderator.
     public var staff: Bool { role == "admin" || role == "moderator" }
     public private(set) var searchers: [Searcher] = []
@@ -117,6 +127,7 @@ public struct Live: Sendable {
     private struct Moved: Decodable { let t: Double, set: [Searcher], gone: [Int], origin: [Double]?, at: [Double] }
     private struct Squares: Decodable { let c: [Int] }
     private struct Gone: Decodable { let id: String }
+    private struct At: Decodable { let id: String, lat, lng, t: Double }
 
     /// Events of an unknown kind are ignored: a newer server may send more.
     public mutating func apply(_ event: String, _ data: Data) throws {
@@ -130,6 +141,10 @@ public struct Live: Sendable {
         case "grounds": grounds = try value()
         case "team": team = try value()
         case "offers": offers = try value()
+        case "offer-at":
+            let a: At = try value()
+            guard let i = offers.firstIndex(where: { $0.id == a.id }) else { return }
+            (offers[i].lat, offers[i].lng, offers[i].at_t) = (a.lat, a.lng, a.t)
         case "stats": stats = try value()
         case "searchers": searchers = try value()
         case "message":

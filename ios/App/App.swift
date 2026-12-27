@@ -93,6 +93,9 @@ struct Home: View {
                         Button(t("Try again")) { Task { await model.refresh() } }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                     }.padding(.vertical, 4)
                 }
+                ForEach(Array(model.duty).sorted(), id: \.self) { id in
+                    Available(id: id, title: model.list.first { $0.id == id }.map { t("You are available in the search for {name}", ["name": $0.name]) } ?? t("You are available")).padding(.vertical, 4)
+                }
                 if let n = model.found { Label { Text(t("People found so far: {n}", ["n": n])) } icon: { Image(systemName: "heart.fill").foregroundStyle(.green) }.font(.headline) }
                 Section {
                     ForEach(model.list.filter { $0.status == "active" }) { c in

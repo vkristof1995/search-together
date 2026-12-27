@@ -28,6 +28,10 @@ export default {
     "#8a3ffc",
     "#c39bff"
   ],
+  "asked": [
+    "#b25000",
+    "#ffb340"
+  ],
   "teal": [
     "#0b7285",
     "#64d2ff"

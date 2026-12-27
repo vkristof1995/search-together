@@ -56,7 +56,7 @@ public enum Geo {
         return out
     }
 
-    static func inside(_ lat: Double, _ lng: Double, _ poly: [[Double]]) -> Bool {
+    public static func inside(_ lat: Double, _ lng: Double, _ poly: [[Double]]) -> Bool {
         var inside = false, j = poly.count - 1
         for i in poly.indices {
             let (yi, xi, yj, xj) = (poly[i][0], poly[i][1], poly[j][0], poly[j][1])

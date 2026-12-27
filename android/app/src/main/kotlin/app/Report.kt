@@ -162,17 +162,22 @@ fun copy(context: Context, text: String) = context.getSystemService(ClipboardMan
 @Composable fun Offer(live: Live, close: () -> Unit) {
     val model = LocalModel.current; val old = live.offers.firstOrNull { it.mine }
     var text by rememberSaveable { mutableStateOf(old?.text.orEmpty()) }; var phone by rememberSaveable { mutableStateOf(old?.phone ?: model.me?.phone.orEmpty()) }
-    var at by remember { mutableStateOf<LatLng?>(null) }
+    var at by remember { mutableStateOf<LatLng?>(null) }; var ready by rememberSaveable { mutableStateOf(old?.ready == true) }; val hear = switcher {}
     Page(t(if (old == null) "Offer other help" else "Your offer of help"), close) { padding ->
         Form(padding) {
             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                for (w in listOf("Dog", "Drone", "Search by boat", "Off-road vehicle", "Transport", "Accommodation", "Camera footage", "First aid", "Food", "Posters", "Phone calls"))
+                for (w in listOf("Dog", "Drone", "Search by boat", "Off-road vehicle", "Transport", "Accommodation", "Camera footage", "First aid", "Food", "Posters", "Phone calls", "On foot"))
                     SuggestionChip({ if (t(w) !in text) text = listOf(text, t(w)).filter { it.isNotEmpty() }.joinToString(", ") }, { Text(t(w)) })
             }
             Field(text, { text = it }, t("Dog, boat, transport, camera footage, anything"), lines = 2)
             Field(phone, { phone = it }, t("Phone number"), KeyboardType.Phone, hint = t("Only the team sees it, so they can call you. Deleted when the search ends."))
+            Toggle(t("The team may send me where I am needed"), ready, t(AVAILABLE)) { ready = it }
             Place(live, old?.let { LatLng(it.lat, it.lng) } ?: here(live)) { at = it }
-            Big(t("Send"), text.isNotBlank() && phone.isNotBlank() && at != null) { val p = at ?: return@Big; model.launch { send("offers") { put("text", text); put("phone", phone); put("lat", p.latitude); put("lng", p.longitude) }; close() } }
+            Big(t("Send"), text.isNotBlank() && phone.isNotBlank() && at != null) { val p = at ?: return@Big; model.launch { send("offers") { put("text", text); put("phone", phone); put("lat", p.latitude); put("lng", p.longitude); put("ready", ready) }
+                if (unsent == 0 && online) toast = t(if (ready) "Thank you! You will be asked when you are needed." else "Thank you! The team will contact you.")
+                if (ready && canPush && !pushOn) hear() // a request has to be heard
+                close()
+            } }
         }
     }
 }

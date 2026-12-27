@@ -57,6 +57,7 @@ fun LazyListScope.details(live: Live, desk: Desk) {
     if (c.status == "active") item {
         val model = LocalModel.current; val mine = live.offers.firstOrNull { it.mine }
         Go(t(if (mine == null) "Offer other help" else "Your offer of help"), Icons.Default.VolunteerActivism) { desk.open("offer") }
+        if (mine != null) Box(Modifier.padding(horizontal = 16.dp)) { val hear = switcher {}; Toggle(t("The team may send me where I am needed"), mine.ready, t(AVAILABLE)) { on -> model.launch { if (available(on, c.id) && on && canPush && !pushOn) hear() } } }
         if (mine != null) Go(t("Withdraw my offer"), Icons.Default.Close, danger = true) { model.launch { act("DELETE", "offers/${mine.id}") } }
     }
     item {
@@ -186,6 +187,7 @@ fun LazyListScope.people(live: Live, desk: Desk) {
                 trailingContent = { Row { Button({ model.role(m.user_id, "trusted") }) { Text(t("Let in")) }; IconButton({ model.role(m.user_id, null) }) { Icon(Icons.Default.Close, t("Refuse")) } } })
         }
     }
+    resources(live, desk)
     item { Heading(t("On the ground") + " · " + live.stats.live) }
     if (live.searchers.isEmpty()) item { Text(t("Nobody is searching right now"), Modifier.padding(16.dp)) }
     items(live.searchers.sortedWith(compareByDescending<Searcher> { it.live }.thenByDescending { it.t }).take(100), { "out" + it.id }) { s ->
@@ -199,14 +201,6 @@ fun LazyListScope.people(live: Live, desk: Desk) {
             },
             leadingContent = { Icon(Icons.Default.Circle, null, Modifier.size(14.dp), androidx.compose.ui.res.colorResource(if (s.live) R.color.live else R.color.gone)) },
             trailingContent = { Row { Call(s.phone); s.user_id?.let { RoleMenu(live, it, member?.role, member?.account == 1) } } })
-    }
-    item { Heading(t("Offers of help") + " · " + live.offers.size) }
-    item("query") { if (live.offers.isEmpty()) Text(t("Offers appear here as people volunteer."), Modifier.padding(16.dp)) else Box(Modifier.padding(horizontal = 16.dp)) { Field(desk.query, { desk.query = it }, t("What do you need?")) } }
-    fun away(o: Help) = Geo.distance(live.info.seen_lat, live.info.seen_lng, o.lat, o.lng)
-    items(live.offers.filter { it.text.contains(desk.query.trim(), true) }.sortedWith(compareBy<Help> { it.status == "contacted" }.thenBy(::away)), { "offer" + it.id }) { o ->
-        val model = LocalModel.current; val done = o.status == "contacted"
-        Item({ Text(o.text, maxLines = 3, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.look(LatLng(o.lat, o.lng)) }, supportingContent = { Text(who(o.name) + " · " + km(away(o)) + if (done) " · " + t("contacted") else "") },
-            trailingContent = { Row { Call(o.phone); IconButton({ model.launch { change("offers", o.id, if (done) "open" else "contacted") } }) { Icon(if (done) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, t(if (done) "Not contacted yet" else "Mark as contacted")) } } })
     }
     item { Heading(t("Team")) }
     items(team, { "team" + it.user_id }) { m ->

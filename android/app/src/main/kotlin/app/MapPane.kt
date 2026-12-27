@@ -4,9 +4,16 @@ import android.content.Context
 import android.graphics.*
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -20,6 +27,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import core.Cell
 import core.Fix
 import core.Geo
+import core.Help
 import core.Live
 import kotlin.math.cos
 import kotlin.math.max
@@ -44,11 +52,15 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.ImageSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
 
 /** A place or an outline to show. Every new one moves the map, even to the same place. */
 class Focus(val at: List<LatLng>)
+/** Tells where the crosshair is when somebody asks. */
+class Aim { var at: () -> LatLng? = { null } }
+private class Held(val id: String, val at: LatLng)
 
 /** `draft`: the corners of an outline being drawn. Taps then go to `onTap`.
  *  `onCenter`: the map picks a place, so it reports its center and leaves the photo out. `bottom`: pixels covered by the sheet. */
@@ -56,11 +68,15 @@ class Focus(val at: List<LatLng>)
     live: Live?, me: Fix?, modifier: Modifier = Modifier, photo: Bitmap? = null, satellite: Boolean = false, follow: Int = 0, showJobs: Boolean = false, bottom: Int = 0,
     layers: Layers = Layers(), focus: Focus? = null, draft: List<LatLng>? = null, start: LatLng? = null, onTap: (LatLng) -> Unit = {}, onPin: (String) -> Unit = {},
     onCenter: ((LatLng) -> Unit)? = null,
+    /** A crosshair in the middle, to choose a place on the big map. */ aim: Aim? = null, onHelp: (String) -> Unit = {},
+    /** Somebody available was held and dragged there. */ onDrop: ((String, LatLng) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val picks = onCenter != null
     val report by rememberUpdatedState(onCenter); val tap by rememberUpdatedState(onTap); val pin by rememberUpdatedState(onPin); val drawing by rememberUpdatedState(draft != null)
+    val helped by rememberUpdatedState(onHelp); val drop by rememberUpdatedState(onDrop)
+    var held by remember { mutableStateOf<Held?>(null) } // stays in the hand during live updates
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     val view = remember {
@@ -77,13 +93,36 @@ class Focus(val at: List<LatLng>)
                 m.addOnMapClickListener { at ->
                     val p = m.projection.toScreenLocation(at); val r = 16 * density.density
                     val hit = if (drawing) null else m.queryRenderedFeatures(RectF(p.x - r, p.y - r, p.x + r, p.y + r), "pins").firstNotNullOfOrNull { it.getStringProperty("id") }
-                    hit?.let(pin); hit != null
+                    val help = if (drawing || hit != null) null else m.queryRenderedFeatures(RectF(p.x - r, p.y - r, p.x + r, p.y + r), "offers").firstNotNullOfOrNull { it.getStringProperty("id") }
+                    hit?.let(pin); help?.let(helped); hit != null || help != null
                 }
                 // The map waits after every tap in case a second one follows. Corners tapped quickly must all count.
                 val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
                     override fun onSingleTapUp(e: MotionEvent): Boolean { tap(m.projection.fromScreenLocation(PointF(e.x, e.y))); return false }
                 }).apply { setOnDoubleTapListener(null) }
-                @Suppress("ClickableViewAccessibility") setOnTouchListener { _, e -> if (drawing) taps.onTouchEvent(e); false }
+                val lift = 36 * density.density // above the finger, where it can be seen
+                fun under(e: MotionEvent) = m.projection.fromScreenLocation(PointF(e.x, e.y - lift))
+                val holds = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+                    override fun onLongPress(e: MotionEvent) {
+                        val r = 18 * density.density
+                        val id = if (drawing || drop == null) null else m.queryRenderedFeatures(RectF(e.x - r, e.y - r, e.x + r, e.y + r), "offers").firstOrNull { it.getBooleanProperty("movable") }?.getStringProperty("id")
+                        if (id == null) return
+                        held = Held(id, under(e))
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        MotionEvent.obtain(e).let { it.action = MotionEvent.ACTION_CANCEL; onTouchEvent(it); it.recycle() } // the map lets go
+                    }
+                })
+                @Suppress("ClickableViewAccessibility") setOnTouchListener { _, e ->
+                    if (drawing) taps.onTouchEvent(e) else holds.onTouchEvent(e)
+                    val h = held
+                    if (h != null) when (e.actionMasked) {
+                        MotionEvent.ACTION_MOVE -> held = Held(h.id, under(e))
+                        MotionEvent.ACTION_UP -> { held = null; drop?.invoke(h.id, under(e)) }
+                        MotionEvent.ACTION_CANCEL -> held = null
+                    }
+                    h != null
+                }
             }
         }
     }
@@ -106,7 +145,11 @@ class Focus(val at: List<LatLng>)
             view.onDestroy()
         }
     }
-    AndroidView({ view }, modifier.semantics { contentDescription = t("Map") })
+    Box(modifier) {
+        AndroidView({ view }, Modifier.fillMaxSize().semantics { contentDescription = t("Map") })
+        if (aim != null) Icon(Icons.Default.MyLocation, null, Modifier.align(Alignment.Center).padding(bottom = with(density) { bottom.toDp() }).size(48.dp), colorResource(R.color.go))
+    }
+    SideEffect { aim?.at = { map?.cameraPosition?.target } }
 
     val name = if (satellite) "map-photo" else if (isSystemInDarkTheme()) "map-dark" else "map-light"
     LaunchedEffect(map, name) { style = null; map?.setStyle(Style.Builder().fromUri("asset://$name.json")) { layers(it, context); style = it } }
@@ -134,7 +177,7 @@ class Focus(val at: List<LatLng>)
         jumped = follow
     }
     LaunchedEffect(style, photo) { style?.addImage("face", round(photo, density.density, context.getColor(R.color.red))) }
-    LaunchedEffect(style, live, me, showJobs, layers, draft) {
+    LaunchedEffect(style, live, me, showJobs, layers, draft, held) {
         val s = style ?: return@LaunchedEffect
         val l = live ?: return@LaunchedEffect
         val since = if (layers.recent) System.currentTimeMillis() - 86_400_000.0 else 0.0
@@ -143,7 +186,12 @@ class Focus(val at: List<LatLng>)
         fun polygon(p: List<List<Double>>) = Feature.fromGeometry(Polygon.fromLngLats(listOf((p + p.take(1)).filter { it.size == 2 }.map { Point.fromLngLat(it[1], it[0]) })))
         set("grounds", l.grounds.filter { it.status == "verified" && (it.t ?: since) >= since }.map { polygon(it.polygon) })
         set("areas", if (!showJobs || !layers.jobs) emptyList() else l.areas.mapNotNull { a -> a.polygon?.let(::polygon)?.apply { addStringProperty("name", a.name.orEmpty()); addStringProperty("status", a.status) } })
-        set("offers", if (!showJobs || !layers.offers || !l.staff) emptyList() else l.offers.map { point(it.lat, it.lng) })
+        val helpers = showJobs && layers.offers && l.staff
+        set("offers", if (!helpers) emptyList() else l.offers.map { o -> held?.takeIf { it.id == o.id }.let { h -> point(h?.at?.latitude ?: o.lat, h?.at?.longitude ?: o.lng) }
+            .apply { addStringProperty("id", o.id); addStringProperty("job", o.job?.name.orEmpty()); addBooleanProperty("movable", o.job != null && l.info.status == "active") } })
+        val sent = if (picks) emptyList() else l.offers.filter { (helpers || it.mine) && (it.job == Help.Job.ASKED || it.job == Help.Job.MOVING) }
+        set("goals", sent.map { point(it.order!!.lat, it.order!!.lng) })
+        set("ways", if (!helpers) emptyList() else sent.map { o -> Feature.fromGeometry(LineString.fromLngLats(listOf(Point.fromLngLat(o.lng, o.lat), Point.fromLngLat(o.order!!.lng, o.order!!.lat)))).apply { addBooleanProperty("asked", o.job == Help.Job.ASKED) } })
         set("people", if (!layers.people) emptyList() else l.searchers.filter { me == null || it.id !in l.mine }.map { p -> point(p.lat, p.lng).apply { addBooleanProperty("live", p.live) } })
         set("pins", if (!layers.pins) emptyList() else l.pins.filter { it.lat != null && it.lng != null && !it.hidden && it.status != "rejected" }
             .map { p -> point(p.lat!!, p.lng!!).apply { addStringProperty("id", p.id); addBooleanProperty("urgent", p.type == "sos" && p.status == "open") } })
@@ -174,7 +222,7 @@ class Focus(val at: List<LatLng>)
 
 private fun layers(s: Style, context: Context) {
     fun shade(id: Int) = context.getColor(id)
-    for (id in listOf("grounds", "areas", "rings", "people", "draft", "corners", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
+    for (id in listOf("grounds", "areas", "rings", "people", "draft", "corners", "ways", "goals", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
     fun below(l: Layer) = if (s.getLayer("overlay-anchor") != null) s.addLayerBelow(l, "overlay-anchor") else s.addLayer(l)
     // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
     below(FillLayer("ground-fill", "grounds").withProperties(fillColor(shade(R.color.ground)), fillOpacity(0.32f)))
@@ -186,11 +234,17 @@ private fun layers(s: Style, context: Context) {
     s.addLayer(label("ring-label", "rings", "label", 13f).withFilter(has("label")))
     fun dot(id: String, fill: PropertyValue<*>, radius: Float) =
         s.addLayer(CircleLayer(id, id).withProperties(fill, circleRadius(radius), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
+    val way = arrayOf(lineColor(shade(R.color.blue)), lineWidth(4f))
+    s.addLayer(LineLayer("way-asked", "ways").withProperties(*way, lineDasharray(arrayOf(1.5f, 1.5f))).withFilter(eq(get("asked"), literal(true))))
+    s.addLayer(LineLayer("way", "ways").withProperties(*way).withFilter(eq(get("asked"), literal(false))))
+    s.addLayer(CircleLayer("goals", "goals").withProperties(circleColor(Color.WHITE), circleRadius(8f), circleStrokeColor(shade(R.color.go)), circleStrokeWidth(5f)))
     dot("people", circleColor(switchCase(eq(get("live"), literal(true)), color(shade(R.color.live)), color(shade(R.color.gone)))), 7f)
     s.addLayer(label("area-name", "areas", "name", 14f))
     s.addLayer(FillLayer("draft", "draft").withProperties(fillColor(shade(R.color.go)), fillOpacity(0.2f)))
     dot("corners", circleColor(shade(R.color.go)), 7f)
-    dot("offers", circleColor(shade(R.color.teal)), 7f)
+    s.addLayer(CircleLayer("offers", "offers").withProperties(
+        circleColor(match(get("job"), color(shade(R.color.teal)), stop("FREE", color(shade(R.color.green))), stop("ASKED", color(shade(R.color.asked))), stop("MOVING", color(shade(R.color.blue))))),
+        circleRadius(switchCase(eq(get("movable"), literal(true)), literal(11f), literal(7f))), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
     dot("pins", circleColor(switchCase(eq(get("urgent"), literal(true)), color(shade(R.color.red)), color(shade(R.color.violet)))), 8f)
     s.addLayer(SymbolLayer("seen", "seen").withProperties(
         iconImage("face"), iconAllowOverlap(true), textField(get("label")), textFont(arrayOf("Noto Sans Bold")), textSize(14f), textAnchor(Property.TEXT_ANCHOR_TOP),

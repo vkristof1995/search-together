@@ -87,7 +87,7 @@ class Messages : FirebaseMessagingService() {
 private val names = mapOf("notice" to "Announcements", "mine" to "What concerns you", "safety" to "Calls for help, dangers, meeting points", "tasks" to "New areas and tasks",
     "end" to "Somebody was found, or the search is over", "chat" to "Chat messages", "reports" to "Confirmed reports", "progress" to "Progress of the search", "team" to "Work for the team")
 private fun hint(id: String, role: String?) = when (id) {
-    "mine" -> "Your report was confirmed, you got a role, the team lost your signal"
+    "mine" -> "The team needs you somewhere, your report was confirmed, you got a role"
     "safety", "tasks" -> if (role in listOf("admin", "moderator", "family")) null else "Only near you, while you are searching"
     "end" -> if (role == "family") "Off for relatives unless you turn it on: this news should come from a person, not from a phone." else null
     "progress" -> "Somebody goes out searching, an area is done"
@@ -96,7 +96,7 @@ private fun hint(id: String, role: String?) = when (id) {
 }
 
 /** Asks for the permission where the system wants it, then signs this phone up. */
-@Composable private fun switcher(done: (Boolean) -> Unit): () -> Unit {
+@Composable fun switcher(done: (Boolean) -> Unit): () -> Unit {
     val model = LocalModel.current; val context = LocalContext.current; val scope = rememberCoroutineScope()
     val go = { scope.launch { done(model.turnPush(true)) }; Unit }
     val ask = rememberLauncherForActivityResult(RequestPermission()) { go() } // turnPush says it when the answer was no

@@ -2,7 +2,9 @@ package app
 
 import android.app.Application
 import android.content.Context
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -85,6 +87,14 @@ class Model(private val app: Application) {
     private var recorder: Recorder? = null
     private var lastUpload = 0L
     private var stream: Job? = null
+    /** Searches whose team may send this person somewhere, and so sees where they are. Remembered, because it goes on until it is turned off. */
+    var duty by mutableStateOf(saved.getStringSet("duty", null).orEmpty().toSet()); private set
+    var askPlace by mutableStateOf(false); private set
+    private var told: Fix? = null; private var toldAt = 0L; private var pace = 15_000L; private var telling = false
+    /** How closely the place is followed: exact while walking, good while on the way, and easy on the battery while waiting. */
+    enum class Care { WALK, WAY, WAIT }
+    val care get() = if (walk != null || walks.current != null) Care.WALK else if (duty.isEmpty()) null else if (live?.duty?.job == Help.Job.MOVING) Care.WAY else Care.WAIT
+    private var running: Care? = null
     private var visible = false
     /** Alarms this person has put away. */
     var muted by mutableStateOf(emptySet<String>())
@@ -100,7 +110,7 @@ class Model(private val app: Application) {
         scope.launch {
             resumeWalk()
             scope.launch { for (p in fixes) take(p) } // one consumer, so the points stay in order
-            while (true) { sync(); if (!online && caseId == null && visible) refresh(); delay(8000) }
+            while (true) { sync(); tellTeam(); if (!online && caseId == null && visible) refresh(); delay(8000) }
         }
     }
 
@@ -125,6 +135,7 @@ class Model(private val app: Application) {
             val c = get<Config>("/api/config"); terms = c.terms; mail = c.mail; found = c.found
             me = get("/api/me")
             list = get("/api/overview")
+            if (joined && me?.terms == false && asking == null && walk == null) asking = Ask.TERMS // nothing would be accepted from them until then
             canPush = c.push?.android?.let { g -> runCatching { Push.prepare(app, g); saved.edit().putString("google", json.encodeToString(g)).apply() }.isSuccess } == true
             if (pushOn && canPush && me?.id != null) launch { if (pushedFor != me?.id || !stillOn()) renewPush() } // every new sign-in, registering too, ends the subscription of the old one
             true
@@ -161,11 +172,12 @@ class Model(private val app: Application) {
     }
     /** Changes the profile. The answer is always the new profile. */
     suspend fun update(path: String, body: JsonObjectBuilder.() -> Unit) = attempt { me = decode(server.post(path, body = body)) }
-    suspend fun signOut() { attempt { server.post("/api/logout") }; leave() }
+    suspend fun signOut() { for (id in duty) available(false, id); attempt { server.post("/api/logout") }; leave() }
     suspend fun upload(photo: ByteArray): String = json.parseToJsonElement(server.send("POST", "/api/photos", photo)).jsonObject["photo"]!!.jsonPrimitive.content
     suspend fun acceptTerms() = attempt {
         terms = get<Config>("/api/config").terms // they may have changed while the app was open
         me = decode(server.post("/api/me/terms") { put("terms", terms) })
+        launch { sync() } // what has been waiting for this
     }
     suspend fun account(register: Boolean, name: String, email: String, password: String): Boolean {
         val ok = attempt {
@@ -176,7 +188,7 @@ class Model(private val app: Application) {
     }
     suspend fun deleteProfile(password: String): Boolean {
         val ok = attempt { server.post("/api/me", "DELETE") { put("password", password) } }
-        if (ok) refresh()
+        if (ok) { keepDuty(emptySet()); refresh() }
         return ok
     }
 
@@ -194,7 +206,7 @@ class Model(private val app: Application) {
         if (!on) { stream?.cancel(); return }
         launch { refresh() }
         caseId?.let(::open)
-        if (walk != null) startService()
+        running = null; runGps() // the system may have ended it
     }
     fun opened(link: Uri) {
         val parts = (if (link.scheme == "searchtogether") listOfNotNull(link.host) else emptyList()) + link.pathSegments
@@ -266,10 +278,11 @@ class Model(private val app: Application) {
             var ready = false
             try {
                 server.events(id).collect { (name, data) ->
-                    if (!ready) { live = load(id); online = true; ready = true }
+                    if (!ready) { live = load(id); online = true; ready = true; followDuty() }
                     if (name == "reload") throw IOException("reload")
                     if (name == "alert") alerts++
                     live = live?.apply(name, data)
+                    if (name == "offers" || name == "case") followDuty()
                 }
             } catch (e: CancellationException) { throw e }
             // a search that is gone takes its walk with it
@@ -294,7 +307,11 @@ class Model(private val app: Application) {
     suspend fun send(kind: String, photo: ByteArray? = null, body: JsonObjectBuilder.() -> Unit) {
         val id = caseId ?: return
         if (!attempt { withContext(Dispatchers.IO) { outbox.add("/api/cases/$id/$kind", buildJsonObject(body), photo) } }) return
-        launch { sync(); if (unsent > 0) toast = t("Saved. It will be sent when there is signal.") }
+        launch { 
+            sync(); if (unsent == 0) return@launch
+            val now = runCatching { get<Me>("/api/me") }.getOrNull()
+            if (now?.id != null && !now.terms) { me = now; asking = Ask.TERMS } else toast = t("Saved. It will be sent when there is signal.")
+        }
     }
 
     // recording
@@ -304,7 +321,7 @@ class Model(private val app: Application) {
         val id = caseId ?: return
         if (!attempt { walk = withContext(Dispatchers.IO) { walks.start(id, mode, people) } }) return
         recorder = Recorder(mode); meters = 0.0; gap = 0; gpsProblem = null
-        startService()
+        runGps()
         sync()
     }
     suspend fun finish() {
@@ -313,7 +330,7 @@ class Model(private val app: Application) {
         sync()
         toast = if (waiting > 0) t("Thank you! Your track is on your phone and uploads once there is signal.") else t("Thank you to everyone who helped.")
     }
-    private fun stopped() { app.stopService(Intent(app, Walking::class.java)); walk = null; recorder = null; position = null; gpsProblem = null }
+    private fun stopped() { walk = null; recorder = null; gpsProblem = null; runGps() }
 
     /** Android allows this only while the app is on screen. */
     private fun startService() {
@@ -329,19 +346,64 @@ class Model(private val app: Application) {
         val r = replay(w.mode, points).first
         recorder = r; meters = r.meters; walk = w
         if (caseId == null) if (visible) open(w.caseId) else caseId = w.caseId
-        if (visible) startService()
+        if (visible) runGps()
     }
     private suspend fun take(p: Fix) {
-        if (walk == null) return
-        val r = recorder ?: return
+        if (walk == null && duty.isEmpty()) return
         position = p
         gpsProblem = null
+        launch { tellTeam() }
+        if (walk == null) return
+        val r = recorder ?: return
         val cells = r.look(p) ?: return
         try { withContext(Dispatchers.IO) { walks.add(p) } } catch (_: IOException) { gpsProblem = t("Server error"); return } // not on disk, so it does not count
         r.keep(p, cells)
         meters = r.meters
         if (walk?.caseId == caseId) live = live?.cover(cells)
         if (System.currentTimeMillis() - lastUpload > 8000) launch { sync() }
+    }
+
+    // available for the team
+
+    private fun keepDuty(now: Set<String>) { duty = now; saved.edit().putStringSet("duty", now).apply(); runGps() }
+    private fun has(p: String) = app.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+    /** The offer in the open search decides. The question for permission comes here, right after the person has turned it on. */
+    private fun followDuty() {
+        val l = live ?: return; val id = l.info.id
+        if (l.duty == null) { if (id in duty) keepDuty(duty - id) }
+        else if (id !in duty) { keepDuty(duty + id); if (!has(Manifest.permission.ACCESS_FINE_LOCATION)) askPlace = true }
+        else runGps()
+    }
+    fun placeAnswered() {
+        askPlace = false
+        gpsProblem = if (has(Manifest.permission.ACCESS_FINE_LOCATION)) null else t(if (has(Manifest.permission.ACCESS_COARSE_LOCATION)) "Precise location is off, so covered ground can’t be recorded. Turn it on in Settings." else "Location access is blocked. Allow it in Settings.")
+        running = null; runGps()
+    }
+    /** Turned on or off by the person. Turning it off also takes back what they had accepted. */
+    suspend fun available(on: Boolean, id: String): Boolean {
+        try { server.post("/api/cases/$id/available") { put("on", on) } }
+        catch (e: ApiError) { if (on || e.temporary) { say(e); return false } } // otherwise the search or the offer is gone, so nobody sees it
+        if (!on) keepDuty(duty - id)
+        return true
+    }
+    private fun runGps() {
+        val need = care
+        if (need == running) return
+        running = need
+        if (need == null) { app.stopService(Intent(app, Walking::class.java)); position = null; gpsProblem = null; told = null }
+        else if (need == Care.WALK || has(Manifest.permission.ACCESS_COARSE_LOCATION)) startService() else running = null
+    }
+    @Serializable private data class Every(val every: Long = 15_000)
+    /** Only the newest place, and nothing is kept for later: an old one would be of no use to the team. Who stays where they are says so once a minute. */
+    private suspend fun tellTeam() {
+        val p = position ?: return; val now = System.currentTimeMillis(); val last = told
+        if (p.acc >= 1000 || telling || now - toldAt < pace || (last != null && now - toldAt < 60_000 && Geo.distance(last, p) < 30)) return
+        telling = true; told = p; toldAt = now
+        try {
+            for (id in duty) if (id != walk?.caseId) // the points of a walk tell the same
+                try { pace = decode<Every>(server.post("/api/cases/$id/here") { put("lat", p.lat); put("lng", p.lng) }).every }
+                catch (e: ApiError) { if (!e.temporary) { keepDuty(duty - id); toast = t(e.message, e.params) } }
+        } finally { telling = false }
     }
     private suspend fun sync() {
         if (System.currentTimeMillis() - lastUpload >= walks.every - 2000) {

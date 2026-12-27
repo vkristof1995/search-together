@@ -39,7 +39,14 @@ import kotlinx.serialization.json.JsonElement
 @Serializable data class Ground(val id: String, val status: String, val polygon: List<List<Double>>, val note: String? = null, val people: Int = 1, val t: Double? = null)
 /** Somebody of the search as the organisers see them. No role: an ordinary volunteer. */
 @Serializable data class Member(val user_id: String, val name: String, val role: String? = null, val avatar: String? = null, val phone: String? = null, val account: Int = 0)
-@Serializable data class Help(val id: String, val text: String, val phone: String = "", val status: String, val name: String, val lat: Double, val lng: Double, val t: Double, val mine: Boolean = false)
+@Serializable data class Help(val id: String, val text: String, val phone: String = "", val status: String, val name: String, val lat: Double, val lng: Double, val t: Double, val mine: Boolean = false,
+    val ready: Boolean = false, val at_t: Double? = null, val order: Order? = null) {
+    /** Where the team asked them to go. They decide every time. */
+    @Serializable data class Order(val id: String, val text: String, val status: String, val lat: Double, val lng: Double, val t: Double)
+    enum class Job { FREE, ASKED, MOVING }
+    /** What somebody the team may send is doing; null: they may only be called. A finished or refused request leaves them free for the next one. */
+    val job get() = if (!ready) null else when (order?.status) { "sent" -> Job.ASKED; "accepted" -> Job.MOVING; else -> Job.FREE }
+}
 @Serializable data class Message(val id: String, val text: String = "", val t: Double, val author: String? = null, val photo: String? = null, val role: String? = null, val mine: Boolean = false, val staff: Boolean = false, val lat: Double? = null, val lng: Double? = null)
 @Serializable data class Stats(val live: Int, val helpers: Int, val cells: Int, val meters: Double)
 @Serializable data class Searcher(val n: Int, val id: String, val lat: Double, val lng: Double, val meters: Double, val t: Double, val live: Boolean, val name: String? = null,
@@ -54,6 +61,8 @@ data class Live(
     /** When each square was last walked, in milliseconds. */
     val walked: Map<Cell, Double> = emptyMap(),
 ) {
+    /** My offer, when the team may send me somewhere. */
+    val duty get() = if (info.status == "active") offers.firstOrNull { it.mine && it.ready } else null
     /** Runs this search: admin or moderator. */
     val staff get() = role == "admin" || role == "moderator"
 
@@ -65,6 +74,7 @@ data class Live(
     @Serializable private data class Moved(val t: Double, val set: List<Searcher>, val gone: List<Int>, val origin: List<Double>? = null, val at: List<Double>)
     @Serializable private data class Squares(val c: List<Int>)
     @Serializable private data class Gone(val id: String)
+    @Serializable private data class At(val id: String, val lat: Double, val lng: Double, val t: Double)
 
     /** Events of an unknown kind are ignored: a newer server may send more. */
     fun apply(event: String, data: String): Live = when (event) {
@@ -76,6 +86,7 @@ data class Live(
         "grounds" -> copy(grounds = decode(data))
         "team" -> copy(team = decode(data))
         "offers" -> copy(offers = decode(data))
+        "offer-at" -> decode<At>(data).let { a -> copy(offers = offers.map { if (it.id == a.id) it.copy(lat = a.lat, lng = a.lng, at_t = a.t) else it }) }
         "stats" -> copy(stats = decode(data))
         "searchers" -> copy(searchers = decode(data))
         "message" -> decode<Message>(data).let { m -> if (messages.any { it.id == m.id }) this else copy(messages = messages + m) }

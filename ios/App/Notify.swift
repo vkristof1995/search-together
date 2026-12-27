@@ -43,7 +43,7 @@ extension Topic {
                         "end": "Somebody was found, or the search is over", "chat": "Chat messages", "reports": "Confirmed reports", "progress": "Progress of the search", "team": "Work for the team"]
     func hint(_ role: String?) -> String? {
         switch id {
-        case "mine": "Your report was confirmed, you got a role, the team lost your signal"
+        case "mine": "The team needs you somewhere, your report was confirmed, you got a role"
         case "safety", "tasks": ["admin", "moderator", "family"].contains(role) ? nil : "Only near you, while you are searching"
         case "end": role == "family" ? "Off for relatives unless you turn it on: this news should come from a person, not from a phone." : nil
         case "progress": "Somebody goes out searching, an area is done"

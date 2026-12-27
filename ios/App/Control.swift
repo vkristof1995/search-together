@@ -196,7 +196,7 @@ struct JobRows: View {
 /// Everybody around the search: who asks to join, who is out there, who offered something, and who runs it.
 struct PeopleRows: View {
     @Environment(Model.self) private var model
-    let live: Live, goTo: (CLLocationCoordinate2D) -> Void, invite: () -> Void
+    let live: Live, goTo: (CLLocationCoordinate2D) -> Void, invite: () -> Void, help: (Help) -> Void
     @State private var query = ""
     var body: some View {
         let asking = live.team.filter { $0.role == "pending" }, team = live.team.filter { $0.role != "pending" }
@@ -213,6 +213,7 @@ struct PeopleRows: View {
                 }
             }
         }
+        if live.staff { resources }
         Section("\(t("On the ground")) · \(live.stats.live)") {
             if live.searchers.isEmpty { Text(t("Nobody is searching right now")).foregroundStyle(.secondary) }
             ForEach(live.searchers.sorted { ($0.live ? 1 : 0, $0.t) > ($1.live ? 1 : 0, $1.t) }.prefix(100)) { s in
@@ -236,23 +237,6 @@ struct PeopleRows: View {
             }
         }
         if live.staff {
-            Section("\(t("Offers of help")) · \(live.offers.count)") {
-                if live.offers.isEmpty { Text(t("Offers appear here as people volunteer.")).foregroundStyle(.secondary) }
-                else { TextField(t("What do you need?"), text: $query, prompt: Text(t("What do you need?"))) }
-                ForEach(offers) { o in
-                    HStack(spacing: 12) {
-                        Button { goTo(.init(latitude: o.lat, longitude: o.lng)) } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(o.text).lineLimit(3)
-                                Text("\(who(o.name)) · \(km(away(o)))" + (o.status == "contacted" ? " · \(t("contacted"))" : "")).font(.footnote).foregroundStyle(.secondary)
-                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-                        }.buttonStyle(.plain)
-                        if let u = open(o.phone) { Link(destination: u) { Image(systemName: "phone") }.buttonStyle(.bordered).accessibilityLabel(t("Call")) }
-                        Button(o.status == "open" ? t("Mark as contacted") : t("Not contacted yet"), systemImage: o.status == "open" ? "circle" : "checkmark.circle.fill") { Task { await model.change("offers", o.id, o.status == "open" ? "contacted" : "open") } }
-                            .labelStyle(.iconOnly).buttonStyle(.borderless)
-                    }
-                }
-            }
             Section(t("Team")) {
                 ForEach(team) { m in
                     HStack(spacing: 12) {
@@ -267,9 +251,34 @@ struct PeopleRows: View {
             }
         }
     }
+    @ViewBuilder private var resources: some View {
+        let ready = live.offers.filter { $0.job != nil }
+        Section {
+            if !ready.isEmpty { Board(offers: ready).listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden) }
+        } header: { Text("\(t("Resources")) · \(live.offers.count)") }
+        Section {
+            if live.offers.isEmpty { Text(t("Offers appear here as people volunteer.")).foregroundStyle(.secondary) }
+            else { TextField(t("What do you need?"), text: $query, prompt: Text(t("What do you need?"))) }
+            ForEach(offers) { o in
+                HStack(spacing: 12) {
+                    Button { help(o) } label: {
+                        HStack(spacing: 12) {
+                            Circle().fill(o.job?.color ?? Color(.gone)).opacity(o.job == nil && o.status == "contacted" ? 0.4 : 1).frame(width: 12, height: 12)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(o.text).lineLimit(2)
+                                Text("\(who(o.name)) · " + (o.job != nil ? doing(o) : km(away(o)) + (o.status == "contacted" ? " · \(t("contacted"))" : ""))).font(.footnote).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.contentShape(.rect)
+                    }.buttonStyle(.plain)
+                    if let u = open(o.phone) { Link(destination: u) { Image(systemName: "phone") }.buttonStyle(.bordered).accessibilityLabel(t("Call")) }
+                }
+            }
+        } footer: { if !ready.isEmpty { Text(t("Drag somebody on the map to where they are needed, or onto an area.")) } }
+    }
     private func away(_ o: Help) -> Double { Geo.distance(live.info.seen_lat, live.info.seen_lng, o.lat, o.lng) }
+    private func rank(_ o: Help) -> Int { o.job != nil ? 0 : o.status == "contacted" ? 2 : 1 }
     private var offers: [Help] {
-        live.offers.filter { query.isEmpty || $0.text.localizedStandardContains(query) }.sorted { a, b in (a.status == "contacted" ? 1 : 0, away(a)) < (b.status == "contacted" ? 1 : 0, away(b)) }
+        live.offers.filter { query.isEmpty || $0.text.localizedStandardContains(query) }.sorted { a, b in (rank(a), away(a)) < (rank(b), away(b)) }
     }
     private func role(_ id: String, _ role: String?) { Task { await model.act("POST", "roles", ["user_id": id, "role": role as (any Sendable)? ?? NSNull()]) } }
 }

@@ -15,7 +15,7 @@ struct Hero: View {
             Text(title).font(.title.bold()).accessibilityAddTraits(.isHeader)
             Text(text).font(.subheadline).foregroundStyle(.secondary)
         }
-        .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 8).padding(.bottom, 4)
+        .multilineTextAlignment(.center).padding(.horizontal, 8).frame(maxWidth: .infinity).padding(.top, 8).padding(.bottom, 4)
         .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
     }
 }

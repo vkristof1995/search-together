@@ -27,6 +27,10 @@ struct Search: View {
     @State private var focus: MapView.Focus?
     @State private var pin: Pin?
     @State private var draft: [CLLocationCoordinate2D]?
+    @State private var help: Help?
+    @State private var aiming: Help? // the crosshair is on the map, to show where this person should go
+    @State private var aim = MapView.Aim()
+    @State private var order: Sending?
     @State private var walkedBefore = false // the outline is ground searched without the app, not a new task
     @State private var naming = false
     @State private var noticing = false
@@ -89,6 +93,8 @@ struct Search: View {
             }.environment(model)
         }
         .sheet(item: Binding { on && !wide ? pin : nil } set: { pin = $0 }) { p in ReportCard(id: p.id) { show([$0]) }.environment(model).halfSheet() }
+        .sheet(item: Binding { on ? help : nil } set: { help = $0 }) { o in HelpCard(id: o.id, goTo: { show([$0]) }) { o in show([.init(latitude: o.lat, longitude: o.lng)]); aiming = o }.environment(model).halfSheet() }
+        .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { OrderForm(to: $0).environment(model).presentationDetents([.medium, .large]) }
         .alert(t("New area"), isPresented: Binding { on && naming } set: { naming = $0 }) {
             TextField(t("Area name"), text: $text)
             Button(t("Save")) {
@@ -109,23 +115,25 @@ struct Search: View {
             .modifier(Asks(on: true))
             .overlay(alignment: .top) { if stop == .full { Toast() } }
             .presentationDetents(detents, selection: detent)
-            .presentationBackgroundInteraction(draft == nil ? .enabled(upThrough: .medium) : .enabled)
+            .presentationBackgroundInteraction(!busy ? .enabled(upThrough: .medium) : .enabled)
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled()
             .sheetGlass()
     }
-    private var detents: Set<PresentationDetent> { draft == nil ? [.height(low), .medium, .large] : [.height(low)] }
+    private var detents: Set<PresentationDetent> { !busy ? [.height(low), .medium, .large] : [.height(low)] }
+    /// The map is waiting for a place, so the panel only holds the buttons for that.
+    private var busy: Bool { draft != nil || aiming != nil }
     private var detent: Binding<PresentationDetent> {
         Binding {
-            if draft != nil || stop == .low { return .height(low) }
+            if busy || stop == .low { return .height(low) }
             return stop == .middle ? .medium : .large
         } set: { stop = $0 == .large ? .full : $0 == .medium ? .middle : .low }
     }
     private func stack(_ live: Live) -> some View {
         VStack(spacing: 0) {
-            Group { if let draft { drawing(draft) } else { panel(live) } }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 10)
+            Group { if let draft { drawing(draft) } else if let aiming { targeting(aiming, live) } else { panel(live) } }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 10)
                 .fixedSize(horizontal: false, vertical: true).onGeometryChange(for: Double.self) { $0.size.height } action: { low = $0 }
-            if draft == nil {
+            if !busy {
                 VStack(spacing: 0) {
                     picker.padding(.horizontal, 20).padding(.vertical, 8)
                     List { rows(live) }.scrollContentBackground(.hidden)
@@ -145,14 +153,18 @@ struct Search: View {
 
     private func map(_ live: Live) -> some View {
         MapView(live: live, me: model.position, photo: photo, satellite: satellite, follow: follow, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || draft != nil || live.staff, layers: model.layers,
-                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .low || draft != nil ? low : size.height / 2, right: 0),
-                focus: focus, draft: draft ?? [], onTap: draft == nil ? nil : { draft?.append($0) }, onPin: { id in pin = live.pins.first { $0.id == id } })
+                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .low || busy ? low : size.height / 2, right: 0),
+                focus: focus, draft: draft ?? [], onTap: draft == nil ? nil : { draft?.append($0) }, onPin: { id in pin = live.pins.first { $0.id == id } },
+                aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
             .ignoresSafeArea()
             .ignoresSafeArea(.keyboard)
             .accessibilityLabel(t("Map"))
             .task(id: live.info.photo) { await loadPhoto(live.info.photo) }
             .overlay(alignment: .bottom) {
                 if wide, let draft { drawing(draft).padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10).padding(.leading, side + 20).padding(.bottom, 10) }
+            }
+            .overlay(alignment: .bottom) {
+                if wide, let aiming { targeting(aiming, live).padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10).padding(.leading, side + 20).padding(.bottom, 10) }
             }
             .overlay(alignment: .leading) { if wide { sidePanel(live) } }
             .overlay(alignment: .top) { alarm(live).padding(.horizontal, 10).padding(.leading, wide ? side + 10 : 0).padding(.top, 6) }
@@ -228,6 +240,22 @@ struct Search: View {
         }
     }
 
+    private func targeting(_ o: Help, _ live: Live) -> some View {
+        VStack(spacing: 12) {
+            Text(t("Send {name}", ["name": who(o.name)])).font(.headline)
+            Text(t("Drag the map to where they should go.")).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            HStack {
+                Button(t("Cancel")) { aiming = nil }.buttonStyle(.bordered).keyboardShortcut(.cancelAction)
+                Spacer()
+                Button(t("Here")) { if let at = aim.at() { aiming = nil; send(o, at, live) } }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            }.buttonBorderShape(.capsule)
+        }
+    }
+    /// Dropped on an open area, it is about that area.
+    private func send(_ o: Help, _ at: CLLocationCoordinate2D, _ live: Live) {
+        order = Sending(who: o, at: at, area: live.areas.first { a in a.status == "open" && a.polygon.map { p in p.allSatisfy { $0.count == 2 } && Geo.inside(at.latitude, at.longitude, p) } == true })
+    }
+
     private var tabs: [Section_] { model.live?.staff == true ? Section_.allCases : [.details, .jobs] }
     private var picker: some View { Picker("", selection: $section) { ForEach(tabs) { Text($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden() }
     @ViewBuilder private func rows(_ live: Live) -> some View {
@@ -238,7 +266,7 @@ struct Search: View {
             pin = p
         }
         case .jobs: JobRows(live: live, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { before in walkedBefore = before; draft = [] })
-        case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite })
+        case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite }, help: { help = $0 })
         }
     }
     private func loadPhoto(_ name: String?) async {
@@ -278,6 +306,7 @@ struct Search: View {
                 }.buttonStyle(.plain).allowsHitTesting(!wide).accessibilityHint(wide ? "" : t("Details"))
             }
             gpsWarning
+            DutyCard(live: live) { show([$0]) }
             if let walk = model.walk { recording(walk) }
             else if live.info.status == "active" {
                 Button { if !model.joined { model.asking = .join } else if live.can.ground { sheet = .start } else { ask() } } label: {
@@ -510,6 +539,12 @@ struct DetailRows: View {
             Section {
                 let mine = live.offers.first { $0.mine }
                 Button { if model.joined { open(.offer) } else { model.asking = .join } } label: { Label(mine == nil ? t("Offer other help") : t("Your offer of help"), systemImage: "hands.sparkles") }
+                if let mine {
+                    Toggle(isOn: Binding { mine.ready == true } set: { on in Task { if await model.available(on, in: c.id), on, !model.pushOn, model.canPush { _ = await model.turnPush(true) } } }) {
+                        Text(t("The team may send me where I am needed"))
+                        Text(t(AVAILABLE))
+                    }
+                }
                 if let mine { Button(t("Withdraw my offer"), systemImage: "xmark", role: .destructive) { Task { await model.act("DELETE", "offers/\(mine.id)") } } }
             }
         }
@@ -610,23 +645,27 @@ struct Hinge: ViewModifier {
     }
 }
 
+private let AVAILABLE = "You get a request each time, and you decide. Until you turn it off, the team sees on the map where you are. You can still search on your own."
+
 struct Offer: View {
     @Environment(Model.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var phone = ""
+    @State private var ready = false
     @State private var center = CLLocationCoordinate2D()
     var body: some View {
         Page(title: t("Offer other help")) {
             Form {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack { ForEach(["Dog", "Drone", "Search by boat", "Off-road vehicle", "Transport", "Accommodation", "Camera footage", "First aid", "Food", "Posters", "Phone calls"], id: \.self) { w in
+                    HStack { ForEach(["Dog", "Drone", "Search by boat", "Off-road vehicle", "Transport", "Accommodation", "Camera footage", "First aid", "Food", "Posters", "Phone calls", "On foot"], id: \.self) { w in
                         Button(t(w)) { if !text.contains(t(w)) { text = [text, t(w)].filter { !$0.isEmpty }.joined(separator: ", ") } }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                     } }
                 }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 TextField(t("Dog, boat, transport, camera footage, anything"), text: $text, axis: .vertical).lineLimit(2...6)
                 Section { TextField(t("Phone number"), text: $phone).keyboardType(.phonePad).textContentType(.telephoneNumber) }
                     footer: { Text(t("Only the team sees it, so they can call you. Deleted when the search ends.")) }
+                Section { Toggle(t("The team may send me where I am needed"), isOn: $ready) } footer: { Text(t(AVAILABLE)) }
                 if let live = model.live {
                     Section {
                         MapView(live: live, me: model.position, center: $center).frame(height: 200).listRowInsets(EdgeInsets())
@@ -634,11 +673,17 @@ struct Offer: View {
                     } footer: { Text(t("No GPS signal. Show on the map where you are.")) }
                 }
                 Button(t("Send")) {
-                    Task { await model.send("offers", ["text": text, "phone": phone, "lat": center.latitude, "lng": center.longitude]); dismiss() }
+                    Task {
+                        await model.send("offers", ["text": text, "phone": phone, "lat": center.latitude, "lng": center.longitude, "ready": ready])
+                        if model.unsent == 0 { model.toast = ready ? t("Thank you! You will be asked when you are needed.") : t("Thank you! The team will contact you.") }
+                        dismiss()
+                        if ready, !model.pushOn, model.canPush { _ = await model.turnPush(true) } // a request has to be heard
+                    }
                 }.disabled(text.isEmpty || phone.isEmpty)
             }
             .onAppear {
                 let old = model.live?.offers.first { $0.mine }
+                ready = old?.ready == true
                 (text, phone) = (old?.text ?? text, old?.phone ?? model.me?.phone ?? "")
                 if let c = model.live?.info { center = CLLocationCoordinate2D(latitude: model.position?.lat ?? c.seen_lat, longitude: model.position?.lng ?? c.seen_lng) }
             }

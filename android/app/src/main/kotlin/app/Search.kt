@@ -73,6 +73,11 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     var draft by mutableStateOf<List<LatLng>?>(null)
     var walked by mutableStateOf(false)
     var query by mutableStateOf("")
+    /** The offer of help that is open, the person the crosshair is for, and who should go where. */
+    var help by mutableStateOf<String?>(null)
+    var aiming by mutableStateOf<Help?>(null)
+    val aim = Aim()
+    var order by mutableStateOf<Pair<Help, LatLng>?>(null)
     /** Moves the sheet of a phone out of the way of the map (true), or up. */
     var sheet: (away: Boolean) -> Unit = {}
 
@@ -129,6 +134,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
             map(Modifier.fillMaxSize(), 0)
             Tools(live, desk, roomy, Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End)).padding(12.dp))
             Drawing(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
+            Targeting(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
             Alarm(live, desk, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(start = 12.dp, end = 72.dp, top = 12.dp))
         }
         @Composable fun pane(modifier: Modifier) = Pane(live, desk, shares, if (free) leave else null, !(desk.chat && roomy), modifier)
@@ -143,7 +149,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
                             Row {
                                 if (free) IconButton(leave, Modifier.padding(start = 4.dp, top = 2.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) }
-                                Panel(live, !(desk.chat && roomy), desk::open, Modifier)
+                                Panel(live, !(desk.chat && roomy), desk, Modifier)
                             }
                         }
                         LazyColumn(Modifier.weight(1f).fillMaxHeight()) { rows(live, desk, shares) }
@@ -167,6 +173,9 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     }
     BackHandler(desk.pin != null) { desk.pin = null }
     BackHandler(desk.draft != null) { desk.draft = null }
+    BackHandler(desk.aiming != null) { desk.aiming = null }
+    if (desk.help != null) HelpCard(live, desk)
+    OrderForm(live, desk)
     val close = { desk.page = null }
     when (desk.page) {
         "start" -> Start(close)
@@ -210,7 +219,8 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
 @Composable private fun Map(desk: Desk, modifier: Modifier, bottom: Int) {
     val model = LocalModel.current; val live = model.live ?: return
     MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.draft != null || model.walk != null || live.staff, bottom, model.layers, desk.focus, desk.draft,
-        onTap = { desk.draft = desk.draft?.plus(it) }, onPin = { desk.pin = it; desk.sheet(false) })
+        onTap = { desk.draft = desk.draft?.plus(it) }, onPin = { desk.pin = it; desk.sheet(false) },
+        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = it to at } })
 }
 
 /** One hand on a phone: the map fills the screen, the rest is in a sheet at the bottom. */
@@ -220,12 +230,12 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     val density = LocalDensity.current; val state = rememberBottomSheetScaffoldState(); val scope = rememberCoroutineScope(); val list = rememberLazyListState()
     LaunchedEffect(desk) { desk.sheet = { away -> scope.launch { if (away) { list.scrollToItem(0); state.bottomSheetState.partialExpand() } else state.bottomSheetState.expand() } } }
     BackHandler(state.bottomSheetState.currentValue == SheetValue.Expanded) { desk.sheet(true) }
-    val drawing = desk.draft != null; val bar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val drawing = desk.draft != null || desk.aiming != null; val bar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     BottomSheetScaffold(
         scaffoldState = state, sheetPeekHeight = if (drawing) 0.dp else with(density) { peek.toDp() } + 96.dp + bar, sheetSwipeEnabled = !drawing,
         sheetContent = {
             LazyColumn(Modifier.fillMaxHeight(0.88f), list, PaddingValues(bottom = bar + 16.dp)) {
-                item("panel") { Panel(live, true, desk::open, Modifier.onSizeChanged { peek = it.height }) }
+                item("panel") { Panel(live, true, desk, Modifier.onSizeChanged { peek = it.height }) }
                 rows(live, desk, shares)
             }
         },
@@ -241,6 +251,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
                 }
             }
             Drawing(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
+            Targeting(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
         }
     }
 }
@@ -249,7 +260,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
 @Composable private fun Pane(live: Live, desk: Desk, shares: Map<String, Int>, leave: (() -> Unit)?, chat: Boolean, modifier: Modifier) = Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainerLow) {
     LazyColumn(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)), contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical).add(WindowInsets(0, 8, 0, 16)).asPaddingValues()) {
         if (leave != null) item("back") { IconButton(leave, Modifier.padding(start = 4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } }
-        item("panel") { Panel(live, chat, desk::open, Modifier) }
+        item("panel") { Panel(live, chat, desk, Modifier) }
         rows(live, desk, shares)
     }
 }
@@ -340,7 +351,8 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
 }
 
 /** The part that is always visible: who, how many are out, and what one can do. */
-@Composable private fun Panel(live: Live, chat: Boolean, open: (String) -> Unit, modifier: Modifier) {
+@Composable private fun Panel(live: Live, chat: Boolean, desk: Desk, modifier: Modifier) {
+    val open = desk::open
     val model = LocalModel.current; val context = LocalContext.current; val go = starter()
     val active = live.info.status == "active"
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), Arrangement.spacedBy(14.dp)) {
@@ -359,6 +371,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
                 }
             }
         }
+        DutyCard(live, desk)
         val walk = model.walk
         if (walk != null) Recording(walk)
         else if (active) {

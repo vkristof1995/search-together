@@ -58,7 +58,7 @@ targets:
         ServerURL: $(SERVER)
         UILaunchScreen: {}
         UIBackgroundModes: [location]
-        NSLocationWhenInUseUsageDescription: Your position is recorded only while you are searching, also with the screen off. Others see on the map where you have looked.
+        NSLocationWhenInUseUsageDescription: Your position is recorded while you are searching, also with the screen off, and others see where you have looked. If you say that you are available, the team sees where you are until you turn it off.
         NSCameraUsageDescription: To add a photo to your report.
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
         CFBundleURLTypes:
