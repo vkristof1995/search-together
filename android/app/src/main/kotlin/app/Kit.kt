@@ -117,7 +117,7 @@ import okhttp3.Request
 /** A line that does something. */
 @Composable fun Go(title: String, icon: ImageVector, hint: String? = null, danger: Boolean = false, onClick: () -> Unit) {
     val c = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified
-    Item({ Text(title, color = c) }, Modifier.clickable(role = Role.Button, onClick = onClick), supportingContent = hint?.let { { Text(it) } }, leadingContent = { Icon(icon, null, tint = if (danger) c else LocalContentColor.current) })
+    Item({ Text(title, color = c) }, Modifier.clickable(role = Role.Button, onClick = onClick), supportingContent = hint?.ifEmpty { null }?.let { { Text(it) } }, leadingContent = { Icon(icon, null, tint = if (danger) c else LocalContentColor.current) })
 }
 
 @Composable fun Confirm(title: String, text: String?, button: String, danger: Boolean = false, close: () -> Unit, act: () -> Unit) = AlertDialog(close, title = { Text(title) }, text = text?.let { { Text(it) } },

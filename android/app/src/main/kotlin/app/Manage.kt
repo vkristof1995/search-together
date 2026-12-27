@@ -57,7 +57,7 @@ import org.maplibre.android.geometry.LatLng
                 put("clothing", clothing); put("description", text); put("health", health); put("police_ref", police); if (picture != null) put("photo", picture)
             }
             if (old != null) model.server.post("/api/cases/${old.id}", "PATCH", body)
-            else { val new = decode<New>(model.server.post("/api/cases", body = body)); model.refresh(); model.solo = false; model.open(new.id) }
+            else { val new = decode<New>(model.server.post("/api/cases", body = body)); model.refresh(); model.open(new.id) }
         }
     }) {
         if (old == null) { Emergency(); Hint(t("Don’t wait. This site supports the police search, it doesn’t replace it.")) }

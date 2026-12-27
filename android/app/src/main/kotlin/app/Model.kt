@@ -65,7 +65,6 @@ class Model(private val app: Application) {
     var live by mutableStateOf<Live?>(null); private set
     var caseId by mutableStateOf<String?>(null); private set
     /** Opened from the link of one search: the others stay out of the way, so nobody reports in the wrong place. */
-    var solo by mutableStateOf(false)
     var online by mutableStateOf(true); private set
     var toast by mutableStateOf<String?>(null)
     var asking by mutableStateOf<Ask?>(null)
@@ -170,19 +169,19 @@ class Model(private val app: Application) {
     fun opened(link: Uri) {
         val parts = (if (link.scheme == "searchtogether") listOfNotNull(link.host) else emptyList()) + link.pathSegments
         if (parts.size != 2) return
-        if (parts[0] == "s") { solo = true; open(parts[1]) }
+        if (parts[0] == "s") { open(parts[1]) }
         if (parts[0] == "join") launch { useLink(parts[1]) }
     }
     /** Accepts the address of a search or an invitation, as it was copied from a message. */
     fun use(text: String): Boolean {
         val (kind, code) = Regex("/(s|join)/([\\w-]+)").find(text)?.destructured ?: return false
-        if (kind == "s") { solo = true; open(code) } else launch { useLink(code) }
+        if (kind == "s") { open(code) } else launch { useLink(code) }
         return true
     }
     @Serializable private data class Link(val kind: String, val role: String? = null, val case_name: String? = null)
     @Serializable private data class Used(val case_id: String? = null)
     /** A link that needs a yes, because it changes who this person is or what they may do. */
-    class Offer(val code: String, val title: String, val text: String, val button: String)
+    class Offer(val code: String, val title: String, val text: String, val button: String, val account: Boolean = false)
     var offer by mutableStateOf<Offer?>(null)
     private suspend fun useLink(code: String) {
         invitation = null
@@ -191,19 +190,22 @@ class Model(private val app: Application) {
             offer = when (link.kind) {
                 "reset" -> { reset = code; asking = Ask.RESET; return@attempt }
                 "device" -> if (walk != null) return@attempt else Offer(code, t("Sign in on this device"), t("You’ll use the same profile that created the link."), t("Join"))
-                "operator" -> Offer(code, t("Invitation"), t("You will be an operator of this site, with access to every search."), t("Accept"))
-                "invite" -> Offer(code, t("Invitation"), t("You will be {role} in the search for {name}.", "role" to t(when (link.role) { "trusted" -> "approved volunteer"; "moderator" -> "moderator"; else -> "admin" }), "name" to link.case_name), t("Accept"))
+                "operator" -> Offer(code, t("Invitation"), t("You will be an operator of this site, with access to every search."), t("Accept"), true)
+                "invite" -> Offer(code, t("Invitation"), t("You will be {role} in the search for {name}.", "role" to t(when (link.role) { "trusted" -> "approved volunteer"; "moderator" -> "moderator"; else -> "admin" }), "name" to link.case_name), t("Accept"), link.role != "trusted")
                 else -> { accept(code); return@attempt }
             }
         }
     }
-    suspend fun accept(code: String) {
+    fun accept(offer: Offer) {
+        if (offer.account && me?.email == null && me?.admin != true) { invitation = offer.code; asking = Ask.REGISTER } else launch { accept(offer.code) }
+    }
+    private suspend fun accept(code: String) {
         invitation = null
         try {
             val used = decode<Used>(server.post("/api/links/$code"))
             refresh()
             toast = t("You’re in")
-            used.case_id?.let { solo = true; open(it) }
+            used.case_id?.let { open(it) }
         } catch (e: ApiError) {
             if (e.code == 401 || (e.code == 403 && e.message == "Create an account first")) { invitation = code; asking = if (e.code == 401) Ask.JOIN else Ask.REGISTER } else say(e)
         }

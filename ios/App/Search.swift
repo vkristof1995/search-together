@@ -113,7 +113,7 @@ struct Search: View {
     }
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
-        if !model.solo && model.walk == nil {
+        if model.walk == nil {
             ToolbarItem(placement: .topBarLeading) { Button(t("Back"), systemImage: "chevron.backward") { model.leave() } }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {

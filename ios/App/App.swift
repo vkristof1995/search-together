@@ -16,7 +16,7 @@ import SwiftUI
                     case .register: NavigationStack { Account(register: true, note: t("Create an account first, then the invitation is used by itself.")) { model.asking = nil }.toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { model.asking = nil } } } } } }.environment(model) }
                 .overlay(alignment: .top) { Toast().environment(model) }
                 .alert(model.offer?.title ?? "", isPresented: Binding { model.offer != nil } set: { if !$0 { model.offer = nil } }, presenting: model.offer) { o in
-                    Button(o.button) { Task { await model.accept(o.code) } }
+                    Button(o.button) { model.accept(o) }
                     Button(t("Cancel"), role: .cancel) {}
                 } message: { Text($0.text) }
         }
@@ -76,7 +76,7 @@ struct Home: View {
                 if !model.online { Label(t("No internet connection"), systemImage: "wifi.slash").foregroundStyle(.secondary) }
                 Section {
                     ForEach(model.list.filter { $0.status == "active" }) { c in
-                        Button { model.solo = false; model.open(c.id) } label: {
+                        Button { model.open(c.id) } label: {
                             HStack(spacing: 14) {
                                 Face(photo: c.photo, size: 60)
                                 VStack(alignment: .leading, spacing: 3) {
@@ -93,7 +93,7 @@ struct Home: View {
                     Button(t("Someone is missing"), systemImage: "plus") { if model.me?.email != nil || model.me?.admin == true { starting = true } else { model.asking = .register } }
                 }
                 let closed = model.list.filter { $0.status != "active" && $0.deleted_t == nil }
-                if !closed.isEmpty { Section(t("Closed")) { ForEach(closed) { c in Button { model.solo = false; model.open(c.id) } label: { HStack { Text(c.name); Spacer(); Text(c.status == "found" ? t("Found") : t("Closed")).foregroundStyle(.secondary) }.contentShape(.rect) }.buttonStyle(.plain) } } }
+                if !closed.isEmpty { Section(t("Closed")) { ForEach(closed) { c in Button { model.open(c.id) } label: { HStack { Text(c.name); Spacer(); Text(c.status == "found" ? t("Found") : t("Closed")).foregroundStyle(.secondary) }.contentShape(.rect) }.buttonStyle(.plain) } } }
                 let gone = model.list.filter { $0.deleted_t != nil }
                 if !gone.isEmpty { Section(t("Deleted, can be restored")) { ForEach(gone) { c in HStack { Text(c.name); Spacer(); Button(t("Restore")) { Task { await model.attempt { try await model.server.post("/api/cases/\(c.id)/restore") }; await model.refresh() } }.buttonStyle(.bordered) } } } }
                 Section { Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets()) }
@@ -184,18 +184,21 @@ struct Account: View {
     @State private var password = ""
     @State private var accepted = false
     var body: some View {
+        let agree = register && !model.joined // who has joined already accepted them
         Form {
             if let note { Text(note) }
             if register { TextField(t("Your name"), text: $name).textContentType(.name) }
             TextField(t("E-mail"), text: $email).textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
             SecureField(t("Password"), text: $password).textContentType(register ? .newPassword : .password)
+            if agree { Toggle(t("I accept the terms and the privacy notice"), isOn: $accepted); TermsLinks() }
             Button(register ? t("Register") : t("Sign in")) {
                 Task {
                     var body: [String: any Sendable] = ["email": email, "password": password]
                     if register { body["name"] = name }
                     if await model.account(register ? "/api/register" : "/api/login", body) { done() }
                 }
-            }.disabled(email.isEmpty || password.isEmpty)
+            }.disabled(email.isEmpty || password.isEmpty || (agree && !accepted))
+            if register { NavigationLink(t("I already have an account")) { Account(register: false, done: done) } }
             if !register, model.mail {
                 Button(t("Forgotten password")) { Task { if await model.attempt({ try await model.server.post("/api/forgot", ["email": email]) }) { model.toast = t("If this address has an account, a link is on its way. It works for an hour.") } } }.disabled(email.isEmpty)
             }

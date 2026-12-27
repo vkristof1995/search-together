@@ -81,7 +81,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
             Model.Ask.RESET -> Secret("reset", answered)
             null -> {}
         }
-        model.offer?.let { o -> Confirm(o.title, o.text, o.button, close = { model.offer = null }) { model.launch { accept(o.code) } } }
+        model.offer?.let { o -> Confirm(o.title, o.text, o.button, close = { model.offer = null }) { model.accept(o) } }
         SnackbarHost(bar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
     }
 }
@@ -105,7 +105,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
                 items(model.list.filter { it.status == "active" }, { it.id }) { c -> if (wide) Card { Entry(c) } else Entry(c) }
                 val closed = model.list.filter { it.status != "active" && it.deleted_t == null }
                 if (closed.isNotEmpty()) item(span = whole) { Heading(t("Closed")) }
-                items(closed, { it.id }) { c -> Item({ Text(c.name) }, Modifier.clickable { model.solo = false; model.open(c.id) }, trailingContent = { Text(t(if (c.status == "found") "Found" else "Closed")) }) }
+                items(closed, { it.id }) { c -> Item({ Text(c.name) }, Modifier.clickable { model.open(c.id) }, trailingContent = { Text(t(if (c.status == "found") "Found" else "Closed")) }) }
                 val gone = model.list.filter { it.deleted_t != null }
                 if (gone.isNotEmpty()) item(span = whole) { Heading(t("Deleted, can be restored")) }
                 items(gone, { it.id }) { c -> Item({ Text(c.name) }, trailingContent = { OutlinedButton({ model.launch { attempt { server.send("POST", "/api/cases/${c.id}/restore") }; refresh() } }) { Text(t("Restore")) } }) }
@@ -123,7 +123,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
     val model = LocalModel.current
     Item(
         { Text(c.name + (c.age?.let { ", $it" } ?: ""), style = MaterialTheme.typography.titleMedium) },
-        Modifier.clickable { model.solo = false; model.open(c.id) },
+        Modifier.clickable { model.open(c.id) },
         supportingContent = { Column { Text(t("Last seen {when}", "when" to time(c.seen_at)) + if (c.seen_place.isEmpty()) "" else "\n" + c.seen_place); if (c.listed == false) Text(t("Waiting for approval"), color = MaterialTheme.colorScheme.tertiary) } },
         leadingContent = { Face(c.photo, 56.dp) },
         trailingContent = { if (c.live > 0) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.AutoMirrored.Filled.DirectionsWalk, t("Searching")); Text("${c.live}") } },

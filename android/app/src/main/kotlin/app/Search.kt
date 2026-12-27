@@ -91,7 +91,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     val model = LocalModel.current; val live = model.live
     val page = rememberSaveable { mutableStateOf<String?>(null) }
     val desk = remember(model.caseId) { Desk(page, model) }
-    val free = !model.solo && model.walk == null
+    val free = model.walk == null
     val leave = { if (free) model.leave() }
     BackHandler(free, leave)
     val context = LocalContext.current

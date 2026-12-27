@@ -55,7 +55,8 @@ import kotlinx.serialization.json.put
         dismissButton = { TextButton(close) { Text(t("Cancel")) } })
 }
 
-@Composable fun Account(register: Boolean, close: () -> Unit, done: () -> Unit, note: String? = null) {
+@Composable fun Account(new: Boolean, close: () -> Unit, done: () -> Unit, note: String? = null) {
+    var register by rememberSaveable { mutableStateOf(new) }; var accepted by rememberSaveable { mutableStateOf(false) }
     val model = LocalModel.current; val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf(model.me?.takeIf { !it.anon }?.name.orEmpty()) }
     var email by rememberSaveable { mutableStateOf("") }; var password by remember { mutableStateOf("") }
@@ -66,8 +67,10 @@ import kotlinx.serialization.json.put
             if (register) Field(name, { name = it }, t("Your name"))
             Field(email, { email = it }, t("E-mail"), KeyboardType.Email)
             Field(password, { password = it }, t("Password"), KeyboardType.Password, hint = if (register) t("At least 10 characters. A few random words are easy to remember.") else null)
-            if (register) TermsLinks()
-            Big(title, email.isNotBlank() && password.isNotEmpty()) { scope.launch { if (model.account(register, name, email.trim(), password)) done() } }
+            val agree = register && !model.joined // who has joined already accepted them
+            if (agree) { Toggle(t("I accept the terms and the privacy notice"), accepted) { accepted = it }; TermsLinks() }
+            Big(title, (!agree || accepted) && email.isNotBlank() && password.isNotEmpty()) { scope.launch { if (model.account(register, name, email.trim(), password)) done() } }
+            if (register) TextButton({ register = false }, Modifier.fillMaxWidth()) { Text(t("I already have an account")) }
             if (!register && model.mail) TextButton({ model.launch { if (attempt { server.post("/api/forgot") { put("email", email.trim()) } }) toast = t("If this address has an account, a link is on its way. It works for an hour.") } }, enabled = email.isNotBlank()) { Text(t("Forgotten password")) }
         }
     }

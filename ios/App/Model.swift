@@ -14,7 +14,6 @@ import SwiftUI
     var live: Live?
     var caseId: String?
     /// Opened from the link of one search: the others stay out of the way, so nobody reports in the wrong place.
-    var solo = false
     var online = true
     var toast: String?
     var asking: Ask?
@@ -132,11 +131,11 @@ import SwiftUI
     func opened(_ url: URL) {
         let p = url.pathComponents.filter { $0 != "/" }, parts = url.scheme == "searchtogether" ? [url.host() ?? ""] + p : p
         guard parts.count == 2 else { return }
-        if parts[0] == "s" { solo = true; open(parts[1]) }
+        if parts[0] == "s" { open(parts[1]) }
         if parts[0] == "join" { Task { await useLink(parts[1]) } }
     }
     /// A link that needs a yes, because it changes who this person is or what they may do.
-    struct Offer { let code, title, text, button: String }
+    struct Offer { let code, title, text, button: String; var account = false }
     var offer: Offer?
     private func useLink(_ code: String) async {
         struct Link: Decodable { let kind: String, role, case_name: String? }
@@ -146,22 +145,25 @@ import SwiftUI
             switch link.kind {
             case "reset": asking = .reset(code)
             case "device": if walk == nil { offer = Offer(code: code, title: t("Sign in on this device"), text: t("You’ll use the same profile that created the link."), button: t("Join")) }
-            case "operator": offer = Offer(code: code, title: t("Invitation"), text: t("You will be an operator of this site, with access to every search."), button: t("Accept"))
+            case "operator": offer = Offer(code: code, title: t("Invitation"), text: t("You will be an operator of this site, with access to every search."), button: t("Accept"), account: true)
             case "invite":
                 let role = link.role == "trusted" ? "approved volunteer" : link.role == "moderator" ? "moderator" : "admin"
-                offer = Offer(code: code, title: t("Invitation"), text: t("You will be {role} in the search for {name}.", ["role": t(role), "name": link.case_name ?? ""]), button: t("Accept"))
+                offer = Offer(code: code, title: t("Invitation"), text: t("You will be {role} in the search for {name}.", ["role": t(role), "name": link.case_name ?? ""]), button: t("Accept"), account: link.role != "trusted")
             default: await accept(code)
             }
         }
     }
-    func accept(_ code: String) async {
+    func accept(_ offer: Offer) {
+        if offer.account, me?.email == nil, me?.admin != true { invitation = offer.code; asking = .register } else { Task { await accept(offer.code) } }
+    }
+    private func accept(_ code: String) async {
         struct Used: Decodable { let case_id: String? }
         invitation = nil
         do {
             let u: Used = try server.decode(await server.post("/api/links/\(code)"))
             await refresh()
             toast = t("You’re in")
-            if let id = u.case_id { solo = true; open(id) }
+            if let id = u.case_id { open(id) }
         } catch let e as APIError where e.code == 401 || (e.code == 403 && e.message == "Create an account first") {
             invitation = code
             asking = e.code == 401 ? .join : .register
@@ -171,7 +173,7 @@ import SwiftUI
     /// Accepts the address of a search or an invitation, as it was copied from a message.
     func use(_ text: String) -> Bool {
         guard let r = text.firstMatch(of: /\/(s|join)\/([\w-]+)/) else { return false }
-        if r.1 == "s" { solo = true; open(String(r.2)) } else { let code = String(r.2); Task { await useLink(code) } }
+        if r.1 == "s" { open(String(r.2)) } else { let code = String(r.2); Task { await useLink(code) } }
         return true
     }
 
