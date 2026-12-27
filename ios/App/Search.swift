@@ -41,7 +41,7 @@ struct Search: View {
             .toolbar { tools }
             .toolbarBackground(.hidden, for: .navigationBar)
         }
-        .inspector(isPresented: Binding { chat && roomy } set: { chat = $0 }) { ChatView().inspectorColumnWidth(min: 280, ideal: 340, max: 420) }
+        .inspector(isPresented: Binding { chat && roomy } set: { chat = $0 }) { ChatView(goTo: { focus = .init(at: [$0]) }).inspectorColumnWidth(min: 280, ideal: 340, max: 420) }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .modifier(Hinge(halfOpen: $halfOpen))
         .sheet(item: $sheet) { s in
@@ -52,7 +52,7 @@ struct Search: View {
                 case .report: Report(type: nil)
                 case .sos: Report(type: "sos")
                 case .found: Report(type: "found")
-                case .chat: Page(title: t("Chat")) { ChatView() }
+                case .chat: Page(title: t("Chat")) { ChatView(goTo: { sheet = nil; focus = .init(at: [$0]) }) }
                 case .jobs: Page(title: t("Tasks")) { if let live = model.live { List { JobRows(live: live, draw: { before in sheet = nil; walkedBefore = before; draft = [] }) } } }.presentationDetents([.medium, .large])
                 case .offer: Offer()
                 case .control: control
@@ -108,6 +108,8 @@ struct Search: View {
                     .padding(.leading, wide ? side + 10 : 0).padding(.bottom, wide ? 10 : 0)
             }
             .overlay(alignment: .leading) { if wide { sidePanel(live) } }
+            .overlay(alignment: .top) { alarm(live).padding(.horizontal, 10).padding(.leading, wide ? side + 10 : 0).padding(.top, 6) }
+            .task(id: "\(live.info.id) \(live.info.card ?? "")") { await model.drawCard() }
     }
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
@@ -148,6 +150,21 @@ struct Search: View {
                     }
                 }
             }
+        }
+    }
+
+    /// Somebody needs help, or somebody was found: nobody may miss it, whatever else is open.
+    @ViewBuilder private func alarm(_ live: Live) -> some View {
+        if let p = live.pins.first(where: { ($0.type == "sos" || $0.type == "found") && $0.status == "open" && !model.muted.contains($0.id) && Date.now.timeIntervalSince1970 * 1000 - $0.t < 12 * 3_600_000 }) {
+            HStack(spacing: 10) {
+                Image(systemName: PinLook.icons[p.type]!).font(.title3).accessibilityHidden(true)
+                Text(p.type == "sos" ? t("{who} needs help", ["who": p.author.map { who($0) } ?? t("A searcher")]) : p.quiet == true ? t("Found? Only the organisers know") : t("Someone reported finding them")).font(.headline)
+                Spacer(minLength: 0)
+                if p.hidden != true { Button(t("Show")) { if let lat = p.lat, let lng = p.lng { focus = .init(at: [.init(latitude: lat, longitude: lng)]) }; pin = p }.buttonStyle(.bordered).buttonBorderShape(.capsule) }
+                Button(t("Hide"), systemImage: "xmark") { model.muted.insert(p.id) }.labelStyle(.iconOnly).frame(width: 36, height: 44).contentShape(.rect)
+            }
+            .foregroundStyle(.white).tint(.white).padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 6)
+            .background(p.type == "sos" ? Color(red: 0.75, green: 0.05, blue: 0.1) : Color(red: 0.1, green: 0.45, blue: 0.2), in: .rect(cornerRadius: 26)).frame(maxWidth: 560)
         }
     }
 
@@ -484,6 +501,15 @@ struct ChatView: View {
     @Environment(Model.self) private var model
     @State private var text = ""
     @State private var team = false
+    @State private var picking = false
+    @State private var picked: PhotosPickerItem?
+    @State private var camera = false
+    var goTo: (CLLocationCoordinate2D) -> Void = { _ in }
+    private func say(_ body: [String: any Sendable], photo: Data? = nil) {
+        var body = body
+        if team && model.live?.staff == true { body["staff"] = true }
+        Task { await model.send("messages", body, photo: photo) }
+    }
     var body: some View {
         if let live = model.live, live.can.chat {
             let list = live.messages.filter { $0.staff == (team && live.staff) }
@@ -494,6 +520,7 @@ struct ChatView: View {
                             if !m.mine { Text(who(m.author)).font(.footnote.bold()).foregroundStyle(m.role == nil ? Color.secondary : .accentColor) }
                             if let f = m.photo { AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 240).clipShape(.rect(cornerRadius: 12)) }
                             if !m.text.isEmpty { Text(m.text) }
+                            if let lat = m.lat, let lng = m.lng { Button(t("I am here"), systemImage: "mappin.and.ellipse") { goTo(.init(latitude: lat, longitude: lng)) }.buttonStyle(.bordered) }
                             Text(when(m.t)).font(.caption2).foregroundStyle(.secondary)
                         }
                         .padding(12).background(m.mine ? Color.accentColor.opacity(0.18) : Color.gray.opacity(0.15), in: .rect(cornerRadius: 18))
@@ -512,16 +539,23 @@ struct ChatView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 HStack {
+                    Menu {
+                        Button(t("Add a photo"), systemImage: "photo") { picking = true }
+                        if UIImagePickerController.isSourceTypeAvailable(.camera) { Button(t("Camera"), systemImage: "camera") { camera = true } }
+                        // the position is only known while the person is searching
+                        if let p = model.position { Button(t("Send my location"), systemImage: "mappin.and.ellipse") { say(["lat": p.lat, "lng": p.lng]) } }
+                    } label: { Image(systemName: "plus.circle").font(.title).frame(width: 40, height: 44) }.accessibilityLabel(t("Add"))
                     TextField(t("Message"), text: $text, axis: .vertical).lineLimit(1...5).padding(12).background(.quaternary, in: .rect(cornerRadius: 22))
                     Button {
-                        var body: [String: any Sendable] = ["text": text]
-                        if team && live.staff { body["staff"] = true }
+                        say(["text": text])
                         text = ""
-                        Task { await model.send("messages", body) }
                     } label: { Image(systemName: "arrow.up.circle.fill").font(.largeTitle) }
                         .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityLabel(t("Send")).keyboardShortcut(.return)
                 }.padding(10).background(.bar)
             }
+            .photosPicker(isPresented: $picking, selection: $picked, matching: .images)
+            .onChange(of: picked) { _, item in Task { if let d = try? await item?.loadTransferable(type: Data.self), let i = UIImage(data: d) { say([:], photo: shrink(i)); picked = nil } } }
+            .fullScreenCover(isPresented: $camera) { Camera { i in say([:], photo: shrink(i)) }.ignoresSafeArea() }
         } else { ContentUnavailableView(t("The team has to approve you first"), systemImage: "bubble.left") }
     }
 }

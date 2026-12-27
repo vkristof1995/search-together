@@ -12,7 +12,7 @@ import kotlinx.serialization.json.JsonElement
 )
 @Serializable data class Case(
     val id: String, val name: String, val age: Int? = null, val photo: String? = null, val description: String = "", val clothing: String = "", val health: String = "",
-    val seen_place: String = "", val police_ref: String = "", val seen_at: Double, val seen_lat: Double, val seen_lng: Double, val notice: String? = null, val vague: Boolean = false, val status: String, val listed: Boolean? = null,
+    val seen_place: String = "", val police_ref: String = "", val seen_at: Double, val seen_lat: Double, val seen_lng: Double, val notice: String? = null, val vague: Boolean = false, val status: String, val listed: Boolean? = null, val card: String? = null,
 )
 /** Who sees what. 0: anyone, 1: joined volunteers, 2: volunteers approved by the team, 3: the team. */
 @Serializable data class Settings(val place: Int, val health: Int, val people: Int, val ground: Int, val reports: Int, val chat: Int, val review: Boolean, val hide_closed: Boolean) {
@@ -36,7 +36,7 @@ import kotlinx.serialization.json.JsonElement
 /** Somebody of the search as the organisers see them. No role: an ordinary volunteer. */
 @Serializable data class Member(val user_id: String, val name: String, val role: String? = null, val avatar: String? = null, val phone: String? = null, val account: Int = 0)
 @Serializable data class Help(val id: String, val text: String, val phone: String = "", val status: String, val name: String, val lat: Double, val lng: Double, val t: Double, val mine: Boolean = false)
-@Serializable data class Message(val id: String, val text: String = "", val t: Double, val author: String? = null, val photo: String? = null, val role: String? = null, val mine: Boolean = false, val staff: Boolean = false)
+@Serializable data class Message(val id: String, val text: String = "", val t: Double, val author: String? = null, val photo: String? = null, val role: String? = null, val mine: Boolean = false, val staff: Boolean = false, val lat: Double? = null, val lng: Double? = null)
 @Serializable data class Stats(val live: Int, val helpers: Int, val cells: Int, val meters: Double)
 @Serializable data class Searcher(val n: Int, val id: String, val lat: Double, val lng: Double, val meters: Double, val t: Double, val live: Boolean, val name: String? = null,
     // the rest is for the organisers

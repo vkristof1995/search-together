@@ -36,7 +36,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,6 +94,8 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     val free = !model.solo && model.walk == null
     val leave = { if (free) model.leave() }
     BackHandler(free, leave)
+    val context = LocalContext.current
+    LaunchedEffect(live?.info?.id, live?.info?.card) { if (live != null) model.drawCard(context) }
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(model.alerts) { if (model.alerts > 0) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
     if (live == null) return Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.Center) {
@@ -114,6 +119,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
             map(Modifier.fillMaxSize(), 0)
             Tools(live, desk, roomy, Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End)).padding(12.dp))
             Drawing(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
+            Alarm(live, desk, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(start = 12.dp, end = 72.dp, top = 12.dp))
         }
         @Composable fun pane(modifier: Modifier) = Pane(live, desk, shares, if (free) leave else null, !(desk.chat && roomy), modifier)
         LaunchedEffect(wide || fold != null) { if (wide || fold != null) desk.sheet = {} }
@@ -132,7 +138,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
                 if (desk.chat && roomy) Surface(Modifier.width(360.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))) {
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) { Text(t("Chat"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge); IconButton({ desk.chat = false }) { Icon(Icons.Default.Close, t("Close")) } }
-                        ChatView(live, Modifier.weight(1f))
+                        ChatView(live, Modifier.weight(1f)) { desk.look(it) }
                     }
                 }
             }
@@ -146,7 +152,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
         "start" -> Start(close)
         "report" -> Report(live, null, close)
         "sos", "found" -> Report(live, desk.page, close)
-        "chat" -> Page(t("Chat"), close) { ChatView(live, Modifier.padding(it)) }
+        "chat" -> Page(t("Chat"), close) { ChatView(live, Modifier.padding(it)) { at -> desk.page = null; desk.look(at) } }
         "offer" -> Offer(live, close)
         "layers" -> LayerForm(live, desk, close)
         "invite" -> Invite(live, close)
@@ -157,7 +163,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
         "track" -> TrackForm(close)
         "close" -> CloseForm(close)
         "backups" -> Backups(close)
-        "ground" -> GroundForm(live, desk, close)
+        "ground" -> GroundForm(live, desk.draft.orEmpty(), { desk.draft = null }, close)
         "area" -> Prompt(t("New area"), t("Area name"), "", t("Save"), close = close) { name ->
             val corners = desk.draft.orEmpty()
             model.launch { if (act("POST", "areas") { put("name", name); outline(corners) }) desk.draft = null }
@@ -205,10 +211,13 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     ) {
         Box(Modifier.fillMaxSize()) {
             map(Modifier.fillMaxSize(), if (drawing) 0 else peek + with(density) { 128.dp.roundToPx() })
-            Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp)) {
-                if (leave != null) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), onClick = leave)
-                Spacer(Modifier.weight(1f))
-                Tools(live, desk, false)
+            Column(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp), Arrangement.spacedBy(12.dp)) {
+                Alarm(live, desk, Modifier)
+                Row {
+                    if (leave != null) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), onClick = leave)
+                    Spacer(Modifier.weight(1f))
+                    Tools(live, desk, false)
+                }
             }
             Drawing(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
         }
@@ -276,6 +285,21 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     Round(Icons.Default.Layers, t("Map layers")) { desk.open("layers") }
     if (roomy) Round(Icons.AutoMirrored.Filled.Chat, t("Chat")) { desk.chat = !desk.chat }
     if (model.position != null) Round(Icons.Default.MyLocation, t("On map")) { desk.follow++ }
+}
+
+/** Somebody needs help, or somebody was found: nobody may miss it, whatever else is open. */
+@Composable private fun Alarm(live: Live, desk: Desk, modifier: Modifier) {
+    val model = LocalModel.current
+    val p = live.pins.firstOrNull { (it.type == "sos" || it.type == "found") && it.status == "open" && it.id !in model.muted && System.currentTimeMillis() - it.t < 12 * 3_600_000 } ?: return
+    val sos = p.type == "sos"; val c = MaterialTheme.colorScheme
+    Surface(modifier.widthIn(max = 560.dp).semantics { liveRegion = LiveRegionMode.Assertive }, RoundedCornerShape(28.dp), if (sos) c.error else c.tertiaryContainer, if (sos) c.onError else c.onTertiaryContainer, shadowElevation = 6.dp) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (sos) Icons.Default.Sos else Icons.Default.Favorite, null)
+            Text(if (sos) t("{who} needs help", "who" to (p.author?.let(::who) ?: t("A searcher"))) else if (p.quiet) t("Found? Only the organisers know") else t("Someone reported finding them"), Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.titleSmall)
+            if (!p.hidden) TextButton({ desk.show(p); desk.sheet(false) }, colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)) { Text(t("Show")) }
+            IconButton({ model.muted += p.id }) { Icon(Icons.Default.Close, t("Hide")) }
+        }
+    }
 }
 
 @Composable private fun Drawing(desk: Desk, modifier: Modifier) {

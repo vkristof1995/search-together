@@ -152,8 +152,10 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
     }
 }
 @Composable private fun JobRow(live: Live, kind: String, j: Job, share: Int?, desk: Desk) {
-    val model = LocalModel.current; var asking by remember { mutableStateOf(false) }
-    fun set(status: String) = model.launch { change(kind, j.id, status) }
+    val model = LocalModel.current; var asking by remember { mutableStateOf(false) }; var partly by remember { mutableStateOf(false) }; var marking by remember { mutableStateOf(false) }
+    fun set(status: String) { model.launch { change(kind, j.id, status) }; if (status == "done" && share != null && share < 60) partly = true }
+    if (partly) Confirm(t("Was the rest searched too?"), t("Phones recorded only {n}% of this area. If others searched it without the app, mark it as searched.", "n" to (share ?: 0)), t("Yes, mark it"), close = { partly = false }) { marking = true }
+    if (marking) GroundForm(live, j.polygon.orEmpty().map { LatLng(it[0], it[1]) }, {}) { marking = false }
     val state = when { j.status == "done" -> t("Done"); j.status != "taken" -> ""; j.mine -> t("You took it"); else -> j.who?.let(::who) ?: t("Taken") }
     val line = listOf(share?.let { t("{n}% covered", "n" to it) }.orEmpty(), state).filter { it.isNotEmpty() }.joinToString(" · ")
     Item({ Text(j.name ?: j.text.orEmpty()) }, if (j.polygon != null) Modifier.clickable { desk.look(j.polygon!!) } else Modifier,
@@ -247,6 +249,8 @@ private val hints = mapOf("volunteer" to "Anyone can use it, as often as needed.
     var links by remember { mutableStateOf(mapOf("volunteer" to model.server.url("/s/$id"))) } // the address of the search: nothing is created for it
     suspend fun load() { try { open = model.get("/api/cases/$id/invites") } catch (_: ApiError) {} }
     LaunchedEffect(Unit) { load() }
+    var mailing by remember { mutableStateOf(false) }
+    if (mailing) Prompt(t("E-mail"), t("E-mail"), "", t("Send"), close = { mailing = false }) { to -> val r = role; model.launch { if (act("POST", "invites") { put("role", r); put("email", to) }) { toast = t("Invitation sent"); load() } } }
     Page(t("Invite"), close) { padding ->
         Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 16.dp)) {
             for (r in if (live.role == "admin") listOf("volunteer", "trusted", "moderator", "admin") else listOf("volunteer", "trusted"))
@@ -259,6 +263,7 @@ private val hints = mapOf("volunteer" to "Anyone can use it, as often as needed.
                 Go(t("Share"), Icons.Default.Share) { go(shared(t("Help find {name}", "name" to live.info.name) + " " + url)) }
                 CopyLink(url)
             }
+            if (model.mail) Go(t("E-mail"), Icons.Default.Email) { mailing = true }
             if (open.isNotEmpty()) Heading(t("Open invitations"))
             for (l in open) Item({ Text(t(roleNames[l.role] ?: "Volunteer")) }, supportingContent = { Text(who(l.name) + " · " + t("until {when}", "when" to time(l.expires))) },
                 trailingContent = { OutlinedButton({ model.launch { if (act("DELETE", "invites/${l.id}")) { links = links.filterKeys { it == "volunteer" }; load() } } }) { Text(t("Withdraw")) } })

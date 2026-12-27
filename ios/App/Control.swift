@@ -110,6 +110,8 @@ struct JobRows: View {
     var draw: ((Bool) -> Void)?
     @State private var adding = false
     @State private var text = ""
+    @State private var partly: Job?
+    @State private var marking: Job?
     @State private var shares: [String: Int] = [:]
     var body: some View {
         let runs = live.staff && live.info.status == "active"
@@ -119,6 +121,11 @@ struct JobRows: View {
                 ForEach(live.areas) { job("areas", $0) }
                 if runs, let draw { Button(t("Draw an area on the map"), systemImage: "skew") { draw(false) } }
             }.task(id: "\(live.cellsVersion / 20) \(live.areas.map(\.id))") { await measure() }
+                .confirmationDialog(t("Was the rest searched too?"), isPresented: Binding { partly != nil } set: { if !$0 { partly = nil } }, titleVisibility: .visible, presenting: partly) { j in
+                    Button(t("Yes, mark it")) { marking = j }
+                    Button(t("Cancel"), role: .cancel) {}
+                } message: { Text(t("Phones recorded only {n}% of this area. If others searched it without the app, mark it as searched.", ["n": shares[$0.id] ?? 0])) }
+                .sheet(item: $marking) { j in GroundForm(polygon: j.polygon ?? []) {}.environment(model) }
         }
         if !live.tasks.isEmpty || runs {
             Section(t("Help in other ways")) {
@@ -173,7 +180,7 @@ struct JobRows: View {
                 if j.status == "open" { Button(t("I’ll take it")) { if model.joined { set(kind, j, "taken") } else { model.asking = .join } }.buttonStyle(.bordered) }
                 else if j.mine || live.staff {
                     HStack {
-                        if j.status == "taken" { Button(t("Done")) { set(kind, j, "done") }.buttonStyle(.borderedProminent) }
+                        if j.status == "taken" { Button(t("Done")) { set(kind, j, "done"); if kind == "areas", (shares[j.id] ?? 0) < 60 { partly = j } }.buttonStyle(.borderedProminent) }
                         Button(t("Give back")) { set(kind, j, "open") }.buttonStyle(.bordered)
                     }
                 }
@@ -297,6 +304,8 @@ struct Invite: View {
     @State private var role = "volunteer"
     @State private var links: [String: URL] = [:]
     @State private var open: [Pending] = []
+    @State private var mailing = false
+    @State private var email = ""
     private struct Pending: Decodable, Identifiable { let id, role, name: String; let expires: Double }
     private struct Made: Decodable { let code: String? }
     private static let hints = ["volunteer": "Anyone can use it, as often as needed.", "trusted": "Sees protected details too. A whole group can use it for 7 days, so only send it to people you trust.",
@@ -315,6 +324,12 @@ struct Invite: View {
                         ShareLink(item: url, subject: Text(t("Help find {name}", ["name": model.live?.info.name ?? ""])), message: Text(t("Help find {name}", ["name": model.live?.info.name ?? ""]))) { Label(t("Share"), systemImage: "square.and.arrow.up") }
                         Button(t("Copy link"), systemImage: "doc.on.doc") { UIPasteboard.general.url = url; model.toast = t("Link copied") }
                     } else { Button(t("Create a link"), systemImage: "link") { Task { await make() } } }
+                    if model.mail { Button(t("E-mail"), systemImage: "envelope") { email = ""; mailing = true } }
+                }
+                .alert(t("E-mail"), isPresented: $mailing) {
+                    TextField(t("E-mail"), text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button(t("Send")) { let (r, to) = (role, email.trimmingCharacters(in: .whitespaces)); Task { if await model.act("POST", "invites", ["role": r, "email": to]) { model.toast = t("Invitation sent"); await load() } } }
+                    Button(t("Cancel"), role: .cancel) {}
                 }
                 if !open.isEmpty {
                     Section(t("Open invitations")) {

@@ -38,6 +38,8 @@ import SwiftUI
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(layers), forKey: "layers") }
     }
     var mail = false
+    /// Alarms this person has put away.
+    var muted: Set<String> = []
     var joined: Bool { me?.id != nil }
 
     init() {

@@ -54,20 +54,29 @@ import org.maplibre.android.geometry.LatLng
 }
 @Composable private fun here(live: Live) = LocalModel.current.position?.let { LatLng(it.lat, it.lng) } ?: LatLng(live.info.seen_lat, live.info.seen_lng)
 
+/** Two ways to get a photo: from the gallery, and with the camera where there is one. */
+@Composable private fun photos(use: (ByteArray) -> Unit): Pair<() -> Unit, (() -> Unit)?> {
+    val model = LocalModel.current; val context = LocalContext.current; val scope = rememberCoroutineScope(); val file = remember { File(context.cacheDir, "camera/photo.jpg") }
+    fun take(uri: Uri) = scope.launch { val x = shrink(context, uri); file.delete(); if (x == null) model.toast = t("Server error") else use(x) }
+    val pick = rememberLauncherForActivityResult(PickVisualMedia()) { it?.let(::take) }
+    val camera = rememberLauncherForActivityResult(TakePicture()) { if (it) take(Uri.fromFile(file)) }
+    return Pair({ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) null else { ->
+        file.parentFile!!.mkdirs()
+        runCatching { camera.launch(FileProvider.getUriForFile(context, context.packageName + ".files", file)) }
+    })
+}
+
 private val kinds = listOf(
     Triple("sighting", "I saw them", Icons.Default.Visibility), Triple("clue", "Clue, object", Icons.Default.Search), Triple("danger", "Danger", Icons.Default.Warning),
     Triple("camera", "Camera", Icons.Default.Videocam), Triple("building", "Checked building", Icons.Default.Home), Triple("meeting", "Meeting point", Icons.Default.Flag), Triple("other", "Other", Icons.Default.Info),
 )
 
 @Composable fun Report(live: Live, fixed: String?, close: () -> Unit) {
-    val model = LocalModel.current; val context = LocalContext.current; val scope = rememberCoroutineScope()
+    val model = LocalModel.current
     var type by rememberSaveable { mutableStateOf(fixed) }
     var text by rememberSaveable { mutableStateOf("") }; var staff by rememberSaveable { mutableStateOf(false) }; var tell by rememberSaveable { mutableStateOf(false) }
     var photo by rememberSaveable { mutableStateOf<ByteArray?>(null) }; var at by remember { mutableStateOf<LatLng?>(null) }; var busy by remember { mutableStateOf(false) }
-    val file = remember { File(context.cacheDir, "camera/photo.jpg") }
-    fun use(uri: Uri) = scope.launch { photo = shrink(context, uri); file.delete(); if (photo == null) model.toast = t("Server error") }
-    val pick = rememberLauncherForActivityResult(PickVisualMedia()) { it?.let(::use) }
-    val camera = rememberLauncherForActivityResult(TakePicture()) { if (it) use(Uri.fromFile(file)) }
+    val (pick, camera) = photos { photo = it }
 
     Page(t(when (type) { "sos" -> "Are you in trouble?"; "found" -> "I found them"; else -> "What are you reporting?" }), close) { padding ->
         val kind = type
@@ -77,11 +86,8 @@ private val kinds = listOf(
             Place(live, here(live)) { at = it }
             Field(text, { text = it }, t("When, which way were they going, what were they wearing?"), lines = 3)
             if (kind != "sos") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton({ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) { Icon(if (photo == null) Icons.Default.Image else Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t(if (photo == null) "Add a photo" else "Photo attached to the report")) }
-                if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) FilledTonalButton({
-                    file.parentFile!!.mkdirs()
-                    runCatching { camera.launch(FileProvider.getUriForFile(context, context.packageName + ".files", file)) }
-                }) { Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(8.dp)); Text(t("Camera")) }
+                FilledTonalButton(pick) { Icon(if (photo == null) Icons.Default.Image else Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t(if (photo == null) "Add a photo" else "Photo attached to the report")) }
+                if (camera != null) FilledTonalButton(camera) { Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(8.dp)); Text(t("Camera")) }
             }
             if (kind == "found") Toggle(t("Tell everyone"), tell, if (tell) null else t("Only the organisers and the sender know about this.")) { tell = it }
             else if (kind != "sos") Toggle(t("Only visible to the team"), staff) { staff = it }
@@ -98,7 +104,7 @@ private val kinds = listOf(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun ChatView(live: Live, modifier: Modifier) {
+@Composable fun ChatView(live: Live, modifier: Modifier, look: (LatLng) -> Unit) {
     val model = LocalModel.current; var text by rememberSaveable { mutableStateOf("") }; var team by rememberSaveable { mutableStateOf(false) }
     if (!live.can.chat) return Box(modifier.fillMaxSize(), Alignment.Center) { Text(t("The team has to approve you first")) }
     val staff = team && live.staff; val messages = live.messages.filter { it.staff == staff }
@@ -110,17 +116,28 @@ private val kinds = listOf(
         val list = rememberLazyListState()
         LaunchedEffect(messages.size, staff) { list.animateScrollToItem(0) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), list, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
-            items(messages.asReversed(), { it.id }) { Bubble(it, live) }
+            items(messages.asReversed(), { it.id }) { Bubble(it, live, look) }
             if (messages.isEmpty()) item { Text(t(if (staff) "Only the team can see this" else "No messages yet"), Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center) }
         }
         Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Box {
+                var menu by remember { mutableStateOf(false) }
+                val (pick, camera) = photos { x -> model.launch { send("messages", x) { if (staff) put("staff", true) } } }
+                IconButton({ menu = true }) { Icon(Icons.Default.Add, t("Add")) }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text(t("Add a photo")) }, { menu = false; pick() }, leadingIcon = { Icon(Icons.Default.Image, null) })
+                    if (camera != null) DropdownMenuItem({ Text(t("Camera")) }, { menu = false; camera() }, leadingIcon = { Icon(Icons.Default.PhotoCamera, null) })
+                    // the position is only known while the person is searching
+                    model.position?.let { p -> DropdownMenuItem({ Text(t("Send my location")) }, { menu = false; model.launch { send("messages") { put("lat", p.lat); put("lng", p.lng); if (staff) put("staff", true) } } }, leadingIcon = { Icon(Icons.Default.LocationOn, null) }) }
+                }
+            }
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(t("Message")) }, maxLines = 5, shape = RoundedCornerShape(28.dp))
             FilledIconButton({ val x = text; text = ""; model.launch { send("messages") { put("text", x); if (staff) put("staff", true) } } }, Modifier.size(48.dp), enabled = text.isNotBlank()) { Icon(Icons.AutoMirrored.Filled.Send, t("Send")) }
         }
     }
 }
 @OptIn(ExperimentalFoundationApi::class)
-@Composable private fun Bubble(m: Message, live: Live) {
+@Composable private fun Bubble(m: Message, live: Live, look: (LatLng) -> Unit) {
     val model = LocalModel.current; val context = LocalContext.current; val c = MaterialTheme.colorScheme; var menu by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth(), if (m.mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClickLabel = t("Copy text"), onLongClick = { menu = true }) {}, color = if (m.mine) c.primaryContainer else c.surfaceContainerHigh) {
@@ -128,6 +145,8 @@ private val kinds = listOf(
                 if (!m.mine) Text(who(m.author), style = MaterialTheme.typography.labelLarge, color = if (m.role == null) c.onSurfaceVariant else c.primary)
                 Photo(m.photo)
                 if (m.text.isNotEmpty()) Text(m.text)
+                val lat = m.lat; val lng = m.lng
+                if (lat != null && lng != null) FilledTonalButton({ look(LatLng(lat, lng)) }) { Icon(Icons.Default.LocationOn, null); Spacer(Modifier.width(8.dp)); Text(t("I am here")) }
                 Text(time(m.t), style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant)
             }
             DropdownMenu(menu, { menu = false }) {

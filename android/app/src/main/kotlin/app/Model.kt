@@ -83,6 +83,8 @@ class Model(private val app: Application) {
     private var lastUpload = 0L
     private var stream: Job? = null
     private var visible = false
+    /** Alarms this person has put away. */
+    var muted by mutableStateOf(emptySet<String>())
     /** What Ctrl and a letter does on the screen that is open. Returns whether it did something. */
     var keys: (Int) -> Boolean = { false }
     val fixes = Channel<Fix>(Channel.UNLIMITED)

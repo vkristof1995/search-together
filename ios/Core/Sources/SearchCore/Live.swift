@@ -22,7 +22,7 @@ public struct Case: Decodable, Equatable, Sendable {
     public let seen_at, seen_lat, seen_lng: Double
     public let notice: String?, vague: Bool?
     public let status: String
-    public let listed: Bool?
+    public let listed: Bool?, card: String?
 }
 /// Who sees what. 0: anyone, 1: joined volunteers, 2: volunteers approved by the team, 3: the team.
 public struct Settings: Codable, Equatable, Sendable {
@@ -64,7 +64,7 @@ public struct Help: Decodable, Identifiable, Equatable, Sendable {
 }
 public struct Message: Decodable, Identifiable, Equatable, Sendable {
     public let id, text: String
-    public let t: Double, author, photo, role: String?, mine, staff: Bool
+    public let t: Double, author, photo, role: String?, mine, staff: Bool, lat, lng: Double?
 }
 public struct Stats: Decodable, Equatable, Sendable { public let live, helpers, cells: Int; public let meters: Double }
 public struct Searcher: Decodable, Identifiable, Equatable, Sendable {
