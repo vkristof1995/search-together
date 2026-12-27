@@ -1,0 +1,16 @@
+@font-face { font-family: Inter; src: url(/vendor/fonts/inter-latin-wght-normal.woff2) format('woff2'); font-weight: 100 900; }
+@font-face { font-family: Inter; src: url(/vendor/fonts/inter-latin-ext-wght-normal.woff2) format('woff2'); font-weight: 100 900; unicode-range: U+0100-02BA; }
+@page { size: A4; margin: 0; }
+* { box-sizing: border-box; margin: 0; }
+body { background: #ddd; font: 17px/1.4 Inter, sans-serif; color: #111; }
+#print { display: block; margin: 16px auto; font: 600 17px Inter, sans-serif; padding: 12px 24px; border: 0; border-radius: 12px; background: #141617; color: #fff; cursor: pointer; }
+main { width: 210mm; min-height: 296mm; margin: 0 auto; background: #fff; display: flex; flex-direction: column; }
+.head { background: #ff5a1f; padding: 9mm 14mm; font-size: 78px; font-weight: 800; line-height: 1; letter-spacing: -.02em; }
+.mid { padding: 9mm 14mm; display: grid; grid-template-columns: 82mm 1fr; gap: 9mm; }
+.mid img { width: 82mm; height: 104mm; object-fit: cover; border-radius: 4mm; }
+h1 { font-size: 46px; line-height: 1.05; margin-bottom: 5mm; }
+dt { color: #555; font-size: 15px; margin-top: 3.5mm; } dd { margin: 0; font-size: 19px; }
+.foot { margin-top: auto; border-top: 1mm solid #111; padding: 8mm 14mm; display: flex; align-items: center; gap: 9mm; }
+.foot img { width: 38mm; image-rendering: pixelated; } .foot b { font-size: 44px; line-height: 1.1; display: block; } .foot p { font-size: 20px; }
+@media print { body { background: none; } #print { display: none; } main { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+@media screen and (max-width: 800px) { main { zoom: .45; } }

@@ -1,0 +1,97 @@
+// Spatial logic shared by the server and the browser.
+// Covered ground is stored as squares of a Mercator grid, about 13 m wide at 47° latitude.
+
+export const GRID = 2 ** 21;
+const R = 6371008.8;
+const rad = Math.PI / 180;
+
+// radius: how far a searcher sees to each side (m); maxSpeed: faster than this is travelling, not searching (m/s)
+export const MODES = {
+  foot: { label: 'On foot', radius: 15, maxSpeed: 4 },
+  dog: { label: 'With a dog', radius: 20, maxSpeed: 5 },
+  bike: { label: 'By bike', radius: 10, maxSpeed: 9 },
+  car: { label: 'By car', radius: 10, maxSpeed: 14 },
+};
+export const MAX_ACC = 40; // less accurate GPS points don’t count as coverage
+export const MAX_GAP_S = 120; // longer gaps are not bridged
+export const MAX_GAP_M = 250;
+export const REPASS_S = 30 * 60; // after this long, the same person counts as a new pass
+
+export const toCell = (lat, lng) => {
+  const s = Math.sin(lat * rad);
+  return [
+    Math.floor((lng / 360 + 0.5) * GRID),
+    Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * GRID),
+  ];
+};
+export const cellCenter = (x, y) => [
+  Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / GRID))) / rad,
+  ((x + 0.5) / GRID - 0.5) * 360,
+];
+export const cellMeters = (lat) => (2 * Math.PI * R * Math.cos(lat * rad)) / GRID;
+
+export function distance(a, b) {
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+// Cells within `radius` meters of the segment a–b.
+export function cellsAlong(a, b, radius) {
+  const m = cellMeters((a.lat + b.lat) / 2);
+  const [ax, ay] = toCell(a.lat, a.lng), [bx, by] = toCell(b.lat, b.lng);
+  const r = radius / m, pad = Math.ceil(r);
+  const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+  const out = [];
+  for (let y = Math.min(ay, by) - pad; y <= Math.max(ay, by) + pad; y++) {
+    for (let x = Math.min(ax, bx) - pad; x <= Math.max(ax, bx) + pad; x++) {
+      const t = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
+      if (Math.hypot(x - ax - t * dx, y - ay - t * dy) <= Math.max(r, 0.71)) out.push([x, y]);
+    }
+  }
+  return out;
+}
+
+// Which cells count as searched, given two consecutive GPS points.
+export function searchedCells(prev, next, mode) {
+  const m = MODES[mode];
+  if (!prev || !m || prev.acc > MAX_ACC || next.acc > MAX_ACC) return [];
+  const dt = (next.t - prev.t) / 1000, d = distance(prev, next);
+  if (dt <= 0 || dt > MAX_GAP_S || d > MAX_GAP_M || d / dt > m.maxSpeed) return [];
+  return cellsAlong(prev, next, m.radius);
+}
+
+export function inPolygon(lat, lng, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [yi, xi] = poly[i], [yj, xj] = poly[j];
+    if (yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+export function polygonKm2(poly) {
+  const k = Math.cos(poly[0][0] * rad);
+  let s = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    s += (poly[j][1] * poly[i][0] - poly[i][1] * poly[j][0]) * k;
+  }
+  return (Math.abs(s) / 2) * ((rad * R) / 1000) ** 2;
+}
+
+// Share of the polygon that has been covered (0–1). `has(x, y)`: is this cell covered?
+export function polygonCoverage(poly, has) {
+  const lats = poly.map((p) => p[0]), lngs = poly.map((p) => p[1]);
+  const [x0, y0] = toCell(Math.max(...lats), Math.min(...lngs));
+  const [x1, y1] = toCell(Math.min(...lats), Math.max(...lngs));
+  let all = 0, done = 0;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const [lat, lng] = cellCenter(x, y);
+      if (!inPolygon(lat, lng, poly)) continue;
+      all++;
+      if (has(x, y)) done++;
+    }
+  }
+  return all ? done / all : 0;
+}

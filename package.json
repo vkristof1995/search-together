@@ -1,0 +1,14 @@
+{
+  "name": "search-together",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --no-warnings --test test/*.test.mjs",
+    "e2e": "node --no-warnings tools/e2e.mjs",
+    "demo": "node --no-warnings tools/demo.mjs"
+  },
+  "devDependencies": { "playwright-core": "^1.66.1" }
+}

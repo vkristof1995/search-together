@@ -1,0 +1,87 @@
+import { DatabaseSync } from 'node:sqlite';
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS users(
+  id TEXT PRIMARY KEY, num INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', anon INTEGER NOT NULL DEFAULT 0,
+  avatar TEXT, phone TEXT NOT NULL DEFAULT '', admin INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL);
+-- People are always shown to others through this view: it never exposes the name or picture of an anonymous helper.
+CREATE VIEW IF NOT EXISTS people AS SELECT id, phone,
+  CASE WHEN anon THEN 'Anonymous ' || num ELSE name END AS name,
+  CASE WHEN anon THEN NULL ELSE avatar END AS avatar FROM users;
+CREATE TABLE IF NOT EXISTS tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id));
+CREATE TABLE IF NOT EXISTS cases(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, age INTEGER, photo TEXT, description TEXT NOT NULL DEFAULT '',
+  clothing TEXT NOT NULL DEFAULT '', health TEXT NOT NULL DEFAULT '', seen_at INTEGER NOT NULL,
+  seen_lat REAL NOT NULL, seen_lng REAL NOT NULL, seen_place TEXT NOT NULL DEFAULT '', police_ref TEXT NOT NULL DEFAULT '',
+  notice TEXT NOT NULL DEFAULT '', notice_t INTEGER,
+  status TEXT NOT NULL DEFAULT 'active', listed INTEGER NOT NULL DEFAULT 0, demo INTEGER NOT NULL DEFAULT 0,
+  t INTEGER NOT NULL, closed_t INTEGER);
+CREATE TABLE IF NOT EXISTS links(
+  code TEXT PRIMARY KEY, kind TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id),
+  case_id TEXT REFERENCES cases(id) ON DELETE CASCADE, role TEXT, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS roles(
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
+  role TEXT NOT NULL CHECK(role IN ('admin','moderator','blocked')), PRIMARY KEY(case_id, user_id));
+CREATE TABLE IF NOT EXISTS resources(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, kind TEXT NOT NULL,
+  title TEXT NOT NULL, value TEXT NOT NULL, staff INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
+  mode TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER, meters REAL NOT NULL DEFAULT 0,
+  client_t INTEGER NOT NULL DEFAULT 0, last_t INTEGER, lat REAL, lng REAL, acc REAL, battery INTEGER);
+CREATE INDEX IF NOT EXISTS sessions_case ON sessions(case_id, ended);
+CREATE TABLE IF NOT EXISTS points(
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, t INTEGER NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
+  acc REAL NOT NULL, PRIMARY KEY(session_id, t)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS cells(
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, x INTEGER NOT NULL, y INTEGER NOT NULL,
+  passes INTEGER NOT NULL, t INTEGER NOT NULL, PRIMARY KEY(case_id, x, y)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS cell_users(
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, x INTEGER NOT NULL, y INTEGER NOT NULL,
+  user_id TEXT NOT NULL, t INTEGER NOT NULL, PRIMARY KEY(case_id, x, y, user_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pins(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
+  type TEXT NOT NULL, text TEXT NOT NULL, photo TEXT, lat REAL NOT NULL, lng REAL NOT NULL, staff INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'open', t INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS pins_case ON pins(case_id);
+CREATE TABLE IF NOT EXISTS areas(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, name TEXT NOT NULL, polygon TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open', user_id TEXT REFERENCES users(id), t INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tasks(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, text TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open', user_id TEXT REFERENCES users(id), t INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS offers(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
+  skills TEXT NOT NULL, phone TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', lat REAL NOT NULL, lng REAL NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open', t INTEGER NOT NULL, UNIQUE(case_id, user_id));
+CREATE TABLE IF NOT EXISTS messages(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
+  staff INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, photo TEXT, lat REAL, lng REAL, t INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS messages_case ON messages(case_id, t);
+CREATE TABLE IF NOT EXISTS log(
+  id INTEGER PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
+  target_id TEXT REFERENCES users(id), text TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', t INTEGER NOT NULL);
+`;
+
+export function openDb(file) {
+  const db = new DatabaseSync(file);
+  db.exec(SCHEMA);
+  const cache = new Map();
+  const st = (sql) => cache.get(sql) ?? (cache.set(sql, db.prepare(sql)), cache.get(sql));
+  return {
+    get: (sql, ...a) => st(sql).get(...a),
+    all: (sql, ...a) => st(sql).all(...a),
+    run: (sql, ...a) => st(sql).run(...a),
+    insert(table, row) {
+      const k = Object.keys(row);
+      return st(`INSERT INTO ${table}(${k}) VALUES(${k.map(() => '?')})`).run(...Object.values(row));
+    },
+    tx(fn) {
+      db.exec('BEGIN');
+      try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+    },
+    close: () => db.close(),
+  };
+}

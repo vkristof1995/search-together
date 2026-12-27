@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Search Together</title>
+<meta name="description" content="Find missing people together on a live map.">
+<meta name="apple-mobile-web-app-title" content="Search">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
+<link rel="stylesheet" href="/app.css">
+<script src="/vendor/qrcode.js" defer></script>
+<script type="module" src="/js/main.js"></script>
+</head>
+<body>
+<div id="map"></div>
+<div id="controls"></div>
+<div id="alert" role="alert" hidden></div>
+
+<aside id="side">
+  <div id="grip" aria-hidden="true"></div>
+  <header id="head"></header>
+  <div id="main"></div>
+  <nav id="tabs" role="tablist"></nav>
+  <div id="view"></div>
+</aside>
+<aside id="rail" hidden></aside>
+
+<section id="chat" hidden>
+  <div id="channels"></div>
+  <div id="messages" aria-live="polite"></div>
+  <div id="composer"></div>
+</section>
+
+<div id="placing" hidden></div>
+<div id="cross" hidden aria-hidden="true"></div>
+<div id="pocket" hidden></div>
+<dialog id="dialog"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>This page needs JavaScript. Call 112 to report a missing person.</noscript>
+</body>
+</html>

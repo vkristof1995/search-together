@@ -1,0 +1,33 @@
+{
+  "people": ["Varga Judit", "Horváth Dániel", "Kiss Réka", "Balogh Tamás", "Fekete Anna", "", "Molnár Péter"],
+  "cases": [
+    { "name": "Kovács Ilona", "age": 78, "seen_place": "Pilisszentkereszt, a templom mögötti ösvény", "clothing": "Bordó kabát, szürke kötött sapka, barna félcipő", "description": "160 cm, vékony, rövid ősz haj, szemüveges.\nLassan, bottal jár. Gyakran a régi kerthez indul.", "health": "Eltévedhet, a nevére reagál.", "police_ref": "MINTA-001" },
+    { "name": "Szabó Márk", "age": 34, "seen_place": "Budapest, Normafa", "clothing": "Kék futódzseki, fekete nadrág", "description": "182 cm, barna haj, szakáll. Futni indult." },
+    { "name": "Nagy Gábor", "age": 61, "seen_place": "Gárdony, a kikötő közelében", "clothing": "Zöld horgászmellény", "description": "175 cm, kopasz, bajuszos." }
+  ],
+  "notice": "Következő közös indulás ma 14:00-kor a templom előtti parkolóból. Láthatósági mellényt hozzatok.",
+  "resources": [
+    { "kind": "link", "title": "Facebook-csoport", "value": "https://www.facebook.com/groups/minta-kereses" },
+    { "kind": "phone", "title": "Szervező (Judit)", "value": "+36 1 555 0101" },
+    { "kind": "phone", "title": "Család, csak a stábnak", "value": "+36 1 555 0102", "staff": true }
+  ],
+  "areas": ["Keleti domboldal", "Régi kertek", "Patakpart", "Déli erdő"],
+  "tasks": ["Plakátok a buszmegállókba", "Bolt kameráját elkérni", "Kórházak felhívása"],
+  "pins": [
+    { "type": "sighting", "text": "Bordó kabátos néni sétált lassan az erdő felé, reggel 8 körül.", "hours": 6, "status": "verified" },
+    { "type": "clue", "text": "Szürke kötött sapka az ösvény mellett. Nem nyúltunk hozzá.", "hours": 2, "photo": "clue.jpg" },
+    { "type": "danger", "text": "Omladozó pinceajtó, kerüljétek ki.", "hours": 5 },
+    { "type": "camera", "text": "A sarki háznak kamerája van az út felé. A tulaj 3 napig őrzi a felvételt.", "hours": 4 },
+    { "type": "building", "text": "Üres présház, belülről is átnézve.", "hours": 3, "status": "done" }
+  ],
+  "messages": [
+    { "who": 1, "text": "A keleti domboldallal végeztünk, ott nincs." },
+    { "who": 2, "text": "Mi a régi kerteknél vagyunk, ketten." },
+    { "who": 0, "text": "Köszi! A patakpart még szabad, ki tud odamenni?" },
+    { "who": 5, "text": "Negyedóra múlva ott vagyok." },
+    { "who": 1, "text": "A családdal beszéltem, délután ők is kijönnek.", "staff": true },
+    { "who": 3, "text": "Kutyával indulok a patak mentén északnak." },
+    { "who": 2, "text": "Találtunk egy szürke sapkát, feltettem a térképre fotóval." },
+    { "who": 0, "text": "Szóltam a rendőröknek, ne menjetek közel hozzá." }
+  ]
+}

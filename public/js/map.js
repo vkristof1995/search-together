@@ -1,0 +1,207 @@
+import { AttributionControl, LngLatBounds, Map as GlMap, Marker, setWorkerUrl } from '/vendor/maplibre/maplibre-gl.mjs';
+import { GRID, cellCenter, toCell } from '/geo.js';
+import { t } from './i18n.js';
+import { mapStyle } from './style.js';
+import { $, PINS, S, SKILLS, face, html, icon, wide, who } from './core.js';
+
+setWorkerUrl('/vendor/maplibre/maplibre-gl-worker.mjs');
+const night = matchMedia('(prefers-color-scheme: dark)');
+export let satellite = localStorage.getItem('satellite') === '1';
+const style = () => mapStyle(night.matches, satellite);
+
+export const map = new GlMap({ container: 'map', style: style(), center: [19.4, 47.16], zoom: 6.3, attributionControl: false, maxZoom: 19, dragRotate: false, pitchWithRotate: false });
+map.touchZoomRotate.disableRotation();
+map.addControl(new AttributionControl({ compact: true }), 'top-left');
+export const setSatellite = (on) => { satellite = on; localStorage.setItem('satellite', on ? '1' : '0'); map.setStyle(style(), { diff: false }); };
+night.addEventListener('change', () => map.setStyle(style(), { diff: false }));
+
+// ---- our own layers, added again whenever the base style changes ----
+const shapes = { rings: [], areas: [], draft: [] };
+const collection = (features) => ({ type: 'FeatureCollection', features });
+let ready = false;
+map.on('style.load', () => {
+  ready = true;
+  const dark = night.matches || satellite;
+  for (const k of Object.keys(shapes)) map.addSource(k, { type: 'geojson', data: collection(shapes[k]) });
+  const color = ['match', ['get', 'status'], 'done', dark ? '#4cd471' : '#1f9d47', 'taken', dark ? '#5eb0ff' : '#0a6cff', dark ? '#ffffff' : '#1d1d1f'];
+  map.addLayer({ id: 'area-fill', type: 'fill', source: 'areas', paint: { 'fill-color': color, 'fill-opacity': 0.1 } }, 'overlay-anchor');
+  map.addLayer({ id: 'area-line', type: 'line', source: 'areas', paint: { 'line-color': color, 'line-width': 2.5 }, layout: { 'line-join': 'round' } }, 'overlay-anchor');
+  map.addLayer({ id: 'ring', type: 'line', source: 'rings', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': dark ? '#ffffff' : '#1d1d1f', 'line-width': 1.5, 'line-opacity': 0.5, 'line-dasharray': [3, 3] } }, 'overlay-anchor');
+  map.addLayer({ id: 'ring-l', type: 'symbol', source: 'rings', filter: ['==', ['geometry-type'], 'Point'], layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 13 }, paint: { 'text-color': dark ? '#ffffff' : '#1d1d1f', 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 } });
+  map.addLayer({ id: 'draft-fill', type: 'fill', source: 'draft', paint: { 'fill-color': '#0a6cff', 'fill-opacity': 0.15 } });
+  map.addLayer({ id: 'draft-line', type: 'line', source: 'draft', paint: { 'line-color': '#0a6cff', 'line-width': 2.5 } });
+  map.addLayer({
+    id: 'area-l', type: 'symbol', source: 'areas', layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 14, 'text-max-width': 7 },
+    paint: { 'text-color': color, 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 },
+  });
+  heat.draw();
+});
+const setShape = (id, features) => { shapes[id] = features; if (ready) map.getSource(id)?.setData(collection(features)); };
+const polygon = (pts, properties = {}) => ({ type: 'Feature', properties, geometry: { type: 'Polygon', coordinates: [[...pts, pts[0]].map(([lat, lng]) => [lng, lat])] } });
+
+// ---- coverage heatmap ----
+// One color, one meaning: people have searched here. The stronger it is, the more often.
+// One pixel per grid square, smoothed and laid on the map as an image, so it moves with the map by itself.
+const HEAT = [null, [255, 159, 10, 120], [255, 129, 10, 165], [255, 96, 20, 200], [245, 66, 20, 225]];
+export const heat = {
+  k: 0, timer: 0,
+  soon() { this.timer ||= setTimeout(() => { this.timer = 0; this.draw(); }, 250); },
+  draw() {
+    if (!ready) return;
+    const since = S.layers.recent ? Date.now() - 86400_000 : 0, cells = S.layers.heat ? [...S.cells.values()].filter((c) => c[3] >= since) : [];
+    if (!cells.length) { if (map.getLayer('heat')) { map.removeLayer('heat'); map.removeSource('heat'); } return; }
+    // Zoomed out, several squares are merged so that narrow strips stay visible.
+    let k = this.k = mergeLevel();
+    let x0 = Infinity, y0 = Infinity, x1 = 0, y1 = 0;
+    for (const [x, y] of cells) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    while (Math.max(x1 - x0, y1 - y0) >> k > 1400) k++;
+    const gx = (x0 >> k) - 2, gy = (y0 >> k) - 2, w = (x1 >> k) - gx + 3, h = (y1 >> k) - gy + 3;
+    const img = new ImageData(w, h), best = new Uint8Array(w * h);
+    for (const [x, y, passes] of cells) {
+      const i = ((y >> k) - gy) * w + (x >> k) - gx, v = Math.min(passes, HEAT.length - 1);
+      if (v > best[i]) { best[i] = v; img.data.set(HEAT[v], i * 4); }
+    }
+    const small = Object.assign(document.createElement('canvas'), { width: w, height: h });
+    small.getContext('2d').putImageData(img, 0, 0);
+    const up = Math.max(1, Math.min(6, Math.floor(3000 / Math.max(w, h)))), big = Object.assign(document.createElement('canvas'), { width: w * up, height: h * up });
+    const g = big.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(small, 0, 0, big.width, big.height);
+    const corner = (x, y) => { const [lat, lng] = cellCenter(x * 2 ** k - 0.5, y * 2 ** k - 0.5); return [lng, lat]; };
+    const coordinates = [corner(gx, gy), corner(gx + w, gy), corner(gx + w, gy + h), corner(gx, gy + h)], url = big.toDataURL();
+    const src = map.getSource('heat');
+    if (src) { src.updateImage({ url, coordinates }); return; }
+    map.addSource('heat', { type: 'image', url, coordinates });
+    map.addLayer({ id: 'heat', type: 'raster', source: 'heat', paint: { 'raster-fade-duration': 0 } }, 'area-fill');
+  },
+};
+const mergeLevel = () => Math.max(0, Math.round(14 - map.getZoom()));
+map.on('zoomend', () => { if (S.cells.size && heat.k !== mergeLevel()) heat.soon(); });
+export const addCells = (list) => { for (const c of list) S.cells.set(c[0] * GRID + c[1], c); heat.soon(); };
+
+// ---- markers ----
+const groups = { cases: [], seen: [], pins: [], offers: [], corners: [] };
+const clear = (g) => { for (const m of groups[g].splice(0)) m.remove(); };
+function mark(lat, lng, content, { title, z = 0, pick, anchor = 'center' } = {}) {
+  const el = document.createElement(pick ? 'button' : 'div');
+  el.className = 'mk';
+  el.innerHTML = content;
+  el.style.zIndex = z;
+  if (title) { el.title = title; el.setAttribute('aria-label', title); }
+  if (pick) el.addEventListener('click', (e) => { e.stopPropagation(); pick(); });
+  return new Marker({ element: el, anchor }).setLngLat([lng, lat]).addTo(map);
+}
+
+export function drawOverview(onPick) {
+  clear('cases');
+  if (S.caseId) return;
+  for (const c of S.overview) {
+    if (c.status === 'active') groups.cases.push(mark(c.seen_lat, c.seen_lng, html`<div class="case-mk">${face(c)}<span>${c.name}</span></div>`, { title: c.name, z: 5, pick: () => onPick(c.id) }));
+  }
+}
+export function drawCase() {
+  clear('seen');
+  const c = S.data?.case;
+  setShape('rings', c && S.layers.rings ? [1, 3, 5].flatMap((r) => {
+    const dLat = r / 111.195, dLng = dLat / Math.cos((c.seen_lat * Math.PI) / 180), at = (i) => [c.seen_lat + dLat * Math.sin((i * Math.PI) / 48), c.seen_lng + dLng * Math.cos((i * Math.PI) / 48)];
+    return [polygon(Array.from({ length: 96 }, (_, i) => at(i))), { type: 'Feature', properties: { label: `${r} km` }, geometry: { type: 'Point', coordinates: [c.seen_lng, c.seen_lat + dLat] } }];
+  }) : []);
+  if (c) groups.seen.push(mark(c.seen_lat, c.seen_lng, html`<div class="case-mk">${face(c)}<span>${t('Last seen here')}</span></div>`, { title: t('Last seen here: {name}', { name: c.name }), z: 4 }));
+}
+
+// The map answers one question at a time: a layer shows on its own tab, or when switched on in the layers menu.
+export function drawPins(onPick) {
+  clear('pins');
+  for (const p of S.data?.pins ?? []) {
+    const urgent = p.type === 'sos' && p.status === 'open';
+    if (p.hidden || p.status === 'rejected' || (!urgent && S.view !== 'pins' && !S.layers.pins)) continue;
+    const k = PINS[p.type];
+    groups.pins.push(mark(p.lat, p.lng, html`<div class="pin t-${k.tone} ${urgent ? 'sos' : ''}">${icon(k.icon)}</div>`, { title: k.long, z: urgent ? 20 : 6, pick: () => onPick(p.id) }));
+  }
+}
+let areaPick = () => {};
+export function drawAreas(onPick) {
+  areaPick = onPick;
+  setShape('areas', S.view === 'areas' || S.layers.areas ? (S.data?.areas ?? []).map((a) => polygon(a.polygon, { id: a.id, name: a.name, status: a.status })) : []);
+}
+map.on('click', 'area-fill', (e) => areaPick(e.features[0].properties.id));
+
+export function drawOffers(onPick) {
+  clear('offers');
+  if (S.view !== 'people' && !S.layers.offers) return;
+  for (const o of S.data?.offers ?? []) {
+    if (S.skill && !o.skills.includes(S.skill)) continue;
+    groups.offers.push(mark(o.lat, o.lng, html`<div class="pin offer ${o.status}">${icon(SKILLS[S.skill ?? o.skills[0]].icon)}</div>`, { title: who(o.name), z: 5, pick: () => onPick(o.id) }));
+  }
+}
+
+const people = new Map();
+export function drawPeople(onPick) {
+  const list = (S.layers.people || S.view === 'people' ? S.data?.searchers ?? [] : []).filter((s) => !(s.mine && myDot)), ids = new Set(list.map((s) => s.id));
+  for (const [id, m] of people) if (!ids.has(id)) { m.remove(); people.delete(id); }
+  for (const s of list) {
+    const content = String(html`<div class="person ${s.live ? 'live' : 'lost'}">${S.view === 'people' ? face(s) : ''}</div>`);
+    let m = people.get(s.id);
+    if (!m) { m = mark(s.lat, s.lng, content, { z: 8, title: who(s.name) ?? t('Searcher'), pick: () => onPick(s.id) }); m.content = content; people.set(s.id, m); }
+    m.setLngLat([s.lng, s.lat]);
+    if (m.content !== content) { m.content = content; m.getElement().innerHTML = content; }
+  }
+}
+
+let myDot = null;
+export function showMe(p) {
+  if (!p) { myDot?.remove(); myDot = null; return; }
+  myDot ??= mark(p.lat, p.lng, html`<i class="me-dot"></i>`, { z: 10 });
+  myDot.setLngLat([p.lng, p.lat]);
+}
+
+// ---- viewport ----
+// Center on the part of the map that the panels leave free.
+const pad = () => {
+  if (wide.matches) return { top: 70, bottom: 70, left: $('#side').offsetWidth + 60, right: ($('#rail').offsetWidth || 0) + 90 };
+  return { top: 80, bottom: Math.min($('#side').offsetHeight, innerHeight * 0.58) + 60, left: 50, right: 70 };
+};
+export const fit = (pts, maxZoom = 15) => {
+  if (!pts.length) return;
+  const b = new LngLatBounds();
+  for (const [lat, lng] of pts) b.extend([lng, lat]);
+  map.fitBounds(b, { padding: pad(), maxZoom, duration: 700 });
+};
+export const goTo = (lat, lng, zoom = 16) => fit([[lat, lng]], Math.max(zoom, Math.min(map.getZoom(), 18)));
+export const jumpTo = (lat, lng, zoom) => map.jumpTo({ center: [lng, lat], zoom: Math.max(zoom, map.getZoom()) });
+export const fitCase = () => {
+  const c = S.data.case, d = 0.007;
+  fit([[c.seen_lat - d, c.seen_lng - d], [c.seen_lat + d, c.seen_lng + d], ...S.data.searchers.filter((s) => s.live).map((s) => [s.lat, s.lng])]);
+};
+export const atPixel = (x, y) => { const p = map.unproject([x, y]); return { lat: p.lat, lng: p.lng }; };
+
+// Fetches the map around the search once, so that it is still there when the signal is gone. The service worker keeps it.
+export async function saveMapAround({ lat, lng }, km = 5) {
+  const url = map.getSource('omt')?.tiles?.[0];
+  if (!url) return;
+  const [cx, cy] = toCell(lat, lng), span = (km * 1000) / (40_075_016 * Math.cos((lat * Math.PI) / 180));
+  for (let z = 9; z <= 14; z++) {
+    const n = 2 ** z, at = (v, d) => Math.floor((v / GRID + d) * n);
+    for (let x = at(cx, -span); x <= at(cx, span); x++) {
+      for (let y = at(cy, -span); y <= at(cy, span); y++) await fetch(url.replace('{z}', z).replace('{x}', x).replace('{y}', y)).catch(() => {});
+    }
+  }
+}
+
+// ---- drawing an area ----
+export function drawArea(onChange) {
+  const pts = [];
+  const redraw = () => {
+    clear('corners');
+    setShape('draft', pts.length > 1 ? [polygon(pts)] : []);
+    for (const p of pts) groups.corners.push(mark(p[0], p[1], html`<i class="corner"></i>`));
+    onChange(pts.length);
+  };
+  const add = (e) => { pts.push([e.lngLat.lat, e.lngLat.lng]); redraw(); };
+  map.on('click', add);
+  map.doubleClickZoom.disable();
+  return {
+    pts, undo() { pts.pop(); redraw(); },
+    stop() { map.off('click', add); map.doubleClickZoom.enable(); clear('corners'); setShape('draft', []); },
+  };
+}
