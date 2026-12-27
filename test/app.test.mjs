@@ -744,3 +744,32 @@ test('the big lists arrive unpacked for a client that does not accept gzip', asy
     assert.ok(rows.length > 0);
   }
 });
+
+test('an operator invites another one by link, and can take the right back', async (t) => {
+  const w = await world(t), boss = w.client(), eve = await w.person('Eve'), guest = w.client();
+  await boss.ok('POST', '/api/me', { name: 'Boss' });
+  await boss.ok('POST', '/api/admin', { key: 'secret' });
+  await guest.ok('POST', '/api/me', { name: 'Guest' });
+  // Being the admin of one search is not enough.
+  for (const [method, url] of [['GET', '/api/operators'], ['POST', '/api/operators'], ['DELETE', `/api/operators/${eve.me.id}`]]) assert.equal((await w.anna.call(method, url)).status, 403);
+
+  const { code } = await boss.ok('POST', '/api/operators');
+  assert.equal((await guest.ok('GET', `/api/links/${code}`)).kind, 'operator');
+  assert.equal((await guest.call('POST', `/api/links/${code}`)).status, 403); // no account, and the link is still good
+  await eve.ok('POST', `/api/links/${code}`);
+  assert.equal((await eve.ok('GET', '/api/me')).admin, true);
+  assert.equal((await eve.ok('GET', w.url)).role, 'admin');
+  assert.equal((await w.anna.call('POST', `/api/links/${code}`)).status, 404); // only once
+
+  const old = (await boss.ok('POST', '/api/operators')).code;
+  w.clock.t += 86400_001;
+  assert.equal((await w.anna.call('POST', `/api/links/${old}`)).status, 404);
+
+  // Removing somebody also cancels the invitations they made.
+  const theirs = (await eve.ok('POST', '/api/operators')).code;
+  await boss.ok('DELETE', `/api/operators/${eve.me.id}`);
+  assert.equal((await eve.ok('GET', '/api/me')).admin, false);
+  assert.equal((await eve.ok('GET', w.url)).role, null);
+  assert.equal((await w.anna.call('POST', `/api/links/${theirs}`)).status, 404);
+  assert.deepEqual((await boss.ok('GET', '/api/operators')).map((u) => u.name), ['Boss']);
+});

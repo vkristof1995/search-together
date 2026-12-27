@@ -671,5 +671,15 @@ export default {
   "Copy the link you received, then paste it here.": "Másold ki a kapott linket, majd illeszd be ide.",
   "This is not an invitation link.": "Ez nem meghívó link.",
   "Create an account first, then the invitation is used by itself.": "Előbb hozz létre fiókot, utána a meghívó magától érvénybe lép.",
-  "Mark it on the map": "Bejelölöm a térképen"
+  "Mark it on the map": "Bejelölöm a térképen",
+  "Operators": "Üzemeltetők",
+  "They can see and change every search, including phone numbers. Only invite people you trust completely.": "Minden keresést látnak és módosíthatnak, a telefonszámokat is. Csak olyat hívj meg, akiben teljesen megbízol.",
+  "you": "te",
+  "Invite an operator": "Üzemeltető meghívása",
+  "Send it only to the person you mean. Works once, for 24 hours. They will need an account.": "Csak annak küldd el, akinek szánod. Egyszer használható, 24 óráig. Fiók kell hozzá.",
+  "Remove this operator?": "Elveszed az üzemeltetői jogot?",
+  "They keep their account and their role in single searches.": "A fiókja és az egyes keresésekben kapott szerepe megmarad.",
+  "You will be an operator of this site, with access to every search.": "Az oldal üzemeltetője leszel, és minden kereséshez hozzáférsz.",
+  "Operators need an account.": "Az üzemeltetőknek fiók kell.",
+  "Remove": "Eltávolítás"
 };

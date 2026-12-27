@@ -41,7 +41,8 @@ A photo can be attached once. If the answer to a request with a photo is lost, s
 | `DELETE /api/me` | `{ password }` if registered |
 | `POST /api/register` | `{ name, email, password, terms }`; turns the current guest into an account |
 | `POST /api/login`, `/api/logout`, `/api/forgot` | `{ email, password }`, –, `{ email }` |
-| `GET, POST /api/links/:code` | Look at, then use an invitation or device link (`/join/:code`) |
+| `GET, POST /api/links/:code` | Look at, then use an invitation or device link (`/join/:code`). `kind`: `invite` (to one search, with `role`), `operator` (the whole site, needs an account), `device`, `reset`, `verify` |
+| `GET, POST /api/operators`, `DELETE /api/operators/:id` | For operators (`admin: true` in the profile): list them, make an invitation (`code`, once, 24 hours), remove one |
 
 The terms themselves are the pages `/terms` and `/privacy`.
 

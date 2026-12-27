@@ -121,6 +121,7 @@ export async function profile() {
     ${me.email ? html`<h2>${t('Account')}</h2>${me.verified || !S.config.mail ? '' : html`<p class="warn">${t('Your e-mail address is not confirmed yet.')} ${link('verify', t('Send the link again'))}</p>`}
       <div class="group">${row('change-email', me.email)}${row('change-password', t('Change password'))}${row('devices', t('Signed-in devices'))}${row('device-link', t('Use on another device'))}${row('logout', t('Sign out'), 'log-out')}</div>`
     : html`<div class="notice"><b>${t('You are helping without an account')}</b><p>${t('Register to keep your profile when you change phones, and to start or coordinate searches.')}</p><button type="button" class="btn go" data-act="register">${t('Register')}</button></div>`}
+    ${me.admin ? html`<div class="group">${row('operators', t('Operators'))}</div>` : ''}
     <div class="links">${link('lang', t('Language: English'))}${me.admin ? '' : link('admin-key', t('Operator key'))}${me.email ? '' : link('logout', t('Leave'))}<a class="lnk" href="/api/me/data" download>${t('Download my data')}</a>${link('delete-me', t('Delete my profile'))}<a class="lnk" href="/terms" target="_blank">${t('Terms of use')}</a><a class="lnk" href="/privacy" target="_blank">${t('Privacy notice')}</a></div>`, saveMe);
 }
 export const newPassword = (submit, old) => dialog(old ? t('Change password') : t('New password'), html`${old ? field('old', t('Current password'), { type: 'password', req: true, ac: 'current-password' }) : ''}
@@ -138,6 +139,14 @@ export const deleteMe = () => dialog(t('Delete my profile'), html`<p>${t('Your n
 
 export const adminKey = () => dialog(t('Operator key'), html`<p>${t('The site operator can edit every search and approves new ones.')}</p>${field('key', t('Key'), { type: 'password', req: true })}${submitBtn(t('Sign in'))}`,
   async (d) => { S.me = await api('POST', '/api/admin', { key: d.key.trim() }); });
+
+export async function operators() {
+  const list = await api('GET', '/api/operators');
+  return dialog(t('Operators'), html`<p>${t('They can see and change every search, including phone numbers. Only invite people you trust completely.')}</p>
+    <div class="group">${list.map((u) => html`<div class="row"><div class="cell">${face(u)}<span class="t"><b>${who(u.name)}</b>${u.mine ? html`<small>${t('you')}</small>` : ''}</span></div>
+    ${u.mine ? '' : html`<button type="button" class="btn sm" data-act="drop-operator" data-id="${u.id}">${t('Remove')}</button>`}</div>`)}</div>
+    <button type="button" class="btn big solid" data-act="invite-operator">${t('Invite an operator')}</button>`);
+}
 
 export function showLink(title, text, url) {
   const q = window.qrcode(0, 'M'); q.addData(url); q.make();

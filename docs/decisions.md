@@ -26,3 +26,4 @@ Method: question every requirement, delete what is not needed, simplify what rem
 | A shared link shows only that search | People could mix up the searches and report in the wrong place. The list is on the main address. |
 | English source, Hungarian dictionary | The English text is the key. A new language is one file. |
 | Two native apps next to the web page | Only an app can record with the screen off. Swift and Kotlin separately, because background location is where shared frameworks are weakest. See [phone apps](native.md). |
+| Operators are invited by a link that works once, for a day | They see everything, so the link must not live long, and it needs an account. The key on the server always works, so nobody can lock out its owner. |

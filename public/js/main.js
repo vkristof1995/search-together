@@ -281,6 +281,9 @@ const ACT = {
   devices: D.devices,
   async 'drop-device'(id) { await api('DELETE', `/api/me/devices/${id}`); await D.devices(); },
   async 'admin-key'() { if (await D.adminKey()) { toast(t('You are signed in as operator')); afterMe(); } },
+  operators: D.operators,
+  async 'invite-operator'() { const { code } = await api('POST', '/api/operators'); D.showLink(t('Invite an operator'), t('Send it only to the person you mean. Works once, for 24 hours. They will need an account.'), `${location.origin}/join/${code}`); },
+  async 'drop-operator'(id) { if (await D.confirmBox(t('Remove this operator?'), t('They keep their account and their role in single searches.'), t('Remove'), 'red')) await api('DELETE', `/api/operators/${id}`); await D.operators(); },
   async 'device-link'() { const { code } = await api('POST', '/api/me/link'); D.showLink(t('Use on another device'), t('Scan it with the other phone, or open the link there. Works once, for 15 minutes. Don’t give it to anyone: they could act in your name.'), `${location.origin}/join/${code}`); },
   async copy(id) { try { await navigator.clipboard.writeText(id); } catch { $('.copy').select(); document.execCommand('copy'); } toast(t('Link copied')); },
   tab: (id) => showTab(id),
@@ -469,6 +472,9 @@ async function acceptLink(code) {
   }
   if (l.kind === 'device') {
     if (busy() || !await D.confirmBox(t('Sign in on this device'), t('You’ll use the same profile that created the link.'), t('Join'))) return null;
+  } else if (l.kind === 'operator') {
+    if (!await D.confirmBox(t('Invitation'), t('You will be an operator of this site, with access to every search.'), t('Accept'))) return null;
+    if (!await needAccount(t('Operators need an account.'))) return null;
   } else if (l.kind === 'invite') {
     const role = { admin: 'admin', moderator: t('moderator'), trusted: t('approved volunteer') }[l.role];
     if (!await D.confirmBox(t('Invitation'), t('You will be {role} in the search for {name}.', { role, name: l.case_name }), t('Accept'))) return null;

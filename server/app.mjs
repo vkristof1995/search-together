@@ -486,6 +486,24 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.run('UPDATE users SET admin=1 WHERE id=?', user.id);
     return meView({ ...user, admin: 1 });
   });
+  // Operators can see and change everything, so an invitation works once, for a day, and only with an account.
+  // Whoever has the key can always get back in, so nobody can lock out the owner of the server.
+  const onlyOperator = (user) => need(user.admin, 'Only the site operator can do this', 403);
+  on('GET', '/api/operators', { user: true }, ({ user }) => {
+    onlyOperator(user);
+    return db.all('SELECT u.id, p.name, p.avatar FROM users u JOIN people p ON p.id=u.id WHERE u.admin=1 ORDER BY u.t').map((u) => ({ ...u, mine: u.id === user.id }));
+  });
+  on('POST', '/api/operators', { user: true }, ({ user }) => {
+    onlyOperator(user);
+    limit(`operator:${user.id}`, 10, 86400_000);
+    return { code: newLink({ kind: 'operator', user_id: user.id }, DAY) };
+  });
+  on('DELETE', '/api/operators/:xid', { user: true }, ({ user, p }) => {
+    onlyOperator(user);
+    need(db.run('UPDATE users SET admin=0 WHERE id=? AND admin=1', p.xid).changes, 'It is already gone', 404);
+    db.run("DELETE FROM links WHERE user_id=? AND kind='operator'", p.xid); // their invitations go too
+    for (const s of streams) if (s.userId === p.xid) push(s, 'reload', {});
+  });
   // Invitation or device link: can be viewed many times, used once.
   const getLink = (code) => {
     const l = db.get('SELECT * FROM links WHERE code=? AND expires>?', hash(code), now());
@@ -508,7 +526,12 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       giveToken(res, l.user_id, req);
     } else if (l.kind === 'verify') db.run('UPDATE users SET verified=1 WHERE id=? AND email=?', l.user_id, l.email);
     else if (l.kind === 'device') { if (token) dropTokens([token]); giveToken(res, l.user_id, req); }
-    else {
+    else if (l.kind === 'operator') {
+      need(user, 'Join first', 401);
+      need(user.email, 'Create an account first', 403);
+      db.run('UPDATE users SET admin=1 WHERE id=?', user.id);
+      for (const s of streams) if (s.userId === user.id) push(s, 'reload', {});
+    } else {
       need(user, 'Join first', 401);
       getCase(l.case_id, user);
       need(!isStaff(l.role) || user.email || user.admin, 'Create an account first', 403);
