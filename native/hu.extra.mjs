@@ -14,6 +14,7 @@ export default {
   "Close": "Bezárás",
   "How": "Hogyan",
   "Start searching": "Keresés indítása",
+  "I already have an account": "Van már fiókom",
   "Call 112": "112 hívása",
   "I accept the terms and the privacy notice": "Elfogadom a feltételeket és az adatkezelési tájékoztatót",
 };

@@ -123,7 +123,7 @@ struct Join: View {
                 Section { TextField(t("Phone number"), text: $phone).textContentType(.telephoneNumber).keyboardType(.phonePad) }
                     footer: { Text(t("Only the team of this search can see it, to reach you in an emergency.")) }
                 Section { Toggle(t("I accept the terms and the privacy notice"), isOn: $accepted); TermsLinks() }
-                Section { Button(t("Sign in")) { signIn = true } }
+                Section { Button(t("I already have an account")) { signIn = true } }
             }
             .navigationTitle(t("Join")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
