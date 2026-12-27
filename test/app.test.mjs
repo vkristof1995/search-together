@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
@@ -38,19 +40,20 @@ async function world(t, opts = {}) {
       assert.equal(r.status, 200, `${a[0]} ${a[1]}: ${JSON.stringify(r.data)}`);
       return r.data;
     };
+    const file = async (url) => Buffer.from(await (await fetch(base + url, { headers: { cookie } })).arrayBuffer());
     const walk = async (sid, from, meters, { speed = 1.2, acc = 8 } = {}) => {
       const points = [];
       for (let d = 0; d <= meters; d += speed * 6) { points.push({ ...east(d, from), acc, t: clock.t }); clock.t += 6000; }
       return ok('POST', `/api/sessions/${sid}/points`, { now: clock.t, points });
     };
-    return { call, ok, walk, stream: (cid) => listen(`${base}/api/cases/${cid}/stream`, cookie, ctl.signal) };
+    return { call, ok, walk, file, stream: (cid) => listen(`${base}/api/cases/${cid}/stream`, cookie, ctl.signal) };
   };
   let n = 0;
   const person = async (name) => { const c = client(); c.email = `p${++n}@example.com`; c.me = await c.ok('POST', '/api/register', { name, email: c.email, password: PASS }); return c; };
   const anna = await person('Anna');
   const { id: cid } = await anna.ok('POST', '/api/cases', { name: 'Kiss Béla', age: 74, seen_at: clock.t - 3600_000, seen_lat: HOME.lat, seen_lng: HOME.lng });
   const url = `/api/cases/${cid}`;
-  return { clock, client, person, anna, cid, url, start: (c, mode = 'foot') => c.ok('POST', `${url}/sessions`, { mode }) };
+  return { dataDir, clock, client, person, anna, cid, url, start: (c, mode = 'foot') => c.ok('POST', `${url}/sessions`, { mode }) };
 }
 
 async function listen(url, cookie, signal) {
@@ -548,4 +551,51 @@ test('the mail client speaks SMTP, also with accented letters', async (t) => {
   const all = seen.join('');
   assert.ok(all.includes(Buffer.from('\0me@x.hu\0p/w').toString('base64')) && all.includes('RCPT TO:<to@example.com>') && all.includes(Buffer.from('Árvíztűrő').toString('base64')));
   await assert.rejects(send({ to: 'refused@example.com', subject: 'x', text: 'x' }), /550/);
+});
+
+test('closing with a backup saves everything first; only then can an admin delete the search', async (t) => {
+  const w = await world(t, { lang: 'hu' }), s = await w.start(w.anna), vol = await w.person('Vili Volunteer');
+  await vol.ok('POST', '/api/me', { anon: true, name: 'Vili Volunteer' });
+  await w.anna.walk(s.id, HOME, 60);
+  const { photo } = await vol.ok('POST', '/api/photos', JPG);
+  await vol.ok('POST', `${w.url}/pins`, { type: 'clue', text: 'grey <hat>', photo, ...HOME });
+  await vol.ok('POST', `${w.url}/offers`, { text: 'dog', phone: '+36301112233', ...HOME });
+  await w.anna.ok('POST', `${w.url}/messages`, { text: 'árvíztűrő' });
+  assert.equal((await w.anna.call('DELETE', w.url)).status, 409, 'an open search cannot be deleted');
+
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'found', backup: true });
+  assert.doesNotMatch(await w.anna.ok('GET', `${w.url}/gpx`), /<trkpt/, 'tracks are gone from the server');
+  let [a] = await w.anna.ok('GET', `${w.url}/archives`);
+  assert.deepEqual([a.current, a.checked], [true, false]);
+  for (const who of [vol, w.client()]) for (const u of ['', `/${a.id}`]) assert.ok([401, 403].includes((await who.call('GET', `${w.url}/archives${u}`)).status));
+
+  const zip = await w.anna.file(`${w.url}/archives/${a.id}`);
+  assert.equal(zip.length, a.size);
+  assert.equal(createHash('sha256').update(zip).digest('hex'), a.sha256);
+  assert.ok(zip.toString('latin1').endsWith(`search-together:${a.id}`));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'search-together-zip-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'a.zip'), zip);
+  execFileSync(process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'unzip', process.platform === 'win32' ? ['-xf', 'a.zip'] : ['-q', 'a.zip'], { cwd: dir });
+  const read = (f) => readFile(path.join(dir, f), 'utf8'), data = JSON.parse(await read('data.json')), page = await read('report.html');
+  assert.ok(data.tracks[0].points.length > 5 && data.offers[0].phone === '+36301112233' && data.messages[0].text === 'árvíztűrő');
+  assert.match(await read('tracks.gpx'), /<trkpt/);
+  assert.deepEqual(await readFile(path.join(dir, 'photos', photo)), JPG);
+  assert.match(page, /árvíztűrő/);
+  assert.doesNotMatch(page, /<hat>/);
+  assert.doesNotMatch(page + JSON.stringify(data), /Vili|@example\.com/, 'anonymous helpers stay anonymous, e-mail addresses stay out');
+  for (const line of (await read('SHA256SUMS.txt')).trim().split('\n')) { const [sum, f] = line.split('  '); assert.equal(createHash('sha256').update(await readFile(path.join(dir, f))).digest('hex'), sum); }
+
+  assert.equal((await w.anna.call('DELETE', w.url)).status, 409, 'not before the saved file is checked');
+  assert.equal((await w.anna.call('POST', `${w.url}/archives/${a.id}/check`, { receipt: a.id, size: a.size - 1 })).status, 409, 'half a download does not count');
+  await w.anna.ok('POST', `${w.url}/archives/${a.id}/check`, { receipt: a.id, size: a.size });
+  await w.anna.ok('POST', `${w.url}/messages`, { text: 'one more thing' });
+  assert.equal((await w.anna.call('DELETE', w.url)).status, 409, 'something newer is not in the backup');
+  [a] = await w.anna.ok('POST', `${w.url}/archives`);
+  await w.anna.ok('POST', `${w.url}/archives/${a.id}/check`, { receipt: a.id, size: a.size });
+  assert.equal((await vol.call('DELETE', w.url)).status, 403);
+  await w.anna.ok('DELETE', w.url);
+  assert.equal((await w.anna.call('GET', w.url)).status, 404);
+  assert.equal((await w.anna.call('GET', `/photos/${photo}`)).status, 404);
+  assert.deepEqual(await readdir(path.join(w.dataDir, 'archives')), []);
 });

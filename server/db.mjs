@@ -70,6 +70,10 @@ CREATE INDEX IF NOT EXISTS messages_case ON messages(case_id, t);
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
   target_id TEXT REFERENCES users(id), text TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', t INTEGER NOT NULL);
+-- Backups of closed searches. The row outlives the search: its fingerprint can prove later that a saved copy is unchanged.
+CREATE TABLE IF NOT EXISTS archives(
+  id TEXT PRIMARY KEY, case_id TEXT REFERENCES cases(id) ON DELETE SET NULL, t INTEGER NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL,
+  stamp TEXT NOT NULL, checked_t INTEGER);
 `;
 
 // Columns added since the first version, for databases created before them.

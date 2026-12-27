@@ -1,8 +1,9 @@
 import http from 'node:http';
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { Zip, collect, photosOf, report } from './archive.mjs';
 import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
 import { LEVELS, FLAGS, PRESETS, access, caseView, levelOf, settingsOf } from './privacy.mjs';
@@ -69,7 +70,8 @@ const isStaff = (role) => role === 'admin' || role === 'moderator';
 export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, lan = null, now = Date.now, weather = fetchWeather, limits = true }) {
   if (!PRESETS[privacy]) throw new Error(`Unknown privacy preset: ${privacy}`);
   const photoDir = path.join(dataDir, 'photos');
-  await mkdir(photoDir, { recursive: true });
+  const archiveDir = path.join(dataDir, 'archives');
+  for (const d of [photoDir, archiveDir]) await mkdir(d, { recursive: true });
   const db = openDb(path.join(dataDir, 'db.sqlite'));
   const streams = new Set(); // { res, caseId, userId, token }
   const tr = translator(lang);
@@ -489,9 +491,50 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     else log(c.id, user, 'removed the announcement');
     changed(c.id, 'case');
   });
-  on('POST', '/api/cases/:cid/status', { caseAdmin: true }, ({ c, user, body }) => {
+  // ---- backup, closing, deleting ----
+  const gpx = (cid) => {
+    const x = (v) => String(v).replace(/[<>&"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
+    const iso = (t) => new Date(t).toISOString();
+    const pins = db.all('SELECT * FROM pins WHERE case_id=?', cid)
+      .map((p) => `<wpt lat="${p.lat}" lon="${p.lng}"><time>${iso(p.t)}</time><name>${x(p.type)}</name><desc>${x(p.text)}</desc></wpt>`);
+    const tracks = db.all('SELECT * FROM sessions WHERE case_id=? ORDER BY started', cid).map((s, i) => {
+      const pts = db.all('SELECT * FROM points WHERE session_id=? ORDER BY t', s.id).map((p) => `<trkpt lat="${p.lat}" lon="${p.lng}"><time>${iso(p.t)}</time></trkpt>`);
+      return `<trk><name>Searcher ${i + 1} (${x(MODES[s.mode].label)})</name><trkseg>${pts.join('')}</trkseg></trk>`;
+    });
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Search Together" xmlns="http://www.topografix.com/GPX/1/1">${pins.join('')}${tracks.join('')}</gpx>`;
+  };
+  // Changes whenever something is added to the search or removed from it, so an outdated backup is noticed.
+  const stampOf = (cid) => JSON.stringify(['log', 'messages', 'pins', 'grounds', 'resources'].map((k) => Object.values(db.get(`SELECT COUNT(*) n, MAX(t) t FROM ${k} WHERE case_id=?`, cid))));
+  const archiveFile = (a) => path.join(archiveDir, `${a.id}.zip`);
+  const saving = new Set();
+  // Saves everything, then runs after() in the same step: nothing can arrive or change in between.
+  const archive = async (c, user, after = () => {}) => {
+    need(!saving.has(c.id), 'The backup is already being made', 409);
+    saving.add(c.id);
+    const a = { id: id() }, at = now(), zip = new Zip(archiveFile(a), at), done = new Set();
+    const photo = (f, data) => { if (data) zip.add(`photos/${f}`, data); done.add(f); };
+    try {
+      for (const f of photosOf(db, c)) photo(f, await readFile(path.join(photoDir, f)).catch(() => null));
+      const by = db.get('SELECT name FROM people WHERE id=?', user.id).name;
+      const d = collect(db, c.id);
+      for (const f of photosOf(db, d.case)) if (!done.has(f) && existsSync(path.join(photoDir, f))) photo(f, readFileSync(path.join(photoDir, f)));
+      zip.add('report.html', report(d, { t: tr, lang, by, at }));
+      zip.add('data.json', JSON.stringify({ format: 1, saved_at: new Date(at).toISOString(), saved_by: by, ...d }, null, 1));
+      zip.add('tracks.gpx', gpx(c.id));
+      zip.add('SHA256SUMS.txt', `${zip.sums.join('\n')}\n`);
+      const sum = zip.finish(`search-together:${a.id}`);
+      db.tx(() => { after(); db.insert('archives', { id: a.id, case_id: c.id, t: at, ...sum, stamp: stampOf(c.id) }); });
+    } catch (e) {
+      zip.close(); await unlink(archiveFile(a)).catch(() => {});
+      throw e;
+    } finally { saving.delete(c.id); }
+    return a.id;
+  };
+  const archives = (cid) => db.all('SELECT id,t,size,sha256,stamp,checked_t FROM archives WHERE case_id=? ORDER BY rowid DESC', cid).map(({ stamp, checked_t, ...a }, i) => ({ ...a, checked: !!checked_t, current: i === 0 && stamp === stampOf(cid) }));
+
+  on('POST', '/api/cases/:cid/status', { caseAdmin: true }, async ({ c, user, body }) => {
     const status = oneOf(body.status, ['active', 'found', 'closed'], 'status');
-    db.tx(() => {
+    const apply = () => {
       db.run('UPDATE cases SET status=?, closed_t=? WHERE id=?', status, status === 'active' ? null : now(), c.id);
       if (status !== 'active') {
         // Once closed, nobody needs to know who went where: only the anonymous coverage map stays.
@@ -503,9 +546,33 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         db.run("UPDATE pins SET status='done' WHERE case_id=? AND type IN ('sos','found')", c.id);
       }
       log(c.id, user, { active: 'reopened the search', found: 'closed the search: found', closed: 'closed the search' }[status]);
-    });
+    };
+    if (body.backup && status !== 'active') await archive(c, user, apply); else db.tx(apply);
     dropCard(c);
     reloadAll(c.id);
+  });
+  on('GET', '/api/cases/:cid/archives', { caseAdmin: true }, ({ c }) => archives(c.id));
+  on('POST', '/api/cases/:cid/archives', { caseAdmin: true }, async ({ c, user }) => {
+    need(c.status !== 'active', 'Close the search first', 409);
+    limit(`archive:${c.id}`, 10, 3600_000);
+    await archive(c, user);
+    return archives(c.id);
+  });
+  const archiveOf = (c, xid) => { const a = db.get('SELECT * FROM archives WHERE id=? AND case_id=?', xid, c.id); need(a, 'Not found', 404); return a; };
+  on('GET', '/api/cases/:cid/archives/:xid', { caseAdmin: true }, async ({ c, p, req, res }) => {
+    const a = archiveOf(c, p.xid);
+    res.setHeader('Content-Disposition', `attachment; filename="search-together-${new Date(a.t).toISOString().slice(0, 10)}-${a.id}.zip"`);
+    res.setHeader('Content-Length', a.size);
+    res.setHeader('Content-Type', 'application/zip');
+    createReadStream(archiveFile(a)).on('error', () => res.destroy()).pipe(res);
+    return res;
+  });
+  // The browser reads the end of the saved file: only a complete download has it.
+  on('POST', '/api/cases/:cid/archives/:xid/check', { caseAdmin: true }, ({ c, p, body }) => {
+    const a = archiveOf(c, p.xid);
+    need(body.receipt === a.id && body.size === a.size, 'This is not the complete backup. Download it again.', 409);
+    db.run('UPDATE archives SET checked_t=? WHERE id=?', now(), a.id);
+    return archives(c.id);
   });
   on('POST', '/api/cases/:cid/listed', { user: true }, ({ c, user, body }) => {
     need(user.admin, 'Only the site operator can do this', 403);
@@ -513,28 +580,27 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     log(c.id, user, body.listed ? 'approved the search for the public list' : 'took the search off the public list');
     changed(c.id, 'case');
   });
-  on('DELETE', '/api/cases/:cid', { user: true }, ({ c, user }) => {
-    need(user.admin, 'Only the site operator can do this', 403);
-    const photos = db.all('SELECT photo FROM pins WHERE case_id=? UNION SELECT photo FROM messages WHERE case_id=?', c.id, c.id);
+  // Admins can only delete what has been saved: every backup must be checked, and the last one must be up to date.
+  on('DELETE', '/api/cases/:cid', { user: true }, async ({ c, user, role }) => {
+    const saved = archives(c.id);
+    if (!user.admin) {
+      need(role === 'admin', 'Admin rights needed', 403);
+      need(c.status !== 'active', 'Close the search first', 409);
+      need(!saving.has(c.id) && saved[0]?.current && saved.every((a) => a.checked), 'Save an up-to-date backup and check it first', 409);
+    }
+    const photos = photosOf(db, c);
     db.run('DELETE FROM cases WHERE id=?', c.id);
-    for (const { photo } of [...photos, c, { photo: c.card }]) dropPhoto(photo);
+    for (const f of [...photos, c.card]) dropPhoto(f);
+    for (const a of saved) await unlink(archiveFile(a)).catch((e) => console.error('Could not delete backup:', e.message));
     eachStream(c.id, (s) => s.res.end());
   });
   on('GET', '/api/cases/:cid/log', { staff: true }, ({ c }) => db.all(
     `SELECT l.text, l.detail, l.t, u.name, v.name AS target FROM log l JOIN people u ON u.id=l.user_id LEFT JOIN people v ON v.id=l.target_id
      WHERE l.case_id=? ORDER BY l.id DESC LIMIT 200`, c.id));
   on('GET', '/api/cases/:cid/gpx', { staff: true }, ({ c, res }) => {
-    const x = (s) => String(s).replace(/[<>&"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
-    const iso = (t) => new Date(t).toISOString();
-    const pins = db.all('SELECT * FROM pins WHERE case_id=?', c.id)
-      .map((p) => `<wpt lat="${p.lat}" lon="${p.lng}"><time>${iso(p.t)}</time><name>${x(p.type)}</name><desc>${x(p.text)}</desc></wpt>`);
-    const tracks = db.all('SELECT * FROM sessions WHERE case_id=? ORDER BY started', c.id).map((s, i) => {
-      const pts = db.all('SELECT * FROM points WHERE session_id=? ORDER BY t', s.id).map((p) => `<trkpt lat="${p.lat}" lon="${p.lng}"><time>${iso(p.t)}</time></trkpt>`);
-      return `<trk><name>Searcher ${i + 1} (${x(MODES[s.mode].label)})</name><trkseg>${pts.join('')}</trkseg></trk>`;
-    });
     res.setHeader('Content-Type', 'application/gpx+xml; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="search.gpx"');
-    return Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Search Together" xmlns="http://www.topografix.com/GPX/1/1">${pins.join('')}${tracks.join('')}</gpx>`);
+    return Buffer.from(gpx(c.id));
   });
 
   // team
@@ -855,6 +921,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         }
       }
       const out = await r.fn(ctx);
+      if (out === res) return; // it is sending a file
       if (Buffer.isBuffer(out)) { res.end(out); return; }
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify(out ?? {}));

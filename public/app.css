@@ -113,6 +113,7 @@ form:has([name=mode][value=login]:checked) .reg, form:has([name=mode][value=regi
 #placing { position: fixed; z-index: 40; left: 8px; right: 8px; bottom: calc(8px + var(--sb)); border-radius: 34px; padding: 20px 16px 16px; display: grid; gap: 16px; } #placing p { font-weight: 600; font-size: 1.0625rem; text-align: center; } #placing div { display: flex; gap: 10px; } #placing .btn { flex: 1; } .placing #side, .placing #rail { display: none !important; }
 #pocket { position: fixed; inset: 0; z-index: 9999; background: #000; color: #8e8e93; display: flex; flex-direction: column; justify-content: space-between; align-items: center; padding: 28vh 20px calc(48px + var(--sb)); text-align: center; touch-action: none; user-select: none; -webkit-user-select: none; } #pocket b { font-size: 3.5rem; font-weight: 300; letter-spacing: -.03em; } #hold { border-radius: 34px; padding: 22px 28px; background: linear-gradient(#48484a 0 0) no-repeat 0 / 0 100% #1c1c1e; } #hold.on { background-size: 100% 100%; transition: background-size 2s linear; }
 #toast { position: fixed; z-index: 10000; left: 50%; top: calc(14px + var(--st)); translate: -50% -80px; max-width: calc(100vw - 32px); background: light-dark(#1d1d1f, #f5f5f7); color: light-dark(#fff, #1d1d1f); padding: 13px 20px; border-radius: 24px; font-weight: 500; font-size: 0.9375rem; text-align: center; opacity: 0; pointer-events: none; transition: translate .4s var(--ease), opacity .3s; } #toast.on { opacity: 1; translate: -50% 0; } #toast.bad { background: #d70022; color: #fff; }
+#alert:not([hidden]) ~ #toast { top: calc(84px + var(--st)); }
 
 @media (min-width: 900px) {
   #side { left: 12px; right: auto; top: 12px; bottom: 12px; width: 370px; height: auto; max-height: none; border-radius: 28px; } #grip { height: 12px; } #grip::before { display: none; } #head, #grip { touch-action: auto; cursor: auto; }
@@ -122,3 +123,4 @@ form:has([name=mode][value=login]:checked) .reg, form:has([name=mode][value=regi
 @media (min-width: 1280px) { .case #controls { right: 358px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 @media (prefers-reduced-transparency: reduce) { :root { --glass: var(--solid); --card: light-dark(#fff, #333338); } }
+.sum { font: 0.8125rem/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }

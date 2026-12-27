@@ -269,9 +269,34 @@ export const noticeForm = () => dialog(t('Announcement'), html`<p>${t('Everyone 
   (d) => api('PATCH', `/api/cases/${S.caseId}`, { notice: d.notice }));
 export const taskForm = () => dialog(t('New task'), html`${field('text', t('What needs doing?'), { req: true, ph: t('Posters to the train station') })}${submitBtn(t('Post it'))}`, (d) => api('POST', `/api/cases/${S.caseId}/tasks`, d));
 export const areaForm = (polygon) => dialog(t('New area'), html`${field('name', t('Area name'), { max: 60, req: true, ph: t('Creek, north side') })}${submitBtn(t('Save'))}`, (d) => api('POST', `/api/cases/${S.caseId}/areas`, { ...d, polygon }));
-export const closeForm = () => dialog(t('Close the search'), html`<p>${t('GPS tracking stops for everyone and we delete who went where. Only the anonymous coverage map remains. If rescue teams need the GPX, download it first.')}</p>
+export const closeForm = () => dialog(t('Close the search'), html`<p>${t('GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains.')}</p>
+  ${check('backup', t('Save everything first'), t('Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.'), true)}
   <button class="btn big green" name="status" value="found">${icon('heart')}<span>${t('Found')}</span></button><button class="btn big" name="status" value="closed">${t('Close for another reason')}</button>`,
-(d) => api('POST', `/api/cases/${S.caseId}/status`, { status: d.status }));
+async (d) => { await api('POST', `/api/cases/${S.caseId}/status`, { status: d.status, backup: !!d.backup }); return { backup: !!d.backup }; });
+
+// Backups of a closed search. Deleting is only offered once the saved file has been checked.
+export async function backups(list) {
+  const url = `/api/cases/${S.caseId}`;
+  list = Array.isArray(list) ? list : await api('GET', `${url}/archives`);
+  const ready = list[0]?.current && list.every((a) => a.checked);
+  const done = dialog(t('Backup and deletion'), html`${list.length ? '' : html`<p>${t('There is no backup of this search yet.')}</p>`}
+    ${list.map((a) => html`<div class="group"><div class="row"><a href="${url}/archives/${a.id}" download><span class="t"><b>${when(a.t)}</b><small>${(a.size / 1e6).toLocaleString(lang, { maximumFractionDigits: 1 })} MB${a.checked ? ` · ${t('saved copy checked')}` : ''}</small></span>${icon('download')}</a></div>
+      <div class="fact"><small>${t('Fingerprint (SHA-256)')}</small><p class="sum">${a.sha256}</p></div></div>`)}
+    ${list.length && !list[0].current ? html`<p class="warn">${t('Something changed since the last backup.')}</p>` : ''}
+    ${list[0]?.current ? '' : html`<button type="button" class="btn big solid" id="b-make">${t('Make a backup')}</button>`}
+    ${list.length && !ready ? html`<label class="btn big ${list[0].current ? 'solid' : ''}">${t('Check the saved file')}<input type="file" id="b-file" accept=".zip,application/zip" hidden></label><p class="hint">${t('Download the backup and pick the saved file here. Once it is complete, the search can be deleted from the server.')}</p>` : ''}
+    ${ready ? html`<p class="hint">${t('The file contains personal data. Keep it safe, and only give it to the authorities.')}</p><button type="button" class="btn big red" id="b-delete">${t('Delete from the server')}</button>` : ''}`);
+  const run = (fn) => async (e) => { const b = e.target; b.disabled = true; try { await fn(e); } catch (err) { $('.err', el).textContent = err.message; b.disabled = false; b.value = ''; } };
+  $('#b-make', el)?.addEventListener('click', run(async () => closeDialog({ list: await api('POST', `${url}/archives`) })));
+  $('#b-file', el)?.addEventListener('change', run(async (e) => {
+    const f = e.target.files[0], receipt = /search-together:([\w-]+)$/.exec(await f.slice(-60).text())?.[1];
+    if (!list.some((a) => a.id === receipt)) throw new Error(t('This is not the complete backup. Download it again.'));
+    closeDialog({ list: await api('POST', `${url}/archives/${receipt}/check`, { receipt, size: f.size }) });
+  }));
+  $('#b-delete', el)?.addEventListener('click', () => closeDialog({ remove: true }));
+  const r = await done;
+  return r?.list ? backups(r.list) : r;
+}
 
 export const manage = () => dialog(t('Coordination'), tools(S.data.case));
 const ROLE = { admin: 'Admin', moderator: t('Moderator'), trusted: t('Approved volunteer'), pending: t('Asking to join'), blocked: t('Banned') };

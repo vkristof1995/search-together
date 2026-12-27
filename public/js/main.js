@@ -113,13 +113,14 @@ async function loadCase() {
   if (S.caseId !== id) return;
   S.data = data; named(data.case);
   S.cells.clear(); M.addCells(cells);
-  drawMap(); draw(); ensureCard();
+  drawMap(); draw(); drawAlert(); ensureCard();
 }
 async function openCase(id, push = true) {
   D.closeDialog();
   es?.close(); es = null;
   Object.assign(S, { caseId: id, data: null, weather: null, channel: 'all', view: 'info', open: !id, full: false, query: '' });
   S.cells.clear();
+  drawAlert(); // the bar of the previous search must not stay
   if (push) history.pushState(null, '', id ? `/s/${id}` : '/');
   if (!id) { drawMap(); draw(); fitHome(); await loadOverview(); return; }
   try { await loadCase(); } catch (e) { toast(e.message, true); if (e.code === 404) await openCase(null); return; }
@@ -332,8 +333,13 @@ const ACT = {
   async 'del-resource'(id) { if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/resources/${id}`); },
   'edit-case': () => D.caseForm(S.data.case),
   async 'close-case'() {
-    if (S.data.case.status === 'active') await D.closeForm();
+    if (S.data.case.status === 'active') { if ((await D.closeForm())?.backup) await ACT.backups(); }
     else if (await D.confirmBox(t('Reopen the search?'), t('People can search and report again.'), t('Reopen'))) await api('POST', `${url()}/status`, { status: 'active' });
+  },
+  async backups() {
+    const r = await D.backups();
+    if (!r?.remove || !await D.confirmBox(t('Delete from the server'), t('Everything about this search disappears for everyone. Only your saved file remains.'), t('Delete for good'), 'red')) return;
+    await api('DELETE', url()); await openCase(null); toast(t('Deleted'));
   },
   approve: () => api('POST', `${url()}/listed`, { listed: true }), unlist: () => api('POST', `${url()}/listed`, { listed: false }),
   invite: D.invite,

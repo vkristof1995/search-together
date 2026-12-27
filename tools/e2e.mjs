@@ -293,6 +293,10 @@ try {
     await desk.locator('#alert.found').waitFor();
     await tab(desk, 'pins');
     await shot(desk, 'desktop-11-found');
+    await act(phone, 'home').click();
+    await phone.locator('#alert').waitFor({ state: 'hidden' });
+    await phone.locator(`#view [data-act="open-case"][data-id="${ids[0]}"]`).click();
+    await phone.locator('#alert.found').waitFor();
   });
   await step('poster shows public data only', async () => {
     const poster = await open({ viewport: { width: 900, height: 1240 } }, `/poster/${ids[0]}`, admin.cookie);
@@ -311,6 +315,24 @@ try {
     await tab(small, 'areas').catch(async () => { await small.locator('#grip').click(); await tab(small, 'areas'); });
     await shot(small, 'phone-13-large-text');
     assert.ok(await small.evaluate(() => document.querySelector('#view').scrollWidth <= document.querySelector('#view').clientWidth + 1));
+  });
+  await step('close with a backup, check the saved file, delete from the server', async () => {
+    await act(desk, 'manage').click();
+    await act(desk, 'close-case').click();
+    await desk.locator('dialog [name=backup]').waitFor();
+    await shot(desk, 'desktop-13-close');
+    await desk.locator('dialog [value=found]').click();
+    const [file] = await Promise.all([desk.waitForEvent('download'), desk.locator('dialog a[download]').click()]);
+    const saved = path.join(dataDir, 'saved.zip');
+    await file.saveAs(saved);
+    assert.equal(await desk.locator('#b-delete').count(), 0);
+    await desk.locator('#b-file').setInputFiles(saved);
+    await desk.locator('#b-delete').waitFor();
+    await shot(desk, 'desktop-14-backup');
+    await desk.locator('#b-delete').click();
+    await desk.locator('dialog .btn.red').click();
+    await desk.waitForURL(`${base}/`);
+    await desk.waitForFunction((id) => !document.querySelector(`#view [data-id="${id}"]`), ids[0]);
   });
   assert.deepEqual(errors, [], 'no script errors');
   console.log('all good');
