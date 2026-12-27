@@ -49,8 +49,8 @@ struct MapView: UIViewRepresentable {
         if c.style != style { if c.style != nil { c.ready = false; m.styleURL = style }; c.style = style }
         if c.follow != follow, let me { m.setCenter(CLLocationCoordinate2D(latitude: me.lat, longitude: me.lng), zoomLevel: max(16, m.zoomLevel), animated: true) }
         c.follow = follow
-        // Corners tapped quickly must not count as a double tap.
-        for case let g as UITapGestureRecognizer in m.gestureRecognizers ?? [] where g.numberOfTapsRequired == 2 { g.isEnabled = onTap == nil }
+        // Corners tapped quickly must not count as a double tap, or as a tap and drag that zooms.
+        for g in m.gestureRecognizers ?? [] where (g as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 || (g as? UILongPressGestureRecognizer)?.numberOfTapsRequired == 1 { g.isEnabled = onTap == nil }
         if m.contentInset != covered { m.setContentInset(covered, animated: false, completionHandler: nil) }
         m.attributionButtonPosition = covered.left > 0 ? .bottomRight : .topLeft
         if let focus, focus != c.focus {

@@ -69,7 +69,7 @@ struct Search: View {
                 }
             }.environment(model)
         }
-        .sheet(item: $pin) { p in ReportCard(id: p.id) { focus = .init(at: [$0]) }.environment(model).presentationDetents([.medium, .large]) }
+        .sheet(item: Binding { wide ? nil : pin } set: { pin = $0 }) { p in ReportCard(id: p.id) { focus = .init(at: [$0]) }.environment(model).presentationDetents([.medium, .large]) }
         .confirmationDialog(t("Finish searching?"), isPresented: $finishing, titleVisibility: .visible) {
             Button(t("Finish"), role: .destructive) { Task { await model.finish() } }
             Button(t("Cancel"), role: .cancel) {}
@@ -98,6 +98,7 @@ struct Search: View {
                 covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: panelHeight, right: 0),
                 focus: focus, draft: draft ?? [], onTap: draft == nil ? nil : { draft?.append($0) }, onPin: { id in pin = live.pins.first { $0.id == id } })
             .ignoresSafeArea()
+            .ignoresSafeArea(.keyboard)
             .accessibilityLabel(t("Map"))
             .task(id: live.info.photo) { await loadPhoto(live.info.photo) }
             .overlay(alignment: .bottom) {
@@ -190,8 +191,14 @@ struct Search: View {
     private func sidePanel(_ live: Live) -> some View {
         VStack(spacing: 0) {
             panel(live).padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 12)
-            picker.padding(.horizontal, 14)
-            List { rows(live) }
+            if let pin { // a report opens in place, so the map and the list stay in sight
+                HStack {
+                    Button(t("Back"), systemImage: "chevron.backward") { self.pin = nil }.labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle).keyboardShortcut(.cancelAction)
+                    Text(t(PinLook.names[pin.type] ?? "Other")).font(.headline)
+                    Spacer()
+                }.padding(.horizontal, 14)
+            } else { picker.padding(.horizontal, 14) }
+            List { if let pin { ReportDetail(id: pin.id, goTo: { focus = .init(at: [$0]) }, close: { self.pin = nil }) } else { rows(live) } }
                 .listStyle(.insetGrouped).scrollContentBackground(.hidden).contentMargins(.horizontal, 14, for: .scrollContent).contentMargins(.top, 12, for: .scrollContent)
         }
         .clipShape(.rect(cornerRadius: 32)).frame(width: side).glass(32).padding(.leading, 10).padding(.bottom, 10)

@@ -47,45 +47,58 @@ struct ReportCard: View {
     @Environment(Model.self) private var model
     @Environment(\.dismiss) private var dismiss
     let id: String, goTo: (CLLocationCoordinate2D) -> Void
+    var body: some View {
+        Page(title: model.live?.pins.first { $0.id == id }.map { t(PinLook.names[$0.type] ?? "Other") } ?? "") { List { ReportDetail(id: id, goTo: { goTo($0); dismiss() }, close: { dismiss() }) } }
+    }
+}
+
+/// One report with everything that can be decided about it. The decision comes before the picture.
+struct ReportDetail: View {
+    @Environment(Model.self) private var model
+    let id: String, goTo: (CLLocationCoordinate2D) -> Void, close: () -> Void
     @State private var asking: Ask?
     private enum Ask { case delete, tell }
     var body: some View {
         if let live = model.live, let p = live.pins.first(where: { $0.id == id }) {
-            Page(title: t(PinLook.names[p.type] ?? "Other")) {
-                List {
-                    if let f = p.photo {
-                        AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView().frame(maxWidth: .infinity, minHeight: 160) }.listRowInsets(EdgeInsets())
-                    }
-                    Section {
-                        if let x = p.text, !x.isEmpty { Text(x).font(.title3).textSelection(.enabled) }
-                        Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "") + " · \(t(PinLook.states[p.status] ?? ""))").foregroundStyle(.secondary)
-                        if p.quiet == true { Label(t("Only the organisers and the sender know about this."), systemImage: "lock").font(.subheadline) }
-                    }
-                    if let lat = p.lat, let lng = p.lng {
-                        Section {
-                            Button(t("On map"), systemImage: "map") { goTo(.init(latitude: lat, longitude: lng)); dismiss() }
-                            Link(destination: URL(string: "https://maps.apple.com/?daddr=\(lat),\(lng)")!) { Label(t("Directions"), systemImage: "arrow.triangle.turn.up.right.diamond") }
-                        }
-                    }
-                    if live.staff {
-                        Section {
-                            if p.status != "verified" { Button(t("Confirm"), systemImage: "checkmark") { set(p, "verified") } }
-                            if p.status != "rejected" { Button(t("Rule out"), systemImage: "xmark") { set(p, "rejected") } }
-                            if p.status != "done" { Button(p.type == "sos" ? t("Resolved") : t("Settled"), systemImage: "checkmark.circle") { set(p, "done") } }
-                            if p.quiet == true { Button(t("Tell everyone"), systemImage: "megaphone") { asking = .tell } }
-                        }
-                    } else if p.mine == true, p.type == "sos", p.status != "done" { Button(t("Resolved"), systemImage: "checkmark.circle") { set(p, "done") } }
-                    if live.staff || p.mine == true { Button(t("Delete"), systemImage: "trash", role: .destructive) { asking = .delete } }
-                }
-                .confirmationDialog(asking == .tell ? t("Tell everyone") : t("Delete"), isPresented: Binding { asking != nil } set: { if !$0 { asking = nil } }, titleVisibility: .visible, presenting: asking) { a in
-                    Button(a == .tell ? t("Tell everyone") : t("Delete"), role: a == .tell ? nil : .destructive) {
-                        Task {
-                            if a == .tell { await model.act("POST", "pins/\(p.id)/tell") } else if await model.act("DELETE", "pins/\(p.id)") { dismiss() }
-                        }
-                    }
-                } message: { Text($0 == .tell ? t("Every searcher sees that somebody was found, but not where. This can’t be undone.") : t("This can’t be undone.")) }
+            Section {
+                if let x = p.text, !x.isEmpty { Text(x).font(.title3).textSelection(.enabled) }
+                Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "") + " · \(t(PinLook.states[p.status] ?? ""))").foregroundStyle(.secondary)
+                if p.quiet == true { Label(t("Only the organisers and the sender know about this."), systemImage: "lock").font(.subheadline) }
             }
+            if live.staff {
+                Section {
+                    HStack {
+                        if p.status != "verified" { decide(t("Confirm"), "checkmark", p, "verified").buttonStyle(.borderedProminent) }
+                        if p.status != "rejected" { decide(t("Rule out"), "xmark", p, "rejected").buttonStyle(.bordered) }
+                    }.buttonBorderShape(.capsule).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                }
+                Section {
+                    if p.status != "done" { Button(p.type == "sos" ? t("Resolved") : t("Settled"), systemImage: "checkmark.circle") { set(p, "done") } }
+                    if p.quiet == true { Button(t("Tell everyone"), systemImage: "megaphone") { asking = .tell } }
+                }
+            } else if p.mine == true, p.type == "sos", p.status != "done" { Button(t("Resolved"), systemImage: "checkmark.circle") { set(p, "done") } }
+            if let f = p.photo {
+                Section {
+                    Link(destination: model.server.url("/photos/\(f)")) { AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView().frame(maxWidth: .infinity, minHeight: 160) } }
+                        .listRowInsets(EdgeInsets()).accessibilityLabel(t("Large photo"))
+                }
+            }
+            Section {
+                if let lat = p.lat, let lng = p.lng {
+                    Button(t("On map"), systemImage: "map") { goTo(.init(latitude: lat, longitude: lng)) }
+                    Link(destination: URL(string: "https://maps.apple.com/?daddr=\(lat),\(lng)")!) { Label(t("Directions"), systemImage: "arrow.triangle.turn.up.right.diamond") }
+                }
+                if live.staff || p.mine == true { Button(t("Delete"), systemImage: "trash", role: .destructive) { asking = .delete } }
+            }
+            .confirmationDialog(asking == .tell ? t("Tell everyone") : t("Delete"), isPresented: Binding { asking != nil } set: { if !$0 { asking = nil } }, titleVisibility: .visible, presenting: asking) { a in
+                Button(a == .tell ? t("Tell everyone") : t("Delete"), role: a == .tell ? nil : .destructive) {
+                    Task { if a == .tell { await model.act("POST", "pins/\(id)/tell") } else if await model.act("DELETE", "pins/\(id)") { close() } }
+                }
+            } message: { Text($0 == .tell ? t("Every searcher sees that somebody was found, but not where. This can’t be undone.") : t("This can’t be undone.")) }
         } else { ContentUnavailableView(t("It is already gone"), systemImage: "flag") }
+    }
+    private func decide(_ title: String, _ icon: String, _ p: Pin, _ status: String) -> some View {
+        Button { set(p, status) } label: { Label(title, systemImage: icon).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
     }
     private func set(_ p: Pin, _ status: String) { Task { await model.change("pins", p.id, status) } }
 }
