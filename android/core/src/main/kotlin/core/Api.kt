@@ -27,7 +27,7 @@ class ApiError(val code: Int?, override val message: String, val params: Map<Str
 interface Server { suspend fun send(method: String, path: String, body: ByteArray? = null): String }
 
 suspend fun Server.post(path: String, method: String = "POST", body: JsonObjectBuilder.() -> Unit = {}) = send(method, path, buildJsonObject(body).toString().toByteArray())
-inline fun <reified T> decode(text: String): T = try { json.decodeFromString<T>(text) } catch (e: IllegalArgumentException) { throw ApiError(500, "Server error") }
+inline fun <reified T> decode(text: String): T = try { json.decodeFromString<T>(text) } catch (e: IllegalArgumentException) { System.err.println("Unexpected answer: ${e.message}"); throw ApiError(500, "Server error") }
 
 /** `userAgent` must contain the word Android: the list of signed-in devices is made from it. */
 class HttpServer(val base: String, private val userAgent: String, cookies: CookieJar) : Server {

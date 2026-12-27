@@ -101,7 +101,7 @@ class Model(private val app: Application) {
 
     private fun say(e: Throwable) {
         if (e is CancellationException) throw e
-        if (e !is ApiError) { toast = t("Server error"); return }
+        if (e !is ApiError) { android.util.Log.e("search", "unexpected", e); toast = t("Server error"); return }
         when (e.code) {
             428 -> asking = Ask.TERMS
             401 -> asking = Ask.JOIN

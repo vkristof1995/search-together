@@ -110,7 +110,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
                 if (gone.isNotEmpty()) item(span = whole) { Heading(t("Deleted, can be restored")) }
                 items(gone, { it.id }) { c -> Item({ Text(c.name) }, trailingContent = { OutlinedButton({ model.launch { attempt { server.send("POST", "/api/cases/${c.id}/restore") }; refresh() } }) { Text(t("Restore")) } }) }
                 item(span = whole) {
-                    Column(Modifier.padding(if (wide) 0.dp else 16.dp).padding(top = 8.dp).widthIn(max = 480.dp), Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(if (wide) 0.dp else 16.dp).padding(top = 8.dp).wrapContentWidth(Alignment.Start).widthIn(max = 480.dp), Arrangement.spacedBy(8.dp)) {
                         Emergency()
                         Text(t("Don’t wait. This site supports the police search, it doesn’t replace it."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
