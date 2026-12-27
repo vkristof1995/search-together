@@ -1,6 +1,7 @@
 package app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -39,10 +40,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(state)
         enableEdgeToEdge()
         loadTexts(this) // the language may have changed since the process started
-        if (state == null) intent.data?.let(model::opened)
+        if (state == null) link(intent)
         setContent { CompositionLocalProvider(LocalModel provides model) { Theme { Root() } } }
     }
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.data?.let(model::opened) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); link(intent) }
+    /** From a link, or from a notification that was tapped. */
+    private fun link(i: Intent) { (i.data ?: i.getStringExtra("url")?.takeIf { it.startsWith("/") }?.let(Uri::parse))?.let(model::opened) }
     override fun onStart() { super.onStart(); model.active(true) }
     override fun onStop() { if (!isChangingConfigurations) model.active(false); super.onStop() }
 

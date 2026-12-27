@@ -88,6 +88,7 @@ import kotlinx.serialization.json.put
         "devices" -> return Devices(back)
         "link" -> return DeviceLink(back)
         "operators" -> return Operators(back)
+        "notifications" -> return Notifications(back)
     }
     Page(t("Profile"), close) { padding ->
         Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 16.dp)) {
@@ -110,6 +111,7 @@ import kotlinx.serialization.json.put
                 val text = context.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                 if (model.use(text)) close() else model.toast = t("This is not an invitation link.")
             }
+            if (model.joined) Go(t("Notifications"), Icons.Default.Notifications) { page = "notifications" }
             if (me?.admin == true) Go(t("Operators"), Icons.Default.AdminPanelSettings) { page = "operators" }
             if (model.joined && me?.admin != true) Go(t("Operator key"), Icons.Default.Key) { page = "key" }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))

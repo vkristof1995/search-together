@@ -178,6 +178,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
         "invite" -> Invite(live, close)
         "log" -> LogPage(close)
         "edit" -> CaseForm(live.info, close)
+        "follow" -> Follow(live.role, close)
         "privacy" -> Privacy(live.settings, close)
         "contact" -> ContactForm(close)
         "track" -> TrackForm(close)
@@ -303,6 +304,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         }
     }
     Round(Icons.Default.Layers, t("Map layers")) { desk.open("layers") }
+    Round(if (model.pushOn) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone, t("Notifications")) { if (model.joined) desk.open("follow") else model.asking = Model.Ask.JOIN }
     if (roomy) Round(Icons.AutoMirrored.Filled.Chat, t("Chat")) { desk.chat = !desk.chat }
     if (model.position != null) Round(Icons.Default.MyLocation, t("On map")) { desk.follow++ }
 }

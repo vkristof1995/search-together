@@ -27,7 +27,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 
 class App : Application() {
     lateinit var model: Model
-    override fun onCreate() { super.onCreate(); loadTexts(this); model = Model(this) }
+    override fun onCreate() { super.onCreate(); loadTexts(this); Push.channels(this); model = Model(this) }
 }
 
 /** The sign-in survives a restart. There is only one server, so cookies always belong to that address. */
@@ -63,6 +63,10 @@ class Model(private val app: Application) {
     var list by mutableStateOf(emptyList<Summary>()); private set
     var loaded by mutableStateOf(false); private set
     var found by mutableStateOf<Int?>(null); private set // people found so far, on the whole site
+    /** Whether the server can reach Android phones, and whether this one is signed up. */
+    var canPush by mutableStateOf(false); private set
+    var pushOn by mutableStateOf(saved.getBoolean("push", false)); private set
+    private var pushedFor: String? = null
     var live by mutableStateOf<Live?>(null); private set
     var caseId by mutableStateOf<String?>(null); private set
     var online by mutableStateOf(true); private set
@@ -91,6 +95,8 @@ class Model(private val app: Application) {
     val joined get() = me?.id != null
 
     init {
+        // A message can start the process without a screen, so Google's part has to be ready before the server answers.
+        saved.getString("google", null)?.let { g -> runCatching { Push.prepare(app, json.decodeFromString<Google>(g)) } }
         scope.launch {
             resumeWalk()
             scope.launch { for (p in fixes) take(p) } // one consumer, so the points stay in order
@@ -116,13 +122,32 @@ class Model(private val app: Application) {
 
     suspend fun refresh() {
         online = try {
-            get<Config>("/api/config").let { terms = it.terms; mail = it.mail; found = it.found }
+            val c = get<Config>("/api/config"); terms = c.terms; mail = c.mail; found = c.found
             me = get("/api/me")
             list = get("/api/overview")
+            canPush = c.push?.android?.let { g -> runCatching { Push.prepare(app, g); saved.edit().putString("google", json.encodeToString(g)).apply() }.isSuccess } == true
+            if (pushOn && canPush && me?.id != null && pushedFor != me?.id) launch { renewPush() } // signing in elsewhere ends the old one
             true
         } catch (_: ApiError) { false }
         loaded = true
     }
+    suspend fun turnPush(on: Boolean): Boolean {
+        if (!on) {
+            if (!attempt { server.post("/api/me/push", "DELETE") }) return false
+            Push.forget(); setPush(false)
+            return true
+        }
+        if (!Push.allowed(app)) { toast = t("Notifications are blocked. Allow them in the settings of your phone or browser."); return false }
+        val address = Push.address() ?: run { toast = t(if (online) "Google Play services are missing or don’t answer, so this phone can’t get notifications." else "No internet connection"); return false }
+        return attempt { signUp(address) }
+    }
+    /** Google may change the address of the phone. */
+    suspend fun renewPush() { if (pushOn) try { Push.address()?.let { signUp(it) } } catch (_: ApiError) {} }
+    private suspend fun signUp(address: String) {
+        server.post("/api/me/push") { put("kind", "android"); put("address", address); put("lang", language) }
+        pushedFor = me?.id; setPush(true)
+    }
+    private fun setPush(on: Boolean) { pushOn = on; saved.edit().putBoolean("push", on).apply() }
     suspend fun join(name: String, anonymous: Boolean, phone: String): Boolean {
         if (terms.isEmpty()) refresh()
         val ok = attempt { me = decode(server.post("/api/me") { put("name", if (anonymous) "" else name); put("anon", anonymous); put("phone", phone); put("terms", terms) }) }

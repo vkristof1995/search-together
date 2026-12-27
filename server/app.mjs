@@ -74,7 +74,7 @@ const gzip = promisify(gzipCb), gunzip = promisify(gunzipCb);
 const KEEP_DELETED = 30 * DAY; // until then the site operator can bring back a deleted search
 const KEEP_CLOSED = 365 * DAY; // personal data must not stay forever
 // Date of the current terms and privacy notice (public/js/legal.js). Change it when they change, and everybody is asked again.
-export const TERMS = '2026-12-27';
+export const TERMS = '2026-12-27.2';
 const IDLE_MS = 365 * DAY; // a device not used for this long is signed out
 const QUIET = 2;
 const isStaff = (role) => role === 'admin' || role === 'moderator';

@@ -736,6 +736,7 @@
   "Notifications are blocked. Allow them in the settings of your phone or browser.": "Az értesítések le vannak tiltva. A telefon vagy a böngésző beállításaiban engedélyezheted.",
   "On an iPhone, add this page to the home screen first (Share → Add to Home Screen), then open it from there.": "iPhone-on előbb tedd ki az oldalt a kezdőképernyőre (Megosztás → Főképernyőhöz adás), és onnan nyisd meg.",
   "This browser can’t show notifications.": "Ez a böngésző nem tud értesítéseket mutatni.",
+  "Google Play services are missing or don’t answer, so this phone can’t get notifications.": "Ezen a telefonon nincs vagy nem válaszol a Google Play-szolgáltatás, ezért nem tud értesítést kapni.",
   "This server can’t send notifications to the app yet.": "Ez a szerver még nem tud értesítést küldeni az appnak.",
   "Tell me when somebody goes missing near me": "Szóljon, ha eltűnik valaki a közelemben",
   "Your place is stored rounded to about 5 km.": "A helyedet kb. 5 km-re kerekítve tároljuk.",

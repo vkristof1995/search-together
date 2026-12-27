@@ -33,10 +33,14 @@ A photo can be attached once. If the answer to a request with a photo is lost, s
 
 | | |
 |---|---|
-| `GET /api/config` | `terms` (version to accept), `httpsUrl`, `mail`, `operator`, `found` (people found so far: approved searches closed as found, without samples, also after their deletion) |
+| `GET /api/config` | `terms` (version to accept), `httpsUrl`, `mail`, `operator`, `push` (what this server can send to: `web` is the public VAPID key, `ios` is true, `android` holds the Firebase options the app starts with), `found` (people found so far: approved searches closed as found, without samples, also after their deletion) |
 | `GET /api/me` | Profile; `id: null` when not joined. `terms: false` means they have to be accepted |
 | `POST /api/me` | Join or edit: `{ name \| anon: true, phone?, avatar?, terms }`. Always send every field: what is missing is cleared |
 | `POST /api/me/terms` | `{ terms }` |
+| `POST /api/me/push` | Sign this device up for notifications: `{ kind: "ios", address: <token>, sandbox, lang }`, `{ kind: "android", address: <token>, lang }`, or `{ kind: "web", address, p256dh, auth, lang }` from the subscription of the browser. Send it again when the address or the person changes |
+| `DELETE /api/me/push` | Sign this device out |
+| `GET /api/me/push` | Whether this device is signed up, and `nearby` |
+| `POST /api/me/nearby` | `{ lat, lng, km: 10\|25\|50\|100 }` to hear of new searches near a place, `{ km: null }` to stop |
 | `GET /api/me/data` | Everything stored about me |
 | `DELETE /api/me` | `{ password }` if registered |
 | `POST /api/register` | `{ name, email, password, terms }`; turns the current guest into an account |
@@ -84,6 +88,12 @@ What counts as searched is in `public/geo.js`. Clients repeat it to colour the s
 `PATCH …/areas/:id` or `…/tasks/:id` with `{ status: "taken" | "done" | "open" }` takes, finishes or gives back a job. `PATCH …/pins/:id` `{ status: "done" }` settles my own SOS. `DELETE` works on my own pins, offers, messages and grounds.
 
 `found` goes to the organisers only, unless `tell: true`. Do not notify other volunteers in any other way: nobody should learn bad news from an alert.
+
+## Notifications
+
+`GET /api/cases/:id/follow` → `{ topics: [{ id, on }] }`, `POST` with `{ topics: [ids] }` chooses. Only the topics somebody may choose are listed; hide the ones the client does not know. The topics and the usual choice for each role are in `server/notify.mjs`.
+
+A notification carries `url` (`/s/:id`): open that search when it is tapped. Android uses two channels, `urgent` and `news`; the app creates them.
 
 Photos: `POST /api/photos` with the raw JPEG as body → `{ photo }`, shown at `/photos/:photo`. **Before uploading, shrink to 1600 px, re-encode, and remove the metadata**, which can contain the place.
 

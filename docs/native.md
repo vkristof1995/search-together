@@ -25,7 +25,8 @@ Both apps can also run a search: drawing areas, checking reports, invitations an
 - **Location only while recording.** Never ask for "Always". iOS: "While using the app" with the background location mode and the blue indicator. Android: a foreground service of type `location`, started while the app is visible, with a notification that shows it is on and can stop it. Say why before the system asks.
 - Points are on disk before they are uploaded. Killing the app, restarting the phone or an empty battery must not lose a walk. When the app opens again, it continues or offers to finish it, and says so if there was a gap.
 - Honest about GPS: show when the signal is lost or permission is missing. Never show ground as covered when it was not.
-- No analytics, no advertising, no crash reporting service, no push service. Nothing goes to third parties except map tiles.
+- No analytics, no advertising, no crash reporting service. Nothing goes to third parties except map tiles and, for those who turn them on, notifications through Apple or Google.
+- Ask for notifications only when somebody turns them on, never at the start. Which Firebase project to use comes from the server (`push.android` in `/api/config`).
 - MapLibre Native on both, with the same map sources as `public/js/style.js`.
 - The server address is a build setting. The default is a local server; addresses of real servers do not belong in this repository.
 - Texts: the English text is the key. Translations, colors and the icon are in `shared/` and every build generates what it needs from there.

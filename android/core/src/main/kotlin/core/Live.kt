@@ -5,7 +5,11 @@ import kotlinx.serialization.json.JsonElement
 
 @Serializable data class Me(val id: String? = null, val name: String? = null, val email: String? = null, val phone: String? = null, val anon: Boolean = false, val terms: Boolean = false,
     val verified: Boolean = false, val admin: Boolean = false, val avatar: String? = null)
-@Serializable data class Config(val terms: String, val mail: Boolean = false, val found: Int? = null)
+@Serializable data class Config(val terms: String, val mail: Boolean = false, val found: Int? = null, val push: Push? = null) {
+    @Serializable data class Push(val android: Google? = null)
+}
+/** The Google project a server sends notifications with. These are addresses, not secrets. */
+@Serializable data class Google(val projectId: String, val appId: String, val apiKey: String, val senderId: String)
 @Serializable data class Summary(
     val id: String, val name: String, val age: Int? = null, val photo: String? = null, val seen_at: Double, val seen_place: String = "", val status: String, val live: Int = 0,
     val listed: Boolean? = null, val deleted_t: Double? = null,

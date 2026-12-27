@@ -2,6 +2,7 @@ import SearchCore
 import SwiftUI
 
 @main struct SearchTogetherApp: App {
+    @UIApplicationDelegateAdaptor(Push.self) private var push
     @State private var model = Model()
     @Environment(\.scenePhase) private var phase
 
@@ -11,6 +12,7 @@ import SwiftUI
                 .environment(model)
                 .environment(\.locale, Texts.locale)
                 .onOpenURL { model.opened($0) }
+                .onAppear { Push.opened = { [model] in model.opened($0) } }
                 .sheet(item: $model.asking) { ask in Group { switch ask { case .join: Join(); case .terms: Terms()
                     case .reset(let code): NavigationStack { Secret(kind: .reset(code)) { model.asking = nil } }
                     case .register: NavigationStack { Account(register: true, note: t("Create an account first, then the invitation is used by itself.")) { model.asking = nil }.toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { model.asking = nil } } } } } }.environment(model) }
@@ -232,6 +234,7 @@ struct Profile: View {
                         Section { NavigationLink(t("Register")) { Account(register: true) { dismiss() } }; NavigationLink(t("Sign in")) { Account(register: false) { dismiss() } } }
                             footer: { Text(t("Without an account you can’t get this profile back.")) }
                     }
+                    Section { NavigationLink(t("Notifications")) { Notifications() } }
                     if model.me?.admin == true { Section { NavigationLink(t("Operators")) { Operators() } } }
                     if model.me?.admin != true { Section { NavigationLink(t("Operator key")) { Secret(kind: .key) } } }
                     Section { FileButton(title: t("Download my data"), icon: "square.and.arrow.down", path: "/api/me/data", name: "my-data.json"); Button(t("Delete my profile"), role: .destructive) { deleting = true } }

@@ -12,6 +12,10 @@ import SwiftUI
     var list: [Summary] = []
     var loaded = false
     var found: Int? // people found so far, on the whole site
+    /// Whether the server can reach iPhones, and whether this one is signed up.
+    private(set) var canPush = false
+    private(set) var pushOn = UserDefaults.standard.bool(forKey: "push") { didSet { UserDefaults.standard.set(pushOn, forKey: "push") } }
+    private var pushedFor: String?
     var live: Live?
     var caseId: String?
     var online = true
@@ -79,8 +83,31 @@ import SwiftUI
             me = try await server.get("/api/me")
             list = try await server.get("/api/overview")
             online = true
+            canPush = c.push?.ios == true
+            // Apple may change the address of the phone, and signing in elsewhere ends the old one.
+            if pushOn, canPush, let id = me?.id, pushedFor != id { _ = await turnPush(true, quietly: true) }
         } catch { online = false }
         loaded = true
+    }
+    func turnPush(_ on: Bool, quietly: Bool = false) async -> Bool {
+        if !on {
+            guard await attempt({ try await server.post("/api/me/push", method: "DELETE") }) else { return false }
+            UIApplication.shared.unregisterForRemoteNotifications()
+            pushOn = false
+            return true
+        }
+        guard let token = await Push.register() else {
+            if !quietly { toast = await Push.blocked() ? t("Notifications are blocked. Allow them in the settings of your phone or browser.") : t("No internet connection") }
+            return false
+        }
+        #if DEBUG
+        let sandbox = true
+        #else
+        let sandbox = false
+        #endif
+        do { try await server.post("/api/me/push", ["kind": "ios", "address": token, "sandbox": sandbox, "lang": Texts.hungarian ? "hu" : "en"]) } catch { if !quietly { say(error) }; return false }
+        (pushOn, pushedFor) = (true, me?.id)
+        return true
     }
     func join(name: String, anonymous: Bool, phone: String) async -> Bool {
         let ok = await attempt { me = try server.decode(await server.post("/api/me", ["name": anonymous ? "" : name, "anon": anonymous, "phone": phone, "terms": terms])) }

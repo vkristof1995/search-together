@@ -47,6 +47,12 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
+      configs:
+        Debug: { APS_ENVIRONMENT: development }
+        Release: { APS_ENVIRONMENT: production }
+    entitlements:
+      path: App/SearchTogether.entitlements
+      properties: { aps-environment: $(APS_ENVIRONMENT) }
     info:
       path: App/Info.plist
       properties:

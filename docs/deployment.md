@@ -14,11 +14,23 @@ One Node process, one `data/` folder. Settings are environment variables; they c
 | `OPERATOR_EMAIL` | – | address for complaints and data requests; until both are set, the site calls itself a test site |
 | `HOSTING` | – | name, address and e-mail of the hosting company |
 | `SITE_LANG` | `en` | language of link previews (`en`, `hu`) |
+| `APNS_KEY_FILE`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` | – | notifications to iPhones, see below |
+| `FCM_KEY_FILE`, `FCM_PROJECT_ID`, `FCM_APP_ID`, `FCM_API_KEY`, `FCM_SENDER_ID` | – | notifications to Android phones, see below |
 | `PRIVACY` | `balanced` | preset for searches that were not changed: `open`, `balanced`, `protected` |
 
 The app trusts `X-Forwarded-For` and `X-Forwarded-Proto` only from the same machine, so run the https proxy there.
 
 Without a mail server everything works except address confirmation and "Forgotten password"; e-mail invitations then open in the inviter's own mail app. The operator can give somebody a new password with `node tools/reset-password.mjs`.
+
+## Notifications
+
+**Browsers** work at once, on an https address. The server makes its own key, `data/vapid.json`; keep it in the backup, because a new key ends all subscriptions. On an iPhone the page has to be on the home screen first.
+
+**iPhone app:** make a key for the Apple Push Notifications service at developer.apple.com (Certificates, Identifiers & Profiles → Keys). `APNS_KEY_FILE` is the downloaded `.p8` file, `APNS_TOPIC` the bundle id of the app.
+
+**Android app:** make a Firebase project with an Android app in it. `FCM_KEY_FILE` is the JSON key of a service account that may send messages; the other four are in the project settings. They are not secret: the app gets them from the server, so nothing has to be built into it.
+
+Without these keys the apps say that this server cannot send them notifications. Everything else works.
 
 ## GPS on phones in your own network
 

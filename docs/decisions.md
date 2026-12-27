@@ -25,5 +25,8 @@ Method: question every requirement, delete what is not needed, simplify what rem
 | One process on one core | Enough for 1000 people at once. Several processes would have to agree on bans and deletions, and a mistake there could show somebody what they must not see. |
 | A shared link shows only that search | People could mix up the searches and report in the wrong place. The list is on the main address. |
 | English source, Hungarian dictionary | The English text is the key. A new language is one file. |
+| Notifications go straight to Apple, Google and the browsers | No service in between that would see who searches for whom. Browsers need no account at all; the apps need keys, which stay on the server, so anyone can build the apps without them. |
+| Relatives are not told about a find by a notification | They can follow everything, but this news should come from a person. They can switch it on. |
+| Volunteers hear only what concerns them | Announcements, their own reports, and dangers or tasks close to them while they are out. Too many notifications get switched off, and then the important one is missed. |
 | Two native apps next to the web page | Only an app can record with the screen off. Swift and Kotlin separately, because background location is where shared frameworks are weakest. See [phone apps](native.md). |
 | Operators are invited by a link that works once, for a day | They see everything, so the link must not live long, and it needs an account. The key on the server always works, so nobody can lock out its owner. |

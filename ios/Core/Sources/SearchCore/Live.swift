@@ -5,7 +5,9 @@ public struct Me: Decodable, Equatable, Sendable {
     public let name: String?, email: String?, phone: String?
     public let anon: Bool?, terms: Bool?, verified: Bool?, admin: Bool?, avatar: String?
 }
-public struct Config: Decodable, Sendable { public let terms: String, mail: Bool?, found: Int? }
+public struct Config: Decodable, Sendable { public let terms: String, mail: Bool?, found: Int?, push: Push?
+    public struct Push: Decodable, Sendable { public let ios: Bool? }
+}
 
 public struct Summary: Decodable, Identifiable, Equatable, Sendable {
     public let id, name: String

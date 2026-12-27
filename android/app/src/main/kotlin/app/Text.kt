@@ -14,6 +14,8 @@ import kotlin.math.roundToInt
 private var words = emptyMap<String, String>()
 private var locale = Locale.UK
 
+/** The language the texts are shown in, for messages the server writes. */
+val language get() = if (words.isEmpty()) "en" else "hu"
 fun loadTexts(context: Context) {
     val hungarian = context.resources.configuration.locales[0].language == "hu"
     locale = if (hungarian) Locale.forLanguageTag("hu-HU") else Locale.UK

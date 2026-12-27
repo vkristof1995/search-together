@@ -29,7 +29,7 @@ struct Search: View {
     @State private var text = ""
     @State private var halfOpen = false
 
-    enum Sheet: String, Identifiable { case details, start, report, sos, found, chat, jobs, offer, control, invite, log, edit, privacy, contact, track, close, backups, layers, ground; var id: Self { self } }
+    enum Sheet: String, Identifiable { case details, start, report, sos, found, chat, jobs, offer, control, invite, log, edit, privacy, contact, track, close, backups, layers, ground, follow; var id: Self { self } }
 
     var body: some View {
         NavigationStack {
@@ -64,6 +64,7 @@ struct Search: View {
                 case .invite: Invite()
                 case .log: LogPage()
                 case .edit: CaseForm(old: model.live?.info)
+                case .follow: Follow()
                 case .privacy: Privacy()
                 case .contact: ContactForm()
                 case .track: TrackForm()
@@ -122,6 +123,7 @@ struct Search: View {
                 Button(satellite ? t("Map") : t("Satellite"), systemImage: satellite ? "map" : "globe.europe.africa") { satellite.toggle() }.keyboardShortcut("k")
                 Button(t("Map layers"), systemImage: "square.3.layers.3d") { sheet = .layers }
             }
+            Button(t("Notifications"), systemImage: model.pushOn ? "bell.fill" : "bell") { if model.joined { sheet = .follow } else { model.asking = .join } }
             if model.position != nil { Button(t("On map"), systemImage: "location") { follow += 1 }.keyboardShortcut("l") }
             if roomy { Button(t("Chat"), systemImage: chat ? "bubble.right.fill" : "bubble.right") { chat.toggle() }.keyboardShortcut("j") }
             if let live = model.live, live.staff {

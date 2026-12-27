@@ -34,6 +34,7 @@ Each line can be changed on its own. The operator can choose the preset for new 
 - Photos are shrunk on the phone, which removes the GPS position hidden in them.
 - Unlisted searches are only reachable by link and ask search engines not to index them.
 - Every change made by the team is logged.
+- Notifications follow the same rights as the screens: nobody is told about something they could not open. They never contain phone numbers, health details or places. Their text passes through Apple, Google or the maker of the browser; browsers get it encrypted.
 
 ## What it cannot do
 

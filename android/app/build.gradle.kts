@@ -58,5 +58,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.window:window:1.5.1") // where a folding phone folds
     implementation("com.google.zxing:core:3.6.0") // QR codes
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
     implementation("org.maplibre.gl:android-sdk:13.8.1")
 }
