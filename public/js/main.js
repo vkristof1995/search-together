@@ -3,7 +3,7 @@ import { $, PINS, S, api, html, icon, isStaff, matches, toast, uploadPhoto, ultr
 import * as V from './views.js';
 import * as D from './dialogs.js';
 import * as M from './map.js';
-import { flush, gpsProblem, locate, resume, start, stop, track } from './track.js';
+import { flush, gpsProblem, locate, resume, start, stop, track, waiting } from './track.js';
 import { drawCard } from './card.js';
 import { flushOutbox, outbox, send } from './outbox.js';
 
@@ -215,7 +215,11 @@ for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('#pocket').ad
 $('#pocket').addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ---- actions ----
-const needMe = async (why) => { if (S.me) return true; const ok = await D.profile(why); if (ok) afterMe(); return ok; };
+const needMe = async (why) => { if (S.me) return true; const ok = await D.guest(why); if (ok) afterMe(); return ok; };
+const needAccount = async (why) => { if (S.me?.email || S.me?.admin) return true; const ok = await D.account('register', why); if (ok) afterMe(); return ok; };
+// Signing in as somebody else would orphan a track that is still on this phone.
+const busy = () => { if (!track.on && !waiting()) return false; toast(t('Finish your search and wait until it is uploaded.'), true); return true; };
+const leave = async () => { await caches.delete('data-1').catch(() => {}); location.href = '/'; };
 const afterMe = () => { put('#composer', ''); if (S.caseId) reconnect(); draw(); loadOverview(); };
 const here = async () => { if (track.pos) return track.pos; if (gpsProblem() === 'insecure') { D.insecure(); return null; } return locate(); };
 const sendPin = async (body, file) => toast(await send(`/api/cases/${S.caseId}/pins`, body, file) ? t('Sent, thank you') : t('No signal. Saved, and it will be sent automatically.'));
@@ -228,13 +232,25 @@ const ACT = {
   home: () => openCase(null),
   async 'new-case'() {
     D.closeDialog();
-    if (!await needMe(t('Tell us who is starting the search.'))) return;
+    if (!await needAccount(t('Whoever starts a search is responsible for it, so it needs an account.'))) return;
     const pos = await place(t('Drag the map to where they were last seen.'), await (gpsProblem() ? null : locate().catch(() => null)));
     if (!pos) return;
     const r = await D.caseForm(null, { seen_lat: pos.lat, seen_lng: pos.lng });
     if (r?.id) { await openCase(r.id); toast(t('The search is live. Share the link!')); }
   },
-  async profile() { if (await D.profile()) afterMe(); },
+  async profile() { if (!S.me && busy()) return; if (await D.profile()) afterMe(); },
+  async register() { if (await D.account('register')) afterMe(); },
+  async logout() {
+    if (busy()) return;
+    if (!S.me.email && !await D.confirmBox(t('Leave'), t('Without an account you can’t get this profile back.'), t('Leave'), 'red')) return;
+    await api('POST', '/api/logout'); await leave();
+  },
+  async 'delete-me'() { if (!busy() && await D.deleteMe()) await leave(); },
+  async 'change-password'() { if (await D.newPassword((d) => api('POST', '/api/me/password', d), true)) toast(t('Password changed')); },
+  async 'change-email'() { if (await D.changeEmail()) toast(S.config.mail ? t('We sent a link to the new address.') : t('Saved')); },
+  async verify() { await api('POST', '/api/me/verify'); toast(t('Sent. Check your e-mail.')); },
+  devices: D.devices,
+  async 'drop-device'(id) { await api('DELETE', `/api/me/devices/${id}`); await D.devices(); },
   async 'admin-key'() { if (await D.adminKey()) { toast(t('You are signed in as operator')); afterMe(); } },
   async 'device-link'() { const { code } = await api('POST', '/api/me/link'); D.showLink(t('Use on another device'), t('Scan it with the other phone, or open the link there. Works once, for 15 minutes. Don’t give it to anyone: they could act in your name.'), `${location.origin}/join/${code}`); },
   async copy(id) { try { await navigator.clipboard.writeText(id); } catch { $('.copy').select(); document.execCommand('copy'); } toast(t('Link copied')); },
@@ -320,10 +336,8 @@ const ACT = {
     else if (await D.confirmBox(t('Reopen the search?'), t('People can search and report again.'), t('Reopen'))) await api('POST', `${url()}/status`, { status: 'active' });
   },
   approve: () => api('POST', `${url()}/listed`, { listed: true }), unlist: () => api('POST', `${url()}/listed`, { listed: false }),
-  async invite(role) {
-    const { code } = await api('POST', `${url()}/invites`, { role });
-    D.showLink(role === 'admin' ? t('Invite an admin') : role === 'trusted' ? t('Link for approved volunteers') : t('Invite a moderator'), role === 'trusted' ? t('Everyone who opens it becomes an approved volunteer, for 7 days. Only send it to groups you trust.') : t('Send it to someone you trust. One person can use it, within 7 days.'), `${location.origin}/join/${code}`);
-  },
+  invite: D.invite,
+  async uninvite(id) { await api('DELETE', `${url()}/invites/${id}`); await D.team(); },
   share: () => D.share(`${location.origin}/s/${S.caseId}`),
   channel: (id) => { S.channel = id; draw(); $('#messages').scrollTop = 1e9; },
   'msg-goto': (id, d) => { S.open = false; draw(); M.goTo(+d.lat, +d.lng); },
@@ -410,19 +424,23 @@ addEventListener('popstate', () => openCase(route(), false));
 async function acceptLink(code) {
   history.replaceState(null, '', '/');
   const l = await api('GET', `/api/links/${code}`);
+  if (l.kind === 'reset') {
+    if (!await D.newPassword((d) => api('POST', `/api/links/${code}`, { password: d.password }))) return null;
+    await refreshMe(); toast(t('Password changed')); return null;
+  }
   if (l.kind === 'device') {
-    if (!await D.confirmBox(t('Sign in on this device'), t('You’ll use the same profile that created the link.'), t('Join'))) return null;
-  } else {
+    if (busy() || !await D.confirmBox(t('Sign in on this device'), t('You’ll use the same profile that created the link.'), t('Join'))) return null;
+  } else if (l.kind === 'invite') {
     const role = { admin: 'admin', moderator: t('moderator'), trusted: t('approved volunteer') }[l.role];
-    if (!await D.confirmBox(t('Team invitation'), t('You will be {role} in the search for {name}.', { role, name: l.case_name }), t('Accept'))) return null;
-    if (!await needMe(t('Choose how the team sees you.'))) return null;
+    if (!await D.confirmBox(t('Invitation'), t('You will be {role} in the search for {name}.', { role, name: l.case_name }), t('Accept'))) return null;
+    if (!await (l.role === 'trusted' ? needMe(t('Choose how the team sees you.')) : needAccount(t('Members of the team need an account.')))) return null;
   }
   const r = await api('POST', `/api/links/${code}`);
-  const me = await api('GET', '/api/me');
-  S.me = me.id ? me : null;
-  toast(t('You’re in'));
+  await refreshMe();
+  toast(l.kind === 'verify' ? t('E-mail address confirmed') : t('You’re in'));
   return r.case_id;
 }
+async function refreshMe() { const me = await api('GET', '/api/me'); S.me = me.id ? me : null; }
 async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch((e) => console.error('Offline mode unavailable:', e));
   const [me, config] = await Promise.all([api('GET', '/api/me').catch(() => ({})), api('GET', '/api/config').catch(() => ({}))]);
@@ -433,7 +451,8 @@ async function boot() {
   let id = route();
   const invite = /^\/join\/([\w-]+)/.exec(location.pathname)?.[1];
   if (invite) { draw(); fitHome(); try { id = await acceptLink(invite); await loadOverview(); } catch (e) { fail(e); } }
-  await openCase(id ?? track.on?.caseId ?? null, id !== route());
+  await openCase(id ?? track.on?.caseId ?? null, location.pathname !== '/phone' && id !== route());
   drawAlert();
+  if (location.pathname === '/phone' && gpsProblem()) D.insecure();
 }
 boot().catch(fail);

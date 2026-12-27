@@ -11,7 +11,8 @@ A web app for finding missing people together. Volunteers open a link on their p
 ## What it does
 
 **Volunteers**
-- Pick who to look for; join with a name or anonymously
+- Pick who to look for; join with a name or anonymously, no registration needed
+- Register to keep the profile on several devices
 - Record searched ground with the phone's GPS, also without signal; it uploads later
 - One phone can stand for a whole group
 - Report sightings, clues, cameras, dangers with a photo and an exact place
@@ -24,6 +25,7 @@ A web app for finding missing people together. Volunteers open a link on their p
 - Mark ground searched by people without the app, and print paper maps for them
 - Share to Facebook with a generated picture, print a poster with a QR code
 - Decide [who sees what](docs/privacy.md)
+- Invite volunteers and team members by QR code, link, e-mail or text message
 - Export GPX for rescue teams
 
 English and Hungarian. Light and dark. Map or satellite.
@@ -39,7 +41,7 @@ npm run demo           # adds fictional sample searches (--lang en|hu, --remove)
 
 The key for signing in as the site operator is in `data/admin-key.txt` (Profile → Operator key).
 
-Phones only share their location with **https** pages, so real use needs https in front: see [deployment](docs/deployment.md).
+Phones only share their location with **https** pages, so real use needs https in front: see [deployment](docs/deployment.md). It also describes how to test GPS on phones in your own network.
 
 ## Test
 

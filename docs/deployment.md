@@ -7,10 +7,25 @@ One Node process, one `data/` folder. Settings are environment variables; they c
 | `PORT` | `8470` | |
 | `DATA_DIR` | `./data` | database, photos, operator key |
 | `HTTPS_URL` | – | https address of the site, offered to visitors who arrive over http |
+| `SMTP_URL` | – | mail server, `smtps://user:password@host`; needs `MAIL_FROM` and `HTTPS_URL` too |
+| `MAIL_FROM` | – | sender address of the e-mails |
+| `LAN_HTTPS_PORT` | `PORT` + 2 | local https for testing, see below |
 | `SITE_LANG` | `en` | language of link previews (`en`, `hu`) |
 | `PRIVACY` | `balanced` | preset for searches that were not changed: `open`, `balanced`, `protected` |
 
 The app trusts `X-Forwarded-For` and `X-Forwarded-Proto` only from the same machine, so run the https proxy there.
+
+Without a mail server everything works except address confirmation and "Forgotten password"; e-mail invitations then open in the inviter's own mail app. The operator can give somebody a new password with `node tools/reset-password.mjs`.
+
+## GPS on phones in your own network
+
+Phones refuse to share their location with plain http addresses. For testing without a domain:
+
+1. `node tools/lan-cert.mjs <IP address of this computer>` (needs `openssl`), then restart the server.
+2. On each phone, open `http://<IP address>:8470/phone` once and follow the steps. iPhones install a profile, Android phones a certificate.
+3. Use `https://<IP address>:8472`.
+
+The key that signed the certificate is destroyed right away, so the profile cannot vouch for any other site. Remove it from the phone when testing is over. Volunteers should never be asked to do this: a real search needs a public https address.
 
 ## Private network (Tailscale)
 

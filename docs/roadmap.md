@@ -35,6 +35,5 @@
 ## Left out on purpose
 
 - Native app: only if field tests show that the open screen is a real obstacle
-- User accounts with e-mail and password
 - Face recognition and automatic matching of sightings
 - Reactions, badges, rankings: this is not a game

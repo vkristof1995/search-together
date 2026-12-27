@@ -17,5 +17,8 @@ Method: question every requirement, delete what is not needed, simplify what rem
 | Sharing picture is drawn in the coordinator's browser | No image library on the server. It uses public data only and is thrown away when the data changes. |
 | Map answers one question at a time | Each tab shows its own markers. Everything else can be switched on in the layers menu. |
 | OpenFreeMap vector tiles with our own style | Free, can be self-hosted, and footpaths can be emphasised. OpenStreetMap's own tiles may not be downloaded for offline use. |
-| Joining needs no e-mail or password | Every extra step loses volunteers. The price: names are not verified, see [privacy](privacy.md). |
+| Volunteers join without an account | Every extra step loses volunteers. The price: names are not verified, see [privacy](privacy.md). |
+| Starting a search or being on its team needs an account | These people see phone numbers and hidden places, so they must be able to sign in again, change their password and sign out a lost phone. Registering keeps the profile somebody already helps with. |
+| Text message invitations go out from the inviter's own phone | No gateway, no cost, and people trust a message from a number they know. On a computer a QR code hands the finished message to the phone. |
+| Team invitations work once, for 7 days | A forwarded link must not let in a second person. Links for approved volunteers can be shared by a group. |
 | English source, Hungarian dictionary | The English text is the key. A new language is one file. |

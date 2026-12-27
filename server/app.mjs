@@ -1,11 +1,13 @@
 import http from 'node:http';
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
 import { LEVELS, FLAGS, PRESETS, access, caseView, levelOf, settingsOf } from './privacy.mjs';
 import { sharePage } from './share.mjs';
+import { translator } from './text.mjs';
 import { fetchWeather } from './weather.mjs';
 import { MODES, REPASS_S, distance, polygonKm2, searchedCells } from '../public/geo.js';
 
@@ -51,14 +53,27 @@ const lateness = (v) => {
 };
 const headcount = (v = 1) => { need(Number.isInteger(v) && v >= 1 && v <= 500, 'Invalid number of people'); return v; };
 const PHONE = /^[+\d][\d\s/()-]{5,}$/;
+const emailOf = (v) => {
+  const s = text(v, 200, 'e-mail address', true).toLowerCase();
+  need(/^[^\s@<>"(),:;\\]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(s), 'Invalid e-mail address');
+  return s;
+};
+const passwordOf = (v) => {
+  need(typeof v === 'string' && v.length >= 10, 'The password needs at least 10 characters');
+  need(v.length <= 200, 'Too long: {field} (max. {max} characters)', 400, { field: 'password', max: 200 });
+  return v;
+};
+const IDLE_MS = 365 * 86400_000; // a device not used for this long is signed out
 const isStaff = (role) => role === 'admin' || role === 'moderator';
 
-export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', now = Date.now, weather = fetchWeather, limits = true }) {
+export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, lan = null, now = Date.now, weather = fetchWeather, limits = true }) {
   if (!PRESETS[privacy]) throw new Error(`Unknown privacy preset: ${privacy}`);
   const photoDir = path.join(dataDir, 'photos');
   await mkdir(photoDir, { recursive: true });
   const db = openDb(path.join(dataDir, 'db.sqlite'));
-  const streams = new Set(); // { res, caseId, userId }
+  const streams = new Set(); // { res, caseId, userId, token }
+  const tr = translator(lang);
+  if (mail && !httpsUrl) throw new Error('Set HTTPS_URL too: links in e-mails need the address of the site');
 
   // ---- permissions ----
   // The site operator is admin everywhere; everyone else has a separate role in each search.
@@ -109,14 +124,14 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     offers: (cid, user, staff) => (user ? db.all('SELECT o.*, u.name, u.avatar FROM offers o JOIN people u ON u.id=o.user_id WHERE o.case_id=? AND (? OR o.user_id=?) ORDER BY o.t DESC', cid, staff ? 1 : 0, user.id)
       .map(({ case_id, user_id, ...o }) => ({ ...o, mine: user_id === user.id })) : []),
     team: (cid, user, staff) => (staff
-      ? db.all('SELECT r.user_id,r.role,u.name,u.avatar,u.phone FROM roles r JOIN people u ON u.id=r.user_id WHERE r.case_id=? ORDER BY r.role,u.name', cid) : []),
+      ? db.all('SELECT r.user_id,r.role,u.name,u.avatar,u.phone,a.email IS NOT NULL AS account FROM roles r JOIN people u ON u.id=r.user_id JOIN users a ON a.id=r.user_id WHERE r.case_id=? ORDER BY r.role,u.name', cid) : []),
     searchers: (cid, user, staff, can) => db.all(
-      `SELECT s.*, u.name, u.avatar, u.phone FROM sessions s JOIN people u ON u.id=s.user_id
+      `SELECT s.*, u.name, u.avatar, u.phone, a.email IS NOT NULL AS account FROM sessions s JOIN people u ON u.id=s.user_id JOIN users a ON a.id=s.user_id
        WHERE s.case_id=? AND s.ended IS NULL AND s.last_t>? ORDER BY s.started`, cid, now() - LOST_MS,
     ).filter((s) => can.people || s.user_id === user?.id).map((s) => ({
       id: s.id, mode: s.mode, people: s.people, started: s.started, meters: Math.round(s.meters), t: s.last_t, lat: s.lat, lng: s.lng, acc: s.acc,
       live: s.last_t > now() - LIVE_MS, mine: s.user_id === user?.id, name: user ? s.name : null, avatar: user ? s.avatar : null,
-      ...(staff ? { user_id: s.user_id, phone: s.phone, battery: s.battery } : {}),
+      ...(staff ? { user_id: s.user_id, account: s.account, phone: s.phone, battery: s.battery } : {}),
     })),
     stats: (cid) => ({
       live: liveCount(cid),
@@ -166,12 +181,35 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   };
 
   // ---- helpers ----
-  const giveToken = (res, userId) => {
+  const giveToken = (res, userId, req) => {
     const token = id(32);
-    db.insert('tokens', { token: hash(token), user_id: userId });
+    db.insert('tokens', { token: hash(token), user_id: userId, device: deviceName(req.headers['user-agent']), last_t: now() });
     res.setHeader('Set-Cookie', `st=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${res.secure ? '; Secure' : ''}`);
   };
-  const meView = (u) => ({ id: u.id, num: u.num, name: u.name, anon: !!u.anon, avatar: u.avatar, phone: u.phone, admin: !!u.admin });
+  // Signing out also cuts the live connections of that device.
+  const dropTokens = (list) => {
+    for (const k of list) {
+      db.run('DELETE FROM tokens WHERE token=?', k);
+      for (const s of streams) if (s.token === k) s.res.end();
+    }
+  };
+  const tokensOf = (userId, except = '') => db.all('SELECT token FROM tokens WHERE user_id=? AND token<>?', userId, except).map((r) => r.token);
+  const reserved = (name) => need(!/^(anonymous|névtelen)/i.test(name), 'This name is reserved. Choose anonymous mode if you don’t want to give your name.');
+  const newLink = (row, ms) => {
+    const code = id(18);
+    db.run('DELETE FROM links WHERE expires<?', now());
+    db.insert('links', { code: hash(code), t: now(), expires: now() + ms, ...row });
+    return code;
+  };
+  // Failing to send must not reveal anything or break the request, so it is only logged.
+  const mailLater = (m) => { mail?.(m).catch((e) => console.error(new Date().toISOString(), 'E-mail not sent:', e.message)); };
+  const sendVerify = (u) => {
+    if (!mail) return;
+    const code = newLink({ kind: 'verify', user_id: u.id, email: u.email }, 3 * 86400_000);
+    mailLater({ to: u.email, subject: tr('Confirm your e-mail address'), text: `${tr('Open this link to confirm your address:')}\n\n${httpsUrl}/join/${code}\n\n${tr('If you did not ask for this, ignore this message.')}` });
+  };
+  const freeEmail = (email, me) => need(!db.get('SELECT 1 FROM users WHERE email=? AND id<>?', email, me), 'This e-mail address already has an account. Sign in.', 409);
+  const meView = (u) => ({ id: u.id, num: u.num, email: u.email ?? null, verified: !!u.verified, name: u.name, anon: !!u.anon, avatar: u.avatar, phone: u.phone, admin: !!u.admin });
   const stopSessions = (cid, userId = null) => db.run('UPDATE sessions SET ended=? WHERE case_id=? AND ended IS NULL AND (? IS NULL OR user_id=?)', now(), cid, userId, userId);
   const photoOf = async (v) => {
     if (!v) return null;
@@ -201,19 +239,19 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const routes = [];
   const on = (method, pattern, opts, fn) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[\\w-]+)')}$`), opts, fn });
 
-  on('GET', '/api/config', {}, () => ({ httpsUrl }));
+  on('GET', '/api/config', {}, () => ({ httpsUrl, mail: !!mail, lanPort: lan?.port ?? null }));
   on('GET', '/api/me', {}, ({ user }) => (user ? meView(user) : { id: null }));
-  on('POST', '/api/me', {}, async ({ user, body, res, ip }) => {
+  on('POST', '/api/me', {}, async ({ req, user, body, res, ip }) => {
     const anon = body.anon ? 1 : 0, phone = text(body.phone, 30, 'phone number');
     const name = text(body.name, 40, 'name', !anon);
-    need(!/^(anonymous|névtelen)/i.test(name), 'This name is reserved. Choose anonymous mode if you don’t want to give your name.');
+    reserved(name);
     need(!phone || PHONE.test(phone), 'Invalid phone number');
     const avatar = await photoOf(body.avatar);
     if (!user) {
       limit(`new:${ip}`, 60, 3600_000);
       user = { id: id(), num: randomInt(1000, 10000), admin: 0 };
       db.insert('users', { id: user.id, num: user.num, t: now() });
-      giveToken(res, user.id);
+      giveToken(res, user.id, req);
     }
     db.run('UPDATE users SET name=?, anon=?, phone=?, avatar=? WHERE id=?', name, anon, phone, avatar, user.id);
     if (user.avatar && user.avatar !== avatar) dropPhoto(user.avatar);
@@ -221,9 +259,100 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     return meView({ ...user, name, anon, phone, avatar });
   });
   on('POST', '/api/me/link', { user: true }, ({ user }) => {
-    const code = id(18);
-    db.insert('links', { code: hash(code), kind: 'device', user_id: user.id, expires: now() + 15 * 60_000 });
-    return { code };
+    return { code: newLink({ kind: 'device', user_id: user.id }, 15 * 60_000) };
+  });
+
+  // ---- accounts ----
+  // Helping needs no account. Registering turns the current guest into an account, so nothing is lost.
+  on('POST', '/api/register', {}, async ({ req, res, user, token, body, ip }) => {
+    limit(`register:${ip}`, 20, 3600_000);
+    need(!user?.email, 'You already have an account', 409);
+    const email = emailOf(body.email), name = text(body.name, 40, 'name', true), password = passwordOf(body.password);
+    reserved(name);
+    const pass = await hashPassword(password);
+    freeEmail(email, user?.id ?? '');
+    let uid = user?.id;
+    if (!uid) { uid = id(); db.insert('users', { id: uid, num: randomInt(1000, 10000), t: now() }); }
+    db.run('UPDATE users SET name=?, email=?, pass=?, verified=0 WHERE id=?', name, email, pass, uid);
+    if (token) dropTokens([token]);
+    giveToken(res, uid, req);
+    const u = db.get('SELECT * FROM users WHERE id=?', uid);
+    sendVerify(u);
+    return meView(u);
+  });
+  on('POST', '/api/login', {}, async ({ req, res, token, body, ip }) => {
+    const email = text(body.email, 200, 'e-mail address', true).toLowerCase(), password = String(body.password ?? '').slice(0, 200);
+    limit(`login:${ip}`, 30, 600_000);
+    limit(`login:${email}`, 10, 600_000);
+    const u = db.get('SELECT * FROM users WHERE email=?', email);
+    need(await checkPassword(password, u?.pass), 'Wrong e-mail address or password', 403);
+    if (token) dropTokens([token]);
+    giveToken(res, u.id, req);
+    return meView(u);
+  });
+  on('POST', '/api/logout', { user: true }, ({ res, token }) => {
+    dropTokens([token]);
+    res.setHeader('Set-Cookie', 'st=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+  });
+  on('POST', '/api/forgot', {}, ({ body, ip }) => {
+    const email = emailOf(body.email);
+    limit(`forgot:${ip}`, 10, 3600_000);
+    limit(`forgot:${email}`, 3, 3600_000);
+    need(mail, 'This site can’t send e-mail. Ask its operator for a new password.', 409);
+    const u = db.get('SELECT * FROM users WHERE email=?', email);
+    if (!u) return; // the answer is the same, so it does not reveal who is registered
+    const code = newLink({ kind: 'reset', user_id: u.id, email }, 3600_000);
+    mailLater({ to: email, subject: tr('New password'), text: `${tr('Open this link within an hour to choose a new password:')}\n\n${httpsUrl}/join/${code}\n\n${tr('If you did not ask for this, ignore this message.')}` });
+  });
+  const confirmed = async (user, password) => {
+    limit(`login:${user.email}`, 10, 600_000);
+    need(await checkPassword(String(password ?? '').slice(0, 200), user.pass), 'Wrong password', 403);
+  };
+  on('POST', '/api/me/password', { user: true }, async ({ user, token, body }) => {
+    need(user.email, 'Create an account first', 403);
+    const next = passwordOf(body.password);
+    await confirmed(user, body.old);
+    db.run('UPDATE users SET pass=? WHERE id=?', await hashPassword(next), user.id);
+    dropTokens(tokensOf(user.id, token));
+  });
+  on('POST', '/api/me/email', { user: true }, async ({ user, body }) => {
+    need(user.email, 'Create an account first', 403);
+    const email = emailOf(body.email);
+    await confirmed(user, body.password);
+    freeEmail(email, user.id);
+    db.run('UPDATE users SET email=?, verified=0 WHERE id=?', email, user.id);
+    db.run("DELETE FROM links WHERE user_id=? AND kind IN ('reset','verify')", user.id);
+    sendVerify({ ...user, email });
+    return meView({ ...user, email, verified: 0 });
+  });
+  on('POST', '/api/me/verify', { user: true }, ({ user }) => {
+    limit(`verify:${user.id}`, 3, 3600_000);
+    if (user.email && !user.verified) sendVerify(user);
+  });
+  on('GET', '/api/me/devices', { user: true }, ({ user, token }) => db.all('SELECT rowid AS id, token, device, last_t FROM tokens WHERE user_id=? ORDER BY last_t DESC', user.id)
+    .map(({ token: k, ...d }) => ({ ...d, current: k === token })));
+  on('DELETE', '/api/me/devices/:xid', { user: true }, ({ user, p }) => {
+    const row = db.get('SELECT token FROM tokens WHERE rowid=? AND user_id=?', Number(p.xid), user.id);
+    need(row, 'It is already gone', 404);
+    dropTokens([row.token]);
+  });
+  on('DELETE', '/api/me', { user: true }, async ({ user, res, body }) => {
+    if (user.email) await confirmed(user, body.password);
+    const alone = db.get(`SELECT c.name FROM roles r JOIN cases c ON c.id=r.case_id WHERE r.user_id=? AND r.role='admin' AND c.status='active'
+      AND NOT EXISTS (SELECT 1 FROM roles o WHERE o.case_id=c.id AND o.role='admin' AND o.user_id<>r.user_id)`, user.id);
+    need(!alone, 'You are the only admin in the search for {name}. Hand it over or close it first.', 409, { name: alone?.name });
+    const touched = db.all('SELECT case_id FROM roles WHERE user_id=? UNION SELECT case_id FROM sessions WHERE user_id=? UNION SELECT case_id FROM offers WHERE user_id=?', user.id, user.id, user.id);
+    // Reports and messages stay under a number, because the search may depend on them. Everything personal goes.
+    db.tx(() => {
+      db.run('DELETE FROM points WHERE session_id IN (SELECT id FROM sessions WHERE user_id=?)', user.id);
+      db.run('UPDATE sessions SET ended=COALESCE(ended,?), lat=NULL, lng=NULL WHERE user_id=?', now(), user.id);
+      for (const table of ['cell_users', 'roles', 'offers', 'links']) db.run(`DELETE FROM ${table} WHERE user_id=?`, user.id);
+      db.run("UPDATE users SET name='', anon=1, avatar=NULL, phone='', admin=0, email=NULL, pass=NULL, verified=0 WHERE id=?", user.id);
+    });
+    dropPhoto(user.avatar);
+    dropTokens(tokensOf(user.id));
+    for (const { case_id } of touched) reloadAll(case_id);
+    res.setHeader('Set-Cookie', 'st=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
   });
   on('POST', '/api/admin', { user: true }, ({ user, body, ip }) => {
     limit(`admin:${ip}`, 5, 600_000);
@@ -241,11 +370,21 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const l = getLink(p.code);
     return { kind: l.kind, role: l.role, case_id: l.case_id, case_name: l.case_id ? getCase(l.case_id).name : null };
   });
-  on('POST', '/api/links/:code', {}, ({ p, user, res }) => {
+  on('POST', '/api/links/:code', {}, async ({ req, p, user, token, res, body }) => {
     const l = getLink(p.code);
-    if (l.kind === 'device') giveToken(res, l.user_id);
+    if (l.kind === 'reset') {
+      const pass = await hashPassword(passwordOf(body.password));
+      need(db.run('DELETE FROM links WHERE code=?', l.code).changes, 'This link has expired or was already used. Ask for a new one.', 404);
+      // Whoever opened it owns the address, and everybody else is signed out.
+      db.run('UPDATE users SET pass=?, verified=MAX(verified, email IS ?) WHERE id=?', pass, l.email, l.user_id);
+      dropTokens(tokensOf(l.user_id));
+      if (token) dropTokens([token]);
+      giveToken(res, l.user_id, req);
+    } else if (l.kind === 'verify') db.run('UPDATE users SET verified=1 WHERE id=? AND email=?', l.user_id, l.email);
+    else if (l.kind === 'device') { if (token) dropTokens([token]); giveToken(res, l.user_id, req); }
     else {
       need(user, 'Join first', 401);
+      need(!isStaff(l.role) || user.email || user.admin, 'Create an account first', 403);
       const old = db.get('SELECT role FROM roles WHERE case_id=? AND user_id=?', l.case_id, user.id)?.role;
       need(old !== 'blocked', 'You are banned from this search', 403);
       if ((RANK[old] ?? 0) < RANK[l.role]) db.run('INSERT OR REPLACE INTO roles VALUES(?,?,?)', l.case_id, user.id, l.role);
@@ -284,6 +423,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
 
   // searches
   on('POST', '/api/cases', { user: true }, async ({ user, body }) => {
+    need(user.email || user.admin, 'Create an account first', 403);
     const c = { id: id(), ...(await caseFields(body)), listed: user.admin ? 1 : 0, demo: user.admin && body.demo ? 1 : 0, t: now() };
     if (!user.admin) limit(`case:${user.id}`, 3, 86400_000);
     db.tx(() => {
@@ -398,17 +538,44 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
 
   // team
-  on('POST', '/api/cases/:cid/invites', { staff: true }, ({ c, user, role: mine, body }) => {
-    const role = oneOf(body.role, ['admin', 'moderator', 'trusted'], 'role'), code = id(18);
-    need(mine === 'admin' || role === 'trusted', 'Admin rights needed', 403);
-    db.insert('links', { code: hash(code), kind: 'invite', user_id: user.id, case_id: c.id, role, expires: now() + 7 * 86400_000 });
-    log(c.id, user, 'created an invitation: {detail}', role);
+  on('POST', '/api/cases/:cid/invites', { staff: true }, async ({ c, user, role: mine, body }) => {
+    const role = oneOf(body.role, ['admin', 'moderator', 'trusted', 'volunteer'], 'role');
+    need(mine === 'admin' || !isStaff(role), 'Admin rights needed', 403);
+    const to = body.email === undefined ? null : emailOf(body.email);
+    if (to) {
+      need(mail, 'This site can’t send e-mail', 409);
+      need(user.verified || user.admin, 'Confirm your own e-mail address first', 403);
+      limit(`invite:${user.id}`, 30, 86400_000);
+    }
+    // Ordinary volunteers just need the address of the search.
+    const code = role === 'volunteer' ? null : newLink({ kind: 'invite', user_id: user.id, case_id: c.id, role }, 7 * 86400_000);
+    if (to) {
+      const by = db.get('SELECT name FROM people WHERE id=?', user.id).name;
+      try {
+        await mail({ to, subject: tr('Help find {name}', { name: c.name }), text: `${tr('{by} invites you to help find {name}.', { by, name: c.name })}\n\n${httpsUrl}${code ? `/join/${code}` : `/s/${c.id}`}${code ? `\n\n${tr('The link works for 7 days. Do not forward it.')}` : ''}` });
+      } catch (e) {
+        console.error(new Date().toISOString(), 'E-mail not sent:', e.message);
+        if (code) db.run('DELETE FROM links WHERE code=?', hash(code));
+        need(false, 'The e-mail could not be sent. Try the link instead.', 502);
+      }
+    }
+    if (code) log(c.id, user, 'created an invitation: {detail}', role);
     return { code };
+  });
+  on('GET', '/api/cases/:cid/invites', { staff: true }, ({ c }) => db.all(
+    `SELECT l.code AS id, l.role, l.expires, u.name FROM links l JOIN people u ON u.id=l.user_id WHERE l.case_id=? AND l.kind='invite' AND l.expires>? ORDER BY l.expires DESC`, c.id, now()));
+  on('DELETE', '/api/cases/:cid/invites/:xid', { staff: true }, ({ c, p, user, role }) => {
+    const l = db.get('SELECT * FROM links WHERE code=? AND case_id=?', p.xid, c.id);
+    need(l, 'It is already gone', 404);
+    need(role === 'admin' || !isStaff(l.role), 'Admin rights needed', 403);
+    db.run('DELETE FROM links WHERE code=?', l.code);
+    log(c.id, user, 'withdrew an invitation: {detail}', l.role);
   });
   on('POST', '/api/cases/:cid/roles', { staff: true }, ({ c, user, role, body }) => {
     const next = oneOf(body.role ?? null, ['admin', 'moderator', 'trusted', 'blocked', null], 'role');
-    const target = db.get('SELECT id FROM users WHERE id=?', String(body.user_id));
+    const target = db.get('SELECT id, email, admin FROM users WHERE id=?', String(body.user_id));
     need(target, 'No such person', 404);
+    need(!isStaff(next) || target.email || target.admin, 'They have to create an account first', 409);
     const cur = db.get('SELECT role FROM roles WHERE case_id=? AND user_id=?', c.id, target.id)?.role ?? null;
     // Moderators can only ban or readmit volunteers; the team is managed by admins.
     need(role === 'admin' || (!isStaff(cur) && !isStaff(next)), 'Only an admin of this search can do this', 403);
@@ -417,6 +584,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     }
     if (next) db.run('INSERT OR REPLACE INTO roles VALUES(?,?,?)', c.id, target.id, next);
     else db.run('DELETE FROM roles WHERE case_id=? AND user_id=?', c.id, target.id);
+    if (!isStaff(next)) db.run('DELETE FROM links WHERE case_id=? AND user_id=?', c.id, target.id); // their invitations go too
     if (next === 'blocked') stopSessions(c.id, target.id);
     log(c.id, user, { admin: 'made admin', moderator: 'made moderator', trusted: 'approved as volunteer', blocked: 'banned' }[next] ?? 'made regular volunteer', '', target.id);
     changed(c.id, 'team', 'searchers');
@@ -636,9 +804,13 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     req.on('end', () => ok(Buffer.concat(chunks)));
     req.on('error', no);
   });
-  const userOf = (req) => {
-    const token = /(?:^|;\s*)st=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
-    return (token && db.get('SELECT u.* FROM users u JOIN tokens k ON k.user_id=u.id WHERE k.token=?', hash(token))) || null;
+  const signedIn = (req) => {
+    const cookie = /(?:^|;\s*)st=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1], token = cookie && hash(cookie);
+    const k = token && db.get('SELECT * FROM tokens WHERE token=?', token);
+    if (!k) return { user: null, token: null };
+    if (k.last_t && k.last_t < now() - IDLE_MS) { dropTokens([token]); return { user: null, token: null }; }
+    if (k.last_t < now() - 3600_000) db.run('UPDATE tokens SET last_t=? WHERE token=?', now(), token);
+    return { user: db.get('SELECT * FROM users WHERE id=?', k.user_id), token };
   };
 
   async function api(req, res, url, ip) {
@@ -648,12 +820,12 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       need(!o || (URL.canParse(o) && new URL(o).host === req.headers.host), 'Request came from another site', 403);
       limit(`w:${ip}`, 600, 60_000);
     }
-    const user = userOf(req);
+    const { user, token } = signedIn(req);
     const stream = req.method === 'GET' && /^\/api\/cases\/([\w-]+)\/stream$/.exec(url.pathname);
     if (stream) {
       getCase(stream[1]);
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-      const s = { res, caseId: stream[1], userId: user?.id };
+      const s = { res, caseId: stream[1], userId: user?.id, token };
       streams.add(s);
       push(s, 'ping', now());
       res.on('close', () => streams.delete(s));
@@ -662,7 +834,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     for (const r of routes) {
       const m = r.method === req.method && r.re.exec(url.pathname);
       if (!m) continue;
-      const { opts } = r, p = m.groups ?? {}, ctx = { req, res, user, p, ip, body: {} };
+      const { opts } = r, p = m.groups ?? {}, ctx = { req, res, user, token, p, ip, body: {} };
       need(!(opts.user || opts.staff || opts.caseAdmin) || user, 'Join first', 401);
       if (p.cid) {
         ctx.c = getCase(p.cid);
@@ -708,7 +880,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     // Only a local HTTPS proxy is trusted to tell who the visitor is.
     const local = /^(::1|::ffff:127\.|127\.)/.test(req.socket.remoteAddress ?? '');
     const ip = (local && req.headers['x-forwarded-for']?.split(',')[0].trim()) || req.socket.remoteAddress;
-    res.secure = local && req.headers['x-forwarded-proto'] === 'https';
+    res.secure = !!req.socket.encrypted || (local && req.headers['x-forwarded-proto'] === 'https');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(self), microphone=()');
@@ -721,6 +893,12 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         return;
       }
       need(req.method === 'GET' || req.method === 'HEAD', 'Not found', 404);
+      const trust = lan && { '/phone.mobileconfig': 'application/x-apple-aspen-config', '/phone.crt': 'application/x-x509-ca-cert' }[url.pathname];
+      if (trust) {
+        res.setHeader('Content-Type', trust);
+        res.end(await readFile(path.join(lan.dir, url.pathname === '/phone.crt' ? 'ca.crt' : 'phone.mobileconfig')));
+        return;
+      }
       const photo = /^\/photos\/([\w-]+\.(?:jpg|png|webp))$/.exec(url.pathname);
       if (photo) await sendFile(req, res, path.join(photoDir, photo[1]), 'private, max-age=604800, immutable');
       else if (/^\/s\/[\w-]+$/.test(url.pathname) && db.get('SELECT 1 FROM cases WHERE id=?', url.pathname.slice(3))) {
@@ -732,7 +910,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         res.end(await sharePage(path.join(PUBLIC, 'index.html'), { ...caseView(c, can, false), card: can.details ? c.card : null }, origin, lang));
       } else if (/^\/paper\/[\w-]+\/[\w-]+$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'paper.html'), 'no-cache');
       else if (/^\/poster\/[\w-]+$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'poster.html'), 'no-cache');
-      else if (/^\/((s|join)\/[\w-]+)?$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'index.html'), 'no-cache');
+      else if (/^\/(phone|(s|join)\/[\w-]+)?$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'index.html'), 'no-cache');
       else {
         const full = path.join(PUBLIC, decodeURIComponent(url.pathname));
         need(full.startsWith(PUBLIC + path.sep), 'Page not found', 404);

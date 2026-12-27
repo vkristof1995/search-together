@@ -3,6 +3,7 @@
 //   npm run demo -- --walk 120     ...and keep simulated searchers walking for 120 seconds
 //   npm run demo -- --remove       delete every sample search
 //   options: --base <url> --key <admin key> --lang hu|en
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -68,6 +69,7 @@ export async function seed(base, adminKey, lang = 'hu') {
   }
   const [cid] = ids, url = `/api/cases/${cid}`, home = AT[0];
 
+  for (const c of [a, b]) await c.call('POST', '/api/register', { name: c.me.name, email: `demo-${randomBytes(5).toString('hex')}@example.com`, password: randomBytes(12).toString('hex') });
   const { code } = await admin.call('POST', `${url}/invites`, { role: 'moderator' });
   await a.call('POST', `/api/links/${code}`);
   await admin.call('PATCH', url, { notice: T.notice });

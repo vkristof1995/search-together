@@ -1,12 +1,11 @@
 // Adds link preview tags to the page of a search. Only gets data that strangers may see.
 import { readFile } from 'node:fs/promises';
-import hu from '../public/js/hu.js';
+import { translator } from './text.mjs';
 
-const DICTS = { hu };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export async function sharePage(file, c, origin, lang) {
-  const t = (s, p = {}) => (DICTS[lang]?.[s] ?? s).replace(/\{(\w+)\}/g, (all, k) => p[k] ?? all);
+  const t = translator(lang);
   const active = c.status === 'active', who = c.age === null ? c.name : `${c.name}, ${c.age}`;
   const title = active ? t('Missing: {name}', { name: who }) : t('This search is closed.');
   const seen = new Date(c.seen_at).toLocaleDateString(lang, { year: 'numeric', month: 'long', day: 'numeric' });

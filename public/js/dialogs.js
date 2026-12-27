@@ -1,7 +1,7 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
 import { MODES } from '/geo.js';
 import { lang, setLang, t } from './i18n.js';
-import { $, MODE_ICON, PINS, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, rich, uploadPhoto, when, who } from './core.js';
+import { $, MODE_ICON, PINS, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, rich, toast, uploadPhoto, when, who } from './core.js';
 import { caseTitle, manage as tools, offerCard, pinCard } from './views.js';
 import { satellite } from './map.js';
 import { drawCard } from './card.js';
@@ -17,6 +17,7 @@ addEventListener('popstate', () => closeDialog());
 // submit(data, form): if it throws, the dialog stays open and shows what went wrong.
 export function dialog(title, body, submit) {
   if (current) closeDialog();
+  el.onclick = null;
   el.innerHTML = html`<form method="dialog" novalidate><header><h2>${title}</h2><button type="button" class="mini" data-act="close" aria-label="${t('Dismiss')}">${icon('x')}</button></header>
     <div class="body">${body}<p class="err" role="alert"></p></div></form>`;
   const form = $('form', el);
@@ -33,8 +34,8 @@ export function dialog(title, body, submit) {
   return new Promise((ok) => { current = ok; });
 }
 
-const field = (name, label, { value = '', type = 'text', max = 200, hint, req, ph = '', rows } = {}) => html`<label class="f"><span>${label}${req ? '' : html` <i>${t('optional')}</i>`}</span>
-  ${rows ? html`<textarea name="${name}" rows="${rows}" maxlength="${max}" placeholder="${ph}">${value}</textarea>` : html`<input name="${name}" type="${type}" value="${value}" maxlength="${max}" placeholder="${ph}" autocomplete="off">`}
+const field = (name, label, { value = '', type = 'text', max = 200, hint, req, ph = '', rows, ac = 'off' } = {}) => html`<label class="f"><span>${label}${req ? '' : html` <i>${t('optional')}</i>`}</span>
+  ${rows ? html`<textarea name="${name}" rows="${rows}" maxlength="${max}" placeholder="${ph}">${value}</textarea>` : html`<input name="${name}" type="${type}" value="${value}" maxlength="${max}" placeholder="${ph}" autocomplete="${ac}">`}
   ${hint ? html`<small>${hint}</small>` : ''}</label>`;
 const photoField = (label, photo) => html`<label class="photo-f">${photo ? html`<img src="/photos/${photo}" alt="">` : icon('camera')}<span>${label}</span><input type="file" name="photo" accept="image/*" hidden></label>`;
 const submitBtn = (label, cls = 'solid') => html`<button class="btn big ${cls}">${label}</button>`;
@@ -50,27 +51,77 @@ el.addEventListener('change', (e) => {
 export const confirmBox = (title, text, label, cls = 'solid') => dialog(title, html`<p>${text}</p>${submitBtn(label, cls)}`, () => true);
 
 // ---- who am I ----
-export async function profile(why) {
-  const me = S.me, anon = me?.anon ?? false;
-  const r = await dialog(me ? t('Profile') : t('How do you want to help?'), html`
-    ${why ? html`<p>${why}</p>` : ''}
-    <div class="pick two"><label><input type="radio" name="anon" value="" ${anon ? '' : html`checked`}><span>${icon('user-round')}<b>${t('With my name')}</b><small>${t('Others can see who you are')}</small></span></label>
-      <label><input type="radio" name="anon" value="1" ${anon ? html`checked` : ''}><span>${icon('lock')}<b>${t('Anonymously')}</b><small>${me ? `${t('Anonymous')} ${me.num}` : t('Only a number is shown')}</small></span></label></div>
-    <div class="named">${photoField(me?.avatar ? t('Change picture') : t('Profile picture'), me?.avatar)}${field('name', t('Your name'), { value: me?.name, max: 40, req: true })}</div>
-    <p class="hint anon-h">${t('Nobody can see your name, not even the team. Your location is still on the map while you search. You can switch any time, and it applies to your earlier posts too.')}</p>
-    ${field('phone', t('Phone number'), { value: me?.phone, type: 'tel', max: 30, hint: t('Only the team of this search can see it, to reach you in an emergency.') })}
-    ${submitBtn(me ? t('Save') : t('Continue'))}
-    <div class="links"><button type="button" class="lnk" data-act="lang">${t('Language: English')}</button></div>
-    ${me ? html`<div class="links"><button type="button" class="lnk" data-act="device-link">${t('Use on another device')}</button>${me.admin ? '' : html`<button type="button" class="lnk" data-act="admin-key">${t('Operator key')}</button>`}</div>` : ''}`,
-  async (d) => {
-    const base = { name: d.name, anon: !!d.anon, phone: d.phone, avatar: S.me?.avatar ?? null };
-    if (!d.anon && !d.name.trim()) throw new Error(t('Enter your name, or choose anonymous.'));
-    S.me = await api('POST', '/api/me', base);
-    const file = fileOf(d);
-    if (file && !d.anon) S.me = await api('POST', '/api/me', { ...base, avatar: await uploadPhoto(file, 400) });
+const nameFields = (me) => html`<div class="named">${photoField(me?.avatar ? t('Change picture') : t('Profile picture'), me?.avatar)}${field('name', t('Your name'), { value: me?.name, max: 40, req: true, ac: 'name' })}</div>`;
+const anonHint = () => html`<p class="hint anon-h">${t('Nobody can see your name, not even the team. Your location is still on the map while you search. You can switch any time, and it applies to your earlier posts too.')}</p>`;
+const phoneField = (me) => field('phone', t('Phone number'), { value: me?.phone, type: 'tel', max: 30, ac: 'tel', hint: t('Only the team of this search can see it, to reach you in an emergency.') });
+const anonPick = (me) => html`<div class="pick two"><label><input type="radio" name="anon" value="" ${me?.anon ? '' : html`checked`}><span>${icon('user-round')}<b>${t('With my name')}</b><small>${t('Others can see who you are')}</small></span></label>
+  <label><input type="radio" name="anon" value="1" ${me?.anon ? html`checked` : ''}><span>${icon('lock')}<b>${t('Anonymously')}</b><small>${me ? `${t('Anonymous')} ${me.num}` : t('Only a number is shown')}</small></span></label></div>`;
+async function saveMe(d) {
+  const base = { name: d.name, anon: !!d.anon, phone: d.phone, avatar: S.me?.avatar ?? null };
+  if (!d.anon && !d.name.trim()) throw new Error(t('Enter your name, or choose anonymous.'));
+  S.me = await api('POST', '/api/me', base);
+  const file = fileOf(d);
+  if (file && !d.anon) S.me = await api('POST', '/api/me', { ...base, avatar: await uploadPhoto(file, 400) });
+}
+const link = (act, label, type = 'button') => html`<button type="${type}" class="lnk" data-act="${act}">${label}</button>`;
+const row = (act, label, ic = 'chevron-right') => html`<div class="row"><button type="button" data-act="${act}"><span class="t"><b>${label}</b></span>${icon(ic)}</button></div>`;
+
+// Quick start for volunteers: no account needed.
+export async function guest(why) {
+  const r = await dialog(t('How do you want to help?'), html`${why ? html`<p>${why}</p>` : ''}${anonPick()}${nameFields()}${anonHint()}${phoneField()}
+    ${submitBtn(t('Continue'))}<div class="links"><button class="lnk" name="go" value="account">${t('Sign in or register')}</button></div>`, async (d) => {
+    if (d.go) return { account: true };
+    await saveMe(d);
   });
+  return r?.account ? account('login') : !!r;
+}
+
+// Registering and signing in. mode: 'register' | 'login'
+export async function account(mode = 'login', why = '') {
+  const tab = (id, label) => html`<label><input type="radio" name="mode" value="${id}" ${mode === id ? html`checked` : ''}><span>${label}</span></label>`;
+  const done = dialog(t('Your account'), html`${why ? html`<p>${why}</p>` : ''}<div class="seg pickseg">${tab('login', t('Sign in'))}${tab('register', t('Register'))}</div>
+    <div class="reg">${field('name', t('Your name'), { value: S.me?.name, max: 40, req: true, ac: 'name' })}</div>
+    ${field('email', t('E-mail'), { type: 'email', req: true, ac: 'username' })}${field('password', t('Password'), { type: 'password', req: true, ac: 'current-password' })}
+    <p class="hint reg">${t('At least 10 characters. A few random words are easy to remember.')}</p>
+    <button class="btn big solid"><span class="reg">${t('Register')}</span><span class="log-in">${t('Sign in')}</span></button>
+    <div class="links log-in"><button class="lnk" name="go" value="forgot">${t('Forgotten password')}</button></div>`, async (d) => {
+    if (!d.email.trim()) throw new Error(t('Enter your e-mail address.'));
+    if (d.go) {
+      if (!S.config.mail) throw new Error(t('This site can’t send e-mail. Ask its operator for a new password.'));
+      await api('POST', '/api/forgot', { email: d.email });
+      return { sent: true };
+    }
+    S.me = await api('POST', d.mode === 'register' ? '/api/register' : '/api/login', { name: d.name, email: d.email, password: d.password });
+  });
+  const form = $('form', el), sync = () => { form.elements.password.autocomplete = form.elements.mode.value === 'register' ? 'new-password' : 'current-password'; };
+  form.addEventListener('change', sync); sync();
+  const r = await done;
+  if (r?.sent) { await dialog(t('Check your e-mail'), html`<p>${t('If this address has an account, a link is on its way. It works for an hour.')}</p>${submitBtn('OK')}`, () => true); return false; }
   return !!r;
 }
+
+export async function profile() {
+  const me = S.me;
+  if (!me) return account('login');
+  return !!await dialog(t('Profile'), html`${anonPick(me)}${nameFields(me)}${anonHint()}${phoneField(me)}${submitBtn(t('Save'))}
+    ${me.email ? html`<h2>${t('Account')}</h2>${me.verified || !S.config.mail ? '' : html`<p class="warn">${t('Your e-mail address is not confirmed yet.')} ${link('verify', t('Send the link again'))}</p>`}
+      <div class="group">${row('change-email', me.email)}${row('change-password', t('Change password'))}${row('devices', t('Signed-in devices'))}${row('device-link', t('Use on another device'))}${row('logout', t('Sign out'), 'log-out')}</div>`
+    : html`<div class="notice"><b>${t('You are helping without an account')}</b><p>${t('Register to keep your profile when you change phones, and to start or coordinate searches.')}</p><button type="button" class="btn go" data-act="register">${t('Register')}</button></div>`}
+    <div class="links">${link('lang', t('Language: English'))}${me.admin ? '' : link('admin-key', t('Operator key'))}${me.email ? '' : link('logout', t('Leave'))}${link('delete-me', t('Delete my profile'))}</div>`, saveMe);
+}
+export const newPassword = (submit, old) => dialog(old ? t('Change password') : t('New password'), html`${old ? field('old', t('Current password'), { type: 'password', req: true, ac: 'current-password' }) : ''}
+  ${field('password', t('New password'), { type: 'password', req: true, ac: 'new-password', hint: t('At least 10 characters. A few random words are easy to remember.') })}
+  <p class="hint">${t('All your other devices will be signed out.')}</p>${submitBtn(t('Save'))}`, submit);
+export const changeEmail = () => dialog(t('Change e-mail address'), html`${field('email', t('New e-mail address'), { type: 'email', req: true, ac: 'email' })}${field('password', t('Password'), { type: 'password', req: true, ac: 'current-password' })}${submitBtn(t('Save'))}`,
+  async (d) => { S.me = await api('POST', '/api/me/email', d); });
+export async function devices() {
+  const list = await api('GET', '/api/me/devices');
+  return dialog(t('Signed-in devices'), html`<div class="group">${list.map((d) => html`<div class="row"><div class="cell"><span class="t"><b>${d.device || t('Unknown device')}</b><small>${d.current ? t('this device') : t('last used {when}', { when: ago(d.last_t) })}</small></span></div>
+    ${d.current ? '' : html`<button type="button" class="btn sm" data-act="drop-device" data-id="${d.id}">${t('Sign out')}</button>`}</div>`)}</div>`);
+}
+export const deleteMe = () => dialog(t('Delete my profile'), html`<p>${t('Your name, picture, e-mail, phone number, offers and GPS tracks are deleted for good. Your reports and messages stay under a number, because the search may depend on them.')}</p>
+  ${S.me.email ? field('password', t('Password'), { type: 'password', req: true, ac: 'current-password' }) : ''}${submitBtn(t('Delete for good'), 'red')}`, (d) => api('DELETE', '/api/me', { password: d.password }));
+
 export const adminKey = () => dialog(t('Operator key'), html`<p>${t('The site operator can edit every search and approves new ones.')}</p>${field('key', t('Key'), { type: 'password', req: true })}${submitBtn(t('Sign in'))}`,
   async (d) => { S.me = await api('POST', '/api/admin', { key: d.key.trim() }); });
 
@@ -224,14 +275,66 @@ export const closeForm = () => dialog(t('Close the search'), html`<p>${t('GPS tr
 
 export const manage = () => dialog(t('Coordination'), tools(S.data.case));
 const ROLE = { admin: 'Admin', moderator: t('Moderator'), trusted: t('Approved volunteer'), pending: t('Asking to join'), blocked: t('Banned') };
-export const team = () => dialog(t('Team'), html`
+export const team = async () => {
+  const open = await api('GET', `/api/cases/${S.caseId}/invites`);
+  return dialog(t('Team'), html`
   <p>${rich(t('**Admins** manage everything, including the team. **Moderators** edit the details, links, phone numbers and areas, and check reports. Both apply to this search only.'))}</p>
   <div class="rows">${S.data.team.map((m) => html`<div class="row"><div class="cell">${face(m)}<span class="t"><b>${who(m.name)}</b><small>${ROLE[m.role]}${m.phone && ` · ${m.phone}`}</small></span></div>
     ${isAdmin() || !['admin', 'moderator'].includes(m.role) ? html`<button type="button" class="mini" data-act="member" data-id="${m.user_id}" aria-label="${t('Change role')}">${icon('pencil')}</button>` : ''}</div>`)}</div>
-  ${isAdmin() ? html`<div class="duo"><button type="button" class="btn" data-act="invite" data-id="moderator">${icon('user-plus')}<span>${t('Invite a moderator')}</span></button><button type="button" class="btn" data-act="invite" data-id="admin">${icon('shield')}<span>${t('Invite an admin')}</span></button></div>` : ''}
-  <button type="button" class="btn" data-act="invite" data-id="trusted">${icon('users-round')}<span>${t('Link for approved volunteers')}</span></button>`);
-export const memberForm = ({ user_id, name, role }) => dialog(who(name), html`<div class="stack">
-  ${isAdmin() ? html`${role !== 'admin' ? html`<button class="btn big" name="role" value="admin">${t('Make admin')}</button>` : ''}${role !== 'moderator' ? html`<button class="btn big" name="role" value="moderator">${t('Make moderator')}</button>` : ''}` : ''}
+  <button type="button" class="btn big solid" data-act="invite">${icon('user-plus')}<span>${t('Invite')}</span></button>
+  ${open.length ? html`<h2>${t('Open invitations')}</h2><div class="group">${open.map((l) => html`<div class="row"><div class="cell"><span class="t"><b>${ROLE[l.role]}</b><small>${who(l.name)} · ${t('until {when}', { when: when(l.expires) })}</small></span></div><button type="button" class="btn sm" data-act="uninvite" data-id="${l.id}">${t('Withdraw')}</button></div>`)}</div>` : ''}`);
+};
+
+// ---- inviting ----
+const phoneLike = matchMedia('(pointer: coarse)').matches;
+const qr = (text) => { const q = window.qrcode(0, 'M'); q.addData(text); q.make(); return q.createDataURL(6, 0); };
+const INVITES = {
+  volunteer: [t('Volunteer'), t('Anyone can use it, as often as needed.')],
+  trusted: [t('Approved volunteer'), t('Sees protected details too. A whole group can use it for 7 days, so only send it to people you trust.')],
+  moderator: [t('Moderator'), t('Edits details and checks reports. For one person, within 7 days.')],
+  admin: ['Admin', t('Manages everything, including the team. For one person, within 7 days.')],
+};
+export function invite() {
+  const c = S.data.case, links = {}, roles = Object.keys(INVITES).filter((r) => isAdmin() || r === 'volunteer' || r === 'trusted');
+  const done = dialog(t('Invite'), html`<label class="sel box"><span>${t('As')}</span><select name="role">${roles.map((r) => html`<option value="${r}">${INVITES[r][0]}</option>`)}</select></label>
+    <p class="hint" id="inv-hint"></p><img class="qr" id="inv-qr" alt="${t('QR code')}">
+    <div class="quad" id="inv-ways">${[['email', 'mail', t('E-mail')], ['sms', 'message-circle', 'SMS'], ['copy', 'link', t('Copy link')], ['share', 'share-2', t('More')]].filter(([id]) => id !== 'share' || navigator.share).map(([id, ic, label]) => html`<button type="button" data-way="${id}"><span>${icon(ic)}</span>${label}</button>`)}</div>
+    <div id="inv-more"></div>`);
+  const form = $('form', el), role = () => form.elements.role.value, more = $('#inv-more', el);
+  // A link is only made when its role is chosen, and then used for every way of sending.
+  const url = () => (links[role()] ??= role() === 'volunteer' ? Promise.resolve(`${location.origin}/s/${c.id}`) : api('POST', `/api/cases/${c.id}/invites`, { role: role() }).then((r) => `${location.origin}/join/${r.code}`));
+  const fail = (e) => { $('.err', el).textContent = e.message; };
+  const show = async () => {
+    const r = role();
+    more.innerHTML = ''; $('.err', el).textContent = '';
+    $('#inv-hint', el).textContent = INVITES[r][1];
+    try { const u = await url(); if (role() === r) { $('#inv-qr', el).src = qr(u); $('#inv-qr', el).dataset.url = u; } } catch (e) { delete links[r]; fail(e); }
+  };
+  const ask = (name, label, type, button) => { more.innerHTML = html`<div class="ask">${field(name, label, { type, req: true })}<button type="button" class="btn solid" data-send="${name}">${button}</button></div>`; $('input', more).focus(); };
+  form.onchange = (e) => { if (e.target.name === 'role') show(); };
+  form.onsubmit = (e) => { e.preventDefault(); $('[data-send]', more)?.click(); };
+  el.onclick = async (e) => {
+    const way = e.target.closest('[data-way]')?.dataset.way, sendTo = e.target.closest('[data-send]')?.dataset.send;
+    if ((!way && !sendTo) || !form.isConnected) return;
+    $('.err', el).textContent = '';
+    try {
+      const u = await url(), text = `${t('Help find {name}', { name: c.name })}: ${u}`;
+      if (way === 'copy') { await navigator.clipboard.writeText(u).catch(() => { more.innerHTML = html`<input class="copy" readonly value="${u}">`; $('input', more).select(); document.execCommand('copy'); }); toast(t('Link copied')); }
+      if (way === 'share') await navigator.share({ title: t('Help find {name}', { name: c.name }), text: t('Help find {name}', { name: c.name }), url: u }).catch(() => {});
+      // Without a mail server, the visitor's own mail app sends it. Text messages always go out from their own phone: no cost, and a known sender.
+      if (way === 'email') { if (S.config.mail) ask('email', t('E-mail'), 'email', t('Send')); else location.href = `mailto:?subject=${encodeURIComponent(t('Help find {name}', { name: c.name }))}&body=${encodeURIComponent(text)}`; }
+      if (way === 'sms') { if (phoneLike) location.href = `sms:?&body=${encodeURIComponent(text)}`; else ask('sms', t('Phone number'), 'tel', t('Next')); }
+      const value = sendTo && $('input', more).value.trim();
+      if (sendTo && !value) return;
+      if (sendTo === 'email') { await api('POST', `/api/cases/${c.id}/invites`, { role: role(), email: value }); more.innerHTML = ''; toast(t('Invitation sent')); }
+      if (sendTo === 'sms') more.innerHTML = html`<p>${t('Scan this with your phone. It opens the finished text message, you only have to send it.')}</p><img class="qr" alt="${t('QR code')}" src="${qr(`SMSTO:${value.replace(/[^+\d]/g, '')}:${text}`)}">`;
+    } catch (err) { fail(err); }
+  };
+  show();
+  return done;
+}
+export const memberForm = ({ user_id, name, role, account }) => dialog(who(name), html`<div class="stack">
+  ${isAdmin() ? html`${account ? '' : html`<p class="hint">${t('They can only join the team once they have registered.')}</p>`}${role !== 'admin' ? html`<button class="btn big" name="role" value="admin">${t('Make admin')}</button>` : ''}${role !== 'moderator' ? html`<button class="btn big" name="role" value="moderator">${t('Make moderator')}</button>` : ''}` : ''}
   ${role !== 'trusted' && !['admin', 'moderator'].includes(role) ? html`<button class="btn big" name="role" value="trusted">${t('Approve as volunteer')}</button>` : ''}
   ${role ? html`<button class="btn big" name="role" value="">${role === 'blocked' ? t('Lift the ban') : t('Make regular volunteer')}</button>` : ''}
   ${role !== 'blocked' ? html`<button class="btn big red" name="role" value="blocked">${t('Ban from this search')}</button>` : ''}</div>`,
@@ -241,5 +344,13 @@ export async function logBox() {
   return dialog(t('Log'), html`<div class="log">${rows.map((r) => html`<p><b>${who(r.name)}</b> ${t(r.text, { detail: t(r.detail) })}${r.target ? html`: <b>${who(r.target)}</b>` : ''}<small>${when(r.t)}</small></p>`)}</div>`);
 }
 export const switchLang = () => setLang(lang === 'hu' ? 'en' : 'hu');
-export const insecure = () => dialog(t('GPS needs a secure address'), html`<p>${t('Phones only share your location with https addresses.')} ${S.config.httpsUrl ? t('Open it here:') : t('This server has no https address set up yet.')}</p>
-  ${S.config.httpsUrl ? html`<a class="btn big solid" href="${S.config.httpsUrl}${location.pathname}">${t('Open securely')}</a>` : ''}`);
+// GPS only works on https pages. In the local network, a certificate installed on the phone makes that possible.
+export function insecure() {
+  const { httpsUrl, lanPort } = S.config, lan = lanPort && `https://${location.hostname}:${lanPort}`, here = location.pathname === '/phone' ? '/' : location.pathname, apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+  const steps = apple
+    ? [html`<a class="lnk" href="/phone.mobileconfig">${t('Download the profile')}</a> (${t('in Safari')})`, t('Settings → Profile Downloaded → Install'), t('Settings → General → About → Certificate Trust Settings: switch on “Search Together test”')]
+    : [html`<a class="lnk" href="/phone.crt" download>${t('Download the certificate')}</a>`, t('Settings → Security → Encryption & credentials → Install a certificate → CA certificate'), t('Choose the downloaded file, phone.crt')];
+  return dialog(t('GPS needs a secure address'), html`<p>${t('Phones only share your location with https addresses.')} ${lan || httpsUrl ? '' : t('This server has no https address set up yet.')}</p>
+    ${lan ? html`<h2>${t('In this network')}</h2><ol class="steps">${steps.map((s) => html`<li>${s}</li>`)}<li><a class="btn solid" href="${lan}${here}">${t('Open securely')}</a></li></ol><p class="hint">${t('Needed only once per phone, for testing. It is only valid for this address; you can remove it any time in the settings.')}</p>` : ''}
+    ${httpsUrl ? html`${lan ? html`<h2>${t('With Tailscale')}</h2>` : ''}<a class="btn big ${lan ? '' : 'solid'}" href="${httpsUrl}${here}">${t('Open securely')}</a>` : ''}`);
+}

@@ -42,3 +42,11 @@ Each line can be changed on its own. The operator can choose the preset for new 
 - There is no automatic deletion of closed searches yet. The operator can delete them by hand, which removes all data and photos.
 
 Whoever runs a public site is the data controller under the GDPR and needs a privacy notice, a contact for deletion requests, and a legal basis for publishing health data.
+
+## Accounts
+
+- Passwords are stored only as salted scrypt hashes; sign-in links and sessions only as hashes.
+- An e-mail address is visible to its owner only, never to the team or other volunteers.
+- "Forgotten password" answers the same whether or not the address is registered.
+- A new password signs out all other devices. People can see and sign out their devices themselves.
+- "Delete my profile" removes the name, picture, e-mail, phone number, offers and GPS tracks. Reports and messages stay under a number.

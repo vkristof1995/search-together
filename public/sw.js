@@ -44,7 +44,7 @@ self.addEventListener('fetch', (e) => {
   if (TILE.test(req.url)) { e.respondWith(tile(req)); return; }
   if (req.url === 'https://tiles.openfreemap.org/planet') { e.respondWith(fresh(req, DATA)); return; }
   if (url.origin !== location.origin || url.pathname.endsWith('/stream') || url.pathname.endsWith('/gpx')) return;
-  if (req.mode === 'navigate') { if (!/^\/(poster|paper)/.test(url.pathname)) e.respondWith(fresh(req, SHELL, '/')); return; }
+  if (req.mode === 'navigate') { if (!/^\/(poster|paper|phone)/.test(url.pathname)) e.respondWith(fresh(req, SHELL, '/')); return; }
   if (url.pathname.startsWith('/api/')) { if (/^\/api\/(me|config|overview|cases\/[\w-]+(\/(cells|weather))?)$/.test(url.pathname)) e.respondWith(fresh(req, DATA)); return; }
   e.respondWith(fresh(req, url.pathname.startsWith('/photos/') ? DATA : SHELL));
 });

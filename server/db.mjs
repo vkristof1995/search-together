@@ -5,12 +5,14 @@ PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS users(
   id TEXT PRIMARY KEY, num INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', anon INTEGER NOT NULL DEFAULT 0,
-  avatar TEXT, phone TEXT NOT NULL DEFAULT '', admin INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL);
+  avatar TEXT, phone TEXT NOT NULL DEFAULT '', admin INTEGER NOT NULL DEFAULT 0,
+  email TEXT, pass TEXT, verified INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL);
 -- People are always shown to others through this view: it never exposes the name or picture of an anonymous helper.
 CREATE VIEW IF NOT EXISTS people AS SELECT id, phone,
   CASE WHEN anon THEN 'Anonymous ' || num ELSE name END AS name,
   CASE WHEN anon THEN NULL ELSE avatar END AS avatar FROM users;
-CREATE TABLE IF NOT EXISTS tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id));
+CREATE TABLE IF NOT EXISTS tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+  device TEXT NOT NULL DEFAULT '', last_t INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS cases(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, age INTEGER, photo TEXT, description TEXT NOT NULL DEFAULT '',
   clothing TEXT NOT NULL DEFAULT '', health TEXT NOT NULL DEFAULT '', seen_at INTEGER NOT NULL,
@@ -21,7 +23,7 @@ CREATE TABLE IF NOT EXISTS cases(
   t INTEGER NOT NULL, closed_t INTEGER);
 CREATE TABLE IF NOT EXISTS links(
   code TEXT PRIMARY KEY, kind TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id),
-  case_id TEXT REFERENCES cases(id) ON DELETE CASCADE, role TEXT, expires INTEGER NOT NULL);
+  case_id TEXT REFERENCES cases(id) ON DELETE CASCADE, role TEXT, email TEXT, t INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS roles(
   case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
   role TEXT NOT NULL CHECK(role IN ('admin','moderator','trusted','pending','blocked')), PRIMARY KEY(case_id, user_id));
@@ -70,9 +72,20 @@ CREATE TABLE IF NOT EXISTS log(
   target_id TEXT REFERENCES users(id), text TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', t INTEGER NOT NULL);
 `;
 
+// Columns added since the first version, for databases created before them.
+const ADDED = [
+  ['users', 'email', 'TEXT'], ['users', 'pass', 'TEXT'], ['users', 'verified', 'INTEGER NOT NULL DEFAULT 0'],
+  ['tokens', 'device', "TEXT NOT NULL DEFAULT ''"], ['tokens', 'last_t', 'INTEGER NOT NULL DEFAULT 0'],
+  ['links', 'email', 'TEXT'], ['links', 't', 'INTEGER NOT NULL DEFAULT 0'],
+];
+
 export function openDb(file) {
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
+  for (const [table, col, type] of ADDED) {
+    if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email)');
   const cache = new Map();
   const st = (sql) => cache.get(sql) ?? (cache.set(sql, db.prepare(sql)), cache.get(sql));
   return {

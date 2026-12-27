@@ -3,17 +3,20 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
 import { createApp } from '../server/app.mjs';
+import { createMailer } from '../server/mail.mjs';
 import { cellCenter, distance, polygonCoverage, searchedCells, toCell } from '../public/geo.js';
 
 const HOME = { lat: 47.7, lng: 18.95 };
 const east = (m, from = HOME) => ({ lat: from.lat, lng: from.lng + m / 74900 });
 const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40)]);
 
-async function world(t) {
+const PASS = 'correct horse';
+async function world(t, opts = {}) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'search-together-'));
   const clock = { t: Date.UTC(2026, 5, 1, 10) };
-  const app = await createApp({ dataDir, adminKey: 'secret', now: () => clock.t, limits: false, weather: async () => null });
+  const app = await createApp({ dataDir, adminKey: 'secret', now: () => clock.t, limits: false, weather: async () => null, ...opts });
   await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const ctl = new AbortController();
@@ -42,7 +45,8 @@ async function world(t) {
     };
     return { call, ok, walk, stream: (cid) => listen(`${base}/api/cases/${cid}/stream`, cookie, ctl.signal) };
   };
-  const person = async (name) => { const c = client(); c.me = await c.ok('POST', '/api/me', { name }); return c; };
+  let n = 0;
+  const person = async (name) => { const c = client(); c.email = `p${++n}@example.com`; c.me = await c.ok('POST', '/api/register', { name, email: c.email, password: PASS }); return c; };
   const anna = await person('Anna');
   const { id: cid } = await anna.ok('POST', '/api/cases', { name: 'Kiss Béla', age: 74, seen_at: clock.t - 3600_000, seen_lat: HOME.lat, seen_lng: HOME.lng });
   const url = `/api/cases/${cid}`;
@@ -417,4 +421,131 @@ test('a one-time link signs in the same person on another device; other sites ca
   assert.equal((await w.anna.ok('GET', w.url)).role, 'admin', 'the old device stays signed in');
   assert.equal((await phone.call('POST', `/api/links/${code}`)).status, 404);
   assert.equal((await phone.call('PATCH', w.url, { name: 'X' }, { origin: 'https://evil.example' })).status, 403);
+});
+
+test('register, sign out, sign in again: same person, same rights', async (t) => {
+  const w = await world(t), again = w.client();
+  assert.equal(w.anna.me.email, w.anna.email);
+  await w.anna.ok('POST', '/api/logout');
+  assert.equal((await w.anna.ok('GET', '/api/me')).id, null);
+  assert.equal((await again.call('POST', '/api/login', { email: w.anna.email, password: 'wrong password' })).status, 403);
+  assert.equal((await again.call('POST', '/api/login', { email: 'nobody@example.com', password: PASS })).status, 403);
+  await again.ok('POST', '/api/login', { email: w.anna.email.toUpperCase(), password: PASS });
+  assert.equal((await again.ok('GET', w.url)).role, 'admin');
+  const c = w.client(), reg = (o) => c.call('POST', '/api/register', { name: 'X', email: 'x@example.com', password: PASS, ...o });
+  assert.equal((await reg({ email: w.anna.email })).status, 409);
+  assert.equal((await reg({ password: 'short' })).status, 400);
+  for (const email of ['x', 'x@y', 'a@b.hu\r\nBcc: c@d.hu']) assert.equal((await reg({ email })).status, 400);
+  assert.doesNotMatch(JSON.stringify(await again.ok('GET', w.url)), /example\.com|scrypt/, 'addresses are not shown to others');
+});
+
+test('a guest who registers keeps what they did, and stays anonymous if they were', async (t) => {
+  const w = await world(t), guest = w.client();
+  const { id } = await guest.ok('POST', '/api/me', { anon: true });
+  await guest.ok('POST', `${w.url}/messages`, { text: 'hi' });
+  assert.equal((await guest.call('POST', '/api/cases', { name: 'X', seen_at: w.clock.t, seen_lat: 47, seen_lng: 19 })).status, 403, 'starting a search needs an account');
+  const { code } = await w.anna.ok('POST', `${w.url}/invites`, { role: 'moderator' });
+  assert.equal((await guest.call('POST', `/api/links/${code}`)).status, 403, 'so does joining the team');
+  const me = await guest.ok('POST', '/api/register', { name: 'Real Name', email: 'g@example.com', password: PASS });
+  assert.equal(me.id, id);
+  await guest.ok('POST', `/api/links/${code}`);
+  assert.doesNotMatch(JSON.stringify(await w.anna.ok('GET', w.url)), /Real Name/);
+});
+
+test('changing the password signs out every other device; devices can be signed out one by one', async (t) => {
+  const w = await world(t), phone = w.client(), tablet = w.client(), login = { email: w.anna.email, password: PASS };
+  await phone.ok('POST', '/api/login', login);
+  await tablet.ok('POST', '/api/login', login);
+  const list = await w.anna.ok('GET', '/api/me/devices');
+  assert.equal(list.length, 3);
+  const other = await w.person('Olga');
+  assert.equal((await other.call('DELETE', `/api/me/devices/${list[0].id}`)).status, 404);
+  assert.equal((await w.anna.call('POST', '/api/me/password', { old: 'nope', password: 'another password' })).status, 403);
+  await w.anna.ok('POST', '/api/me/password', { old: PASS, password: 'another password' });
+  assert.equal((await phone.ok('GET', '/api/me')).id, null);
+  assert.equal((await tablet.ok('GET', w.url)).role, null);
+  assert.equal((await w.anna.ok('GET', w.url)).role, 'admin');
+  assert.equal((await phone.call('POST', '/api/login', login)).status, 403);
+});
+
+test('forgotten password: a one-time link by e-mail, signs out everybody else, reveals nothing about others', async (t) => {
+  const box = [], w = await world(t, { httpsUrl: 'https://search.example', mail: async (m) => { box.push(m); } }), c = w.client();
+  const codeIn = (m) => /https:\/\/search\.example\/join\/([\w-]+)/.exec(m.text)[1];
+  const [verify] = box.splice(0);
+  assert.equal(verify.to, w.anna.email);
+  assert.equal((await w.anna.ok('GET', '/api/me')).verified, false);
+  await c.ok('POST', `/api/links/${codeIn(verify)}`);
+  assert.equal((await w.anna.ok('GET', '/api/me')).verified, true);
+
+  assert.deepEqual(await c.ok('POST', '/api/forgot', { email: 'nobody@example.com' }), await c.ok('POST', '/api/forgot', { email: w.anna.email }));
+  assert.equal(box.length, 1);
+  const code = codeIn(box[0]);
+  assert.equal((await c.call('POST', `/api/links/${code}`, { password: 'x' })).status, 400);
+  await c.ok('POST', `/api/links/${code}`, { password: 'brand new one' });
+  assert.equal((await c.ok('GET', w.url)).role, 'admin');
+  assert.equal((await w.anna.ok('GET', '/api/me')).id, null);
+  assert.equal((await c.call('POST', `/api/links/${code}`, { password: 'brand new two' })).status, 404);
+});
+
+test('invitations: by e-mail from confirmed addresses only, can be withdrawn, and end with the rights of the sender', async (t) => {
+  const box = [], w = await world(t, { httpsUrl: 'https://search.example', mail: async (m) => { box.push(m); } }), mod = await w.person('Mod');
+  const invite = (c, body) => c.call('POST', `${w.url}/invites`, body);
+  assert.equal((await invite(w.anna, { role: 'moderator', email: 'a@example.com' })).status, 403);
+  await w.anna.ok('POST', `/api/links/${/join\/([\w-]+)/.exec(box[0].text)[1]}`);
+  box.length = 0;
+  assert.equal((await invite(w.anna, { role: 'moderator', email: 'mod@example.com' })).status, 200);
+  assert.match(box[0].text, /Anna.*Kiss Béla/);
+  await mod.ok('POST', `/api/links/${/join\/([\w-]+)/.exec(box[0].text)[1]}`);
+  await invite(w.anna, { role: 'volunteer', email: 'v@example.com' });
+  assert.ok(box[1].text.includes(`https://search.example/s/${w.cid}`));
+
+  const { data: { code } } = await invite(mod, { role: 'trusted' });
+  const { data: { code: gone } } = await invite(w.anna, { role: 'admin' });
+  const list = await w.anna.ok('GET', `${w.url}/invites`);
+  assert.equal(list.length, 2);
+  assert.ok(!JSON.stringify(list).includes(code), 'the list does not contain usable links');
+  const admin = list.find((l) => l.role === 'admin');
+  assert.equal((await mod.call('DELETE', `${w.url}/invites/${admin.id}`)).status, 403);
+  await w.anna.ok('DELETE', `${w.url}/invites/${admin.id}`);
+  assert.equal((await mod.call('GET', `/api/links/${gone}`)).status, 404);
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: mod.me.id, role: null });
+  assert.equal((await mod.call('GET', `/api/links/${code}`)).status, 404);
+});
+
+test('deleting an account removes everything personal, but not a search that has no other admin', async (t) => {
+  const w = await world(t), vol = await w.person('Vili Volunteer');
+  await vol.ok('POST', '/api/me', { name: 'Vili Volunteer', phone: '+36301112233' });
+  const s = await w.start(vol);
+  await vol.walk(s.id, HOME, 60);
+  await vol.ok('POST', `${w.url}/messages`, { text: 'north side done' });
+  await vol.ok('POST', `${w.url}/offers`, { text: 'dog', phone: '+36301112233', ...HOME });
+  assert.equal((await vol.call('DELETE', '/api/me', { password: 'nope' })).status, 403);
+  await vol.ok('DELETE', '/api/me', { password: PASS });
+  const after = await w.anna.ok('GET', w.url);
+  assert.doesNotMatch(JSON.stringify(after), /Vili|36301112233/);
+  assert.equal(after.messages[0].text, 'north side done');
+  assert.doesNotMatch(await w.anna.ok('GET', `${w.url}/gpx`), /<trkpt/);
+  assert.equal((await vol.call('POST', '/api/login', { email: vol.email, password: PASS })).status, 403);
+  assert.equal((await w.anna.call('DELETE', '/api/me', { password: PASS })).status, 409);
+});
+
+test('the mail client speaks SMTP, also with accented letters', async (t) => {
+  const seen = [];
+  const smtp = net.createServer((c) => {
+    let data = false;
+    c.write('220 hi\r\n');
+    c.on('error', () => {});
+    c.on('data', (d) => {
+      const s = d.toString(); seen.push(s);
+      if (data) { data = false; c.write('250 ok\r\n'); } else if (s.startsWith('EHLO')) c.write('250-test\r\n250 AUTH PLAIN\r\n');
+      else if (s.startsWith('AUTH')) c.write('235 ok\r\n'); else if (s.startsWith('DATA')) { data = true; c.write('354 go\r\n'); } else c.write(s.includes('refused@') ? '550 no such user\r\n' : '250 ok\r\n');
+    });
+  });
+  await new Promise((ok) => smtp.listen(0, '127.0.0.1', ok));
+  t.after(() => smtp.close());
+  const send = createMailer(`smtp://me%40x.hu:p%2Fw@127.0.0.1:${smtp.address().port}`, 'from@example.com');
+  await send({ to: 'to@example.com', subject: 'Eltűnt', text: 'Árvíztűrő' });
+  const all = seen.join('');
+  assert.ok(all.includes(Buffer.from('\0me@x.hu\0p/w').toString('base64')) && all.includes('RCPT TO:<to@example.com>') && all.includes(Buffer.from('Árvíztűrő').toString('base64')));
+  await assert.rejects(send({ to: 'refused@example.com', subject: 'x', text: 'x' }), /550/);
 });
