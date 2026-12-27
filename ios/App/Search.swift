@@ -11,7 +11,11 @@ struct Search: View {
     @State private var sheet: Sheet?
     @State private var finishing = false
     @State private var size = CGSize.zero
-    @State private var panelHeight = 0.0
+    /// The panel of a narrow window is a sheet that stays: low over the map, half way, or the whole page.
+    private enum Stop { case low, middle, full }
+    @State private var stop = Stop.low
+    @State private var low = 200.0 // height of what always shows
+    @State private var raised = false
 
     /// Enough room for the panel beside the map: iPad, Mac, an unfolded Duo, a phone on its side. Decided by the window, not the device.
     private var wide: Bool { size.width >= 600 }
@@ -29,9 +33,17 @@ struct Search: View {
     @State private var text = ""
     @State private var halfOpen = false
 
-    enum Sheet: String, Identifiable { case details, start, report, sos, found, chat, jobs, offer, control, invite, log, edit, privacy, contact, track, close, backups, layers, ground, follow; var id: Self { self } }
+    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, log, edit, privacy, contact, track, close, backups, layers, ground, follow; var id: Self { self } }
 
     var body: some View {
+        pages(page, !narrow)
+            .sheet(isPresented: Binding { narrow } set: { _ in }) { if let live = model.live { bottom(live).environment(model) } }
+            .onChange(of: narrow, initial: true) { model.panel = narrow }
+            .onDisappear { model.panel = false }
+    }
+    private var narrow: Bool { size != .zero && !wide && model.live != nil }
+
+    private var page: some View {
         NavigationStack {
             Group {
                 if let live = model.live { map(live) }
@@ -49,22 +61,23 @@ struct Search: View {
         .inspector(isPresented: Binding { chat && roomy } set: { chat = $0 }) { ChatView(goTo: { focus = .init(at: [$0]) }).inspectorColumnWidth(min: 280, ideal: 340, max: 420) }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .modifier(Hinge(halfOpen: $halfOpen))
-        .sheet(item: $sheet) { s in
+    }
+
+    /// The other pages and questions. They have to come from the topmost view, which is the panel's sheet in a narrow window.
+    private func pages(_ view: some View, _ on: Bool) -> some View {
+        view.sheet(item: Binding { on ? sheet : nil } set: { sheet = $0 }) { s in
             Group {
                 switch s {
-                case .details: Details(open: { sheet = $0 })
-                case .start: Start()
+                case .start: Start().halfSheet()
                 case .report: Report(type: nil)
                 case .sos: Report(type: "sos")
                 case .found: Report(type: "found")
-                case .chat: Page(title: t("Chat")) { ChatView(goTo: { sheet = nil; focus = .init(at: [$0]) }) }
-                case .jobs: Page(title: t("Tasks")) { if let live = model.live { List { JobRows(live: live, draw: { before in sheet = nil; walkedBefore = before; draft = [] }) } } }.halfSheet()
+                case .chat: Page(title: t("Chat")) { ChatView(goTo: { sheet = nil; show([$0]) }) }.halfSheet()
                 case .offer: Offer()
-                case .control: control
-                case .invite: Invite()
+                case .invite: Invite().halfSheet()
                 case .log: LogPage()
                 case .edit: CaseForm(old: model.live?.info)
-                case .follow: Follow()
+                case .follow: Follow().halfSheet()
                 case .privacy: Privacy()
                 case .contact: ContactForm()
                 case .track: TrackForm()
@@ -75,8 +88,8 @@ struct Search: View {
                 }
             }.environment(model)
         }
-        .sheet(item: Binding { wide ? nil : pin } set: { pin = $0 }) { p in ReportCard(id: p.id) { focus = .init(at: [$0]) }.environment(model).halfSheet() }
-        .alert(t("New area"), isPresented: $naming) {
+        .sheet(item: Binding { on && !wide ? pin : nil } set: { pin = $0 }) { p in ReportCard(id: p.id) { show([$0]) }.environment(model).halfSheet() }
+        .alert(t("New area"), isPresented: Binding { on && naming } set: { naming = $0 }) {
             TextField(t("Area name"), text: $text)
             Button(t("Save")) {
                 let corners = outline, name = text
@@ -84,30 +97,62 @@ struct Search: View {
             }
             Button(t("Cancel"), role: .cancel) {}
         }
-        .alert(t("Announcement"), isPresented: $noticing) {
+        .alert(t("Announcement"), isPresented: Binding { on && noticing } set: { noticing = $0 }) {
             TextField(t("Announcement"), text: $text, axis: .vertical)
             Button(t("Save")) { let x = text; Task { await model.act("PATCH", "", ["notice": x]) } }
             Button(t("Cancel"), role: .cancel) {}
         }
     }
 
+    private func bottom(_ live: Live) -> some View {
+        pages(stack(live), true)
+            .modifier(Asks(on: true))
+            .overlay(alignment: .top) { if stop == .full { Toast() } }
+            .presentationDetents(detents, selection: detent)
+            .presentationBackgroundInteraction(draft == nil ? .enabled(upThrough: .medium) : .enabled)
+            .presentationDragIndicator(.visible)
+            .interactiveDismissDisabled()
+            .sheetGlass()
+    }
+    private var detents: Set<PresentationDetent> { draft == nil ? [.height(low), .medium, .large] : [.height(low)] }
+    private var detent: Binding<PresentationDetent> {
+        Binding {
+            if draft != nil || stop == .low { return .height(low) }
+            return stop == .middle ? .medium : .large
+        } set: { stop = $0 == .large ? .full : $0 == .medium ? .middle : .low }
+    }
+    private func stack(_ live: Live) -> some View {
+        VStack(spacing: 0) {
+            Group { if let draft { drawing(draft) } else { panel(live) } }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 10)
+                .fixedSize(horizontal: false, vertical: true).onGeometryChange(for: Double.self) { $0.size.height } action: { low = $0 }
+            if draft == nil {
+                VStack(spacing: 0) {
+                    picker.padding(.horizontal, 20).padding(.vertical, 8)
+                    List { rows(live) }.scrollContentBackground(.hidden)
+                }.opacity(raised ? 1 : 0).animation(.easeOut(duration: 0.15), value: raised).accessibilityHidden(!raised)
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top) // in the low position the list does not fit, and must not push the rest up
+        .solid(stop == .full)
+        .onGeometryChange(for: Double.self) { $0.size.height } action: { raised = $0 > low + 30 }
+    }
+    /// Shows a place on the map, which must not be hidden by the panel.
+    private func show(_ at: [CLLocationCoordinate2D]) { focus = .init(at: at); if stop == .full { stop = .middle } }
+
     private var outline: [[Double]] { (draft ?? []).map { [$0.latitude, $0.longitude] } }
     /// Room for the chat as a third column.
     private var roomy: Bool { size.width >= 1000 }
 
     private func map(_ live: Live) -> some View {
-        MapView(live: live, me: model.position, photo: photo, satellite: satellite, follow: follow, showJobs: wide || sheet == .jobs || model.walk != nil || draft != nil || live.staff, layers: model.layers,
-                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: panelHeight, right: 0),
+        MapView(live: live, me: model.position, photo: photo, satellite: satellite, follow: follow, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || draft != nil || live.staff, layers: model.layers,
+                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .low || draft != nil ? low : size.height / 2, right: 0),
                 focus: focus, draft: draft ?? [], onTap: draft == nil ? nil : { draft?.append($0) }, onPin: { id in pin = live.pins.first { $0.id == id } })
             .ignoresSafeArea()
             .ignoresSafeArea(.keyboard)
             .accessibilityLabel(t("Map"))
             .task(id: live.info.photo) { await loadPhoto(live.info.photo) }
             .overlay(alignment: .bottom) {
-                Group {
-                    if let draft { drawing(draft) } else if !wide { panel(live).padding(18).glass(32) }
-                }.padding(.horizontal, 10).frame(maxWidth: 560).onGeometryChange(for: Double.self) { $0.size.height } action: { panelHeight = $0 }
-                    .padding(.leading, wide ? side + 10 : 0).padding(.bottom, wide ? 10 : 0)
+                if wide, let draft { drawing(draft).padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10).padding(.leading, side + 20).padding(.bottom, 10) }
             }
             .overlay(alignment: .leading) { if wide { sidePanel(live) } }
             .overlay(alignment: .top) { alarm(live).padding(.horizontal, 10).padding(.leading, wide ? side + 10 : 0).padding(.top, 6) }
@@ -128,7 +173,7 @@ struct Search: View {
             if roomy { Button(t("Chat"), systemImage: chat ? "bubble.right.fill" : "bubble.right") { chat.toggle() }.keyboardShortcut("j") }
             if let live = model.live, live.staff {
                 Menu(t("Coordination"), systemImage: "person.2.badge.gearshape") {
-                    if !wide { Button(t("Coordination"), systemImage: "list.bullet") { if section == .details { section = .reports }; sheet = .control } }
+                    if !wide { Button(t("Coordination"), systemImage: "list.bullet") { if section == .details { section = .reports }; stop = .middle } }
                     if live.info.status == "active" { Button(t("Draw an area on the map"), systemImage: "skew") { walkedBefore = false; draft = [] }.keyboardShortcut("d") }
                     Button(t("Announcement"), systemImage: "megaphone") { text = live.info.notice ?? ""; noticing = true }
                     Button(t("Invite"), systemImage: "person.badge.plus") { sheet = .invite }.keyboardShortcut("i")
@@ -180,7 +225,7 @@ struct Search: View {
                 Spacer()
                 Button(t("Save")) { if walkedBefore { sheet = .ground } else { text = ""; naming = true } }.buttonStyle(.borderedProminent).disabled(corners.count < 3)
             }.buttonStyle(.bordered).buttonBorderShape(.capsule)
-        }.padding(18).glass(32)
+        }
     }
 
     private var tabs: [Section_] { model.live?.staff == true ? Section_.allCases : [.details, .jobs] }
@@ -189,20 +234,13 @@ struct Search: View {
         switch tabs.contains(section) ? section : .details {
         case .details: DetailRows(live: live, reports: !live.staff, open: { sheet = $0 })
         case .reports: ReportRows(live: live) { p in
-            if let lat = p.lat, let lng = p.lng { focus = .init(at: [.init(latitude: lat, longitude: lng)]) }
-            if sheet == nil { pin = p } else { sheet = nil; Task { try? await Task.sleep(for: .seconds(0.6)); pin = p } } // one sheet has to go before the next comes
+            if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
+            pin = p
         }
-        case .jobs: JobRows(live: live, goTo: { p in sheet = nil; focus = .init(at: p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { before in sheet = nil; walkedBefore = before; draft = [] })
-        case .people: PeopleRows(live: live, goTo: { sheet = nil; focus = .init(at: [$0]) }, invite: { sheet = .invite })
-        }
-    }
-    /// The same lists for an organiser with a phone.
-    private var control: some View {
-        Page(title: t("Coordination")) {
-            if let live = model.live { List { rows(live) }.safeAreaInset(edge: .top) { picker.padding(.horizontal).padding(.bottom, 8) } }
+        case .jobs: JobRows(live: live, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { before in walkedBefore = before; draft = [] })
+        case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite })
         }
     }
-
     private func loadPhoto(_ name: String?) async {
         guard let name, let d = try? await model.server.send("GET", "/photos/\(name)", nil) else { photo = nil; return }
         photo = UIImage(data: d)
@@ -227,7 +265,7 @@ struct Search: View {
     private func panel(_ live: Live) -> some View {
         VStack(spacing: 14) {
             HStack(spacing: 12) {
-                Button { if !wide { sheet = .details } } label: {
+                Button { stop = stop == .low ? .middle : .low } label: {
                     HStack(spacing: 12) {
                         Face(photo: live.info.photo, size: 52)
                         VStack(alignment: .leading, spacing: 2) {
@@ -235,9 +273,9 @@ struct Search: View {
                             Text(live.info.status == "active" ? t("{n} searching now", ["n": live.stats.live]) : t("Closed")).font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
-                        if !wide { Image(systemName: "chevron.up").foregroundStyle(.tertiary).accessibilityHidden(true) }
+                        if !wide { Image(systemName: stop == .low ? "chevron.up" : "chevron.down").foregroundStyle(.tertiary).accessibilityHidden(true) }
                     }.contentShape(.rect)
-                }.buttonStyle(.plain).accessibilityHint(t("Details"))
+                }.buttonStyle(.plain).allowsHitTesting(!wide).accessibilityHint(wide ? "" : t("Details"))
             }
             gpsWarning
             if let walk = model.walk { recording(walk) }
@@ -329,10 +367,12 @@ struct Start: View {
             Form {
                 Section { ModePicker(mode: $mode) }
                 Section { Stepper(value: $people, in: 1...500) { LabeledContent(t("How many of you are there?"), value: "\(people)") } } footer: { Text(t("One phone is enough for a group.")) }
-                Section {
-                    Button { Task { dismiss(); await model.start(mode, people: people) } } label: { Text(t("Start searching")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-                } footer: { Text(t("Your position is recorded only while you are searching, also with the screen off. Others see on the map where you have looked.")) }
+                Section {} footer: { Text(t("Your position is recorded only while you are searching, also with the screen off. Others see on the map where you have looked.")) }
+            }
+            .listSectionSpacing(.compact).contentMargins(.top, 8, for: .scrollContent)
+            .bottomBar { // in sight at half height too
+                Button { Task { dismiss(); await model.start(mode, people: people) } } label: { Text(t("Start searching")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(.horizontal, 20).padding(.vertical, 8)
             }
         }
     }
@@ -428,14 +468,6 @@ struct Camera: UIViewControllerRepresentable {
     }
 }
 
-struct Details: View {
-    @Environment(Model.self) private var model
-    let open: (Search.Sheet) -> Void
-    var body: some View {
-        Page(title: model.live?.info.name ?? "") { if let live = model.live { List { DetailRows(live: live, open: open) } } }
-    }
-}
-
 struct DetailRows: View {
     @Environment(Model.self) private var model
     let live: Live
@@ -476,7 +508,6 @@ struct DetailRows: View {
         }
         if c.status == "active" {
             Section {
-                Button { open(.jobs) } label: { Label(t("Tasks"), systemImage: "checklist") }
                 let mine = live.offers.first { $0.mine }
                 Button { if model.joined { open(.offer) } else { model.asking = .join } } label: { Label(mine == nil ? t("Offer other help") : t("Your offer of help"), systemImage: "hands.sparkles") }
                 if let mine { Button(t("Withdraw my offer"), systemImage: "xmark", role: .destructive) { Task { await model.act("DELETE", "offers/\(mine.id)") } } }

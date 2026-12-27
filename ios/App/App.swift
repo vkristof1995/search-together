@@ -9,23 +9,33 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             Group { if model.caseId == nil { Home() } else { Search() } }
-                .environment(model)
                 .environment(\.locale, Texts.locale)
                 .onOpenURL { model.opened($0) }
                 .onAppear { Push.opened = { [model] in model.opened($0) } }
-                .sheet(item: $model.asking) { ask in Group { switch ask { case .join: Join(); case .terms: Terms()
-                    case .reset(let code): NavigationStack { Secret(kind: .reset(code)) { model.asking = nil } }
-                    case .register: NavigationStack { Account(register: true, note: t("Create an account first, then the invitation is used by itself.")) { model.asking = nil }.toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { model.asking = nil } } } } } }.environment(model) }
-                .overlay(alignment: .top) { Toast().environment(model) }
-                .alert(model.offer?.title ?? "", isPresented: Binding { model.offer != nil } set: { if !$0 { model.offer = nil } }, presenting: model.offer) { o in
-                    Button(o.button) { model.accept(o) }
-                    Button(t("Cancel"), role: .cancel) {}
-                } message: { Text($0.text) }
+                .modifier(Asks(on: !model.panel))
+                .overlay(alignment: .top) { Toast() }
+                .environment(model)
         }
         .onChange(of: phase, initial: true) { _, now in
             if now == .active { model.active(true) }
             if now == .background { model.active(false) }
         }
+    }
+}
+
+/// Questions that can come at any time. Asked by the view on top: the page itself, or the panel of a search.
+struct Asks: ViewModifier {
+    @Environment(Model.self) private var model
+    let on: Bool
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: Binding { on ? model.asking : nil } set: { model.asking = $0 }) { ask in Group { switch ask { case .join: Join(); case .terms: Terms()
+                case .reset(let code): NavigationStack { Secret(kind: .reset(code)) { model.asking = nil } }
+                case .register: NavigationStack { Account(register: true, note: t("Create an account first, then the invitation is used by itself.")) { model.asking = nil }.toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { model.asking = nil } } } } } }.environment(model) }
+            .alert(model.offer?.title ?? "", isPresented: Binding { on && model.offer != nil } set: { if !$0 { model.offer = nil } }, presenting: model.offer) { o in
+                Button(o.button) { model.accept(o) }
+                Button(t("Cancel"), role: .cancel) {}
+            } message: { Text($0.text) }
     }
 }
 
@@ -284,9 +294,26 @@ struct Profile: View {
     }
 }
 
+private struct HalfSheet: ViewModifier {
+    @State private var detent = PresentationDetent.medium
+    func body(content: Content) -> some View {
+        content.scrollContentBackground(.hidden).solid(detent == .large).presentationDetents([.medium, .large], selection: $detent).presentationDragIndicator(.visible).sheetGlass()
+    }
+}
+
 extension View {
-    /// Starts at half height. Not see-through: the map and the coloured buttons behind it would disturb the text.
-    func halfSheet() -> some View { presentationDetents([.medium, .large]).presentationBackground(Color(.systemGroupedBackground)) }
+    /// Starts at half height.
+    func halfSheet() -> some View { modifier(HalfSheet()) }
+    /// At full height a sheet is a page like any other: cards on grey.
+    func solid(_ on: Bool) -> some View { background { if on { Color(.systemGroupedBackground).ignoresSafeArea() } } }
+    /// A low sheet is Liquid Glass by itself since iOS 26, and turns solid at full height. Before that: the usual material.
+    @ViewBuilder func sheetGlass() -> some View {
+        if #available(iOS 26, *) { self } else { presentationBackground(.regularMaterial) }
+    }
+    /// Something that stays at the bottom; what scrolls under it fades away.
+    @ViewBuilder func bottomBar(@ViewBuilder _ bar: () -> some View) -> some View {
+        if #available(iOS 26, *) { safeAreaBar(edge: .bottom, content: bar) } else { safeAreaInset(edge: .bottom) { bar().frame(maxWidth: .infinity).background(.bar) } }
+    }
     /// Liquid Glass where the system has it, the usual material before that.
     @ViewBuilder func glass(_ radius: CGFloat) -> some View {
         if #available(iOS 26, *) { glassEffect(.regular, in: .rect(cornerRadius: radius)) }

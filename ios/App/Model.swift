@@ -24,6 +24,7 @@ import SwiftUI
     private(set) var trouble: String?
     var toast: String?
     var asking: Ask?
+    var panel = false // a search shows its panel as a sheet, so everything else has to open from that
     /// An invitation that waits until the person has a name or an account.
     private var invitation: String?
 
