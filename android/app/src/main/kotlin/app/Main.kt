@@ -95,7 +95,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
     Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {
         LargeTopAppBar({ Text(t("Search Together")) }, actions = { IconButton({ open("profile") }) { Icon(Icons.Outlined.AccountCircle, t("Profile")) } }, scrollBehavior = scroll)
     }, floatingActionButton = {
-        ExtendedFloatingActionButton({ Text(t("Someone is missing")) }, { Icon(Icons.Default.Add, null) }, { if (model.me?.email != null || model.me?.admin == true) open("new") else model.asking = Model.Ask.REGISTER })
+        ExtendedFloatingActionButton({ Text(t("Someone is missing")) }, { Icon(Icons.Default.Add, t("Someone is missing")) }, { if (model.me?.email != null || model.me?.admin == true) open("new") else model.asking = Model.Ask.REGISTER })
     }) { padding ->
         PullToRefreshBox(busy, { scope.launch { busy = true; model.refresh(); busy = false } }, Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             LazyVerticalGrid(GridCells.Adaptive(360.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = if (wide) 16.dp else 0.dp, end = if (wide) 16.dp else 0.dp, bottom = padding.calculateBottomPadding() + 96.dp),

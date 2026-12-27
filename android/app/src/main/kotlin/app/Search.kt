@@ -195,7 +195,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     BackHandler(state.bottomSheetState.currentValue == SheetValue.Expanded) { desk.sheet(true) }
     val drawing = desk.draft != null; val bar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     BottomSheetScaffold(
-        scaffoldState = state, sheetPeekHeight = if (drawing) 0.dp else with(density) { peek.toDp() } + 40.dp + bar, sheetSwipeEnabled = !drawing,
+        scaffoldState = state, sheetPeekHeight = if (drawing) 0.dp else with(density) { peek.toDp() } + 96.dp + bar, sheetSwipeEnabled = !drawing,
         sheetContent = {
             LazyColumn(Modifier.fillMaxHeight(0.88f), list, PaddingValues(bottom = bar + 16.dp)) {
                 item("panel") { Panel(live, true, desk::open, Modifier.onSizeChanged { peek = it.height }) }
@@ -204,7 +204,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
         },
     ) {
         Box(Modifier.fillMaxSize()) {
-            map(Modifier.fillMaxSize(), if (drawing) 0 else peek + with(density) { 72.dp.roundToPx() })
+            map(Modifier.fillMaxSize(), if (drawing) 0 else peek + with(density) { 128.dp.roundToPx() })
             Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp)) {
                 if (leave != null) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), onClick = leave)
                 Spacer(Modifier.weight(1f))
@@ -233,7 +233,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         PrimaryTabRow(tabs.indexOf(tab), Modifier.padding(bottom = 8.dp), containerColor = Color.Transparent) {
             for (x in tabs) Tab(x == tab, { desk.tab = x; if (x != Tab.DETAILS) desk.sheet(false) }, text = {
                 val n = when (x) { Tab.REPORTS -> live.pins.count { it.status == "open" }; Tab.PEOPLE -> live.team.count { it.role == "pending" }; else -> 0 }
-                BadgedBox({ if (n > 0) Badge { Text("$n") } }) { Text(t(x.title), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge) }
+                BadgedBox({ if (n > 0) Badge(Modifier.offset(8.dp, (-4).dp)) { Text("$n") } }) { Text(t(x.title), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge) }
             })
         }
     }
