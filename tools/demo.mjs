@@ -98,10 +98,14 @@ export async function seed(base, adminKey, lang = 'hu') {
   const far = [[900, 700], [-2600, 1500], [3400, -2100], [-900, -1700], [5200, 3100], [1500, -3600], [-4800, -900]];
   for (const [i, o] of T.offers.entries()) {
     const c = i < 5 ? people[i] : await Client.person(base, o.name);
-    await c.call('POST', `${url}/offers`, { text: o.text, phone: `+36 1 555 02${10 + i}`, ...move(home, ...far[i]), late: (i + 1) * 40 * 60_000 });
+    await c.call('POST', `${url}/offers`, { text: o.text, phone: `+36 1 555 02${10 + i}`, ...move(home, ...far[i]), late: (i + 1) * 40 * 60_000, ready: i < 4 });
   }
   const { offers } = await admin.call('GET', url);
   await admin.call('PATCH', `${url}/offers/${offers.at(-1).id}`, { status: 'contacted' });
+  // Four of them may be sent somewhere: one is on the way, one was asked just now.
+  const sent = async (i, spot) => { const { id } = await admin.call('POST', `${url}/orders`, { offer: offers.find((o) => o.text === T.offers[i].text).id, text: view.areas.at(-1).name, ...move(home, ...spot) }); return id; };
+  await people[1].call('PATCH', `${url}/orders/${await sent(1, [600, 420])}`, { status: 'accepted' });
+  await sent(2, [250, -700]);
   const strip = (x, y, w, h) => box(move(home, x, y), w, h);
   await admin.call('POST', `${url}/grounds`, { polygon: strip(-980, -260, 420, 380), people: 14, note: T.grounds[0], late: 6 * 3600_000 });
   await people[1].call('POST', `${url}/grounds`, { polygon: strip(-300, -980, 460, 340), people: 5, note: T.grounds[1], late: 2 * 3600_000 });
@@ -125,7 +129,7 @@ export async function liveWalkers(people, cid, home) {
   await send(400);
   for (const o of list) o.t = Date.now() - 5000;
   await send(1);
-  return { step: () => send(1), stop: () => Promise.all(list.map((o) => o.c.call('POST', `/api/sessions/${o.s.id}/stop`))) };
+  return { step: () => { for (const o of list) o.t = Math.max(o.t, Date.now() - 5000); return send(1); }, stop: () => Promise.all(list.map((o) => o.c.call('POST', `/api/sessions/${o.s.id}/stop`))) };
 }
 
 if (process.argv[1] === import.meta.filename) {

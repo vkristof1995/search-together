@@ -21,6 +21,7 @@ A web app for finding missing people together. Volunteers open a link on their p
 
 **Coordinators**
 - See everyone on the map, search the offers ("drone") and call the right person at once
+- Send helpers who are available: drag them on the map to where they are needed. They get a notification, and accept or not
 - Draw areas, post tasks, check reports before others see them
 - Mark ground searched by people without the app, and print paper maps for them
 - Share to Facebook with a generated picture, print a poster with a QR code

@@ -14,11 +14,11 @@
 10. Chat, announcements, link to the Facebook group
 11. Map layers, satellite view, GPX export
 12. Notifications: relatives can follow everything, volunteers what concerns them
+13. Control room: volunteers who agree can be sent where they are needed, and are followed live
 
 ## Before a public launch
 
 - [ ] Field test: 5–10 people, an hour in a wood, old phones too
-- [ ] Privacy notice and terms, reviewed by a lawyer
 - [x] Automatic deletion of closed searches after a year
 - [x] Terms of use and privacy notice, accepted before sharing anything
 - [ ] Terms and privacy notice checked by a lawyer

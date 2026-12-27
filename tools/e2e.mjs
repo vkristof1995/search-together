@@ -173,13 +173,50 @@ try {
         : ['I have a kayak', 'I can fly a small airplane', 'Helicopter pilot', 'I can drive 8 people', 'A room for two', 'Recordings of my gate', 'Drone'];
       return texts.map((text) => helpIcon({ text, name: '' })).concat(HELP.length);
     }, lang);
-    assert.deepEqual(kinds, ['sailboat', 'plane', 'plane', 'car', 'bed', 'cctv', 'drone', 12]);
+    assert.deepEqual(kinds, ['sailboat', 'plane', 'plane', 'car', 'bed', 'cctv', 'drone', 13]);
     await desk.locator('#offer-chips button').nth(1).click();
     await shot(desk, 'desktop-3-filter');
     await desk.locator('#offers [data-act="offer-open"]').first().click();
-    assert.match(await desk.locator('dialog a.go').getAttribute('href'), /^tel:\+36/);
+    assert.match(await desk.locator('dialog a[href^="tel:"]').getAttribute('href'), /^tel:\+36/);
     await shot(desk, 'desktop-4-offer');
     await act(desk, 'close').click();
+  });
+  await step('the team drags somebody who is available to a place; they accept, are followed live, and finish', async () => {
+    await act(phone, 'offer').click();
+    await phone.locator('dialog .check', { has: phone.locator('[name=ready]') }).click();
+    await shot(phone, 'phone-10-available');
+    await submit(phone);
+    await act(phone, 'place-ok').click();
+    await phone.locator('dialog [name=mine]').waitFor(); // who can be sent has to turn on notifications
+    await act(phone, 'close').click();
+    await phone.locator('.row.duty').waitFor();
+    const mine = async () => (await state()).offers.find((o) => o.text.includes('FŰRÉSZ')), id = (await mine()).id;
+    await desk.locator('[name=query]').fill('furesz');
+    await desk.waitForTimeout(1200);
+    const pin = await desk.locator('.pin.offer.free').boundingBox(), x = pin.x + 20, y = pin.y + 20;
+    await desk.mouse.move(x, y); await desk.mouse.down();
+    await desk.mouse.move(x + 60, y + 40, { steps: 4 }); await desk.mouse.move(x + 150, y + 90, { steps: 6 }); await desk.mouse.up();
+    await desk.locator('dialog [name=text]').fill('E2E mill');
+    await shot(desk, 'desktop-4-send');
+    await submit(desk);
+    await desk.locator('.pin.offer.asked').waitFor();
+    await phone.locator('#main .notice', { hasText: 'E2E mill' }).waitFor();
+    await shot(phone, 'phone-10-asked');
+    await act(phone, 'order-go').click();
+    await desk.locator('.pin.offer.moving').waitFor();
+    const before = await mine();
+    assert.equal(before.order.status, 'accepted');
+    assert.notDeepEqual([before.order.lat, before.order.lng], [before.lat, before.lng]);
+    for (let i = 1; i < 10 && (await mine()).lng === before.lng; i++) { await phone.context().setGeolocation({ latitude: home.lat + 0.004, longitude: home.lng + 0.004 + i / 1e5, accuracy: 6 }); await phone.waitForTimeout(2500); }
+    assert.notEqual((await mine()).lng, before.lng, 'the team follows them live');
+    await shot(phone, 'phone-10-on-the-way');
+    await desk.locator('[name=query]').fill('');
+    await shot(desk, 'desktop-4-board');
+    await act(phone, 'order-done').click();
+    await desk.waitForFunction(() => document.querySelectorAll('.pin.offer.moving').length === 1);
+    await act(phone, 'available-off').click();
+    await phone.locator('.row.duty').waitFor({ state: 'detached' });
+    assert.deepEqual([(await mine()).id, (await mine()).ready, (await mine()).order], [id, false, null]);
   });
   const draw = async (page, pts) => { for (const [x, y] of pts) { await page.mouse.click(x, y); await page.waitForTimeout(400); } await act(page, 'place-ok').click(); };
   await step('areas, and ground searched without the app', async () => {
@@ -339,6 +376,7 @@ try {
     }
   });
   await step('dark mode and tablet width', async () => {
+    await live.step(); // the walkers have been silent for minutes by now
     const dark = await open({ viewport: { width: 1024, height: 768 }, colorScheme: 'dark', deviceScaleFactor: 2 }, `/s/${ids[0]}`, people[0].cookie);
     await dark.locator('.mk .person.live').first().waitFor();
     await shot(dark, 'tablet-dark');

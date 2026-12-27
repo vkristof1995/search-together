@@ -1,7 +1,8 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
 import { MODES } from '/geo.js';
 import { lang, setLang, t } from './i18n.js';
-import { $, MODE_ICON, PINS, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, rich, shrink, toast, uploadPhoto, when, who } from './core.js';
+import { $, MODE_ICON, PINS, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, km, rich, shrink, toast, uploadPhoto, when, who } from './core.js';
+import { distance } from '/geo.js';
 import { caseTitle, manage as tools, offerCard, pinCard } from './views.js';
 import { satellite } from './map.js';
 import { drawCard } from './card.js';
@@ -127,7 +128,7 @@ export async function profile() {
 // ---- notifications ----
 const TOPICS = {
   notice: [t('Announcements'), () => ''],
-  mine: [t('What concerns you'), () => t('Your report was confirmed, you got a role, the team lost your signal')],
+  mine: [t('What concerns you'), () => t('The team needs you somewhere, your report was confirmed, you got a role')],
   safety: [t('Calls for help, dangers, meeting points'), () => nearOnly()],
   tasks: [t('New areas and tasks'), () => nearOnly()],
   end: [t('Somebody was found, or the search is over'), () => (S.data.role === 'family' ? t('Off for relatives unless you turn it on: this news should come from a person, not from a phone.') : '')],
@@ -271,11 +272,12 @@ export function offerForm(old) {
     <div class="chips">${HELP.map((h) => html`<button type="button" data-word="${h.label}">${icon(h.icon)}${h.label}</button>`)}</div>
     ${field('text', t('In your own words'), { value: old?.text, max: 600, rows: 4, req: true, ph: t('For example: I can come on Saturday with two friends and a thermal camera drone.') })}
     ${field('phone', t('Phone number'), { value: old?.phone ?? S.me?.phone, type: 'tel', max: 30, req: true, hint: t('Only the team sees it, so they can call you. Deleted when the search ends.') })}
+    ${check('ready', t('The team may send me where I am needed'), t('You get a request each time, and you decide. Until you turn it off, the team sees on the map where you are. You can still search on your own.'), old?.ready)}
     ${submitBtn(t('Continue'))}
     ${old ? html`<button type="button" class="btn bad" data-act="offer-del" data-id="${old.id}">${t('Withdraw my offer')}</button>` : ''}`, (d) => {
     if (!d.text.trim()) throw new Error(t('Write down how you can help.'));
     if (!d.phone.trim()) throw new Error(t('Enter a phone number so the team can reach you.'));
-    return { text: d.text, phone: d.phone };
+    return { text: d.text, phone: d.phone, ready: !!d.ready };
   });
   // Tapping an example only writes it into the text, so anything else can be added.
   $('.chips', el).onclick = (e) => {
@@ -285,6 +287,12 @@ export function offerForm(old) {
   return done;
 }
 export const offer = (o) => dialog(who(o.name), offerCard(o));
+// area: dropped on one, so its name says what to do.
+export const orderForm = (o, pos, area) => dialog(t('Send {name}', { name: who(o.name) }), html`<p class="hint">${o.text} · ${t('{km} away', { km: km(distance(o, pos)) })}</p>
+  ${field('text', t('What should they do there?'), { value: area?.name, req: true, ph: t('Look around the old mill') })}${submitBtn(t('Send request'), 'go')}<p class="hint">${t('They get a notification, and accept it or not.')}</p>`,
+(d) => api('POST', `/api/cases/${S.caseId}/orders`, { offer: o.id, text: d.text, area: area?.id, lat: pos.lat, lng: pos.lng }));
+// Somebody who can be sent has to hear about it.
+export const deaf = async () => !await subscribed();
 
 export const groundForm = (polygon, note = '') => dialog(t('Searched without the app'), html`
   ${field('note', t('Who searched here?'), { value: note, max: 300, req: true, ph: t('Village seniors, volunteer firefighters…') })}

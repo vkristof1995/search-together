@@ -101,6 +101,7 @@ export const HELP = [
   { label: t('Transport'), icon: 'car', words: t('transport, ride, lift, minibus, drive') }, { label: t('Accommodation'), icon: 'bed', words: t('accommodation, room, sleep, stay') },
   { label: t('Camera footage'), icon: 'cctv', words: t('camera, footage, cctv, dashcam, recording') }, { label: t('First aid'), icon: 'heart-pulse' },
   { label: t('Food'), icon: 'soup', words: t('food, meal, tea, sandwich') }, { label: t('Posters'), icon: 'printer', words: t('poster, print, leaflet') }, { label: t('Phone calls'), icon: 'phone' },
+  { label: t('On foot'), icon: 'footprints', words: t('on foot, walk, hike') },
 ].map((h) => ({ ...h, words: (h.words ?? h.label).split(/,\s*/) }));
 // Ignores accents and case, so "dron" finds "Drónnal".
 const fold = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();

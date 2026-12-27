@@ -4,7 +4,7 @@ import { t } from './i18n.js';
 import COLORS from './colors.js';
 import { mapStyle } from './style.js';
 import { isMine } from './track.js';
-import { $, PINS, S, face, helpIcon, html, icon, matches, wide, who } from './core.js';
+import { $, PINS, S, face, helpIcon, html, icon, isStaff, matches, wide, who } from './core.js';
 
 setWorkerUrl('/vendor/maplibre/maplibre-gl-worker.mjs');
 const night = matchMedia('(prefers-color-scheme: dark)');
@@ -20,7 +20,7 @@ export const setSatellite = (on) => { satellite = on; localStorage.setItem('sate
 night.addEventListener('change', () => map.setStyle(style(), { diff: false }));
 
 // ---- our own layers, added again whenever the base style changes ----
-const shapes = { rings: [], grounds: [], areas: [], draft: [], crowd: [] };
+const shapes = { rings: [], grounds: [], areas: [], draft: [], crowd: [], orders: [] };
 const collection = (features) => ({ type: 'FeatureCollection', features });
 let ready = false;
 map.on('style.load', () => {
@@ -41,6 +41,11 @@ map.on('style.load', () => {
     id: 'area-l', type: 'symbol', source: 'areas', layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 14, 'text-max-width': 7 },
     paint: { 'text-color': color, 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 },
   });
+  // Who is on the way where; dashed until they have accepted.
+  const way = dark ? '#5eb0ff' : COLORS.go[0];
+  map.addLayer({ id: 'order-asked', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'sent']], paint: { 'line-color': way, 'line-width': 3, 'line-dasharray': [1.5, 1.5] } });
+  map.addLayer({ id: 'order-way', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'accepted']], paint: { 'line-color': way, 'line-width': 4 } });
+  map.addLayer({ id: 'order-goal', type: 'circle', source: 'orders', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 8, 'circle-color': '#ffffff', 'circle-stroke-color': way, 'circle-stroke-width': 5 } });
   map.addLayer({ id: 'crowd', type: 'circle', source: 'crowd', paint: { 'circle-radius': 6, 'circle-color': ['case', ['get', 'live'], COLORS.go[0], COLORS.gone[0]], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
   heat.draw();
 });
@@ -94,7 +99,7 @@ export const addMoved = ({ t: at, c }) => {
 export const addCells = (list) => { for (const c of list) S.cells.set(c[0] * GRID + c[1], c); heat.soon(); };
 
 // ---- markers ----
-const groups = { cases: [], seen: [], pins: [], offers: [], corners: [] };
+const groups = { cases: [], seen: [], pins: [], corners: [] };
 const clear = (g) => { for (const m of groups[g].splice(0)) m.remove(); };
 function mark(lat, lng, content, { title, z = 0, pick, anchor = 'center' } = {}) {
   const el = document.createElement(pick ? 'button' : 'div');
@@ -141,17 +146,43 @@ export function drawGrounds() {
 let areaPick = () => {};
 export function drawAreas(onPick) {
   areaPick = onPick;
-  setShape('areas', S.view === 'areas' || S.layers.areas ? (S.data?.areas ?? []).map((a) => polygon(a.polygon, { id: a.id, name: a.name, status: a.status })) : []);
+  setShape('areas', S.view === 'areas' || S.layers.areas || crewView() ? (S.data?.areas ?? []).map((a) => polygon(a.polygon, { id: a.id, name: a.name, status: a.status })) : []);
 }
 map.on('click', 'area-fill', (e) => areaPick(e.features[0].properties.id));
 
-export function drawOffers(onPick) {
-  clear('offers');
-  if (!(S.view === 'people' && S.crew === 'offers') && !S.layers.offers) return;
-  for (const o of S.data?.offers ?? []) {
-    if (S.query && !matches(o, S.query)) continue;
-    groups.offers.push(mark(o.lat, o.lng, html`<div class="pin offer ${o.status}">${icon(helpIcon(o))}</div>`, { title: who(o.name), z: 5, pick: () => onPick(o.id) }));
+// The team moves whoever is available like a piece on a board: dragged to a place, or onto an area.
+const crewView = () => isStaff() && S.view === 'people' && S.crew === 'offers';
+export const underway = (o) => ['sent', 'accepted'].includes(o.order?.status);
+const helpers = new Map();
+let held = null; // the one being dragged stays in the hand during live updates
+export function drawOffers(onPick, onSend) {
+  const list = crewView() || (isStaff() && S.layers.offers) ? S.data.offers.filter((o) => !S.query || matches(o, S.query)) : [], ids = new Set(list.map((o) => o.id));
+  for (const [id, m] of helpers) if (!ids.has(id) && held !== id) { m.remove(); helpers.delete(id); }
+  for (const o of list) {
+    if (held === o.id) continue;
+    const content = String(html`<div class="pin offer ${o.ready ? o.order?.status === 'accepted' ? 'moving' : o.order?.status === 'sent' ? 'asked' : 'free' : o.status}">${icon(helpIcon(o))}</div>`);
+    let m = helpers.get(o.id);
+    if (!m) {
+      let dropped = 0;
+      m = mark(o.lat, o.lng, '', { title: who(o.name), pick: () => { if (Date.now() - dropped > 300) onPick(o.id); } });
+      m.on('dragstart', () => { held = o.id; });
+      m.on('dragend', async () => {
+        const { lat, lng } = m.getLngLat();
+        dropped = Date.now();
+        try { await onSend(o.id, { lat, lng }); } finally { held = null; drawOffers(onPick, onSend); }
+      });
+      helpers.set(o.id, m);
+    }
+    m.getElement().style.zIndex = o.ready ? 9 : 5;
+    m.setLngLat([o.lng, o.lat]).setDraggable(o.ready && S.data.case.status === 'active');
+    if (m.content !== content) { m.content = content; m.getElement().innerHTML = content; }
   }
+  // Whoever was sent sees where to, on every tab.
+  const sent = (S.data?.offers ?? []).filter((o) => underway(o) && (o.mine || ids.has(o.id)));
+  setShape('orders', sent.flatMap((o) => {
+    const goal = [o.order.lng, o.order.lat], as = (type, coordinates) => ({ type: 'Feature', properties: { status: o.order.status }, geometry: { type, coordinates } });
+    return [...(ids.has(o.id) ? [as('LineString', [[o.lng, o.lat], goal])] : []), as('Point', goal)];
+  }));
 }
 
 // Up to this many people get a marker of their own; a bigger crowd is drawn by the map itself, which stays smooth with thousands.

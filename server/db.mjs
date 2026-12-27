@@ -62,7 +62,14 @@ CREATE TABLE IF NOT EXISTS tasks(
 CREATE TABLE IF NOT EXISTS offers(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
   text TEXT NOT NULL, phone TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
-  status TEXT NOT NULL DEFAULT 'open', t INTEGER NOT NULL, UNIQUE(case_id, user_id));
+  status TEXT NOT NULL DEFAULT 'open', t INTEGER NOT NULL,
+  ready INTEGER NOT NULL DEFAULT 0, at_t INTEGER, -- ready: the team may send them somewhere. lat, lng: where they were last, at_t: since when, if their phone tells
+  UNIQUE(case_id, user_id));
+-- Where the team asked somebody to go. One at a time for each person, who decides every time.
+CREATE TABLE IF NOT EXISTS orders(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
+  text TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, area_id TEXT REFERENCES areas(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'sent', t INTEGER NOT NULL, changed_t INTEGER NOT NULL, UNIQUE(case_id, user_id));
 -- Ground searched by people who do not use the app; counts once the team has confirmed it.
 CREATE TABLE IF NOT EXISTS grounds(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
@@ -97,6 +104,7 @@ const ADDED = [
   ['users', 'email', 'TEXT'], ['users', 'pass', 'TEXT'], ['users', 'verified', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'terms', 'TEXT'], ['users', 'terms_t', 'INTEGER'],
   ['tokens', 'device', "TEXT NOT NULL DEFAULT ''"], ['tokens', 'last_t', 'INTEGER NOT NULL DEFAULT 0'],
   ['cases', 'deleted_t', 'INTEGER'], ['links', 'email', 'TEXT'], ['links', 't', 'INTEGER NOT NULL DEFAULT 0'],
+  ['offers', 'ready', 'INTEGER NOT NULL DEFAULT 0'], ['offers', 'at_t', 'INTEGER'],
 ];
 
 export function openDb(file) {

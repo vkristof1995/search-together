@@ -77,6 +77,7 @@ async function listen(url, cookie, signal) {
     }
   })().catch(() => {});
   return {
+    events,
     next: (name) => new Promise((ok, no) => {
       const timer = setTimeout(() => no(new Error(`did not arrive: ${name}`)), 5000);
       const look = () => {
@@ -327,6 +328,100 @@ test('offers of help reach the team with a phone number; other volunteers do not
   assert.equal((await other.call('DELETE', `${w.url}/offers/${seen.id}`)).status, 404);
   await w.anna.ok('POST', `${w.url}/status`, { status: 'found' });
   assert.deepEqual((await w.anna.ok('GET', w.url)).offers, [], 'contact details are deleted when the search ends');
+});
+
+// A helper with a car who may be sent, and the way the team sees them.
+async function courier(w, name = 'Will') {
+  const c = await w.person(name);
+  await c.ok('POST', `${w.url}/offers`, { text: 'Car with four seats', phone: '+36 30 111 2233', ...HOME, ready: true });
+  const seen = async (by = w.anna) => (await by.ok('GET', w.url)).offers.find((o) => o.name === name);
+  return Object.assign(c, { seen, offer: (await seen()).id });
+}
+
+test('the team sends somebody who is available; they accept, go and finish', async (t) => {
+  const w = await world(t), vol = await courier(w), other = await w.person('Olga'), live = await vol.stream(w.cid);
+  const go = { offer: vol.offer, text: 'Bridge by the mill', ...east(800) };
+  assert.equal((await other.call('POST', `${w.url}/orders`, go)).status, 403, 'volunteers do not send each other');
+  const { id } = await w.anna.ok('POST', `${w.url}/orders`, go);
+  const [mine] = await live.next('offers');
+  assert.deepEqual([mine.mine, mine.order.text, mine.order.status, mine.order.lat], [true, go.text, 'sent', HOME.lat]);
+  assert.equal((await other.call('PATCH', `${w.url}/orders/${id}`, { status: 'accepted' })).status, 404, 'nobody answers for somebody else');
+  assert.equal((await w.anna.call('PATCH', `${w.url}/orders/${id}`, { status: 'accepted' })).status, 404, 'not even the team');
+  assert.equal((await vol.call('PATCH', `${w.url}/orders/${id}`, { status: 'done' })).status, 409, 'first it has to be accepted');
+  await vol.ok('PATCH', `${w.url}/orders/${id}`, { status: 'accepted' });
+  await vol.ok('PATCH', `${w.url}/orders/${id}`, { status: 'accepted' });
+  assert.equal((await vol.seen()).order.status, 'accepted');
+  await vol.ok('PATCH', `${w.url}/orders/${id}`, { status: 'done' });
+  assert.equal((await vol.seen()).order.status, 'done');
+  assert.deepEqual((await other.ok('GET', w.url)).offers, [], 'other volunteers learn nothing about it');
+});
+
+test('only those who agreed can be sent, and they can stop at any time', async (t) => {
+  const w = await world(t), vol = await courier(w), plain = await w.person('Paul');
+  await plain.ok('POST', `${w.url}/offers`, { text: 'Dog', phone: '+36 30 111 2234', ...HOME });
+  const offer = (await w.anna.ok('GET', w.url)).offers.find((o) => o.name === 'Paul');
+  assert.equal(offer.ready, false);
+  assert.equal((await w.anna.call('POST', `${w.url}/orders`, { offer: offer.id, text: 'Mill', ...HOME })).status, 409);
+  assert.equal((await w.anna.call('POST', `${w.url}/orders`, { offer: vol.offer, text: '', ...HOME })).status, 400, 'they have to know what to do');
+  const { id } = await w.anna.ok('POST', `${w.url}/orders`, { offer: vol.offer, text: 'Mill', ...HOME });
+  await vol.ok('PATCH', `${w.url}/orders/${id}`, { status: 'accepted' });
+  await vol.ok('POST', `${w.url}/available`, { on: false });
+  assert.deepEqual([(await vol.seen()).ready, (await vol.seen()).order], [false, null]);
+  assert.equal((await vol.call('POST', `${w.url}/here`, HOME)).status, 410, 'their phone stops telling where they are');
+  await w.start(vol); // and they can still search on their own
+});
+
+test('the team follows somebody who is available live; nobody else does, and only the last place is stored', async (t) => {
+  const w = await world(t), vol = await courier(w), other = await w.person('Olga'), staff = await w.anna.stream(w.cid), rest = await other.stream(w.cid);
+  await vol.ok('POST', `${w.url}/here`, east(300));
+  const at = await staff.next('offer-at');
+  assert.deepEqual([at.id, at.lng], [vol.offer, east(300).lng]);
+  await vol.ok('POST', `${w.url}/here`, east(600));
+  assert.equal((await vol.seen()).lng, east(600).lng);
+  assert.equal(rest.events.some((e) => e.event === 'offer-at'), false);
+  const mine = await vol.ok('GET', '/api/me/data');
+  assert.deepEqual([mine.offers.length, mine.offers[0].lng, mine.searches.length], [1, east(600).lng, 0]);
+  assert.equal((await w.anna.ok('GET', w.url)).stats.live, 0, 'driving there does not count as searching');
+  // While they search, the walk itself says where they are.
+  const { id } = await w.start(vol);
+  await vol.walk(id, east(600), 60);
+  assert.ok((await vol.seen()).lng > east(640).lng);
+});
+
+test('somebody sent to an area takes it by accepting, and gives it back when they cannot go', async (t) => {
+  const w = await world(t), vol = await courier(w), box = [[47.7, 18.95], [47.701, 18.95], [47.701, 18.951]];
+  await w.anna.ok('POST', `${w.url}/areas`, { name: 'Creek', polygon: box });
+  const area = async () => (await w.anna.ok('GET', w.url)).areas[0];
+  const send = async () => (await w.anna.ok('POST', `${w.url}/orders`, { offer: vol.offer, area: (await area()).id, ...HOME })).id;
+  const first = await send();
+  assert.equal((await vol.seen()).order.text, 'Creek');
+  assert.equal((await area()).status, 'open', 'asking is not taking');
+  await vol.ok('PATCH', `${w.url}/orders/${first}`, { status: 'accepted' });
+  assert.deepEqual([(await area()).status, (await area()).who], ['taken', 'Will']);
+  await vol.ok('PATCH', `${w.url}/orders/${first}`, { status: 'declined' });
+  assert.equal((await area()).status, 'open');
+  const second = await send();
+  assert.equal((await vol.call('PATCH', `${w.url}/orders/${first}`, { status: 'accepted' })).status, 404, 'an old request cannot be accepted');
+  await vol.ok('PATCH', `${w.url}/orders/${second}`, { status: 'accepted' });
+  await w.anna.ok('DELETE', `${w.url}/orders/${second}`);
+  assert.deepEqual([(await area()).status, (await vol.seen()).order], ['open', null]);
+  await vol.ok('PATCH', `${w.url}/orders/${await send()}`, { status: 'accepted' });
+  await vol.ok('PATCH', `${w.url}/orders/${(await vol.seen()).order.id}`, { status: 'done' });
+  assert.equal((await area()).status, 'done');
+});
+
+test('banning, deleting the profile or closing the search ends it', async (t) => {
+  const w = await world(t), a = await courier(w, 'Ann'), b = await courier(w, 'Ben');
+  for (const c of [a, b]) await w.anna.ok('POST', `${w.url}/orders`, { offer: c.offer, text: 'Mill', ...HOME });
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: a.me.id, role: 'blocked' });
+  assert.deepEqual([(await a.seen()).ready, (await a.seen()).order], [false, null]);
+  await b.ok('DELETE', '/api/me', { password: PASS });
+  assert.equal((await w.anna.ok('GET', w.url)).offers.length, 1);
+  const c = await courier(w, 'Cat');
+  await w.anna.ok('POST', `${w.url}/orders`, { offer: c.offer, text: 'Mill', ...HOME });
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'closed' });
+  assert.equal((await c.call('POST', `${w.url}/here`, HOME)).status >= 400, true);
+  assert.deepEqual((await c.ok('GET', '/api/me/data')).orders, []);
 });
 
 test('an area can be taken by one person at a time', async (t) => {

@@ -81,13 +81,29 @@ What counts as searched is in `public/geo.js`. Clients repeat it to colour the s
 | `POST /api/cases/:id/…` | |
 |---|---|
 | `pins` | `{ type, lat, lng, text?, photo?, staff?, tell?, once, late }`; type: `sighting clue danger camera building meeting other sos found` |
-| `offers` | `{ text, phone, lat, lng, late }`; one per person, a new one replaces it |
+| `offers` | `{ text, phone, lat, lng, ready?, late }`; one per person, a new one replaces it. `ready`: the team may send them, see below |
 | `messages` | `{ text?, photo?, lat?, lng?, staff?, once, late }` |
 | `grounds` | `{ polygon, people, note, late }` |
 
 `PATCH …/areas/:id` or `…/tasks/:id` with `{ status: "taken" | "done" | "open" }` takes, finishes or gives back a job. `PATCH …/pins/:id` `{ status: "done" }` settles my own SOS. `DELETE` works on my own pins, offers, messages and grounds.
 
 `found` goes to the organisers only, unless `tell: true`. Do not notify other volunteers in any other way: nobody should learn bad news from an alert.
+
+## Sending helpers
+
+Like a courier service, but everybody is a volunteer: whoever is available gets a request, and accepts it or not. Nobody has to take part in this to search.
+
+An offer carries `ready`, `at_t` (when their phone last told where they are, or `null`) and `order`: `null` or `{ id, text, lat, lng, area_id, status, t, changed_t }`. `status`: `sent` → `accepted` → `done`, or `declined`. There is one order for each person; a new one replaces it. The team sees all offers, everybody else only their own.
+
+| | |
+|---|---|
+| `POST /api/cases/:id/available` `{ on }` | I am available, or not any more. Off also takes back what I had accepted |
+| `POST /api/cases/:id/here` `{ lat, lng }` | Where I am, while I am available. Answers `{ every }`: wait that many milliseconds. Only the last place is stored, so send the newest one and never a queue. 410: stop, I am not available any more. Not needed during a walk, its points do the same |
+| `PATCH …/orders/:id` `{ status }` | My answer: `accepted`, `declined` (also after accepting) or `done`. 404: called off in the meantime |
+| `POST …/orders` `{ offer, text, lat, lng, area? }` | Team: ask somebody. With `area` the text may be empty, and accepting takes the area |
+| `DELETE …/orders/:id` | Team: call it off |
+
+The person must see plainly that the team can see them, and be able to turn it off in one tap. The request arrives as an urgent notification of the topic `mine`.
 
 ## Notifications
 
@@ -106,6 +122,7 @@ Photos: `POST /api/photos` with the raw JPEG as body → `{ photo }`, shown at `
 | `case settings pins resources areas grounds tasks offers team stats` | The new value of that key, complete |
 | `searchers` | Complete list |
 | `moved` | `{ t, set, gone, origin, at }`: `set` are complete rows, `gone` is a list of `n`. `at` is flat, four numbers for each person: `n, dLat, dLng, meters`; position = (`origin` + d) / 100000 |
+| `offer-at` | `{ id, lat, lng, t }`: where somebody available is now. Team only |
 | `cells` | `{ t, c }`: `c` is flat, three numbers for each square: `dx, dy, passes`, where dx and dy are the difference from the previous square, starting at 0 |
 | `message`, `unmessage` | One message; `{ id }` of a deleted one |
 | `alert` | `{ id, type }` of an SOS or found report: vibrate |

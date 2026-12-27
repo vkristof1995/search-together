@@ -29,8 +29,20 @@ export function head() {
   return html`${face(c, 'lg')}<div class="t"><h1>${c.name}</h1><small>${status}</small></div>${isStaff() ? circle('manage', 'settings', t('Coordination')) : ''}${S.solo ? '' : circle('home', 'x', t('All missing people'))}`;
 }
 
+// Like a courier: available, asked, on the way. Nobody is sent without saying yes.
+function onDuty() {
+  const o = active() && S.data.offers.find((x) => x.mine && x.ready), g = o?.order, small = (act, ic, label) => html`<button class="mini" data-act="${act}" data-id="${g?.id}" aria-label="${label}">${icon(ic)}</button>`;
+  if (!o) return '';
+  if (g?.status === 'sent') return html`<div class="notice"><small>${t('The team needs you')} · ${km(distance(o, g))}</small><p class="big">${g.text}</p><div class="duo">${btn('order-go', t('I’m going'), { cls: 'go', id: g.id })}${btn('order-no', t('I can’t'), { id: g.id })}</div><button class="lnk" data-act="order-map">${t('On map')}</button></div>`;
+  if (g?.status === 'accepted') return html`<div class="notice"><small>${t('On your way')} · ${km(distance(o, g))}</small><p class="big">${g.text}</p><div class="duo"><a class="btn go" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${g.lat},${g.lng}">${t('Directions')}</a>${btn('order-done', t('Done'), { id: g.id })}</div>
+    <div class="links"><button class="lnk" data-act="order-map">${t('On map')}</button><button class="lnk" data-act="order-back" data-id="${g.id}">${t('I can’t go after all')}</button></div></div>`;
+  return html`<div class="row duty"><div class="cell"><i class="on"></i><span class="t"><b>${t('You are available')}</b><small>${t('The team sees where you are while this page is open.')}</small></span></div><button class="btn sm" data-act="available-off">${t('Turn off')}</button></div>`;
+}
 export function main() {
   if (!S.data) return '';
+  return html`${onDuty()}${mainAction()}`;
+}
+function mainAction() {
   if (track.on) return tracking();
   if (!active()) return '';
   if (!S.data.can.ground) return html`<div class="duo">${S.data.role === 'pending' ? html`<button class="btn go" disabled>${t('Waiting for approval')}</button>` : btn('join', t('Ask to join'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
@@ -173,27 +185,36 @@ function areas() {
     <p class="hint pad">${t('For neighbours, firefighters, or anyone who searched without a phone.')}</p>`;
 }
 
+// What somebody available is doing. A finished or refused request leaves them free for the next one.
+const jobOf = (o) => ({ sent: 'asked', accepted: 'moving' }[o.order?.status] ?? 'free');
+const jobText = (o) => {
+  const g = o.order, seen = o.at_t && Date.now() - o.at_t > 5 * 60_000 ? ` · ${t('last seen {when}', { when: ago(o.at_t) })}` : '';
+  const say = { sent: () => t('asked {when}: {place}', { when: ago(g.t), place: g.text }), accepted: () => t('on the way, {km} left: {place}', { km: km(distance(o, g)), place: g.text }), declined: () => t('can’t go: {place}', { place: g.text }), done: () => t('done: {place}', { place: g.text }) }[g?.status];
+  return `${say ? say() : t('available')}${seen}`;
+};
 // The control room's list of offers: type what is needed, the list and the map follow. Nearest first, one tap to call.
 export const offerList = () => {
   const c = S.data.case, at = { lat: c.seen_lat, lng: c.seen_lng };
-  const list = S.data.offers.filter((o) => !S.query || matches(o, S.query)).sort((a, b) => (a.status === 'contacted') - (b.status === 'contacted') || distance(at, a) - distance(at, b));
+  const list = S.data.offers.filter((o) => !S.query || matches(o, S.query)).sort((a, b) => b.ready - a.ready || (!a.ready && (a.status === 'contacted') - (b.status === 'contacted')) || distance(at, a) - distance(at, b));
   if (!list.length) return html`<p class="hint pad">${t('Nobody offered this yet.')}</p>`;
-  return html`<div class="group">${list.map((o) => html`<div class="row ${o.status === 'contacted' ? 'done' : ''}"><button data-act="offer-open" data-id="${o.id}"><span class="ic">${icon(helpIcon(o))}</span><span class="t two"><b>${o.text}</b><small>${who(o.name)} · ${km(distance(at, o))}${o.status === 'contacted' ? ` · ${t('contacted')}` : ''}</small></span></button>
+  return html`<div class="group">${list.map((o) => html`<div class="row ${!o.ready && o.status === 'contacted' ? 'done' : ''}"><button data-act="offer-open" data-id="${o.id}"><span class="ic ${o.ready ? `job ${jobOf(o)}` : ''}">${icon(helpIcon(o))}</span><span class="t two"><b>${o.text}</b><small>${who(o.name)} · ${o.ready ? jobText(o) : `${km(distance(at, o))}${o.status === 'contacted' ? ` · ${t('contacted')}` : ''}`}</small></span></button>
     <a class="mini tint" href="tel:${tel(o.phone)}" aria-label="${t('Call')}">${icon('phone')}</a></div>`)}</div>`;
 };
 export const offerChips = () => HELP.filter((h) => S.data.offers.some((o) => matches(o, h.label))).map((h) => html`<button data-act="query" data-id="${h.label}" aria-pressed="${String(S.query === h.label)}">${icon(h.icon)}${h.label}</button>`);
 function offers() {
   if (!isStaff()) return '';
-  return html`${S.data.offers.length ? html`<label class="search">${icon('search')}<input name="query" type="search" placeholder="${t('What do you need?')}" aria-label="${t('What do you need?')}" value="${S.query}" autocomplete="off" enterkeyhint="search"></label>
+  const ready = S.data.offers.filter((o) => o.ready), n = (k) => ready.filter((o) => jobOf(o) === k).length;
+  return html`${ready.length ? html`<div class="board">${[['free', t('available')], ['asked', t('asked')], ['moving', t('on the way')]].map(([k, l]) => html`<div class="job ${k}"><b>${n(k)}</b><small>${l}</small></div>`)}</div><p class="hint pad">${t('Drag somebody on the map to where they are needed, or onto an area.')}</p>` : ''}${S.data.offers.length ? html`<label class="search">${icon('search')}<input name="query" type="search" placeholder="${t('What do you need?')}" aria-label="${t('What do you need?')}" value="${S.query}" autocomplete="off" enterkeyhint="search"></label>
     <div class="chips" id="offer-chips">${offerChips()}</div><div id="offers">${offerList()}</div>` : html`<p class="hint pad">${t('Offers appear here as people volunteer.')}</p>`}`;
 }
 const tel = (p) => p.replace(/[^+\d]/g, '');
 export const offerCard = (o) => html`<p class="big">${o.text}</p><p class="hint">${o.phone} · ${t('{km} away', { km: km(distance({ lat: S.data.case.seen_lat, lng: S.data.case.seen_lng }, o)) })} · ${when(o.t)}</p>
-  <div class="duo"><a class="btn go" href="tel:${tel(o.phone)}">${icon('phone')}${t('Call')}</a><a class="btn" href="sms:${tel(o.phone)}">${icon('message-circle')}${t('Text message')}</a></div>
+  ${o.ready ? html`<p>${jobText(o)}</p><div class="duo">${active() ? html`<button type="button" class="btn go" data-act="offer-send" data-id="${o.id}">${icon('navigation')}${t('Send somewhere')}</button>` : ''}${jobOf(o) === 'free' ? '' : html`<button type="button" class="btn" data-act="order-off" data-id="${o.order.id}">${t('Call off')}</button>`}</div>` : ''}
+  <div class="duo"><a class="btn ${o.ready ? '' : 'go'}" href="tel:${tel(o.phone)}">${icon('phone')}${t('Call')}</a><a class="btn" href="sms:${tel(o.phone)}">${icon('message-circle')}${t('Text message')}</a></div>
   <div class="duo"><button type="button" class="btn" data-act="offer-goto" data-id="${o.id}">${t('On map')}</button><button type="button" class="btn" data-act="offer-status" data-id="${o.id}" data-v="${o.status === 'open' ? 'contacted' : 'open'}">${o.status === 'open' ? t('Mark as contacted') : t('Not contacted yet')}</button></div>`;
 
 function people() {
-  return html`${requests().length ? html`<h2>${t('Asking to join')}</h2><div class="group">${requests().map((m) => html`<div class="row"><div class="cell">${face(m)}<span class="t"><b>${who(m.name)}</b>${m.phone ? html`<small>${m.phone}</small>` : ''}</span></div><button class="btn sm" data-act="let-in" data-id="${m.user_id}">${t('Let in')}</button><button class="mini" data-act="refuse" data-id="${m.user_id}" aria-label="${t('Refuse')}">${icon('x')}</button></div>`)}</div>` : ''}${isStaff() ? html`<div class="seg">${[['ground', `${t('On the ground')} · ${live()}`], ['offers', `${t('Offers of help')} · ${S.data.offers.length}`]].map(([id, l]) => html`<button data-act="crew" data-id="${id}" aria-pressed="${String(S.crew === id)}">${l}</button>`)}</div>` : ''}${isStaff() && S.crew === 'offers' ? offers() : searchersList()}`;
+  return html`${requests().length ? html`<h2>${t('Asking to join')}</h2><div class="group">${requests().map((m) => html`<div class="row"><div class="cell">${face(m)}<span class="t"><b>${who(m.name)}</b>${m.phone ? html`<small>${m.phone}</small>` : ''}</span></div><button class="btn sm" data-act="let-in" data-id="${m.user_id}">${t('Let in')}</button><button class="mini" data-act="refuse" data-id="${m.user_id}" aria-label="${t('Refuse')}">${icon('x')}</button></div>`)}</div>` : ''}${isStaff() ? html`<div class="seg">${[['ground', `${t('On the ground')} · ${live()}`], ['offers', `${t('Resources')} · ${S.data.offers.length}`]].map(([id, l]) => html`<button data-act="crew" data-id="${id}" aria-pressed="${String(S.crew === id)}">${l}</button>`)}</div>` : ''}${isStaff() && S.crew === 'offers' ? offers() : searchersList()}`;
 }
 function searchersList() {
   const all = [...S.data.searchers].sort((a, b) => isMine(b) - isMine(a) || b.live - a.live || b.t - a.t), list = all.slice(0, 100);

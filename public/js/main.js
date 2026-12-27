@@ -5,6 +5,8 @@ import * as D from './dialogs.js';
 import * as M from './map.js';
 import { flush, gpsProblem, locate, resume, start, stop, track, waiting } from './track.js';
 import { drawCard } from './card.js';
+import { duty, followDuty, myOffer } from './duty.js';
+import { inPolygon } from '/geo.js';
 import { flushOutbox, outbox, send } from './outbox.js';
 
 // ---- rendering ----
@@ -35,6 +37,7 @@ function draw() {
   }
   drawChat();
   layoutSheet();
+  followDuty();
   document.title = has ? `${S.data.case.name} · ${t('Search Together')}` : t('Search Together');
 }
 function drawMain() {
@@ -66,7 +69,7 @@ function drawChat() {
     if (seen && V.unread()) { localStorage.setItem(`seen:${S.caseId}`, seen); put('#tabs', V.tabs()); }
   }
 }
-const drawMap = () => { M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawGrounds(); M.drawPeople(showPerson); M.drawOffers(showOffer); M.heat.soon(); };
+const drawMap = () => { M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
 
 function showTab(view, open = true) {
   S.view = view; S.open = open;
@@ -82,11 +85,16 @@ function findOffers(query) {
   S.query = query;
   if ($('[name=query]').value !== query) $('[name=query]').value = query;
   put('#offer-chips', V.offerChips()); put('#offers', V.offerList());
-  M.drawOffers(showOffer);
+  drawHelpers();
   const hits = S.data.offers.filter((o) => query && matches(o, query));
   if (hits.length && wide.matches) M.fit([[S.data.case.seen_lat, S.data.case.seen_lng], ...hits.map((o) => [o.lat, o.lng])], 14);
 }
 const showOffer = (id) => D.offer(S.data.offers.find((o) => o.id === id));
+const sendTo = async (id, pos) => {
+  const sent = await D.orderForm(S.data.offers.find((o) => o.id === id), pos, S.data.areas.find((a) => a.status === 'open' && inPolygon(pos.lat, pos.lng, a.polygon)));
+  if (sent) toast(t('Asked. You will see the answer here.'));
+};
+const drawHelpers = () => M.drawOffers(showOffer, sendTo);
 
 // ---- data ----
 let es = null, lastPing = 0;
@@ -178,7 +186,8 @@ function connect() {
   on('grounds', (d) => { S.data.grounds = d; M.drawGrounds(); draw(); });
   on('pins', (d) => { S.data.pins = d; M.drawPins(showPin); draw(); drawAlert(); });
   on('areas', (d) => { S.data.areas = d; M.drawAreas(showArea); draw(); });
-  on('offers', (d) => { S.data.offers = d; M.drawOffers(showOffer); draw(); });
+  on('offers', (d) => { S.data.offers = d; drawHelpers(); draw(); });
+  on('offer-at', ({ id, lat, lng, t: at }) => { const o = S.data.offers.find((x) => x.id === id); if (o) { Object.assign(o, { lat, lng, at_t: at }); drawHelpers(); draw(); } });
   on('message', (m) => { if (!S.data.messages.some((x) => x.id === m.id)) S.data.messages.push(m); draw(); });
   on('unmessage', ({ id }) => { S.data.messages = S.data.messages.filter((m) => m.id !== id); draw(); });
   on('alert', () => navigator.vibrate?.([300, 100, 300, 100, 300]));
@@ -304,9 +313,24 @@ const ACT = {
     const old = S.data.offers.find((o) => o.mine), r = await D.offerForm(old);
     if (!r?.text) return;
     const pos = await place(t('Show roughly where you are or can help.'), old ?? await (gpsProblem() ? null : locate().catch(() => null)));
-    if (pos) toast(await send(`${url()}/offers`, { ...r, ...pos }) ? t('Thank you! The team will contact you.') : t('No signal. Saved, and it will be sent automatically.'));
+    if (!pos) return;
+    toast(await send(`${url()}/offers`, { ...r, ...pos }) ? r.ready ? t('Thank you! You will be asked when you are needed.') : t('Thank you! The team will contact you.') : t('No signal. Saved, and it will be sent automatically.'));
+    if (r.ready && await D.deaf()) await D.follow();
   },
   'offer-open': (id) => showOffer(id),
+  async 'offer-send'(id) {
+    const o = S.data.offers.find((x) => x.id === id);
+    D.closeDialog(); S.view = 'people'; S.crew = 'offers'; draw(); drawMap();
+    const pos = await place(t('Drag the map to where they should go.'), o);
+    if (pos) await sendTo(id, pos);
+  },
+  async 'order-go'(id) { await answer(id, 'accepted'); },
+  async 'order-no'(id) { await answer(id, 'declined'); },
+  async 'order-done'(id) { await answer(id, 'done'); toast(t('Thank you!')); },
+  async 'order-back'(id) { if (await D.confirmBox(t('I can’t go after all'), t('The team is told, and can send somebody else.'), t('I can’t'))) await answer(id, 'declined'); },
+  'order-map'() { const g = myOffer().order; S.open = false; draw(); M.goTo(g.lat, g.lng); },
+  async 'order-off'(id) { D.closeDialog(); await api('DELETE', `${url()}/orders/${id}`); },
+  async 'available-off'() { await api('POST', `${url()}/available`, { on: false }); toast(t('The team no longer sees where you are.')); },
   'offer-goto'(id) { const o = S.data.offers.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); M.goTo(o.lat, o.lng, 14); },
   'offer-status': async (id, d) => { await api('PATCH', `${url()}/offers/${id}`, { status: d.v }); D.closeDialog(); },
   'offer-del': async (id) => { await api('DELETE', `${url()}/offers/${id}`); D.closeDialog(); },
@@ -387,6 +411,7 @@ const ACT = {
   async 'msg-here'() { const p = await here(); if (p) await say({ lat: p.lat, lng: p.lng }); },
   'del-msg': (id) => api('DELETE', `${url()}/messages/${id}`),
 };
+const answer = (id, status) => api('PATCH', `${url()}/orders/${id}`, { status });
 async function urgent(type) {
   const r = await D.urgent(type);
   if (!r) return;
@@ -456,6 +481,7 @@ track.change = () => {
   if (track.on) M.showMe(track.pos);
   if (track.pos && !centered && track.on?.caseId === S.caseId) { centered = true; M.drawPeople(showPerson); M.goTo(track.pos.lat, track.pos.lng); }
 };
+duty.moved = () => M.showMe(duty.pos);
 track.cells = (cells, at) => { if (track.on?.caseId === S.caseId) M.addCells(cells.filter(([x, y]) => !S.cells.has(x * 2 ** 21 + y)).map(([x, y]) => [x, y, 1, at])); };
 track.taken = () => { M.showMe(null); draw(); toast(t('Tracking continues in your other tab.')); };
 track.dropped = (msg) => { M.showMe(null); draw(); toast(t('Tracking stopped: {error}', { error: msg }), true); };
