@@ -108,7 +108,7 @@ struct MapView: UIViewRepresentable {
                 guard let lat = p.lat, let lng = p.lng, p.hidden != true, p.status != "rejected" else { return nil }
                 return point(lat, lng, ["urgent": p.type == "sos" && p.status == "open"])
             })
-            set("seen", [point(l.info.seen_lat, l.info.seen_lng, ["label": l.info.vague == true ? t("Somewhere around here") : t("Last seen here")])])
+            set("seen", v.center != nil ? [] : [point(l.info.seen_lat, l.info.seen_lng, ["label": l.info.vague == true ? t("Somewhere around here") : t("Last seen here")])])
             set("me", v.me.map { [point($0.lat, $0.lng)] } ?? [])
             if drawnPhoto == nil || drawnPhoto !== v.photo { s.setImage(round(v.photo), forName: "face"); drawnPhoto = v.photo }
             if drawnCells != l.cellsVersion { drawnCells = l.cellsVersion; heat(s, l.cells) }

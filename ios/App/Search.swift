@@ -211,11 +211,14 @@ struct Report: View {
                 }
             }
             if type == "found" { Section { Toggle(t("Tell everyone"), isOn: $tell) } footer: { Text(tell ? "" : t("Only the organisers and the sender know about this.")) } }
-            else if type != "sos" { Toggle(t("Only visible to the team"), isOn: $staffOnly) }
-            Button { send(type) } label: { Text(t("Send")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(type == "sos" ? .red : .blue).disabled(busy || needsText)
-                .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            else if type != "sos" { Section { Toggle(t("Only visible to the team"), isOn: $staffOnly) } }
+            Section {
+                Button { send(type) } label: { Text(t("Send")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(type == "sos" ? .red : .blue).disabled(busy || needsText)
+                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            }
         }
+        .scrollDismissesKeyboard(.interactively)
         .onAppear {
             let p = model.position, c = model.live?.info
             center = CLLocationCoordinate2D(latitude: p?.lat ?? c?.seen_lat ?? 0, longitude: p?.lng ?? c?.seen_lng ?? 0)
@@ -266,8 +269,8 @@ struct Details: View {
                 let c = live.info
                 List {
                     if let n = c.notice, !n.isEmpty { Section { Label(n, systemImage: "megaphone.fill").font(.headline) } }
+                    Section { HStack { Spacer(); Face(photo: c.photo, size: 150); Spacer() }.listRowBackground(Color.clear) }
                     Section {
-                        HStack { Spacer(); Face(photo: c.photo, size: 150); Spacer() }.listRowBackground(Color.clear)
                         row(t("Last seen"), when(c.seen_at) + (c.seen_place.isEmpty ? "" : "\n\(c.seen_place)"))
                         row(t("Clothing"), c.clothing)
                         row(t("Health"), c.health)
