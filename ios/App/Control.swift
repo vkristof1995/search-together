@@ -98,7 +98,7 @@ struct ReportDetail: View {
         } else { ContentUnavailableView(t("It is already gone"), systemImage: "flag") }
     }
     private func decide(_ title: String, _ icon: String, _ p: Pin, _ status: String) -> some View {
-        Button { set(p, status) } label: { Label(title, systemImage: icon).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
+        Button { set(p, status) } label: { Label { Text(title) } icon: { Image(systemName: icon).foregroundStyle(status == "verified" ? Color.white : .accentColor) }.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
     }
     private func set(_ p: Pin, _ status: String) { Task { await model.change("pins", p.id, status) } }
 }

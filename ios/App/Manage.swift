@@ -159,7 +159,7 @@ struct ContactForm: View {
             TextField(t("Facebook group, detective, shelter…"), text: $title)
             TextField(t("Link, number or text"), text: $value, axis: kind == "note" ? .vertical : .horizontal).keyboardType(kind == "link" ? .URL : kind == "phone" ? .phonePad : .default).textInputAutocapitalization(kind == "link" ? .never : nil)
             Toggle(t("Only visible to the team"), isOn: $staff)
-        }.presentationDetents([.medium, .large])
+        }.halfSheet()
     }
 }
 
@@ -181,7 +181,7 @@ struct GroundForm: View {
                 Stepper(value: $people, in: 1...500) { LabeledContent(t("How many?"), value: "\(people)") }
                 DatePicker(t("When"), selection: $at, in: ...Date.now)
             } footer: { Text(model.live?.staff == true ? "" : t("It counts as searched once the team has confirmed it.")) }
-        }.presentationDetents([.medium, .large])
+        }.halfSheet()
     }
 }
 
@@ -206,7 +206,7 @@ struct TrackForm: View {
             file = url.lastPathComponent
             if points.count < 2 { model.toast = t("There is no track with times in this file") }
         }
-        .presentationDetents([.medium, .large])
+        .halfSheet()
     }
 }
 
@@ -314,7 +314,7 @@ struct LayerForm: View {
                 Toggle(t("Distance circles"), isOn: $model.layers.rings)
                 if model.live?.staff == true { Toggle(t("Offers of help"), isOn: $model.layers.offers) }
             }
-        }.presentationDetents([.medium, .large])
+        }.halfSheet()
     }
 }
 

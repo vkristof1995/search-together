@@ -256,6 +256,8 @@ struct Profile: View {
 }
 
 extension View {
+    /// Starts at half height. Not see-through: the map and the coloured buttons behind it would disturb the text.
+    func halfSheet() -> some View { presentationDetents([.medium, .large]).presentationBackground(Color(.systemGroupedBackground)) }
     /// Liquid Glass where the system has it, the usual material before that.
     @ViewBuilder func glass(_ radius: CGFloat) -> some View {
         if #available(iOS 26, *) { glassEffect(.regular, in: .rect(cornerRadius: radius)) }

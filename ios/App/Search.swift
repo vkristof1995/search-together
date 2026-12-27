@@ -53,7 +53,7 @@ struct Search: View {
                 case .sos: Report(type: "sos")
                 case .found: Report(type: "found")
                 case .chat: Page(title: t("Chat")) { ChatView(goTo: { sheet = nil; focus = .init(at: [$0]) }) }
-                case .jobs: Page(title: t("Tasks")) { if let live = model.live { List { JobRows(live: live, draw: { before in sheet = nil; walkedBefore = before; draft = [] }) } } }.presentationDetents([.medium, .large])
+                case .jobs: Page(title: t("Tasks")) { if let live = model.live { List { JobRows(live: live, draw: { before in sheet = nil; walkedBefore = before; draft = [] }) } } }.halfSheet()
                 case .offer: Offer()
                 case .control: control
                 case .invite: Invite()
@@ -69,7 +69,7 @@ struct Search: View {
                 }
             }.environment(model)
         }
-        .sheet(item: Binding { wide ? nil : pin } set: { pin = $0 }) { p in ReportCard(id: p.id) { focus = .init(at: [$0]) }.environment(model).presentationDetents([.medium, .large]) }
+        .sheet(item: Binding { wide ? nil : pin } set: { pin = $0 }) { p in ReportCard(id: p.id) { focus = .init(at: [$0]) }.environment(model).halfSheet() }
         .confirmationDialog(t("Finish searching?"), isPresented: $finishing, titleVisibility: .visible) {
             Button(t("Finish"), role: .destructive) { Task { await model.finish() } }
             Button(t("Cancel"), role: .cancel) {}
