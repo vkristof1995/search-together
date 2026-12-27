@@ -127,7 +127,7 @@ class Model(private val app: Application) {
     suspend fun join(name: String, anonymous: Boolean, phone: String): Boolean {
         if (terms.isEmpty()) refresh()
         val ok = attempt { me = decode(server.post("/api/me") { put("name", if (anonymous) "" else name); put("anon", anonymous); put("phone", phone); put("terms", terms) }) }
-        if (ok) { caseId?.let(::open); continueInvitation() }
+        if (ok) { refresh(); caseId?.let(::open); continueInvitation() }
         return ok
     }
     /** Changes the profile. The answer is always the new profile. */

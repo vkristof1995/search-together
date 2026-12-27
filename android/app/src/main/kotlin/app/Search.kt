@@ -128,7 +128,17 @@ class Desk(page: MutableState<String?>, private val model: Model) {
             fold != null && fold.orientation == FoldingFeature.Orientation.HORIZONTAL -> Column {
                 over(Modifier.fillMaxWidth().height(with(density) { fold.bounds.top.toDp() }))
                 Spacer(Modifier.height(with(density) { fold.bounds.height().toDp() }))
-                pane(Modifier.fillMaxWidth().weight(1f))
+                Surface(Modifier.fillMaxWidth().weight(1f), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Row(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
+                            Row {
+                                if (free) IconButton(leave, Modifier.padding(start = 4.dp, top = 2.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) }
+                                Panel(live, !(desk.chat && roomy), desk::open, Modifier)
+                            }
+                        }
+                        LazyColumn(Modifier.weight(1f).fillMaxHeight()) { rows(live, desk, shares) }
+                    }
+                }
             }
             wide -> Row {
                 val book = fold != null
@@ -240,10 +250,10 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     val tab = desk.tab.takeIf { it in tabs } ?: Tab.DETAILS
     item("tabs") {
         PrimaryTabRow(tabs.indexOf(tab), Modifier.padding(bottom = 8.dp), containerColor = Color.Transparent) {
-            for (x in tabs) Tab(x == tab, { desk.tab = x; if (x != Tab.DETAILS) desk.sheet(false) }, text = {
+            for (x in tabs) Tab(x == tab, { desk.tab = x; if (x != Tab.DETAILS) desk.sheet(false) }, Modifier.heightIn(min = 48.dp)) {
                 val n = when (x) { Tab.REPORTS -> live.pins.count { it.status == "open" }; Tab.PEOPLE -> live.team.count { it.role == "pending" }; else -> 0 }
                 BadgedBox({ if (n > 0) Badge(Modifier.offset(8.dp, (-4).dp)) { Text("$n") } }) { Text(t(x.title), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge) }
-            })
+            }
         }
     }
     when (tab) {

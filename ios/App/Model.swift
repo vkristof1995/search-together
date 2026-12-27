@@ -97,7 +97,7 @@ import SwiftUI
     }
     func account(_ path: String, _ body: [String: any Sendable]) async -> Bool {
         let ok = await attempt { me = try server.decode(await server.post(path, body.merging(["terms": terms]) { a, _ in a })) }
-        if ok { continueInvitation() }
+        if ok { await refresh(); continueInvitation() }
         if ok, let caseId { open(caseId) }
         return ok
     }

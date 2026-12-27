@@ -66,7 +66,7 @@ class Focus(val at: List<LatLng>)
     val view = remember {
         MapLibre.getInstance(context)
         val at = start ?: if (me != null) LatLng(me.lat, me.lng) else LatLng(live?.info?.seen_lat ?: 0.0, live?.info?.seen_lng ?: 0.0)
-        val options = MapLibreMapOptions.createFromAttributes(context).textureMode(picks) // a second map must not shine through the first
+        val options = MapLibreMapOptions.createFromAttributes(context).textureMode(true) // a surface of its own stays stretched when the phone is folded, and shines through a second map
             .camera(CameraPosition.Builder().target(at).zoom(if (live?.info?.vague == true) 11.0 else if (live == null) 12.0 else 14.0).build())
             .logoEnabled(false).compassEnabled(false).rotateGesturesEnabled(false).tiltGesturesEnabled(false).maxZoomPreference(19.0)
         MapView(context, options).apply {
