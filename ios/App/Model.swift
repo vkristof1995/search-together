@@ -11,6 +11,7 @@ import SwiftUI
     var terms = ""
     var list: [Summary] = []
     var loaded = false
+    var found: Int? // people found so far, on the whole site
     var live: Live?
     var caseId: String?
     var online = true
@@ -74,7 +75,7 @@ import SwiftUI
     func refresh() async {
         do {
             let c: Config = try await server.get("/api/config")
-            (terms, mail) = (c.terms, c.mail == true)
+            (terms, mail, found) = (c.terms, c.mail == true, c.found)
             me = try await server.get("/api/me")
             list = try await server.get("/api/overview")
             online = true

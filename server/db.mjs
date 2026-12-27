@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS log(
 CREATE TABLE IF NOT EXISTS archives(
   id TEXT PRIMARY KEY, case_id TEXT REFERENCES cases(id) ON DELETE SET NULL, t INTEGER NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL,
   stamp TEXT NOT NULL, checked_t INTEGER);
+-- Numbers that outlive the searches they came from. Nothing about anybody.
+CREATE TABLE IF NOT EXISTS totals(name TEXT PRIMARY KEY, n INTEGER NOT NULL);
 `;
 
 // Columns added since the first version, for databases created before them.

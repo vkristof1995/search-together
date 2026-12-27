@@ -64,6 +64,7 @@ export const tabs = () => (S.data ? TABS.filter(([id]) => (id !== 'chat' || !ult
 // ---- views ----
 const legal = () => html`<div class="links legal"><a class="lnk" href="/terms" target="_blank">${t('Terms of use')}</a><a class="lnk" href="/privacy" target="_blank">${t('Privacy notice')}</a>${S.config.operator?.email && html`<a class="lnk" href="mailto:${S.config.operator.email}?subject=${encodeURIComponent(`${t('Problem with this page')}: ${location.href}`)}">${t('Report a problem with this page')}</a>`}</div>`;
 export const home = () => (S.solo ? empty('search', t('This search is no longer available'), t('It may have been closed and deleted.')) : html`
+  ${S.config.found == null ? '' : html`<p class="total">${icon('heart')}${t('People found so far: {n}', { n: S.config.found })}</p>`}
   <div class="group">${S.overview.filter((c) => !c.deleted_t).map((c) => html`<div class="row"><button data-act="open-case" data-id="${c.id}">${face(c, 'lg')}
     <span class="t"><b>${caseTitle(c)}</b><small>${c.status === 'active' ? c.seen_place || t('unknown place') : c.status === 'found' ? t('Found') : t('Closed')}</small>
     <small>${!c.listed ? t('Waiting for approval') : c.status === 'active' ? c.live ? searching(c.live) : t('Last seen {when}', { when: ago(c.seen_at) }) : ''}</small></span>${icon('chevron-right')}</button></div>`)}</div>

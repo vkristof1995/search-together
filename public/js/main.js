@@ -92,7 +92,7 @@ const showOffer = (id) => D.offer(S.data.offers.find((o) => o.id === id));
 let es = null, lastPing = 0;
 async function loadOverview() {
   if (S.solo) return;
-  S.overview = await api('GET', '/api/overview').catch(() => S.overview);
+  [S.overview, S.config] = await Promise.all([api('GET', '/api/overview').catch(() => S.overview), api('GET', '/api/config').catch(() => S.config)]);
   if (!S.caseId) M.drawOverview(openCase);
   if (!S.caseId) draw();
 }

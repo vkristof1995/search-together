@@ -62,6 +62,7 @@ class Model(private val app: Application) {
     fun show(l: Layers) { layers = l; saved.edit().putString("layers", json.encodeToString(l)).apply() }
     var list by mutableStateOf(emptyList<Summary>()); private set
     var loaded by mutableStateOf(false); private set
+    var found by mutableStateOf<Int?>(null); private set // people found so far, on the whole site
     var live by mutableStateOf<Live?>(null); private set
     var caseId by mutableStateOf<String?>(null); private set
     var online by mutableStateOf(true); private set
@@ -115,7 +116,7 @@ class Model(private val app: Application) {
 
     suspend fun refresh() {
         online = try {
-            get<Config>("/api/config").let { terms = it.terms; mail = it.mail }
+            get<Config>("/api/config").let { terms = it.terms; mail = it.mail; found = it.found }
             me = get("/api/me")
             list = get("/api/overview")
             true

@@ -348,7 +348,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const routes = [];
   const on = (method, pattern, opts, fn) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[\\w-]+)')}$`), opts, fn });
 
-  on('GET', '/api/config', {}, () => ({ httpsUrl, mail: !!mail, lanPort: lan?.port ?? null, terms: TERMS, operator }));
+  // Approved searches that ended with somebody found, also those deleted since.
+  const COUNTS = "status='found' AND listed=1 AND demo=0";
+  const foundSoFar = () => db.get(`SELECT (SELECT count(*) FROM cases WHERE ${COUNTS}) + coalesce((SELECT n FROM totals WHERE name='found'), 0) AS n`).n;
+  on('GET', '/api/config', {}, () => ({ found: foundSoFar(), httpsUrl, mail: !!mail, lanPort: lan?.port ?? null, terms: TERMS, operator }));
   on('GET', '/api/me', {}, ({ user }) => (user ? meView(user) : { id: null }));
   on('POST', '/api/me', {}, ({ req, user, body, res, ip }) => {
     const anon = body.anon ? 1 : 0, phone = text(body.phone, 30, 'phone number');
@@ -758,7 +761,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // An admin may be involved in what happened, so for 30 days the site operator can still bring the search back.
   const purge = async (c) => {
     const photos = photosOf(db, c), saved = db.all('SELECT id FROM archives WHERE case_id=?', c.id);
-    db.run('DELETE FROM cases WHERE id=?', c.id);
+    db.tx(() => {
+      db.run(`INSERT INTO totals SELECT 'found', 1 FROM cases WHERE id=? AND ${COUNTS} ON CONFLICT(name) DO UPDATE SET n=n+1`, c.id);
+      db.run('DELETE FROM cases WHERE id=?', c.id);
+    });
     for (const f of [...photos, c.card]) dropPhoto(f);
     for (const a of saved) await unlink(archiveFile(a)).catch((e) => console.error('Could not delete backup:', e.message));
   };

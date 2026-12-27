@@ -102,6 +102,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
                 horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 0.dp)) {
                 if (!model.online) item(span = whole) { Item({ Text(t("No internet connection")) }, leadingContent = { Icon(Icons.Default.WifiOff, null) }) }
                 if (!model.loaded) item(span = whole) { Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { CircularProgressIndicator() } }
+                model.found?.let { n -> item(span = whole) { Item({ Text(t("People found so far: {n}", "n" to n)) }, leadingContent = { Icon(Icons.Default.Favorite, null, tint = androidx.compose.ui.res.colorResource(R.color.green)) }) } }
                 items(model.list.filter { it.status == "active" }, { it.id }) { c -> if (wide) Card { Entry(c) } else Entry(c) }
                 val closed = model.list.filter { it.status != "active" && it.deleted_t == null }
                 if (closed.isNotEmpty()) item(span = whole) { Heading(t("Closed")) }

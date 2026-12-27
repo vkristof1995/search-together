@@ -33,7 +33,7 @@ A photo can be attached once. If the answer to a request with a photo is lost, s
 
 | | |
 |---|---|
-| `GET /api/config` | `terms` (version to accept), `httpsUrl`, `mail`, `operator` |
+| `GET /api/config` | `terms` (version to accept), `httpsUrl`, `mail`, `operator`, `found` (people found so far: approved searches closed as found, without samples, also after their deletion) |
 | `GET /api/me` | Profile; `id: null` when not joined. `terms: false` means they have to be accepted |
 | `POST /api/me` | Join or edit: `{ name \| anon: true, phone?, avatar?, terms }`. Always send every field: what is missing is cleared |
 | `POST /api/me/terms` | `{ terms }` |

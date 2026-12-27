@@ -641,6 +641,26 @@ test('closing with a backup saves everything first; only then can an admin delet
   assert.deepEqual(await readdir(path.join(w.dataDir, 'archives')), []);
 });
 
+test('the home page counts everybody found so far, also after the search is deleted', async (t) => {
+  const w = await world(t), boss = await w.person('Boss'), found = async () => (await w.client().ok('GET', '/api/config')).found;
+  await boss.ok('POST', '/api/admin', { key: 'secret' });
+  await boss.ok('POST', `${w.url}/listed`, { listed: false });
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'found' });
+  assert.equal(await found(), 0, 'not before the operator approved the search');
+  await boss.ok('POST', `${w.url}/listed`, { listed: true });
+  assert.equal(await found(), 1);
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'active' });
+  assert.equal(await found(), 0, 'reopened');
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'closed' });
+  assert.equal(await found(), 0, 'closed without finding anybody');
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'found' });
+  await boss.ok('DELETE', w.url);
+  assert.equal(await found(), 1);
+  await boss.ok('DELETE', w.url);
+  assert.deepEqual(await boss.ok('GET', '/api/overview'), []);
+  assert.equal(await found(), 1, 'gone for good, still counted once');
+});
+
 test('nobody can attach, and so delete, a picture somebody else uploaded', async (t) => {
   const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga');
   const { photo } = await vol.ok('POST', '/api/photos', JPG), clue = { type: 'clue', text: 'glove', photo, ...HOME };

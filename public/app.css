@@ -124,3 +124,4 @@ form:has([name=mode][value=login]:checked) .reg, form:has([name=mode][value=regi
 @media (prefers-reduced-transparency: reduce) { :root { --glass: var(--solid); --card: light-dark(#fff, #333338); } }
 .sum { font: 0.8125rem/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
 .terms { align-items: flex-start; } .terms span { font-size: 0.9375rem; } .terms a { color: var(--blue); } .legal { padding: 4px 0 20px; }
+.total { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; font-weight: 600; } .total .i { color: var(--green); }
