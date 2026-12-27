@@ -2,7 +2,7 @@
 import { MODES } from '/geo.js';
 import { lang, setLang, t } from './i18n.js';
 import { $, MODE_ICON, PINS, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, rich, uploadPhoto, when, who } from './core.js';
-import { caseTitle, offerCard, pinCard } from './views.js';
+import { caseTitle, manage as tools, offerCard, pinCard } from './views.js';
 import { satellite } from './map.js';
 import { drawCard } from './card.js';
 
@@ -222,6 +222,7 @@ export const closeForm = () => dialog(t('Close the search'), html`<p>${t('GPS tr
   <button class="btn big green" name="status" value="found">${icon('heart')}<span>${t('Found')}</span></button><button class="btn big" name="status" value="closed">${t('Close for another reason')}</button>`,
 (d) => api('POST', `/api/cases/${S.caseId}/status`, { status: d.status }));
 
+export const manage = () => dialog(t('Coordination'), tools(S.data.case));
 const ROLE = { admin: 'Admin', moderator: t('Moderator'), trusted: t('Approved volunteer'), pending: t('Asking to join'), blocked: t('Banned') };
 export const team = () => dialog(t('Team'), html`
   <p>${rich(t('**Admins** manage everything, including the team. **Moderators** edit the details, links, phone numbers and areas, and check reports. Both apply to this search only.'))}</p>

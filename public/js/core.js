@@ -4,7 +4,7 @@ import { MODES } from '/geo.js';
 
 export const S = {
   me: null, config: {}, overview: [], caseId: null, data: null, cells: new Map(), manual: new Set(), weather: null,
-  view: 'info', open: false, channel: 'all', full: false, online: true, query: '',
+  view: 'info', open: false, channel: 'all', full: false, online: true, query: '', crew: 'ground',
   layers: { heat: true, recent: false, people: true, pins: false, areas: false, rings: false, offers: false, ...JSON.parse(localStorage.getItem('layers') ?? '{}') },
 };
 export const $ = (sel, root = document) => root.querySelector(sel);

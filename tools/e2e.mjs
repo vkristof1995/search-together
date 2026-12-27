@@ -51,7 +51,7 @@ try {
     await shot(phone, 'phone-2-details');
   });
   await step('a volunteer sees no editing tools', async () => {
-    for (const a of ['edit-case', 'privacy', 'team', 'add-resource']) assert.equal(await phone.locator(`[data-act="${a}"]`).count(), 0);
+    for (const a of ['manage', 'add-resource']) assert.equal(await phone.locator(`[data-act="${a}"]`).count(), 0);
   });
   await step('the sheet can be dragged down to see the map', async () => {
     const g = await phone.locator('#grip').boundingBox();
@@ -143,6 +143,8 @@ try {
     await submit(phone);
     await act(phone, 'place-ok').click();
     await tab(desk, 'people');
+    await shot(desk, 'desktop-2-people');
+    await act(desk, 'crew', '[data-id="offers"]').click();
     await desk.locator('#offers .row', { hasText: 'FŰRÉSZ' }).waitFor();
     await shot(desk, 'desktop-2-offers');
     const all = await desk.locator('.pin.offer').count();
@@ -196,6 +198,8 @@ try {
     await act(desk, 'close').click();
   });
   await step('protected mode: a stranger sees neither place nor map until let in', async () => {
+    await act(desk, 'manage').click();
+    await shot(desk, 'desktop-8-manage');
     await act(desk, 'privacy').click();
     await desk.locator('dialog [value=protected] + span').click();
     await shot(desk, 'desktop-8-privacy');
@@ -218,6 +222,7 @@ try {
   });
   await step('team dialog and invitation', async () => {
     await tab(desk, 'info');
+    await act(desk, 'manage').click();
     await act(desk, 'team').click();
     await shot(desk, 'desktop-10-team');
     await act(desk, 'invite', '[data-id="moderator"]').click();
@@ -225,7 +230,7 @@ try {
     await act(desk, 'close').click();
     const mod = await open(devices['Pixel 7'], new URL(link).pathname, people[1].cookie);
     await submit(mod);
-    await mod.locator('[data-act="edit-case"]').waitFor({ state: 'attached' });
+    await mod.locator('[data-act="manage"]').waitFor();
     await mod.context().close();
   });
   await step('chat reaches the other side live', async () => {

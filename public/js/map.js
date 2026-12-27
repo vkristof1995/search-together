@@ -13,6 +13,7 @@ export const map = new GlMap({ container: 'map', style: style(), center: [19.4, 
 map.touchZoomRotate.disableRotation();
 map.addControl(new AttributionControl({ compact: true }), 'top-left');
 map.once('load', () => { const a = $('.maplibregl-ctrl-attrib'); a?.classList.remove('maplibregl-compact-show'); a?.removeAttribute('open'); });
+map.on('error', (e) => console.warn('Map:', e.error?.message)); // missing map pieces are normal without signal
 export const setSatellite = (on) => { satellite = on; localStorage.setItem('satellite', on ? '1' : '0'); map.setStyle(style(), { diff: false }); };
 night.addEventListener('change', () => map.setStyle(style(), { diff: false }));
 
@@ -137,7 +138,7 @@ map.on('click', 'area-fill', (e) => areaPick(e.features[0].properties.id));
 
 export function drawOffers(onPick) {
   clear('offers');
-  if (S.view !== 'people' && !S.layers.offers) return;
+  if (!(S.view === 'people' && S.crew === 'offers') && !S.layers.offers) return;
   for (const o of S.data?.offers ?? []) {
     if (S.query && !matches(o, S.query)) continue;
     groups.offers.push(mark(o.lat, o.lng, html`<div class="pin offer ${o.status}">${icon(helpIcon(o))}</div>`, { title: who(o.name), z: 5, pick: () => onPick(o.id) }));
@@ -149,7 +150,7 @@ export function drawPeople(onPick) {
   const list = (S.layers.people || S.view === 'people' ? S.data?.searchers ?? [] : []).filter((s) => !(s.mine && myDot)), ids = new Set(list.map((s) => s.id));
   for (const [id, m] of people) if (!ids.has(id)) { m.remove(); people.delete(id); }
   for (const s of list) {
-    const content = String(html`<div class="person ${s.live ? 'live' : 'lost'}">${S.view === 'people' ? face(s) : ''}</div>`);
+    const content = String(html`<div class="person ${s.live ? 'live' : 'lost'}">${S.view === 'people' && S.crew === 'ground' ? face(s) : ''}</div>`);
     let m = people.get(s.id);
     if (!m) { m = mark(s.lat, s.lng, content, { z: 8, title: who(s.name) ?? t('Searcher'), pick: () => onPick(s.id) }); m.content = content; people.set(s.id, m); }
     m.setLngLat([s.lng, s.lat]);

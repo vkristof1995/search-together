@@ -1,0 +1,40 @@
+# Scope and roadmap
+
+## MVP, in order of importance (all done)
+
+1. Live map: who is searching, what has been covered
+2. GPS recording that survives losing signal
+3. Several searches, each with its own team and rights
+4. Reports with photo and place, checked by the team
+5. Who sees what, configurable for each search
+6. Sharing: link preview, picture, poster with QR code
+7. Offers of help with search and one-tap calling
+8. Ground searched without the app, and paper maps
+9. Areas and tasks that volunteers can take
+10. Chat, announcements, link to the Facebook group
+11. Map layers, satellite view, GPX export
+
+## Before a public launch
+
+- [ ] Field test: 5–10 people, an hour in a wood, old phones too
+- [ ] Privacy notice and terms, reviewed by a lawyer
+- [ ] Automatic deletion of closed searches after a set time
+- [ ] Daily backup, uptime alert
+- [ ] Load test with a few hundred phones
+
+## Next, if real use asks for it
+
+1. Notifications (web push) for new tasks nearby and for the team
+2. GPX import, for handheld GPS devices and drones
+3. Suggesting the next area: probability by distance and terrain against what has been covered
+4. Time slider: how the search progressed
+5. Reports by SMS or phone for people without internet
+6. Synonyms in the search of offers ("tea" also finds food)
+7. More languages; other emergency numbers than 112
+
+## Left out on purpose
+
+- Native app: only if field tests show that the open screen is a real obstacle
+- User accounts with e-mail and password
+- Face recognition and automatic matching of sightings
+- Reactions, badges, rankings: this is not a game

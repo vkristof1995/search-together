@@ -26,7 +26,7 @@ export function head() {
   let status = searching(live());
   if (!S.online) status = html`<i class="off"></i>${t('No signal, your phone is recording')}`;
   else if (c.status !== 'active') status = c.status === 'found' ? t('Found') : t('Closed');
-  return html`${face(c, 'lg')}<div class="t"><h1>${c.name}</h1><small>${status}</small></div>${circle('home', 'x', t('All missing people'))}`;
+  return html`${face(c, 'lg')}<div class="t"><h1>${c.name}</h1><small>${status}</small></div>${isStaff() ? circle('manage', 'settings', t('Coordination')) : ''}${circle('home', 'x', t('All missing people'))}`;
 }
 
 export function main() {
@@ -106,7 +106,6 @@ function info() {
     <div class="group"><div class="row"><a href="tel:112"><span class="t"><b>112</b><small>${t('If you found them, or someone is in trouble')}</small></span><span class="tint">${icon('phone')}</span></a></div>${resources.map(resource)}
       ${staff ? html`<div class="row"><button class="add" data-act="add-resource">${t('Add a link or phone number')}</button></div>` : ''}</div>
     <div class="duo">${btn('share', t('Share'))}<a class="btn" href="/poster/${c.id}" target="_blank"><span>${t('Poster')}</span></a></div>
-    ${staff ? staffTools(c) : ''}
     <details class="group"><summary>${t('How to search safely')}${icon('chevron-down')}</summary><ul>
       <li>${t('Don’t go alone, and tell someone where you are heading.')}</li>
       <li>${t('Take a charged phone, a torch, water and a high-visibility vest.')}</li>
@@ -115,8 +114,8 @@ function info() {
       <li>${t('Only enter private land with permission.')}</li>
       <li>${t('If you find them: call 112, stay with them, keep them warm. Don’t post photos of them.')}</li></ul></details>`;
 }
-const tool = (act, label) => html`<div class="row"><button data-act="${act}"><span class="t"><b>${label}</b></span>${icon('chevron-right')}</button></div>`;
-const staffTools = (c) => html`<h2>${t('Coordination')}</h2><div class="group">
+const tool = (act, label) => html`<div class="row"><button type="button" data-act="${act}"><span class="t"><b>${label}</b></span>${icon('chevron-right')}</button></div>`;
+export const manage = (c) => html`<div class="group">
   ${tool('edit-case', t('Edit details'))}${tool('notice', t('Announcement'))}${isAdmin() ? tool('privacy', t('Who sees what')) : ''}${tool('team', t('Team'))}${tool('log', t('Log'))}
   <div class="row"><a href="/api/cases/${c.id}/gpx" download><span class="t"><b>${t('GPX for rescue teams')}</b></span>${icon('download')}</a></div>
   ${isAdmin() ? tool('close-case', active() ? t('Close the search') : t('Reopen')) : ''}${S.me?.admin && c.listed ? tool('unlist', t('Remove from list')) : ''}</div>`;
@@ -180,7 +179,7 @@ export const offerList = () => {
 export const offerChips = () => HELP.filter((h) => S.data.offers.some((o) => matches(o, h.label))).map((h) => html`<button data-act="query" data-id="${h.label}" aria-pressed="${String(S.query === h.label)}">${icon(h.icon)}${h.label}</button>`);
 function offers() {
   if (!isStaff()) return '';
-  return html`<h2>${t('Offers of help')}</h2>${S.data.offers.length ? html`<label class="search">${icon('search')}<input name="query" type="search" placeholder="${t('What do you need?')}" aria-label="${t('What do you need?')}" value="${S.query}" autocomplete="off" enterkeyhint="search"></label>
+  return html`${S.data.offers.length ? html`<label class="search">${icon('search')}<input name="query" type="search" placeholder="${t('What do you need?')}" aria-label="${t('What do you need?')}" value="${S.query}" autocomplete="off" enterkeyhint="search"></label>
     <div class="chips" id="offer-chips">${offerChips()}</div><div id="offers">${offerList()}</div>` : html`<p class="hint pad">${t('Offers appear here as people volunteer.')}</p>`}`;
 }
 const tel = (p) => p.replace(/[^+\d]/g, '');
@@ -189,7 +188,7 @@ export const offerCard = (o) => html`<p class="big">${o.text}</p><p class="hint"
   <div class="duo"><button type="button" class="btn" data-act="offer-goto" data-id="${o.id}">${t('On map')}</button><button type="button" class="btn" data-act="offer-status" data-id="${o.id}" data-v="${o.status === 'open' ? 'contacted' : 'open'}">${o.status === 'open' ? t('Mark as contacted') : t('Not contacted yet')}</button></div>`;
 
 function people() {
-  return html`${requests().length ? html`<h2>${t('Asking to join')}</h2><div class="group">${requests().map((m) => html`<div class="row"><div class="cell">${face(m)}<span class="t"><b>${who(m.name)}</b>${m.phone ? html`<small>${m.phone}</small>` : ''}</span></div><button class="btn sm" data-act="let-in" data-id="${m.user_id}">${t('Let in')}</button><button class="mini" data-act="refuse" data-id="${m.user_id}" aria-label="${t('Refuse')}">${icon('x')}</button></div>`)}</div>` : ''}${isStaff() ? html`<h2>${t('On the ground')}</h2>` : ''}${searchersList()}${offers()}`;
+  return html`${requests().length ? html`<h2>${t('Asking to join')}</h2><div class="group">${requests().map((m) => html`<div class="row"><div class="cell">${face(m)}<span class="t"><b>${who(m.name)}</b>${m.phone ? html`<small>${m.phone}</small>` : ''}</span></div><button class="btn sm" data-act="let-in" data-id="${m.user_id}">${t('Let in')}</button><button class="mini" data-act="refuse" data-id="${m.user_id}" aria-label="${t('Refuse')}">${icon('x')}</button></div>`)}</div>` : ''}${isStaff() ? html`<div class="seg">${[['ground', `${t('On the ground')} · ${live()}`], ['offers', `${t('Offers of help')} · ${S.data.offers.length}`]].map(([id, l]) => html`<button data-act="crew" data-id="${id}" aria-pressed="${String(S.crew === id)}">${l}</button>`)}</div>` : ''}${isStaff() && S.crew === 'offers' ? offers() : searchersList()}`;
 }
 function searchersList() {
   const list = [...S.data.searchers].sort((a, b) => b.live - a.live || b.t - a.t);

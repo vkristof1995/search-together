@@ -245,9 +245,11 @@ const ACT = {
     localStorage.setItem('layers', JSON.stringify(S.layers));
     drawMap();
   }),
+  manage: D.manage,
+  crew: (id) => { S.crew = id; draw(); drawMap(); },
   query: (word) => findOffers(S.query === word ? '' : word),
   async offer() {
-    if (isStaff() && S.data.offers.some((o) => !o.mine)) { showTab('people'); return; }
+    if (isStaff() && S.data.offers.some((o) => !o.mine)) { S.crew = 'offers'; showTab('people'); return; }
     if (!await needMe(t('You can help with your name or anonymously.'))) return;
     const old = S.data.offers.find((o) => o.mine), r = await D.offerForm(old);
     if (!r?.text) return;
@@ -255,7 +257,7 @@ const ACT = {
     if (pos) toast(await send(`${url()}/offers`, { ...r, ...pos }) ? t('Thank you! The team will contact you.') : t('No signal. Saved, and it will be sent automatically.'));
   },
   'offer-open': (id) => showOffer(id),
-  'offer-goto'(id) { const o = S.data.offers.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.open = false; draw(); drawMap(); M.goTo(o.lat, o.lng, 14); },
+  'offer-goto'(id) { const o = S.data.offers.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); M.goTo(o.lat, o.lng, 14); },
   'offer-status': async (id, d) => { await api('PATCH', `${url()}/offers/${id}`, { status: d.v }); D.closeDialog(); },
   'offer-del': async (id) => { await api('DELETE', `${url()}/offers/${id}`); D.closeDialog(); },
   'pin-open': (id) => showPin(id),
