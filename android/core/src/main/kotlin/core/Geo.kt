@@ -50,6 +50,27 @@ object Geo {
         }
     }
 
+    private fun inside(lat: Double, lng: Double, poly: List<List<Double>>): Boolean {
+        var inside = false; var j = poly.lastIndex
+        for (i in poly.indices) {
+            val (yi, xi) = poly[i]; val (yj, xj) = poly[j]
+            if ((yi > lat) != (yj > lat) && lng < (xj - xi) * (lat - yi) / (yj - yi) + xi) inside = !inside
+            j = i
+        }
+        return inside
+    }
+    /** Share of the polygon that has been covered, 0 to 1. */
+    fun coverage(poly: List<List<Double>>, covered: (Cell) -> Boolean): Double {
+        if (poly.size < 3 || poly.any { it.size != 2 }) return 0.0
+        val a = cell(poly.maxOf { it[0] }, poly.minOf { it[1] }); val b = cell(poly.minOf { it[0] }, poly.maxOf { it[1] })
+        var all = 0; var done = 0
+        for (y in a.y..b.y) for (x in a.x..b.x) {
+            val (lat, lng) = center(x.toDouble(), y.toDouble())
+            if (inside(lat, lng, poly)) { all++; if (covered(Cell(x, y))) done++ }
+        }
+        return if (all == 0) 0.0 else done.toDouble() / all
+    }
+
     /** Which squares count as searched, given two consecutive GPS points. */
     fun searchedCells(prev: Fix?, next: Fix, mode: Mode): List<Cell> {
         if (prev == null || prev.acc > MAX_ACC || next.acc > MAX_ACC) return emptyList()

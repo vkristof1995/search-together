@@ -42,7 +42,7 @@ private class Cookies(context: Context, private val base: HttpUrl) : CookieJar {
 
 /** Lives as long as the process: a walk goes on when no screen is open. All state is changed on the main thread. */
 class Model(private val app: Application) {
-    enum class Ask { JOIN, TERMS }
+    enum class Ask { JOIN, TERMS, REGISTER, RESET }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val server = HttpServer(BuildConfig.SERVER, "SearchTogether (Android ${Build.VERSION.RELEASE}; ${Build.MODEL.filter { it.code in 32..126 }})", Cookies(app, BuildConfig.SERVER.toHttpUrl()))
@@ -51,6 +51,15 @@ class Model(private val app: Application) {
 
     var me by mutableStateOf<Me?>(null); private set
     private var terms = ""
+    /** The server can send e-mail. */
+    var mail by mutableStateOf(false); private set
+    /** An invitation that waits until the person has a name or an account. */
+    private var invitation: String? = null
+    /** The link somebody uses to choose a new password. */
+    var reset = ""; private set
+    private val saved = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    var layers by mutableStateOf(saved.getString("layers", null)?.let { runCatching { json.decodeFromString<Layers>(it) }.getOrNull() } ?: Layers()); private set
+    fun show(l: Layers) { layers = l; saved.edit().putString("layers", json.encodeToString(l)).apply() }
     var list by mutableStateOf(emptyList<Summary>()); private set
     var loaded by mutableStateOf(false); private set
     var live by mutableStateOf<Live?>(null); private set
@@ -74,6 +83,8 @@ class Model(private val app: Application) {
     private var lastUpload = 0L
     private var stream: Job? = null
     private var visible = false
+    /** What Ctrl and a letter does on the screen that is open. Returns whether it did something. */
+    var keys: (Int) -> Boolean = { false }
     val fixes = Channel<Fix>(Channel.UNLIMITED)
 
     val joined get() = me?.id != null
@@ -98,13 +109,13 @@ class Model(private val app: Application) {
         }
     }
     /** Runs something the user asked for and shows what went wrong. Returns whether it worked. */
-    private suspend fun attempt(work: suspend () -> Unit) = try { work(); true } catch (e: Exception) { say(e); false }
-    private suspend inline fun <reified T> get(path: String): T = decode(server.send("GET", path))
+    suspend fun attempt(work: suspend () -> Unit) = try { work(); true } catch (e: Exception) { say(e); false }
+    suspend inline fun <reified T> get(path: String): T = decode(server.send("GET", path))
     fun launch(work: suspend Model.() -> Unit) { scope.launch { work() } }
 
     suspend fun refresh() {
         online = try {
-            terms = get<Config>("/api/config").terms
+            get<Config>("/api/config").let { terms = it.terms; mail = it.mail }
             me = get("/api/me")
             list = get("/api/overview")
             true
@@ -114,9 +125,13 @@ class Model(private val app: Application) {
     suspend fun join(name: String, anonymous: Boolean, phone: String): Boolean {
         if (terms.isEmpty()) refresh()
         val ok = attempt { me = decode(server.post("/api/me") { put("name", if (anonymous) "" else name); put("anon", anonymous); put("phone", phone); put("terms", terms) }) }
-        if (ok) caseId?.let(::open)
+        if (ok) { caseId?.let(::open); continueInvitation() }
         return ok
     }
+    /** Changes the profile. The answer is always the new profile. */
+    suspend fun update(path: String, body: JsonObjectBuilder.() -> Unit) = attempt { me = decode(server.post(path, body = body)) }
+    suspend fun signOut() { attempt { server.post("/api/logout") }; leave() }
+    suspend fun upload(photo: ByteArray): String = json.parseToJsonElement(server.send("POST", "/api/photos", photo)).jsonObject["photo"]!!.jsonPrimitive.content
     suspend fun acceptTerms() = attempt {
         terms = get<Config>("/api/config").terms // they may have changed while the app was open
         me = decode(server.post("/api/me/terms") { put("terms", terms) })
@@ -125,7 +140,7 @@ class Model(private val app: Application) {
         val ok = attempt {
             me = decode(server.post(if (register) "/api/register" else "/api/login") { put("email", email); put("password", password); put("terms", terms); if (register) put("name", name) })
         }
-        if (ok) caseId?.let(::open)
+        if (ok) { caseId?.let(::open); continueInvitation() }
         return ok
     }
     suspend fun deleteProfile(password: String): Boolean {
@@ -154,15 +169,44 @@ class Model(private val app: Application) {
         val parts = (if (link.scheme == "searchtogether") listOfNotNull(link.host) else emptyList()) + link.pathSegments
         if (parts.size != 2) return
         if (parts[0] == "s") { solo = true; open(parts[1]) }
-        if (parts[0] == "join") launch {
-            attempt {
-                val used = decode<Used>(server.post("/api/links/${Uri.encode(parts[1])}"))
-                refresh()
-                used.case_id?.let { solo = true; open(it) }
+        if (parts[0] == "join") launch { useLink(parts[1]) }
+    }
+    /** Accepts the address of a search or an invitation, as it was copied from a message. */
+    fun use(text: String): Boolean {
+        val (kind, code) = Regex("/(s|join)/([\\w-]+)").find(text)?.destructured ?: return false
+        if (kind == "s") { solo = true; open(code) } else launch { useLink(code) }
+        return true
+    }
+    @Serializable private data class Link(val kind: String, val role: String? = null, val case_name: String? = null)
+    @Serializable private data class Used(val case_id: String? = null)
+    /** A link that needs a yes, because it changes who this person is or what they may do. */
+    class Offer(val code: String, val title: String, val text: String, val button: String)
+    var offer by mutableStateOf<Offer?>(null)
+    private suspend fun useLink(code: String) {
+        invitation = null
+        attempt {
+            val link = get<Link>("/api/links/$code")
+            offer = when (link.kind) {
+                "reset" -> { reset = code; asking = Ask.RESET; return@attempt }
+                "device" -> if (walk != null) return@attempt else Offer(code, t("Sign in on this device"), t("You’ll use the same profile that created the link."), t("Join"))
+                "operator" -> Offer(code, t("Invitation"), t("You will be an operator of this site, with access to every search."), t("Accept"))
+                "invite" -> Offer(code, t("Invitation"), t("You will be {role} in the search for {name}.", "role" to t(when (link.role) { "trusted" -> "approved volunteer"; "moderator" -> "moderator"; else -> "admin" }), "name" to link.case_name), t("Accept"))
+                else -> { accept(code); return@attempt }
             }
         }
     }
-    @Serializable private data class Used(val case_id: String? = null)
+    suspend fun accept(code: String) {
+        invitation = null
+        try {
+            val used = decode<Used>(server.post("/api/links/$code"))
+            refresh()
+            toast = t("You’re in")
+            used.case_id?.let { solo = true; open(it) }
+        } catch (e: ApiError) {
+            if (e.code == 401 || (e.code == 403 && e.message == "Create an account first")) { invitation = code; asking = if (e.code == 401) Ask.JOIN else Ask.REGISTER } else say(e)
+        }
+    }
+    private fun continueInvitation() { invitation?.let { launch { accept(it) } } }
 
     private suspend fun load(id: String): Live = coroutineScope {
         val whole = async { server.send("GET", "/api/cases/$id") }
@@ -202,6 +246,11 @@ class Model(private val app: Application) {
     }
 
     suspend fun askToJoin() { val id = caseId ?: return; if (attempt { server.post("/api/cases/$id/join") }) toast = t("Sent. The team will let you in.") }
+    /** Something an organiser does to the open search. The change comes back through the event stream. */
+    suspend fun act(method: String, path: String, body: JsonObjectBuilder.() -> Unit = {}): Boolean {
+        val id = caseId ?: return false
+        return attempt { server.post("/api/cases/$id" + if (path.isEmpty()) "" else "/$path", method, body) }
+    }
     suspend fun change(kind: String, id: String, status: String) {
         val case = caseId ?: return
         attempt { server.post("/api/cases/$case/$kind/$id", "PATCH") { put("status", status) } }
@@ -274,3 +323,6 @@ class Model(private val app: Application) {
         waiting = w; unsent = u
     }
 }
+
+/** What the map shows. Remembered on this phone. */
+@Serializable data class Layers(val heat: Boolean = true, val recent: Boolean = false, val people: Boolean = true, val pins: Boolean = true, val jobs: Boolean = true, val rings: Boolean = false, val offers: Boolean = true)

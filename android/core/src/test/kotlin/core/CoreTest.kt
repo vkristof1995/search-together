@@ -122,4 +122,27 @@ class CoreTest {
         l = l.cover(listOf(Cell(10, 20), Cell(5, 5)))
         assertEquals(2, l.cells[Cell(10, 20)]); assertEquals(1, l.cells[Cell(5, 5)])
     }
+
+    @Test fun readsTheTeamAndHowMuchOfAnAreaIsCovered() {
+        val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0}}"""
+        val l = Live.load(whole, "[[10,20,2,5000]]", "[]")
+        assertTrue(!l.staff && l.team.isEmpty() && l.walked[Cell(10, 20)] == 5000.0)
+        val m = l.apply("team", """[{"user_id":"u","role":"moderator","name":"B","avatar":null,"phone":null,"account":1}]""")
+            .apply("offers", """[{"id":"o","text":"dog","phone":"1","status":"open","name":"C","avatar":null,"lat":47,"lng":19,"t":1,"mine":false}]""")
+        assertEquals("moderator" to "dog", m.team[0].role to m.offers[0].text)
+        assertTrue(m.cover(listOf(Cell(1, 1))).walked[Cell(1, 1)]!! > 1e12)
+        val square = listOf(listOf(47.501, 19.0), listOf(47.501, 19.002), listOf(47.5, 19.002), listOf(47.5, 19.0)); val middle = Geo.cell(47.5005, 19.001)
+        assertEquals(1.0 to 0.0, Geo.coverage(square) { true } to Geo.coverage(square) { false })
+        assertEquals(0.5, Geo.coverage(square) { it.x < middle.x }, 0.1)
+    }
+
+    @Test fun readsRecordedTracksAndBackups() {
+        val file = """<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="47.5" lon="19.1"><time>2026-12-01T10:00:00Z</time></trkpt><trkpt lat="47.6" lon="19.2"><time>2026-12-01T10:00:01Z</time></trkpt><trkpt lat="47.7" lon="19.3"><time>2026-12-01T10:00:05.500Z</time></trkpt><trkpt lat="1" lon="1"/></trkseg></trk></gpx>"""
+        val p = gpx(file.byteInputStream())
+        assertEquals(listOf(47.5, 47.7), p.map { it.lat })
+        assertEquals(5500, p[1].t - p[0].t)
+        assertEquals(1, gpx(file.take(180).byteInputStream()).size)
+        assertEquals(100026L to "aB_9-x", receipt(("P".repeat(100004) + "search-together:aB_9-x").byteInputStream()))
+        assertEquals(null, receipt("PK".byteInputStream()).second)
+    }
 }

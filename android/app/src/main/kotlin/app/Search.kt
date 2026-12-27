@@ -3,20 +3,18 @@ package app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts.*
-import androidx.compose.foundation.Image
+import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -32,90 +30,272 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
 import core.*
-import java.io.ByteArrayOutputStream
-import java.io.File
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.put
 import org.maplibre.android.geometry.LatLng
 
-@OptIn(ExperimentalMaterial3Api::class)
+enum class Tab(val title: String) { DETAILS("Details"), REPORTS("Reports"), JOBS("Tasks"), PEOPLE("Helpers") }
+
+/** What is open on the search screen. The same for every layout, so nothing is lost when a phone is unfolded. */
+class Desk(page: MutableState<String?>, private val model: Model) {
+    var page by page
+    var tab by mutableStateOf(Tab.DETAILS)
+    /** The report shown in place of the lists. */
+    var pin by mutableStateOf<String?>(null)
+    var satellite by mutableStateOf(false)
+    var follow by mutableIntStateOf(0)
+    var chat by mutableStateOf(false)
+    var focus by mutableStateOf<Focus?>(null)
+    /** Corners of an outline being drawn: a new area, or with `walked` ground that was searched without the app. */
+    var draft by mutableStateOf<List<LatLng>?>(null)
+    var walked by mutableStateOf(false)
+    var query by mutableStateOf("")
+    /** Moves the sheet of a phone out of the way of the map (true), or up. */
+    var sheet: (away: Boolean) -> Unit = {}
+
+    fun open(to: String) { if (model.joined || to == "layers") page = to else model.asking = Model.Ask.JOIN }
+    fun look(vararg at: LatLng) { focus = Focus(at.toList()); sheet(true) }
+    fun look(outline: List<List<Double>>) = look(*outline.filter { it.size == 2 }.map { LatLng(it[0], it[1]) }.toTypedArray())
+    fun show(p: Pin) { pin = p.id; if (p.lat != null && p.lng != null) focus = Focus(listOf(LatLng(p.lat!!, p.lng!!))) }
+    fun draw(before: Boolean) { if (!model.joined) { model.asking = Model.Ask.JOIN; return }; walked = before; draft = emptyList(); sheet(true) }
+}
+
+/** Where the window is folded, when it is. */
+@Composable private fun fold(): FoldingFeature? {
+    val activity = LocalActivity.current ?: return null
+    return remember(activity) { WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity).map { i -> i.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull() } }.collectAsState(null).value
+}
+
 @Composable fun Search() {
     val model = LocalModel.current; val live = model.live
-    var page by rememberSaveable { mutableStateOf<String?>(null) }
-    var satellite by rememberSaveable { mutableStateOf(false) }
-    var follow by remember { mutableIntStateOf(0) }
-    var peek by remember { mutableIntStateOf(0) }
-    val leave = { if (!model.solo && model.walk == null) model.leave() }
-    BackHandler(!model.solo && model.walk == null, leave)
+    val page = rememberSaveable { mutableStateOf<String?>(null) }
+    val desk = remember(model.caseId) { Desk(page, model) }
+    val free = !model.solo && model.walk == null
+    val leave = { if (free) model.leave() }
+    BackHandler(free, leave)
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(model.alerts) { if (model.alerts > 0) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
-
-    if (live == null) Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.Center) {
+    if (live == null) return Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.Center) {
         if (model.online) CircularProgressIndicator() else Text(t("No internet connection"))
         Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), Modifier.align(Alignment.TopStart).padding(12.dp), leave)
-    } else {
-        val density = LocalDensity.current
-        val state = rememberBottomSheetScaffoldState(); val scope = rememberCoroutineScope()
-        val open = { to: String -> if (model.joined || to == "jobs") page = to else model.asking = Model.Ask.JOIN }
-        BackHandler(state.bottomSheetState.currentValue == SheetValue.Expanded) { scope.launch { state.bottomSheetState.partialExpand() } }
-        BottomSheetScaffold(
-            scaffoldState = state,
-            sheetPeekHeight = with(density) { peek.toDp() } + 40.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-            sheetContent = {
-                Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-                    Panel(live, Modifier.onSizeChanged { peek = it.height }, open)
-                    Details(live, open)
-                }
-            },
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                MapPane(live, model.position, Modifier.fillMaxSize(), picture(live.info.photo), satellite, follow, page == "jobs" || model.walk != null, peek + with(density) { 72.dp.roundToPx() })
-                Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp)) {
-                    if (!model.solo && model.walk == null) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), onClick = leave)
-                    Spacer(Modifier.weight(1f))
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Round(if (satellite) Icons.Default.Map else Icons.Default.Satellite, t(if (satellite) "Map" else "Satellite")) { satellite = !satellite }
-                        if (model.position != null) Round(Icons.Default.MyLocation, t("On map")) { follow++ }
+    }
+
+    val shares by produceState(emptyMap<String, Int>(), live.areas, live.cells.size / 20) {
+        value = withContext(Dispatchers.Default) { live.areas.associate { a -> a.id to Math.round(Geo.coverage(a.polygon.orEmpty()) { it in live.cells } * 100).toInt() } }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val fold = fold()?.takeIf { it.state == FoldingFeature.State.HALF_OPENED }; val density = LocalDensity.current
+        val total = maxWidth; val wide = total >= 600.dp; val roomy = maxWidth >= 1000.dp
+        // The same map moves between the layouts, so it keeps its place when the phone is folded or turned.
+        val map = remember { movableContentOf { modifier: Modifier, bottom: Int -> Map(desk, modifier, bottom) } }
+        DisposableEffect(desk, live.staff, live.info.status, roomy) {
+            model.keys = { code -> shortcut(code, desk, live, roomy) }
+            onDispose { model.keys = { false } }
+        }
+        @Composable fun over(modifier: Modifier) = Box(modifier) {
+            map(Modifier.fillMaxSize(), 0)
+            Tools(live, desk, roomy, Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End)).padding(12.dp))
+            Drawing(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
+        }
+        @Composable fun pane(modifier: Modifier) = Pane(live, desk, shares, if (free) leave else null, !(desk.chat && roomy), modifier)
+        LaunchedEffect(wide || fold != null) { if (wide || fold != null) desk.sheet = {} }
+        when {
+            // A phone standing half open on a table: the map above the fold, everything to press below it.
+            fold != null && fold.orientation == FoldingFeature.Orientation.HORIZONTAL -> Column {
+                over(Modifier.fillMaxWidth().height(with(density) { fold.bounds.top.toDp() }))
+                Spacer(Modifier.height(with(density) { fold.bounds.height().toDp() }))
+                pane(Modifier.fillMaxWidth().weight(1f))
+            }
+            wide -> Row {
+                val book = fold != null
+                pane(Modifier.fillMaxHeight().width(if (book) with(density) { fold!!.bounds.left.toDp() } else (total * 0.34f).coerceIn(320.dp, 420.dp)))
+                if (book) Spacer(Modifier.width(with(density) { fold!!.bounds.width().toDp() }))
+                over(Modifier.weight(1f).fillMaxHeight())
+                if (desk.chat && roomy) Surface(Modifier.width(360.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))) {
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) { Text(t("Chat"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge); IconButton({ desk.chat = false }) { Icon(Icons.Default.Close, t("Close")) } }
+                        ChatView(live, Modifier.weight(1f))
                     }
                 }
             }
+            else -> Phone(live, desk, shares, if (free) leave else null) { m, b -> map(m, b) }
         }
-        val close = { page = null }
-        when (page) {
-            "start" -> Start(close)
-            "report" -> Report(live, null, close)
-            "sos", "found" -> Report(live, page, close)
-            "chat" -> Chat(live, close)
-            "jobs" -> Jobs(live, close)
-            "offer" -> Offer(live, close)
+    }
+    BackHandler(desk.pin != null) { desk.pin = null }
+    BackHandler(desk.draft != null) { desk.draft = null }
+    val close = { desk.page = null }
+    when (desk.page) {
+        "start" -> Start(close)
+        "report" -> Report(live, null, close)
+        "sos", "found" -> Report(live, desk.page, close)
+        "chat" -> Page(t("Chat"), close) { ChatView(live, Modifier.padding(it)) }
+        "offer" -> Offer(live, close)
+        "layers" -> LayerForm(live, desk, close)
+        "invite" -> Invite(live, close)
+        "log" -> LogPage(close)
+        "edit" -> CaseForm(live.info, close)
+        "privacy" -> Privacy(live.settings, close)
+        "contact" -> ContactForm(close)
+        "track" -> TrackForm(close)
+        "close" -> CloseForm(close)
+        "backups" -> Backups(close)
+        "ground" -> GroundForm(live, desk, close)
+        "area" -> Prompt(t("New area"), t("Area name"), "", t("Save"), close = close) { name ->
+            val corners = desk.draft.orEmpty()
+            model.launch { if (act("POST", "areas") { put("name", name); outline(corners) }) desk.draft = null }
         }
+        "notice" -> Prompt(t("Announcement"), t("Announcement"), live.info.notice.orEmpty(), t("Save"), 3, true, close) { x -> model.launch { act("PATCH", "") { put("notice", x) } } }
+    }
+}
+
+private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean {
+    val staff = live.staff
+    when (code) {
+        KeyEvent.KEYCODE_K -> desk.satellite = !desk.satellite
+        KeyEvent.KEYCODE_L -> desk.follow++
+        KeyEvent.KEYCODE_J -> if (roomy) desk.chat = !desk.chat else desk.open("chat")
+        KeyEvent.KEYCODE_D -> if (staff && live.info.status == "active") desk.draw(false) else return false
+        KeyEvent.KEYCODE_I -> if (staff) desk.open("invite") else return false
+        KeyEvent.KEYCODE_E -> if (staff) desk.open("edit") else return false
+        else -> return false
+    }
+    return true
+}
+
+@Composable private fun Map(desk: Desk, modifier: Modifier, bottom: Int) {
+    val model = LocalModel.current; val live = model.live ?: return
+    MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.draft != null || model.walk != null || live.staff, bottom, model.layers, desk.focus, desk.draft,
+        onTap = { desk.draft = desk.draft?.plus(it) }, onPin = { desk.pin = it; desk.sheet(false) })
+}
+
+/** One hand on a phone: the map fills the screen, the rest is in a sheet at the bottom. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun Phone(live: Live, desk: Desk, shares: Map<String, Int>, leave: (() -> Unit)?, map: @Composable (Modifier, Int) -> Unit) {
+    var peek by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current; val state = rememberBottomSheetScaffoldState(); val scope = rememberCoroutineScope(); val list = rememberLazyListState()
+    LaunchedEffect(desk) { desk.sheet = { away -> scope.launch { if (away) { list.scrollToItem(0); state.bottomSheetState.partialExpand() } else state.bottomSheetState.expand() } } }
+    BackHandler(state.bottomSheetState.currentValue == SheetValue.Expanded) { desk.sheet(true) }
+    val drawing = desk.draft != null; val bar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    BottomSheetScaffold(
+        scaffoldState = state, sheetPeekHeight = if (drawing) 0.dp else with(density) { peek.toDp() } + 40.dp + bar, sheetSwipeEnabled = !drawing,
+        sheetContent = {
+            LazyColumn(Modifier.fillMaxHeight(0.88f), list, PaddingValues(bottom = bar + 16.dp)) {
+                item("panel") { Panel(live, true, desk::open, Modifier.onSizeChanged { peek = it.height }) }
+                rows(live, desk, shares)
+            }
+        },
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            map(Modifier.fillMaxSize(), if (drawing) 0 else peek + with(density) { 72.dp.roundToPx() })
+            Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp)) {
+                if (leave != null) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), onClick = leave)
+                Spacer(Modifier.weight(1f))
+                Tools(live, desk, false)
+            }
+            Drawing(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
+        }
+    }
+}
+
+/** The same content standing beside the map. It scrolls as one, so it also fits a phone on its side. */
+@Composable private fun Pane(live: Live, desk: Desk, shares: Map<String, Int>, leave: (() -> Unit)?, chat: Boolean, modifier: Modifier) = Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    LazyColumn(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)), contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical).add(WindowInsets(0, 8, 0, 16)).asPaddingValues()) {
+        if (leave != null) item("back") { IconButton(leave, Modifier.padding(start = 4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } }
+        item("panel") { Panel(live, chat, desk::open, Modifier) }
+        rows(live, desk, shares)
+    }
+}
+
+private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>) {
+    val pin = desk.pin?.let { id -> live.pins.firstOrNull { it.id == id } }
+    if (pin != null) return item("report") { PinDetail(live, pin, desk) }
+    val tabs = if (live.staff) Tab.entries else listOf(Tab.DETAILS, Tab.JOBS)
+    val tab = desk.tab.takeIf { it in tabs } ?: Tab.DETAILS
+    item("tabs") {
+        PrimaryTabRow(tabs.indexOf(tab), Modifier.padding(bottom = 8.dp), containerColor = Color.Transparent) {
+            for (x in tabs) Tab(x == tab, { desk.tab = x; if (x != Tab.DETAILS) desk.sheet(false) }, text = {
+                val n = when (x) { Tab.REPORTS -> live.pins.count { it.status == "open" }; Tab.PEOPLE -> live.team.count { it.role == "pending" }; else -> 0 }
+                BadgedBox({ if (n > 0) Badge { Text("$n") } }) { Text(t(x.title), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge) }
+            })
+        }
+    }
+    when (tab) {
+        Tab.DETAILS -> details(live, desk)
+        Tab.REPORTS -> reports(live, desk)
+        Tab.JOBS -> jobs(live, desk, shares)
+        Tab.PEOPLE -> people(live, desk)
     }
 }
 
 @Composable private fun Round(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
     SmallFloatingActionButton(onClick, modifier.size(48.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) { Icon(icon, label) }
 
-/** The part of the sheet that is always visible. */
-@Composable private fun Panel(live: Live, modifier: Modifier, open: (String) -> Unit) {
-    val model = LocalModel.current; val context = LocalContext.current
+@Composable private fun Tools(live: Live, desk: Desk, roomy: Boolean, modifier: Modifier = Modifier) = Column(modifier, Arrangement.spacedBy(12.dp)) {
+    val model = LocalModel.current; val active = live.info.status == "active"; val admin = live.role == "admin"
+    var menu by remember { mutableStateOf(false) }
+    if (live.staff) Box {
+        Round(Icons.Default.ManageAccounts, t("Coordination")) { menu = true }
+        DropdownMenu(menu, { menu = false }) {
+            @Composable fun line(label: String, icon: ImageVector, act: () -> Unit) = DropdownMenuItem({ Text(t(label)) }, { menu = false; act() }, leadingIcon = { Icon(icon, null) })
+            if (active) line("Draw an area on the map", Icons.Default.Draw) { desk.draw(false) }
+            line("Announcement", Icons.Default.Campaign) { desk.open("notice") }
+            line("Invite", Icons.Default.PersonAdd) { desk.open("invite") }
+            HorizontalDivider()
+            line("Edit details", Icons.Default.Edit) { desk.open("edit") }
+            line("Add a link or phone number", Icons.Default.AddLink) { desk.open("contact") }
+            if (admin) line("Who sees what", Icons.Default.Visibility) { desk.open("privacy") }
+            HorizontalDivider()
+            line("Log", Icons.Default.History) { desk.open("log") }
+            if (active) line("Add a recorded track", Icons.Default.Route) { desk.open("track") }
+            if (admin) {
+                HorizontalDivider()
+                if (active) line("Close the search", Icons.Default.CheckCircle) { desk.open("close") }
+                else { line("Backup and deletion", Icons.Default.Archive) { desk.open("backups") }; line("Reopen", Icons.Default.Refresh) { model.launch { act("POST", "status") { put("status", "active") } } } }
+            }
+            if (model.me?.admin == true) { val listed = live.info.listed == true; line(if (listed) "Remove from list" else "Approve", Icons.Default.Checklist) { model.launch { act("POST", "listed") { put("listed", !listed) } } } }
+        }
+    }
+    Round(Icons.Default.Layers, t("Map layers")) { desk.open("layers") }
+    if (roomy) Round(Icons.AutoMirrored.Filled.Chat, t("Chat")) { desk.chat = !desk.chat }
+    if (model.position != null) Round(Icons.Default.MyLocation, t("On map")) { desk.follow++ }
+}
+
+@Composable private fun Drawing(desk: Desk, modifier: Modifier) {
+    val corners = desk.draft ?: return
+    ElevatedCard(modifier.widthIn(max = 520.dp), RoundedCornerShape(28.dp)) {
+        Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
+            Text(if (corners.size < 3) t("Tap the corners of the area on the map.") else t("{n} corners. Save when the outline is complete.", "n" to corners.size), style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                TextButton({ desk.draft = null }) { Text(t("Cancel")) }
+                TextButton({ desk.draft = corners.dropLast(1) }, enabled = corners.isNotEmpty()) { Text(t("Undo")) }
+                Spacer(Modifier.weight(1f))
+                Button({ desk.page = if (desk.walked) "ground" else "area" }, enabled = corners.size > 2) { Text(t("Save")) }
+            }
+        }
+    }
+}
+
+/** The part that is always visible: who, how many are out, and what one can do. */
+@Composable private fun Panel(live: Live, chat: Boolean, open: (String) -> Unit, modifier: Modifier) {
+    val model = LocalModel.current; val context = LocalContext.current; val go = starter()
     val active = live.info.status == "active"
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -129,20 +309,20 @@ import org.maplibre.android.geometry.LatLng
             Card(colors = CardDefaults.cardColors(MaterialTheme.colorScheme.errorContainer)) {
                 Column(Modifier.padding(12.dp)) {
                     Text(it)
-                    TextButton({ context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) }) { Text(t("Open Settings")) }
+                    TextButton({ go(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) }) { Text(t("Open Settings")) }
                 }
             }
         }
         val walk = model.walk
         if (walk != null) Recording(walk)
         else if (active) {
-            val ground = live.can.ground || !model.joined
-            Button({ if (ground) open("start") else model.launch { askToJoin() } }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(t(if (ground) "Start searching" else "Ask to join"), style = MaterialTheme.typography.titleMedium) }
+            val ground = live.can.ground || !model.joined; val pending = live.role == "pending"
+            Big(t(if (pending) "Waiting for approval" else if (ground) "Start searching" else "Ask to join"), !pending) { if (ground) open("start") else model.launch { askToJoin() } }
         }
         if (active) Row(Modifier.fillMaxWidth()) {
             val c = MaterialTheme.colorScheme
             Action(Icons.Default.AddLocationAlt, t("Report"), c.secondaryContainer, c.onSecondaryContainer) { open("report") }
-            Action(Icons.AutoMirrored.Filled.Chat, t("Chat"), c.secondaryContainer, c.onSecondaryContainer) { open("chat") }
+            if (chat) Action(Icons.AutoMirrored.Filled.Chat, t("Chat"), c.secondaryContainer, c.onSecondaryContainer) { open("chat") }
             Action(Icons.Default.Favorite, t("Found"), c.tertiaryContainer, c.onTertiaryContainer) { open("found") }
             Action(Icons.Default.Sos, t("Help"), c.error, c.onError) { open("sos") }
         }
@@ -151,7 +331,7 @@ import org.maplibre.android.geometry.LatLng
             walk == null && model.waiting + model.unsent > 0 -> t("Waiting to be sent: {n}", "n" to model.waiting + model.unsent)
             else -> null
         }
-        if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (note != null) Hint(note)
     }
 }
 @Composable private fun RowScope.Action(icon: ImageVector, label: String, back: Color, front: Color, onClick: () -> Unit) =
@@ -164,18 +344,23 @@ import org.maplibre.android.geometry.LatLng
     val model = LocalModel.current
     val seconds by produceState(0L, walk.once) { while (true) { value = max(0, (System.currentTimeMillis() - walk.started) / 1000); delay(1000) } }
     var asking by rememberSaveable { mutableStateOf(false) }
-    val small = MaterialTheme.typography.bodySmall; val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically) {
         val clock = if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60)
-        for ((value, label) in listOf(clock to t("time"), km(model.meters) to t("searched")))
-            Column(Modifier.padding(end = 24.dp)) { Text(value, style = MaterialTheme.typography.headlineMedium); Text(label, style = small, color = quiet) }
+        for ((value, label) in listOf(clock to t("time"), km(model.meters) to t("searched"))) Column(Modifier.padding(end = 24.dp)) { Text(value, style = MaterialTheme.typography.headlineMedium); Hint(label) }
         Spacer(Modifier.weight(1f))
         Button({ asking = true }, Modifier.heightIn(min = 56.dp), colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError)) { Text(t("Finish"), style = MaterialTheme.typography.titleMedium) }
     }
-    if (model.gpsProblem == null) Text(t(if (model.position == null) "Looking for GPS signal…" else "Your walk is recorded even when the screen is off."), style = small, color = quiet)
-    if (model.gap > 1) Text(t("Recording was interrupted for {n} min. That part is not on the map.", "n" to model.gap), style = small, color = MaterialTheme.colorScheme.error)
-    if (asking) AlertDialog({ asking = false }, title = { Text(t("Finish searching?")) }, text = { Text(t("Your location disappears from the map, the covered strip stays.")) },
-        confirmButton = { TextButton({ asking = false; model.launch { finish() } }) { Text(t("Finish")) } }, dismissButton = { TextButton({ asking = false }) { Text(t("Cancel")) } })
+    if (model.gpsProblem == null) Hint(t(if (model.position == null) "Looking for GPS signal…" else "Your walk is recorded even when the screen is off."))
+    if (model.gap > 1) Text(t("Recording was interrupted for {n} min. That part is not on the map.", "n" to model.gap), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    if (asking) Confirm(t("Finish searching?"), t("Your location disappears from the map, the covered strip stays."), t("Finish"), close = { asking = false }) { model.launch { finish() } }
+}
+
+@Composable fun ModePicker(mode: Mode, change: (Mode) -> Unit) = Column {
+    for (m in Mode.entries) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(m == mode, role = Role.RadioButton) { change(m) }, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        RadioButton(m == mode, null)
+        Icon(when (m) { Mode.foot -> Icons.AutoMirrored.Filled.DirectionsWalk; Mode.dog -> Icons.Default.Pets; Mode.bike -> Icons.AutoMirrored.Filled.DirectionsBike; Mode.car -> Icons.Default.DirectionsCar }, null)
+        Text(t(m.label), style = MaterialTheme.typography.bodyLarge)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -194,202 +379,15 @@ import org.maplibre.android.geometry.LatLng
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), Arrangement.spacedBy(8.dp)) {
             Text(t("Start searching"), style = MaterialTheme.typography.headlineSmall)
-            for (m in Mode.entries) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(m == mode, role = Role.RadioButton) { mode = m }, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-                RadioButton(m == mode, null)
-                Icon(when (m) { Mode.foot -> Icons.AutoMirrored.Filled.DirectionsWalk; Mode.dog -> Icons.Default.Pets; Mode.bike -> Icons.AutoMirrored.Filled.DirectionsBike; Mode.car -> Icons.Default.DirectionsCar }, null)
-                Text(t(m.label), style = MaterialTheme.typography.bodyLarge)
-            }
+            ModePicker(mode) { mode = it }
             HorizontalDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(t("How many of you are there?"), style = MaterialTheme.typography.bodyLarge); Text(t("One phone is enough for a group."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                FilledTonalIconButton({ people-- }, enabled = people > 1) { Icon(Icons.Default.Remove, t("Fewer")) }
-                Text("$people", Modifier.widthIn(min = 40.dp), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-                FilledTonalIconButton({ people++ }, enabled = people < 500) { Icon(Icons.Default.Add, t("More")) }
-            }
-            Text(t("Your position is recorded only while you are searching, also with the screen off. Others see on the map where you have looked."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button({
+            Stepper(t("How many of you are there?"), t("One phone is enough for a group."), people) { people = it }
+            Hint(t("Your position is recorded only while you are searching, also with the screen off. Others see on the map where you have looked."))
+            Big(t("Start searching")) {
                 val list = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
                 if (Build.VERSION.SDK_INT >= 33) list += Manifest.permission.POST_NOTIFICATIONS
                 permission.launch(list.toTypedArray())
-            }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(t("Start searching"), style = MaterialTheme.typography.titleMedium) }
-        }
-    }
-}
-
-@Composable private fun Place(live: Live, change: (LatLng) -> Unit) {
-    val me = LocalModel.current.position
-    LaunchedEffect(Unit) { change(if (me != null) LatLng(me.lat, me.lng) else LatLng(live.info.seen_lat, live.info.seen_lng)) }
-    Box(Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(16.dp)), Alignment.Center) {
-        MapPane(live, me, Modifier.fillMaxSize(), onCenter = change)
-        Icon(Icons.Default.LocationOn, null, Modifier.size(44.dp).offset(y = (-20).dp), tint = MaterialTheme.colorScheme.error)
-    }
-    Text(t("Drag the map to the exact place."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-private val kinds = listOf(
-    Triple("sighting", "I saw them", Icons.Default.Visibility), Triple("clue", "Clue, object", Icons.Default.Search), Triple("danger", "Danger", Icons.Default.Warning),
-    Triple("camera", "Camera", Icons.Default.Videocam), Triple("building", "Checked building", Icons.Default.Home), Triple("other", "Other", Icons.Default.Info),
-)
-
-@Composable private fun Report(live: Live, fixed: String?, close: () -> Unit) {
-    val model = LocalModel.current; val context = LocalContext.current; val scope = rememberCoroutineScope()
-    var type by rememberSaveable { mutableStateOf(fixed) }
-    var text by rememberSaveable { mutableStateOf("") }; var staff by rememberSaveable { mutableStateOf(false) }; var tell by rememberSaveable { mutableStateOf(false) }
-    var photo by rememberSaveable { mutableStateOf<ByteArray?>(null) }; var at by remember { mutableStateOf<LatLng?>(null) }; var busy by remember { mutableStateOf(false) }
-    val file = remember { File(context.cacheDir, "camera/photo.jpg") }
-    fun use(uri: Uri) = scope.launch {
-        photo = withContext(Dispatchers.IO) { runCatching { shrink(ImageDecoder.createSource(context.contentResolver, uri)) }.getOrNull().also { file.delete() } }
-        if (photo == null) model.toast = t("Server error")
-    }
-    val pick = rememberLauncherForActivityResult(PickVisualMedia()) { it?.let(::use) }
-    val camera = rememberLauncherForActivityResult(TakePicture()) { if (it) use(Uri.fromFile(file)) }
-
-    Page(t(when (type) { "sos" -> "Are you in trouble?"; "found" -> "I found them"; else -> "What are you reporting?" }), close) { padding ->
-        val kind = type
-        if (kind == null) Column(Modifier.padding(padding)) { for ((id, label, icon) in kinds) Item({ Text(t(label)) }, Modifier.clickable { type = id }, leadingContent = { Icon(icon, null) }) }
-        else Form(padding) {
-            if (kind == "sos" || kind == "found") Emergency()
-            Place(live) { at = it }
-            Field(text, { text = it }, t("When, which way were they going, what were they wearing?"), lines = 3)
-            if (kind != "sos") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton({ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) { Icon(if (photo == null) Icons.Default.Image else Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t(if (photo == null) "Add a photo" else "Photo attached to the report")) }
-                if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) FilledTonalButton({
-                    file.parentFile!!.mkdirs()
-                    runCatching { camera.launch(FileProvider.getUriForFile(context, context.packageName + ".files", file)) }
-                }) { Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(8.dp)); Text(t("Camera")) }
             }
-            if (kind == "found") { Toggle(t("Tell everyone"), tell) { tell = it }; if (!tell) Text(t("Only the organisers and the sender know about this."), style = MaterialTheme.typography.bodySmall) }
-            else if (kind != "sos") Toggle(t("Only visible to the team"), staff) { staff = it }
-            Button({
-                val place = at ?: return@Button
-                busy = true
-                model.launch {
-                    send("pins", photo) { put("type", kind); put("lat", place.latitude); put("lng", place.longitude); put("text", text); if (kind == "found") put("tell", tell) else if (staff) put("staff", true) }
-                    close()
-                }
-            }, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = !busy && at != null && (kind !in listOf("sighting", "clue", "other") || text.isNotBlank()),
-                colors = if (kind == "sos") ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError) else ButtonDefaults.buttonColors()) { Text(t("Send"), style = MaterialTheme.typography.titleMedium) }
-        }
-    }
-}
-
-/** Decoding and compressing it again leaves out the metadata, which can contain the place where the picture was taken. */
-private fun shrink(source: ImageDecoder.Source): ByteArray {
-    val image = ImageDecoder.decodeBitmap(source) { d, info, _ ->
-        val k = 1600.0 / max(info.size.width, info.size.height)
-        if (k < 1) d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
-        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-    }
-    return ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray()
-}
-
-private val pinNames = mapOf("sighting" to "Sighting", "clue" to "Clue, object", "camera" to "Camera", "building" to "Checked building", "danger" to "Danger", "meeting" to "Meeting point", "other" to "Other", "sos" to "Needs help", "found" to "Found?")
-private val pinStates = mapOf("open" to "To be checked", "verified" to "Confirmed", "rejected" to "Ruled out", "done" to "Settled")
-
-@Composable private fun Details(live: Live, open: (String) -> Unit) {
-    val model = LocalModel.current; val context = LocalContext.current; val c = live.info
-    fun go(i: Intent) { runCatching { context.startActivity(i) } }
-    Column(Modifier.padding(bottom = 16.dp)) {
-        HorizontalDivider()
-        if (!c.notice.isNullOrEmpty()) Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)) {
-            Row(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp)) { Icon(Icons.Default.Campaign, null); Text(c.notice!!, style = MaterialTheme.typography.titleMedium) }
-        }
-        val rows = listOf("Last seen" to listOf(time(c.seen_at), c.seen_place).filter { it.isNotEmpty() }.joinToString("\n"), "Clothing" to c.clothing, "Health" to c.health, "Description" to c.description, "Police case number" to c.police_ref)
-        for ((label, value) in rows) if (value.isNotEmpty()) Item({ Text(value) }, overlineContent = { Text(t(label)) })
-        Emergency(Modifier.padding(16.dp))
-        for (r in live.resources) {
-            val uri = Uri.parse(r.value)
-            when {
-                r.kind == "phone" -> Item({ Text(r.title) }, Modifier.clickable { go(dial(r.value)) }, supportingContent = { Text(r.value) }, leadingContent = { Icon(Icons.Default.Call, null) })
-                uri.scheme == "https" || uri.scheme == "http" -> Item({ Text(r.title) }, Modifier.clickable { go(Intent(Intent.ACTION_VIEW, uri)) }, leadingContent = { Icon(Icons.Default.Link, null) })
-                else -> Item({ Text(r.value) }, overlineContent = { Text(r.title) })
-            }
-        }
-        if (c.status == "active") {
-            Item({ Text(t("Tasks")) }, Modifier.clickable { open("jobs") }, leadingContent = { Icon(Icons.Default.Checklist, null) })
-            Item({ Text(t("Offer other help")) }, Modifier.clickable { open("offer") }, leadingContent = { Icon(Icons.Default.VolunteerActivism, null) })
-        }
-        if (live.can.reports || live.pins.any { it.mine }) {
-            Text(t("Reports"), Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
-            if (live.pins.isEmpty()) Text(t("No reports yet"), Modifier.padding(horizontal = 16.dp))
-            for (p in live.pins) Item(
-                { Text(t(pinNames[p.type] ?: "Other")) },
-                supportingContent = {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (!p.text.isNullOrEmpty()) Text(p.text!!, color = MaterialTheme.colorScheme.onSurface)
-                        Photo(p.photo)
-                        Text(time(p.t) + (p.author?.let { " · " + who(it) } ?: ""))
-                        if (p.type == "sos" && p.mine && p.status == "open") FilledTonalButton({ model.launch { change("pins", p.id, "done") } }) { Text(t("Done")) }
-                    }
-                },
-                trailingContent = { pinStates[p.status]?.let { Text(t(it)) } },
-            )
-        }
-    }
-}
-@Composable private fun Photo(name: String?) { picture(name)?.let { Image(it.asImageBitmap(), null, Modifier.heightIn(max = 240.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit) } }
-
-@Composable private fun Jobs(live: Live, close: () -> Unit) {
-    val model = LocalModel.current
-    Page(t("Tasks"), close) { padding ->
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-            val all = live.areas.map { "areas" to it } + live.tasks.map { "tasks" to it }
-            if (all.isEmpty()) item { Item({ Text(t("No tasks")) }, supportingContent = { Text(t("When the team posts one, you can take it on here.")) }) }
-            items(all, { it.second.id }) { (kind, j) ->
-                fun set(status: String) = model.launch { change(kind, j.id, status) }
-                Item({ Text(j.name ?: j.text.orEmpty()) }, leadingContent = { Icon(if (kind == "areas") Icons.Default.Map else Icons.Default.TaskAlt, null) }, supportingContent = {
-                    if (j.status == "done") Text(t("Done"))
-                    else if (j.mine) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button({ set("done") }) { Text(t("Done")) }; OutlinedButton({ set("open") }) { Text(t("Give back")) } }
-                    else if (j.status == "taken") Text(t("Taken") + " " + who(j.who))
-                    else FilledTonalButton({ if (model.joined) set("taken") else model.asking = Model.Ask.JOIN }) { Text(t("I’ll take it")) }
-                })
-            }
-        }
-    }
-}
-
-@Composable private fun Chat(live: Live, close: () -> Unit) {
-    val model = LocalModel.current; var text by rememberSaveable { mutableStateOf("") }
-    if (!live.can.chat) return Page(t("Chat"), close) { Box(Modifier.fillMaxSize().padding(it), Alignment.Center) { Text(t("The team has to approve you first")) } }
-    Page(t("Chat"), close, bottom = {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(t("Message")) }, maxLines = 5, shape = RoundedCornerShape(28.dp))
-                FilledIconButton({ val x = text; text = ""; model.launch { send("messages") { put("text", x) } } }, Modifier.size(48.dp), enabled = text.isNotBlank()) { Icon(Icons.AutoMirrored.Filled.Send, t("Send")) }
-            }
-        }
-    }) { padding ->
-        val list = rememberLazyListState()
-        LaunchedEffect(live.messages.size) { list.animateScrollToItem(0) }
-        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp), list, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
-            items(live.messages.asReversed(), { it.id }) { m ->
-                val c = MaterialTheme.colorScheme
-                Box(Modifier.fillMaxWidth(), if (m.mine) Alignment.CenterEnd else Alignment.CenterStart) {
-                    Surface(Modifier.widthIn(max = 320.dp), RoundedCornerShape(20.dp), if (m.mine) c.primaryContainer else c.surfaceContainerHigh) {
-                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), Arrangement.spacedBy(2.dp)) {
-                            if (!m.mine) Text(who(m.author), style = MaterialTheme.typography.labelLarge, color = if (m.role == null) c.onSurfaceVariant else c.primary)
-                            Photo(m.photo)
-                            if (m.text.isNotEmpty()) Text(m.text)
-                            Text(time(m.t), style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-            if (live.messages.isEmpty()) item { Text(t("No messages yet"), Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center) }
-        }
-    }
-}
-
-@Composable private fun Offer(live: Live, close: () -> Unit) {
-    val model = LocalModel.current; var text by rememberSaveable { mutableStateOf("") }; var phone by rememberSaveable { mutableStateOf(model.me?.phone.orEmpty()) }
-    var at by remember { mutableStateOf<LatLng?>(null) }
-    Page(t("Offer other help"), close) { padding ->
-        Form(padding) {
-            Field(text, { text = it }, t("Dog, boat, transport, camera footage, anything"), lines = 2)
-            Field(phone, { phone = it }, t("Phone number"), KeyboardType.Phone, hint = t("Only the team sees it, so they can call you. Deleted when the search ends."))
-            Place(live) { at = it }
-            Button({ val p = at ?: return@Button; model.launch { send("offers") { put("text", text); put("phone", phone); put("lat", p.latitude); put("lng", p.longitude) }; close() } },
-                Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = text.isNotBlank() && phone.isNotBlank() && at != null) { Text(t("Send")) }
         }
     }
 }

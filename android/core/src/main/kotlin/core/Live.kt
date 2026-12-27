@@ -3,37 +3,60 @@ package core
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
-@Serializable data class Me(val id: String? = null, val name: String? = null, val email: String? = null, val phone: String? = null, val anon: Boolean = false, val terms: Boolean = false)
-@Serializable data class Config(val terms: String)
+@Serializable data class Me(val id: String? = null, val name: String? = null, val email: String? = null, val phone: String? = null, val anon: Boolean = false, val terms: Boolean = false,
+    val verified: Boolean = false, val admin: Boolean = false, val avatar: String? = null)
+@Serializable data class Config(val terms: String, val mail: Boolean = false)
 @Serializable data class Summary(
     val id: String, val name: String, val age: Int? = null, val photo: String? = null, val seen_at: Double, val seen_place: String = "", val status: String, val live: Int = 0,
+    val listed: Boolean? = null, val deleted_t: Double? = null,
 )
 @Serializable data class Case(
     val id: String, val name: String, val age: Int? = null, val photo: String? = null, val description: String = "", val clothing: String = "", val health: String = "",
-    val seen_place: String = "", val police_ref: String = "", val seen_at: Double, val seen_lat: Double, val seen_lng: Double, val notice: String? = null, val vague: Boolean = false, val status: String,
+    val seen_place: String = "", val police_ref: String = "", val seen_at: Double, val seen_lat: Double, val seen_lng: Double, val notice: String? = null, val vague: Boolean = false, val status: String, val listed: Boolean? = null,
 )
+/** Who sees what. 0: anyone, 1: joined volunteers, 2: volunteers approved by the team, 3: the team. */
+@Serializable data class Settings(val place: Int, val health: Int, val people: Int, val ground: Int, val reports: Int, val chat: Int, val review: Boolean, val hide_closed: Boolean) {
+    /** The same as in `server/privacy.mjs`. */
+    companion object {
+        val open = Settings(0, 0, 0, 0, 0, 1, review = false, hide_closed = true)
+        val balanced = Settings(0, 3, 1, 0, 1, 1, review = true, hide_closed = true)
+        val protected = Settings(2, 3, 3, 2, 2, 2, review = true, hide_closed = true)
+    }
+}
 /** What this person may see. The server has already removed the rest. */
 @Serializable data class Can(val details: Boolean, val place: Boolean, val health: Boolean, val people: Boolean, val ground: Boolean, val reports: Boolean, val chat: Boolean)
 @Serializable data class Pin(
     val id: String, val type: String, val status: String, val t: Double, val lat: Double? = null, val lng: Double? = null, val text: String? = null, val photo: String? = null,
-    val author: String? = null, val mine: Boolean = false, val hidden: Boolean = false,
+    val author: String? = null, val mine: Boolean = false, val hidden: Boolean = false, val staff: Boolean = false, val quiet: Boolean = false,
 )
-@Serializable data class Resource(val id: String, val kind: String, val title: String, val value: String)
+@Serializable data class Resource(val id: String, val kind: String, val title: String, val value: String, val staff: Boolean = false)
 /** An area or a task: something one can take, finish or give back. */
 @Serializable data class Job(val id: String, val status: String, val name: String? = null, val text: String? = null, val who: String? = null, val polygon: List<List<Double>>? = null, val mine: Boolean = false)
-@Serializable data class Ground(val id: String, val status: String, val polygon: List<List<Double>>)
-@Serializable data class Message(val id: String, val text: String = "", val t: Double, val author: String? = null, val photo: String? = null, val role: String? = null, val mine: Boolean = false)
+@Serializable data class Ground(val id: String, val status: String, val polygon: List<List<Double>>, val note: String? = null, val people: Int = 1, val t: Double? = null)
+/** Somebody of the search as the organisers see them. No role: an ordinary volunteer. */
+@Serializable data class Member(val user_id: String, val name: String, val role: String? = null, val avatar: String? = null, val phone: String? = null, val account: Int = 0)
+@Serializable data class Help(val id: String, val text: String, val phone: String = "", val status: String, val name: String, val lat: Double, val lng: Double, val t: Double, val mine: Boolean = false)
+@Serializable data class Message(val id: String, val text: String = "", val t: Double, val author: String? = null, val photo: String? = null, val role: String? = null, val mine: Boolean = false, val staff: Boolean = false)
 @Serializable data class Stats(val live: Int, val helpers: Int, val cells: Int, val meters: Double)
-@Serializable data class Searcher(val n: Int, val id: String, val lat: Double, val lng: Double, val meters: Double, val t: Double, val live: Boolean, val name: String? = null)
+@Serializable data class Searcher(val n: Int, val id: String, val lat: Double, val lng: Double, val meters: Double, val t: Double, val live: Boolean, val name: String? = null,
+    // the rest is for the organisers
+    val people: Int = 1, val user_id: String? = null, val phone: String? = null, val battery: Int? = null)
 
 /** One search as this person may see it, kept up to date by the event stream. Immutable: every change makes a new one. */
 data class Live(
     val info: Case, val can: Can, val role: String?, val mine: List<String>, val pins: List<Pin>, val resources: List<Resource>, val areas: List<Job>, val tasks: List<Job>,
     val grounds: List<Ground>, val messages: List<Message>, val stats: Stats, val searchers: List<Searcher>, val cells: Map<Cell, Int>,
+    val team: List<Member> = emptyList(), val offers: List<Help> = emptyList(), val settings: Settings? = null,
+    /** When each square was last walked, in milliseconds. */
+    val walked: Map<Cell, Double> = emptyMap(),
 ) {
+    /** Runs this search: admin or moderator. */
+    val staff get() = role == "admin" || role == "moderator"
+
     @Serializable private data class Whole(
         val case: Case, val can: Can, val role: String? = null, val mine: List<String>, val pins: List<Pin>, val resources: List<Resource>, val areas: List<Job>,
         val tasks: List<Job>, val grounds: List<Ground>, val messages: List<Message>, val stats: Stats,
+        val team: List<Member>? = null, val offers: List<Help>? = null, val settings: Settings? = null,
     )
     @Serializable private data class Moved(val t: Double, val set: List<Searcher>, val gone: List<Int>, val origin: List<Double>? = null, val at: List<Double>)
     @Serializable private data class Squares(val c: List<Int>)
@@ -47,6 +70,8 @@ data class Live(
         "areas" -> copy(areas = decode(data))
         "tasks" -> copy(tasks = decode(data))
         "grounds" -> copy(grounds = decode(data))
+        "team" -> copy(team = decode(data))
+        "offers" -> copy(offers = decode(data))
         "stats" -> copy(stats = decode(data))
         "searchers" -> copy(searchers = decode(data))
         "message" -> decode<Message>(data).let { m -> if (messages.any { it.id == m.id }) this else copy(messages = messages + m) }
@@ -63,19 +88,23 @@ data class Live(
         }
         "cells" -> {
             var x = 0; var y = 0
-            copy(cells = cells + decode<Squares>(data).c.chunked(3).filter { it.size == 3 }.map { (dx, dy, passes) -> x += dx; y += dy; Cell(x, y) to passes })
+            val new = decode<Squares>(data).c.chunked(3).filter { it.size == 3 }.associate { (dx, dy, passes) -> x += dx; y += dy; Cell(x, y) to passes }
+            copy(cells = cells + new, walked = walked + now(new.keys))
         }
         else -> this
     }
 
     /** Ground covered by this phone shows at once, even without signal. */
-    fun cover(list: List<Cell>) = if (list.isEmpty()) this else copy(cells = list.associateWith { 1 } + cells)
+    fun cover(list: List<Cell>) = if (list.isEmpty()) this else copy(cells = list.associateWith { 1 } + cells, walked = walked + now(list))
+    private fun now(list: Collection<Cell>) = System.currentTimeMillis().toDouble().let { t -> list.associateWith { t } }
 
     companion object {
         fun load(whole: String, cells: String, searchers: String): Live {
             val w = decode<Whole>(whole)
+            val list = decode<List<List<Double>>>(cells).filter { it.size >= 3 }
             return Live(w.case, w.can, w.role, w.mine, w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats, decode(searchers),
-                decode<List<List<Double>>>(cells).filter { it.size >= 3 }.associate { Cell(it[0].toInt(), it[1].toInt()) to it[2].toInt() })
+                list.associate { Cell(it[0].toInt(), it[1].toInt()) to it[2].toInt() }, w.team.orEmpty(), w.offers.orEmpty(), w.settings,
+                list.filter { it.size > 3 }.associate { Cell(it[0].toInt(), it[1].toInt()) to it[3] })
         }
     }
 }

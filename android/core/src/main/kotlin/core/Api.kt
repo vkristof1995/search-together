@@ -1,6 +1,7 @@
 package core
 
 import java.io.IOException
+import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,16 @@ class HttpServer(val base: String, private val userAgent: String, cookies: Cooki
         val o = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
         val message = o?.get("error")?.jsonPrimitive?.content ?: throw ApiError(code, "Error ({code})", mapOf("code" to "$code"))
         throw ApiError(code, message, (o["params"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.content } ?: emptyMap())
+    }
+
+    /** A file of any size. It has no time limit as long as data keeps coming. */
+    suspend fun download(path: String, to: OutputStream) = withContext(Dispatchers.IO) {
+        val answer = try { live.newCall(Request.Builder().url(url(path)).build()).execute() } catch (_: IOException) { throw ApiError(null, "No internet connection") }
+        answer.use { r ->
+            if (!r.isSuccessful) throw ApiError(r.code, "Error ({code})", mapOf("code" to "${r.code}"))
+            try { r.body.byteStream().copyTo(to) } catch (_: IOException) { throw ApiError(null, "No internet connection") }
+        }
+        Unit
     }
 
     /** Server-sent events until the connection breaks. */

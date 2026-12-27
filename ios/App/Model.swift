@@ -133,22 +133,39 @@ import SwiftUI
         if parts[0] == "s" { solo = true; open(parts[1]) }
         if parts[0] == "join" { Task { await useLink(parts[1]) } }
     }
+    /// A link that needs a yes, because it changes who this person is or what they may do.
+    struct Offer { let code, title, text, button: String }
+    var offer: Offer?
     private func useLink(_ code: String) async {
+        struct Link: Decodable { let kind: String, role, case_name: String? }
+        invitation = nil
+        await attempt {
+            let link: Link = try await server.get("/api/links/\(code)")
+            switch link.kind {
+            case "reset": asking = .reset(code)
+            case "device": if walk == nil { offer = Offer(code: code, title: t("Sign in on this device"), text: t("You’ll use the same profile that created the link."), button: t("Join")) }
+            case "operator": offer = Offer(code: code, title: t("Invitation"), text: t("You will be an operator of this site, with access to every search."), button: t("Accept"))
+            case "invite":
+                let role = link.role == "trusted" ? "approved volunteer" : link.role == "moderator" ? "moderator" : "admin"
+                offer = Offer(code: code, title: t("Invitation"), text: t("You will be {role} in the search for {name}.", ["role": t(role), "name": link.case_name ?? ""]), button: t("Accept"))
+            default: await accept(code)
+            }
+        }
+    }
+    func accept(_ code: String) async {
         struct Used: Decodable { let case_id: String? }
-        struct Link: Decodable { let kind: String }
         invitation = nil
         do {
-            let link: Link = try await server.get("/api/links/\(code)")
-            if link.kind == "reset" { asking = .reset(code); return }
             let u: Used = try server.decode(await server.post("/api/links/\(code)"))
             await refresh()
+            toast = t("You’re in")
             if let id = u.case_id { solo = true; open(id) }
         } catch let e as APIError where e.code == 401 || (e.code == 403 && e.message == "Create an account first") {
             invitation = code
             asking = e.code == 401 ? .join : .register
         } catch { say(error) }
     }
-    private func continueInvitation() { if let code = invitation { Task { await useLink(code) } } }
+    private func continueInvitation() { if let code = invitation { Task { await accept(code) } } }
     /// Accepts the address of a search or an invitation, as it was copied from a message.
     func use(_ text: String) -> Bool {
         guard let r = text.firstMatch(of: /\/(s|join)\/([\w-]+)/) else { return false }

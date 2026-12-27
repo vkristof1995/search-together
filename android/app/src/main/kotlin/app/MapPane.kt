@@ -2,7 +2,9 @@ package app
 
 import android.content.Context
 import android.graphics.*
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -19,14 +21,17 @@ import core.Cell
 import core.Fix
 import core.Geo
 import core.Live
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.geometry.LatLngQuad
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
@@ -42,24 +47,45 @@ import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
 
-/** `onCenter`: the map picks a place, so it reports its center and leaves the photo out. `bottom`: pixels covered by the sheet. */
+/** A place or an outline to show. Every new one moves the map, even to the same place. */
+class Focus(val at: List<LatLng>)
+
+/** `draft`: the corners of an outline being drawn. Taps then go to `onTap`.
+ *  `onCenter`: the map picks a place, so it reports its center and leaves the photo out. `bottom`: pixels covered by the sheet. */
 @Composable fun MapPane(
-    live: Live, me: Fix?, modifier: Modifier = Modifier, photo: Bitmap? = null, satellite: Boolean = false, follow: Int = 0, showJobs: Boolean = false, bottom: Int = 0,
+    live: Live?, me: Fix?, modifier: Modifier = Modifier, photo: Bitmap? = null, satellite: Boolean = false, follow: Int = 0, showJobs: Boolean = false, bottom: Int = 0,
+    layers: Layers = Layers(), focus: Focus? = null, draft: List<LatLng>? = null, start: LatLng? = null, onTap: (LatLng) -> Unit = {}, onPin: (String) -> Unit = {},
     onCenter: ((LatLng) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val picks = onCenter != null
-    val report by rememberUpdatedState(onCenter)
+    val report by rememberUpdatedState(onCenter); val tap by rememberUpdatedState(onTap); val pin by rememberUpdatedState(onPin); val drawing by rememberUpdatedState(draft != null)
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     val view = remember {
         MapLibre.getInstance(context)
-        val at = if (me != null) LatLng(me.lat, me.lng) else LatLng(live.info.seen_lat, live.info.seen_lng)
+        val at = start ?: if (me != null) LatLng(me.lat, me.lng) else LatLng(live?.info?.seen_lat ?: 0.0, live?.info?.seen_lng ?: 0.0)
         val options = MapLibreMapOptions.createFromAttributes(context).textureMode(picks) // a second map must not shine through the first
-            .camera(CameraPosition.Builder().target(at).zoom(if (live.info.vague) 11.0 else 14.0).build())
+            .camera(CameraPosition.Builder().target(at).zoom(if (live?.info?.vague == true) 11.0 else if (live == null) 12.0 else 14.0).build())
             .logoEnabled(false).compassEnabled(false).rotateGesturesEnabled(false).tiltGesturesEnabled(false).maxZoomPreference(19.0)
-        MapView(context, options).apply { onCreate(null); getMapAsync { m -> map = m; m.addOnCameraMoveListener { m.cameraPosition.target?.let { report?.invoke(it) } } } }
+        MapView(context, options).apply {
+            onCreate(null)
+            getMapAsync { m ->
+                map = m
+                m.addOnCameraMoveListener { m.cameraPosition.target?.let { report?.invoke(it) } }
+                m.addOnMapClickListener { at ->
+                    val p = m.projection.toScreenLocation(at); val r = 16 * density.density
+                    val hit = if (drawing) null else m.queryRenderedFeatures(RectF(p.x - r, p.y - r, p.x + r, p.y + r), "pins").firstNotNullOfOrNull { it.getStringProperty("id") }
+                    hit?.let(pin); hit != null
+                }
+                // The map waits after every tap in case a second one follows. Corners tapped quickly must all count.
+                val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+                    override fun onSingleTapUp(e: MotionEvent): Boolean { tap(m.projection.fromScreenLocation(PointF(e.x, e.y))); return false }
+                }).apply { setOnDoubleTapListener(null) }
+                @Suppress("ClickableViewAccessibility") setOnTouchListener { _, e -> if (drawing) taps.onTouchEvent(e); false }
+            }
+        }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -89,7 +115,17 @@ import org.maplibre.geojson.Polygon
         val edge = with(density) { 12.dp.roundToPx() }
         m.uiSettings.attributionGravity = Gravity.BOTTOM or Gravity.START
         m.uiSettings.setAttributionMargins(edge, 0, 0, bottom + edge)
-        if (bottom > 0) m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).padding(0.0, 0.0, 0.0, bottom.toDouble()).build()))
+        m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).padding(0.0, 0.0, 0.0, bottom.toDouble()).build()))
+    }
+    LaunchedEffect(map, draft != null) { map?.uiSettings?.apply { isDoubleTapGesturesEnabled = draft == null; isQuickZoomGesturesEnabled = draft == null } }
+    var shown by remember { mutableStateOf(focus) }
+    LaunchedEffect(map, focus) {
+        val m = map ?: return@LaunchedEffect
+        if (focus == null || focus === shown) return@LaunchedEffect
+        shown = focus
+        val edge = with(density) { 56.dp.roundToPx() }
+        if (focus.at.size > 1) m.animateCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(focus.at).build(), edge))
+        else focus.at.firstOrNull()?.let { m.animateCamera(CameraUpdateFactory.newLatLngZoom(it, max(16.0, m.cameraPosition.zoom))) }
     }
     var jumped by remember { mutableIntStateOf(follow) }
     LaunchedEffect(follow) {
@@ -98,22 +134,35 @@ import org.maplibre.geojson.Polygon
         jumped = follow
     }
     LaunchedEffect(style, photo) { style?.addImage("face", round(photo, density.density, context.getColor(R.color.red))) }
-    LaunchedEffect(style, live, me, showJobs) {
+    LaunchedEffect(style, live, me, showJobs, layers, draft) {
         val s = style ?: return@LaunchedEffect
+        val l = live ?: return@LaunchedEffect
+        val since = if (layers.recent) System.currentTimeMillis() - 86_400_000.0 else 0.0
         fun set(id: String, list: List<Feature>) = s.getSourceAs<GeoJsonSource>(id)?.setGeoJson(FeatureCollection.fromFeatures(list))
         fun point(lat: Double, lng: Double) = Feature.fromGeometry(Point.fromLngLat(lng, lat))
         fun polygon(p: List<List<Double>>) = Feature.fromGeometry(Polygon.fromLngLats(listOf((p + p.take(1)).filter { it.size == 2 }.map { Point.fromLngLat(it[1], it[0]) })))
-        set("grounds", live.grounds.filter { it.status == "verified" }.map { polygon(it.polygon) })
-        set("areas", if (showJobs) live.areas.mapNotNull { a -> a.polygon?.let(::polygon) } else emptyList())
-        set("people", live.searchers.filter { me == null || it.id !in live.mine }.map { p -> point(p.lat, p.lng).apply { addBooleanProperty("live", p.live) } })
-        set("pins", live.pins.filter { it.lat != null && it.lng != null && !it.hidden && it.status != "rejected" }
-            .map { p -> point(p.lat!!, p.lng!!).apply { addBooleanProperty("urgent", p.type == "sos" && p.status == "open") } })
-        set("seen", if (picks) emptyList() else listOf(point(live.info.seen_lat, live.info.seen_lng).apply { addStringProperty("label", t(if (live.info.vague) "Somewhere around here" else "Last seen here")) }))
+        set("grounds", l.grounds.filter { it.status == "verified" && (it.t ?: since) >= since }.map { polygon(it.polygon) })
+        set("areas", if (!showJobs || !layers.jobs) emptyList() else l.areas.mapNotNull { a -> a.polygon?.let(::polygon)?.apply { addStringProperty("name", a.name.orEmpty()); addStringProperty("status", a.status) } })
+        set("offers", if (!showJobs || !layers.offers || !l.staff) emptyList() else l.offers.map { point(it.lat, it.lng) })
+        set("people", if (!layers.people) emptyList() else l.searchers.filter { me == null || it.id !in l.mine }.map { p -> point(p.lat, p.lng).apply { addBooleanProperty("live", p.live) } })
+        set("pins", if (!layers.pins) emptyList() else l.pins.filter { it.lat != null && it.lng != null && !it.hidden && it.status != "rejected" }
+            .map { p -> point(p.lat!!, p.lng!!).apply { addStringProperty("id", p.id); addBooleanProperty("urgent", p.type == "sos" && p.status == "open") } })
+        val c = l.info
+        set("seen", if (picks) emptyList() else listOf(point(c.seen_lat, c.seen_lng).apply { addStringProperty("label", t(if (c.vague) "Somewhere around here" else "Last seen here")) }))
+        val rings = if (layers.rings && !c.vague && !picks) listOf(1, 3, 5) else emptyList()
+        set("rings", rings.map { km ->
+            val k = km * 1000 / 111_195.0
+            polygon((0 until 72).map { val a = it * Math.PI / 36; listOf(c.seen_lat + k * sin(a), c.seen_lng + k * cos(a) / cos(Math.toRadians(c.seen_lat))) })
+        } + rings.map { point(c.seen_lat + it * 1000 / 111_195.0, c.seen_lng).apply { addStringProperty("label", "$it km") } })
+        set("draft", if ((draft?.size ?: 0) > 2) listOf(polygon(draft!!.map { listOf(it.latitude, it.longitude) })) else emptyList())
+        set("corners", draft.orEmpty().map { point(it.latitude, it.longitude) })
         set("me", listOfNotNull(me?.let { point(it.lat, it.lng) }))
     }
-    LaunchedEffect(style, live.cells) {
+    LaunchedEffect(style, live?.cells, layers.heat, layers.recent) {
         val s = style ?: return@LaunchedEffect
-        val heat = withContext(Dispatchers.Default) { heat(live.cells, listOf(R.color.heat1, R.color.heat2, R.color.heat3, R.color.heat4).map(context::getColor)) }
+        val since = System.currentTimeMillis() - 86_400_000.0
+        val cells = when { live == null || !layers.heat -> emptyMap(); layers.recent -> live.cells.filter { (live.walked[it.key] ?: 0.0) >= since }; else -> live.cells }
+        val heat = withContext(Dispatchers.Default) { heat(cells, listOf(R.color.heat1, R.color.heat2, R.color.heat3, R.color.heat4).map(context::getColor)) }
         if (!s.isFullyLoaded) return@LaunchedEffect
         s.removeLayer("heat"); s.removeSource("heat")
         if (heat != null) {
@@ -125,15 +174,23 @@ import org.maplibre.geojson.Polygon
 
 private fun layers(s: Style, context: Context) {
     fun shade(id: Int) = context.getColor(id)
-    for (id in listOf("grounds", "areas", "people", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
+    for (id in listOf("grounds", "areas", "rings", "people", "draft", "corners", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
     fun below(l: Layer) = if (s.getLayer("overlay-anchor") != null) s.addLayerBelow(l, "overlay-anchor") else s.addLayer(l)
     // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
     below(FillLayer("ground-fill", "grounds").withProperties(fillColor(shade(R.color.ground)), fillOpacity(0.32f)))
     below(LineLayer("ground-line", "grounds").withProperties(lineColor(shade(R.color.ground)), lineWidth(2f), lineDasharray(arrayOf(2f, 2f))))
-    below(LineLayer("area-line", "areas").withProperties(lineColor(shade(R.color.go)), lineWidth(2.5f)))
+    below(LineLayer("area-line", "areas").withProperties(
+        lineColor(switchCase(eq(get("status"), literal("done")), color(shade(R.color.live)), eq(get("status"), literal("taken")), color(shade(R.color.go)), color(shade(R.color.ink)))), lineWidth(2.5f)))
+    below(LineLayer("ring", "rings").withProperties(lineColor(shade(R.color.ink)), lineOpacity(0.5f), lineWidth(1.5f)))
+    fun label(id: String, source: String, field: String, size: Float) = SymbolLayer(id, source).withProperties(textField(get(field)), textFont(arrayOf("Noto Sans Bold")), textSize(size), textColor(shade(R.color.ink)), textHaloColor(shade(R.color.solid)), textHaloWidth(2f))
+    s.addLayer(label("ring-label", "rings", "label", 13f).withFilter(has("label")))
     fun dot(id: String, fill: PropertyValue<*>, radius: Float) =
         s.addLayer(CircleLayer(id, id).withProperties(fill, circleRadius(radius), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
     dot("people", circleColor(switchCase(eq(get("live"), literal(true)), color(shade(R.color.live)), color(shade(R.color.gone)))), 7f)
+    s.addLayer(label("area-name", "areas", "name", 14f))
+    s.addLayer(FillLayer("draft", "draft").withProperties(fillColor(shade(R.color.go)), fillOpacity(0.2f)))
+    dot("corners", circleColor(shade(R.color.go)), 7f)
+    dot("offers", circleColor(shade(R.color.teal)), 7f)
     dot("pins", circleColor(switchCase(eq(get("urgent"), literal(true)), color(shade(R.color.red)), color(shade(R.color.violet)))), 8f)
     s.addLayer(SymbolLayer("seen", "seen").withProperties(
         iconImage("face"), iconAllowOverlap(true), textField(get("label")), textFont(arrayOf("Noto Sans Bold")), textSize(14f), textAnchor(Property.TEXT_ANCHOR_TOP),

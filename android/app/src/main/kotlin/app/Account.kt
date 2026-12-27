@@ -1,0 +1,202 @@
+package app
+
+import android.content.ClipboardManager
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import core.decode
+import core.post
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.put
+
+/** Who somebody is: joining, signing in, and everything about the profile. */
+
+@Composable private fun TermsLinks() {
+    val model = LocalModel.current; val go = starter()
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((label, path) in listOf("Terms of use" to "/terms", "Privacy notice" to "/privacy")) TextButton({ go(web(model.server.url(path))) }) { Text(t(label)) }
+    }
+}
+
+@Composable fun Join(close: () -> Unit) {
+    val model = LocalModel.current; val scope = rememberCoroutineScope()
+    var name by rememberSaveable { mutableStateOf("") }; var phone by rememberSaveable { mutableStateOf("") }
+    var anonymous by rememberSaveable { mutableStateOf(false) }; var accepted by rememberSaveable { mutableStateOf(false) }
+    var signIn by rememberSaveable { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }
+    if (signIn) return Account(false, { signIn = false }, close)
+    Page(t("Join"), close) { padding ->
+        Form(padding) {
+            Toggle(t("Anonymously"), anonymous) { anonymous = it }
+            if (!anonymous) Field(name, { name = it }, t("Your name"))
+            Field(phone, { phone = it }, t("Phone number"), KeyboardType.Phone, hint = t("Only the team of this search can see it, to reach you in an emergency."))
+            Toggle(t("I accept the terms and the privacy notice"), accepted) { accepted = it }
+            TermsLinks()
+            Big(t("Join"), !busy && accepted && (anonymous || name.isNotBlank())) { scope.launch { busy = true; if (model.join(name, anonymous, phone)) close(); busy = false } }
+            TextButton({ signIn = true }, Modifier.fillMaxWidth()) { Text(t("I already have an account")) }
+        }
+    }
+}
+
+@Composable fun Terms(close: () -> Unit) {
+    val model = LocalModel.current; val scope = rememberCoroutineScope()
+    AlertDialog(close, title = { Text(t("Terms and privacy")) }, text = { TermsLinks() },
+        confirmButton = { TextButton({ scope.launch { if (model.acceptTerms()) close() } }) { Text(t("I accept the terms and the privacy notice")) } },
+        dismissButton = { TextButton(close) { Text(t("Cancel")) } })
+}
+
+@Composable fun Account(register: Boolean, close: () -> Unit, done: () -> Unit, note: String? = null) {
+    val model = LocalModel.current; val scope = rememberCoroutineScope()
+    var name by rememberSaveable { mutableStateOf(model.me?.takeIf { !it.anon }?.name.orEmpty()) }
+    var email by rememberSaveable { mutableStateOf("") }; var password by remember { mutableStateOf("") }
+    val title = t(if (register) "Register" else "Sign in")
+    Page(title, close) { padding ->
+        Form(padding) {
+            if (note != null) Text(note)
+            if (register) Field(name, { name = it }, t("Your name"))
+            Field(email, { email = it }, t("E-mail"), KeyboardType.Email)
+            Field(password, { password = it }, t("Password"), KeyboardType.Password, hint = if (register) t("At least 10 characters. A few random words are easy to remember.") else null)
+            if (register) TermsLinks()
+            Big(title, email.isNotBlank() && password.isNotEmpty()) { scope.launch { if (model.account(register, name, email.trim(), password)) done() } }
+            if (!register && model.mail) TextButton({ model.launch { if (attempt { server.post("/api/forgot") { put("email", email.trim()) } }) toast = t("If this address has an account, a link is on its way. It works for an hour.") } }, enabled = email.isNotBlank()) { Text(t("Forgotten password")) }
+        }
+    }
+}
+
+@Composable fun Profile(close: () -> Unit) {
+    val model = LocalModel.current; val context = LocalContext.current; val save = saver("application/json")
+    var page by rememberSaveable { mutableStateOf<String?>(null) }; var password by remember { mutableStateOf("") }
+    val back = { page = null }
+    when (page) {
+        "register" -> return Account(true, back, close)
+        "signin" -> return Account(false, back, close)
+        "me" -> return EditMe(back)
+        "password", "email", "key" -> return Secret(page!!, back)
+        "devices" -> return Devices(back)
+        "link" -> return DeviceLink(back)
+        "operators" -> return Operators(back)
+    }
+    Page(t("Profile"), close) { padding ->
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 16.dp)) {
+            val me = model.me; val account = me?.email != null
+            if (model.joined) Go(if (me?.anon == true) t("Anonymous") else me?.name.orEmpty(), Icons.Default.Person, me?.phone) { page = "me" }
+            else Go(t("Join"), Icons.Default.PersonAdd) { close(); model.asking = Model.Ask.JOIN }
+            if (account) {
+                Go(me.email!!, Icons.Default.Email, t("Change e-mail address")) { page = "email" }
+                if (!me.verified && model.mail) Go(t("Send the link again"), Icons.Default.MarkEmailUnread) { model.launch { if (attempt { server.post("/api/me/verify") }) toast = t("Sent. Check your e-mail.") } }
+                Go(t("Change password"), Icons.Default.Password) { page = "password" }
+                Go(t("Signed-in devices"), Icons.Default.Devices) { page = "devices" }
+                Go(t("Use on another device"), Icons.Default.QrCode) { page = "link" }
+                Go(t("Sign out"), Icons.AutoMirrored.Filled.Logout) { model.launch { signOut() }; close() }
+            } else {
+                if (model.joined) Go(t("Register"), Icons.Default.PersonAdd, t("Without an account you can’t get this profile back.")) { page = "register" }
+                Go(t("Sign in"), Icons.AutoMirrored.Filled.Login) { page = "signin" }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Go(t("I have an invitation"), Icons.Default.ContentPaste, t("Copy the link you received, then paste it here.")) {
+                val text = context.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                if (model.use(text)) close() else model.toast = t("This is not an invitation link.")
+            }
+            if (me?.admin == true) Go(t("Operators"), Icons.Default.AdminPanelSettings) { page = "operators" }
+            if (model.joined && me?.admin != true) Go(t("Operator key"), Icons.Default.Key) { page = "key" }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Box(Modifier.padding(horizontal = 4.dp)) { TermsLinks() }
+            if (model.joined) {
+                Go(t("Download my data"), Icons.Default.Download) { save("/api/me/data", "my-data.json") }
+                Go(t("Delete my profile"), Icons.Default.Delete, danger = true) { password = ""; page = "delete" }
+            }
+        }
+    }
+    if (page == "delete") AlertDialog(back, title = { Text(t("Delete my profile")) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Text(t("This can’t be undone.")); if (model.me?.email != null) Field(password, { password = it }, t("Password"), KeyboardType.Password) } },
+        confirmButton = { TextButton({ back(); model.launch { if (deleteProfile(password)) close() } }) { Text(t("Delete"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(back) { Text(t("Cancel")) } })
+}
+
+@Composable private fun EditMe(close: () -> Unit) {
+    val model = LocalModel.current; val me = model.me
+    var name by rememberSaveable { mutableStateOf(me?.name.orEmpty()) }; var phone by rememberSaveable { mutableStateOf(me?.phone.orEmpty()) }
+    var anon by rememberSaveable { mutableStateOf(me?.anon == true) }; var photo by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+    FormPage(t("Profile"), t("Save"), close, anon || name.isNotBlank(), {
+        var avatar = me?.avatar
+        (photo == null || anon || model.attempt { avatar = model.upload(photo!!) }) && model.update("/api/me") { put("name", name); put("anon", anon); put("phone", phone); put("avatar", avatar) }
+    }) {
+        Toggle(t("Anonymously"), anon, t("Nobody can see your name, not even the team. Your location is still on the map while you search. You can switch any time, and it applies to your earlier posts too.")) { anon = it }
+        if (!anon) { PhotoField(t(if (me?.avatar == null) "Profile picture" else "Change picture"), me?.avatar, photo) { photo = it }; Field(name, { name = it }, t("Your name")) }
+        Field(phone, { phone = it }, t("Phone number"), KeyboardType.Phone, hint = t("Only the team of this search can see it, to reach you in an emergency."))
+    }
+}
+
+/** kind: password, email, reset (a new password from a link) or key (the site operator). */
+@Composable fun Secret(kind: String, close: () -> Unit) {
+    val model = LocalModel.current
+    var email by rememberSaveable { mutableStateOf("") }; var old by remember { mutableStateOf("") }; var new by remember { mutableStateOf("") }
+    val title = when (kind) { "password" -> "Change password"; "email" -> "Change e-mail address"; "key" -> "Operator key"; else -> "New password" }
+    FormPage(t(title), t("Save"), close, submit = {
+        when (kind) {
+            "password" -> model.attempt { model.server.post("/api/me/password") { put("old", old); put("password", new) } }
+            "email" -> model.update("/api/me/email") { put("email", email.trim()); put("password", old) }
+            "key" -> model.update("/api/admin") { put("key", old.trim()) }.also { if (it) model.refresh() }
+            else -> model.attempt { model.server.post("/api/links/${model.reset}") { put("password", new) } }.also { if (it) model.refresh() }
+        }
+    }) {
+        if (kind == "email") Field(email, { email = it }, t("New e-mail address"), KeyboardType.Email)
+        if (kind != "reset") Field(old, { old = it }, t(when (kind) { "password" -> "Current password"; "key" -> "Key"; else -> "Password" }), KeyboardType.Password, hint = if (kind == "key") t("The site operator can edit every search and approves new ones.") else null)
+        if (kind == "password" || kind == "reset") Field(new, { new = it }, t("New password"), KeyboardType.Password, hint = t("At least 10 characters. A few random words are easy to remember.") + "\n" + t("All your other devices will be signed out."))
+    }
+}
+
+@Serializable private data class Device(val id: Long, val device: String? = null, val last_t: Double? = null, val current: Boolean = false)
+@Composable private fun Devices(close: () -> Unit) {
+    val model = LocalModel.current; var list by remember { mutableStateOf(emptyList<Device>()) }
+    suspend fun load() { model.attempt { list = model.get("/api/me/devices") } }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { load() }
+    Page(t("Signed-in devices"), close) { padding ->
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(padding)) {
+            for (d in list) Item({ Text(d.device?.ifEmpty { null } ?: t("Unknown device")) }, supportingContent = { Text(if (d.current) t("this device") else t("last used {when}", "when" to time(d.last_t ?: 0.0))) },
+                trailingContent = { if (!d.current) OutlinedButton({ scope.launch { model.attempt { model.server.post("/api/me/devices/${d.id}", "DELETE") }; load() } }) { Text(t("Sign out")) } })
+        }
+    }
+}
+
+@Serializable private data class Code(val code: String)
+@Composable private fun DeviceLink(close: () -> Unit) {
+    val model = LocalModel.current; var url by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { model.attempt { url = model.server.url("/join/" + decode<Code>(model.server.post("/api/me/link")).code) } }
+    Page(t("Use on another device"), close) { padding ->
+        Form(padding) {
+            Text(t("Scan it with the other phone, or open the link there. Works once, for 15 minutes. Don’t give it to anyone: they could act in your name."))
+            url?.let { QR(it); CopyLink(it) }
+        }
+    }
+}
+
+@Serializable private data class Operator(val id: String, val name: String, val avatar: String? = null, val mine: Boolean = false)
+/** Who runs the whole site. */
+@Composable private fun Operators(close: () -> Unit) {
+    val model = LocalModel.current; val scope = rememberCoroutineScope()
+    var list by remember { mutableStateOf(emptyList<Operator>()) }; var url by remember { mutableStateOf<String?>(null) }; var removing by remember { mutableStateOf<Operator?>(null) }
+    suspend fun load() { model.attempt { list = model.get("/api/operators") } }
+    LaunchedEffect(Unit) { load() }
+    Page(t("Operators"), close) { padding ->
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 16.dp)) {
+            Text(t("They can see and change every search, including phone numbers. Only invite people you trust completely."), Modifier.padding(16.dp))
+            for (o in list) Item({ Text(who(o.name)) }, leadingContent = { Face(o.avatar, 40.dp) }, trailingContent = { if (!o.mine) OutlinedButton({ removing = o }) { Text(t("Remove")) } })
+            val link = url
+            if (link == null) Go(t("Invite an operator"), Icons.Default.PersonAdd) { scope.launch { model.attempt { url = model.server.url("/join/" + decode<Code>(model.server.post("/api/operators")).code) } } }
+            else { Text(t("Send it only to the person you mean. Works once, for 24 hours. They will need an account."), Modifier.padding(16.dp)); QR(link); CopyLink(link) }
+        }
+    }
+    removing?.let { o -> Confirm(t("Remove this operator?"), t("They keep their account and their role in single searches."), t("Remove"), true, { removing = null }) { scope.launch { model.attempt { model.server.post("/api/operators/${o.id}", "DELETE") }; load() } } }
+}

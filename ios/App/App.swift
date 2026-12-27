@@ -15,6 +15,10 @@ import SwiftUI
                     case .reset(let code): NavigationStack { Secret(kind: .reset(code)) { model.asking = nil } }
                     case .register: NavigationStack { Account(register: true, note: t("Create an account first, then the invitation is used by itself.")) { model.asking = nil }.toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { model.asking = nil } } } } } }.environment(model) }
                 .overlay(alignment: .top) { Toast().environment(model) }
+                .alert(model.offer?.title ?? "", isPresented: Binding { model.offer != nil } set: { if !$0 { model.offer = nil } }, presenting: model.offer) { o in
+                    Button(o.button) { Task { await model.accept(o.code) } }
+                    Button(t("Cancel"), role: .cancel) {}
+                } message: { Text($0.text) }
         }
         .onChange(of: phase, initial: true) { _, now in
             if now == .active { model.active(true) }
@@ -223,6 +227,7 @@ struct Profile: View {
                         Section { NavigationLink(t("Register")) { Account(register: true) { dismiss() } }; NavigationLink(t("Sign in")) { Account(register: false) { dismiss() } } }
                             footer: { Text(t("Without an account you can’t get this profile back.")) }
                     }
+                    if model.me?.admin == true { Section { NavigationLink(t("Operators")) { Operators() } } }
                     if model.me?.admin != true { Section { NavigationLink(t("Operator key")) { Secret(kind: .key) } } }
                     Section { FileButton(title: t("Download my data"), icon: "square.and.arrow.down", path: "/api/me/data", name: "my-data.json"); Button(t("Delete my profile"), role: .destructive) { deleting = true } }
                 } else {

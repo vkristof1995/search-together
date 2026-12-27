@@ -350,6 +350,34 @@ struct DeviceLink: View {
     }
 }
 
+/// Who runs the whole site.
+struct Operators: View {
+    @Environment(Model.self) private var model
+    private struct Operator: Decodable, Identifiable { let id, name: String, avatar: String?, mine: Bool }
+    private struct Made: Decodable { let code: String }
+    @State private var list: [Operator] = []
+    @State private var url: URL?
+    @State private var removing: Operator?
+    var body: some View {
+        Form {
+            Section {
+                ForEach(list) { o in
+                    HStack(spacing: 12) { Face(photo: o.avatar, size: 36); Text(who(o.name)); Spacer(); if !o.mine { Button(t("Remove")) { removing = o }.buttonStyle(.bordered) } }
+                }
+            } footer: { Text(t("They can see and change every search, including phone numbers. Only invite people you trust completely.")) }
+            Section {
+                if let url { QR(text: url.absoluteString); ShareLink(item: url) { Label(t("Share"), systemImage: "square.and.arrow.up") }; Button(t("Copy link"), systemImage: "doc.on.doc") { UIPasteboard.general.url = url; model.toast = t("Link copied") } }
+                else { Button(t("Invite an operator"), systemImage: "person.badge.plus") { Task { await model.attempt { let m: Made = try model.server.decode(await model.server.post("/api/operators")); url = model.server.url("/join/\(m.code)") } } } }
+            } footer: { Text(t("Send it only to the person you mean. Works once, for 24 hours. They will need an account.")) }
+        }
+        .navigationTitle(t("Operators")).task { await load() }
+        .confirmationDialog(t("Remove this operator?"), isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, titleVisibility: .visible, presenting: removing) { o in
+            Button(t("Remove"), role: .destructive) { Task { await model.attempt { try await model.server.post("/api/operators/\(o.id)", method: "DELETE") }; await load() } }
+        } message: { _ in Text(t("They keep their account and their role in single searches.")) }
+    }
+    private func load() async { await model.attempt { list = try await model.server.get("/api/operators") } }
+}
+
 /// Changing the password, the e-mail address, or choosing a new password from a link.
 struct Secret: View {
     enum Kind { case password, email, reset(String), key }

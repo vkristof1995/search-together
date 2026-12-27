@@ -1,0 +1,278 @@
+package app
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import core.*
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.put
+import org.maplibre.android.geometry.LatLng
+
+/** The lists beside the map, for searchers and for those who run the search. */
+
+private val pinNames = mapOf("sighting" to "Sighting", "clue" to "Clue, object", "camera" to "Camera", "building" to "Checked building", "danger" to "Danger", "meeting" to "Meeting point", "other" to "Other", "sos" to "Needs help", "found" to "Found?")
+private val pinStates = mapOf("open" to "To be checked", "verified" to "Confirmed", "rejected" to "Ruled out", "done" to "Settled")
+private val pinIcons = mapOf("sighting" to Icons.Default.Visibility, "clue" to Icons.Default.Search, "camera" to Icons.Default.Videocam, "building" to Icons.Default.Home, "danger" to Icons.Default.Warning, "meeting" to Icons.Default.Flag, "sos" to Icons.Default.Sos, "found" to Icons.Default.Favorite)
+private val roleNames = mapOf("admin" to "Admin", "moderator" to "Moderator", "trusted" to "Approved volunteer", "pending" to "Asking to join", "blocked" to "Banned")
+
+@Serializable private data class Weather(val temp: Double, val min: Double, val sunset: String)
+@Serializable private data class Forecast(val weather: Weather? = null)
+
+fun LazyListScope.details(live: Live, desk: Desk) {
+    val c = live.info
+    if (!c.notice.isNullOrEmpty()) item { Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)) {
+        Row(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp)) { Icon(Icons.Default.Campaign, null); Text(c.notice!!, style = MaterialTheme.typography.titleMedium) }
+    } }
+    if (c.listed == false) item { Item({ Text(t("Only reachable by link")) }, supportingContent = { Text(t("It appears on the public list once the site operator approves it. You can share the link in the meantime.")) }, leadingContent = { Icon(Icons.Default.Link, null) }) }
+    item { Box(Modifier.fillMaxWidth().padding(8.dp), Alignment.Center) { Face(c.photo, 144.dp) } }
+    val facts = listOf("Last seen" to listOf(time(c.seen_at), c.seen_place).filter { it.isNotEmpty() }.joinToString("\n"), "Clothing" to c.clothing, "Health" to c.health, "Description" to c.description, "Police case number" to c.police_ref)
+    items(facts.filter { it.second.isNotEmpty() }) { (label, value) -> Item({ Text(value) }, overlineContent = { Text(t(label)) }) }
+    item("weather") {
+        val model = LocalModel.current
+        val w by produceState<Weather?>(null, c.id) { value = try { model.get<Forecast>("/api/cases/${c.id}/weather").weather } catch (_: ApiError) { null } }
+        w?.let { Item({ Text(t("{temp}°, {min}° at night · dark from {sunset}", "temp" to Math.round(it.temp), "min" to Math.round(it.min), "sunset" to it.sunset)) }, overlineContent = { Text(t("Weather on site")) }) }
+    }
+    item { Emergency(Modifier.padding(16.dp)) }
+    items(live.resources, { it.id }) { r ->
+        val model = LocalModel.current; val go = starter(); var asking by remember { mutableStateOf(false) }
+        val link = r.value.startsWith("https://") || r.value.startsWith("http://")
+        Item({ Text(if (r.kind == "phone" || link) r.title else r.value) }, if (r.kind == "phone") Modifier.clickable { go(dial(r.value)) } else if (link) Modifier.clickable { go(web(r.value)) } else Modifier,
+            overlineContent = if (r.kind == "phone" || link) null else { { Text(r.title) } }, supportingContent = if (r.kind == "phone") { { Text(r.value) } } else null,
+            leadingContent = { Icon(if (r.kind == "phone") Icons.Default.Call else if (link) Icons.Default.Link else Icons.Default.Info, null) },
+            trailingContent = { if (live.staff) IconButton({ asking = true }) { Icon(Icons.Default.Delete, t("Delete")) } })
+        if (asking) Confirm(t("Delete"), r.title, t("Delete"), true, { asking = false }) { model.launch { act("DELETE", "resources/${r.id}") } }
+    }
+    if (c.status == "active") item {
+        val model = LocalModel.current; val mine = live.offers.firstOrNull { it.mine }
+        Go(t(if (mine == null) "Offer other help" else "Your offer of help"), Icons.Default.VolunteerActivism) { desk.open("offer") }
+        if (mine != null) Go(t("Withdraw my offer"), Icons.Default.Close, danger = true) { model.launch { act("DELETE", "offers/${mine.id}") } }
+    }
+    item {
+        val model = LocalModel.current; val go = starter(); val save = saver("application/gpx+xml")
+        Go(t("Share"), Icons.Default.Share) { go(shared(t("Help find {name}", "name" to c.name) + " " + model.server.url("/s/${c.id}"))) }
+        Go(t("Poster"), Icons.Default.Print) { go(web(model.server.url("/poster/${c.id}"))) }
+        if (live.staff) Go(t("GPX for rescue teams"), Icons.Default.Download) { save("/api/cases/${c.id}/gpx", "search.gpx") }
+    }
+    if (!live.staff && (live.can.reports || live.pins.any { it.mine })) reports(live, desk, true)
+    item {
+        var open by remember { mutableStateOf(false) }
+        Item({ Text(t("How to search safely")) }, Modifier.clickable { open = !open }, leadingContent = { Icon(Icons.Default.HealthAndSafety, null) }, trailingContent = { Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null) })
+        if (open) for (tip in listOf("Don’t go alone, and tell someone where you are heading.", "Take a charged phone, a torch, water and a high-visibility vest.", "Look into thickets, ditches, sheds and under cars. Stop now and then, call their name, and listen.",
+            "If you find an object, don’t touch it. Photograph it, report it, and call 112.", "Only enter private land with permission.", "If you find them: call 112, stay with them, keep them warm. Don’t post photos of them."))
+            Text(t(tip), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** What waits for a decision comes first. */
+fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
+    if (title) item { Heading(t("Reports")) }
+    if (live.pins.isEmpty()) item { Text(t("No reports yet"), Modifier.padding(16.dp)) }
+    val (waiting, rest) = live.pins.partition { it.status == "open" }
+    if (live.staff && waiting.isNotEmpty()) item { Heading(t("To be checked") + " · " + waiting.size) }
+    @Composable fun row(p: Pin) = Item({ Text(p.text?.ifEmpty { null } ?: t(pinNames[p.type] ?: "Other"), maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.show(p); desk.sheet(false) },
+        supportingContent = { Text(time(p.t) + (pinStates[p.status]?.let { " · " + t(it) } ?: "")) },
+        leadingContent = { Icon(pinIcons[p.type] ?: Icons.Default.Info, t(pinNames[p.type] ?: "Other"), tint = if (p.type == "sos" && p.status == "open") MaterialTheme.colorScheme.error else LocalContentColor.current) },
+        trailingContent = { if (p.photo != null) Icon(Icons.Default.Image, t("Photo")) })
+    items(waiting, { "pin" + it.id }) { row(it) }
+    if (live.staff && waiting.isNotEmpty() && rest.isNotEmpty()) item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
+    items(rest, { "pin" + it.id }) { row(it) }
+}
+
+/** One report with everything that can be decided about it. The decision comes before the picture. */
+@Composable fun PinDetail(live: Live, p: Pin, desk: Desk) {
+    val model = LocalModel.current; val go = starter(); var asking by remember { mutableStateOf<String?>(null) }
+    fun set(status: String) = model.launch { change("pins", p.id, status) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) { IconButton({ desk.pin = null }, Modifier.padding(horizontal = 4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) }; Text(t(pinNames[p.type] ?: "Other"), style = MaterialTheme.typography.titleLarge) }
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
+            if (!p.text.isNullOrEmpty()) Text(p.text!!, style = MaterialTheme.typography.bodyLarge)
+            Hint(time(p.t) + (p.author?.let { " · " + who(it) } ?: "") + (pinStates[p.status]?.let { " · " + t(it) } ?: ""))
+            if (p.quiet) Hint(t("Only the organisers and the sender know about this."))
+            if (live.staff) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (p.status != "verified") Button({ set("verified") }, Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t("Confirm")) }
+                    if (p.status != "rejected") OutlinedButton({ set("rejected") }, Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.Close, null); Spacer(Modifier.width(8.dp)); Text(t("Rule out")) }
+                }
+                if (p.status != "done") FilledTonalButton({ set("done") }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(t(if (p.type == "sos") "Resolved" else "Settled")) }
+            } else if (p.mine && p.type == "sos" && p.status != "done") Big(t("Resolved")) { set("done") }
+            Photo(p.photo, 420.dp)
+        }
+        if (live.staff && p.quiet) Go(t("Tell everyone"), Icons.Default.Campaign) { asking = "tell" }
+        val lat = p.lat; val lng = p.lng
+        if (lat != null && lng != null) {
+            Go(t("On map"), Icons.Default.Map) { desk.look(LatLng(lat, lng)) }
+            Go(t("Directions"), Icons.Default.Directions) { go(web("geo:$lat,$lng?q=$lat,$lng")) }
+        }
+        if (live.staff || p.mine) Go(t("Delete"), Icons.Default.Delete, danger = true) { asking = "delete" }
+    }
+    if (asking == "tell") Confirm(t("Tell everyone"), t("Every searcher sees that somebody was found, but not where. This can’t be undone."), t("Tell everyone"), close = { asking = null }) { model.launch { act("POST", "pins/${p.id}/tell") } }
+    if (asking == "delete") Confirm(t("Delete"), t("This can’t be undone."), t("Delete"), true, { asking = null }) { model.launch { if (act("DELETE", "pins/${p.id}")) desk.pin = null } }
+}
+
+fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
+    val active = live.info.status == "active"; val runs = live.staff && active
+    if (live.areas.isEmpty() && live.tasks.isEmpty() && !runs) item { Item({ Text(t("No tasks")) }, supportingContent = { Text(t("When the team posts one, you can take it on here.")) }) }
+    if (live.areas.isNotEmpty() || runs) {
+        item { Heading(t("Search an area")) }
+        items(live.areas, { "area" + it.id }) { JobRow(live, "areas", it, shares[it.id] ?: 0, desk) }
+        if (runs) item { Go(t("Draw an area on the map"), Icons.Default.Draw) { desk.draw(false) } }
+    }
+    if (live.tasks.isNotEmpty() || runs) {
+        item { Heading(t("Help in other ways")) }
+        items(live.tasks, { "task" + it.id }) { JobRow(live, "tasks", it, null, desk) }
+        if (runs) item {
+            val model = LocalModel.current; var adding by remember { mutableStateOf(false) }
+            Go(t("Add a task"), Icons.Default.Add) { adding = true }
+            if (adding) Prompt(t("Add a task"), t("Add a task"), "", t("Add"), 2, close = { adding = false }) { x -> model.launch { act("POST", "tasks") { put("text", x) } } }
+        }
+    }
+    val shown = if (live.staff) live.grounds else emptyList()
+    if (shown.isNotEmpty() || (live.can.ground && active)) {
+        item { Heading(t("Searched without the app")) }
+        if (active) item { Go(t("Mark it on the map"), Icons.Default.Draw) { desk.draw(true) } }
+        items(shown, { "ground" + it.id }) { g ->
+            val model = LocalModel.current; var asking by remember { mutableStateOf(false) }
+            Item({ Text(g.note.orEmpty()) }, Modifier.clickable { desk.look(g.polygon) }, supportingContent = { Text(t("{n} people", "n" to g.people) + " · " + time(g.t ?: 0.0)) }, trailingContent = {
+                Row { if (g.status == "open") FilledTonalButton({ model.launch { act("PATCH", "grounds/${g.id}") } }) { Text(t("Confirm")) }; IconButton({ asking = true }) { Icon(Icons.Default.Delete, t("Delete")) } }
+            })
+            if (asking) Confirm(t("Delete"), g.note, t("Delete"), true, { asking = false }) { model.launch { act("DELETE", "grounds/${g.id}") } }
+        }
+    }
+}
+@Composable private fun JobRow(live: Live, kind: String, j: Job, share: Int?, desk: Desk) {
+    val model = LocalModel.current; var asking by remember { mutableStateOf(false) }
+    fun set(status: String) = model.launch { change(kind, j.id, status) }
+    val state = when { j.status == "done" -> t("Done"); j.status != "taken" -> ""; j.mine -> t("You took it"); else -> j.who?.let(::who) ?: t("Taken") }
+    val line = listOf(share?.let { t("{n}% covered", "n" to it) }.orEmpty(), state).filter { it.isNotEmpty() }.joinToString(" · ")
+    Item({ Text(j.name ?: j.text.orEmpty()) }, if (j.polygon != null) Modifier.clickable { desk.look(j.polygon!!) } else Modifier,
+        leadingContent = { if (share != null) CircularProgressIndicator({ share / 100f }, Modifier.size(28.dp)) else Icon(if (j.status == "done") Icons.Default.CheckCircle else Icons.Default.TaskAlt, null) },
+        supportingContent = {
+            Column {
+                if (line.isNotEmpty()) Text(line)
+                if (live.info.status == "active") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (j.status == "open") FilledTonalButton({ if (model.joined) set("taken") else model.asking = Model.Ask.JOIN }) { Text(t("I’ll take it")) }
+                    else if (j.mine || live.staff) { if (j.status == "taken") Button({ set("done") }) { Text(t("Done")) }; OutlinedButton({ set("open") }) { Text(t("Give back")) } }
+                }
+            }
+        },
+        trailingContent = { if (live.staff && j.status != "taken") IconButton({ asking = true }) { Icon(Icons.Default.Delete, t("Delete")) } })
+    if (asking) Confirm(t("Delete"), j.name ?: j.text, t("Delete"), true, { asking = false }) { model.launch { act("DELETE", "$kind/${j.id}") } }
+}
+
+private fun Model.role(id: String, role: String?) = launch { act("POST", "roles") { put("user_id", id); put("role", role) } }
+
+/** Everybody around the search: who asks to join, who is out there, who offered something, and who runs it. */
+fun LazyListScope.people(live: Live, desk: Desk) {
+    val (asking, team) = live.team.partition { it.role == "pending" }
+    if (asking.isNotEmpty()) {
+        item { Heading(t("Asking to join")) }
+        items(asking, { "ask" + it.user_id }) { m ->
+            val model = LocalModel.current
+            Item({ Text(who(m.name)) }, supportingContent = m.phone?.let { { Text(it) } }, leadingContent = { Face(m.avatar, 40.dp) },
+                trailingContent = { Row { Button({ model.role(m.user_id, "trusted") }) { Text(t("Let in")) }; IconButton({ model.role(m.user_id, null) }) { Icon(Icons.Default.Close, t("Refuse")) } } })
+        }
+    }
+    item { Heading(t("On the ground") + " · " + live.stats.live) }
+    if (live.searchers.isEmpty()) item { Text(t("Nobody is searching right now"), Modifier.padding(16.dp)) }
+    items(live.searchers.sortedWith(compareByDescending<Searcher> { it.live }.thenByDescending { it.t }).take(100), { "out" + it.id }) { s ->
+        val member = live.team.firstOrNull { it.user_id == s.user_id }; val battery = s.battery
+        Item({ Text(s.name?.let(::who) ?: t("Volunteer")) }, Modifier.clickable { desk.look(LatLng(s.lat, s.lng)) },
+            supportingContent = {
+                Column {
+                    Text(if (s.live) listOf(if (s.people > 1) t("{n} people", "n" to s.people) else "", km(s.meters)).filter { it.isNotEmpty() }.joinToString(" · ") else t("no signal, {when}", "when" to time(s.t)))
+                    if (battery != null && battery <= 20) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.BatteryAlert, null, Modifier.size(16.dp), MaterialTheme.colorScheme.error); Text("$battery%", color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            leadingContent = { Icon(Icons.Default.Circle, null, Modifier.size(14.dp), androidx.compose.ui.res.colorResource(if (s.live) R.color.live else R.color.gone)) },
+            trailingContent = { Row { Call(s.phone); s.user_id?.let { RoleMenu(live, it, member?.role, member?.account == 1) } } })
+    }
+    item { Heading(t("Offers of help") + " · " + live.offers.size) }
+    item("query") { if (live.offers.isEmpty()) Text(t("Offers appear here as people volunteer."), Modifier.padding(16.dp)) else Box(Modifier.padding(horizontal = 16.dp)) { Field(desk.query, { desk.query = it }, t("What do you need?")) } }
+    fun away(o: Help) = Geo.distance(live.info.seen_lat, live.info.seen_lng, o.lat, o.lng)
+    items(live.offers.filter { it.text.contains(desk.query.trim(), true) }.sortedWith(compareBy<Help> { it.status == "contacted" }.thenBy(::away)), { "offer" + it.id }) { o ->
+        val model = LocalModel.current; val done = o.status == "contacted"
+        Item({ Text(o.text, maxLines = 3, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.look(LatLng(o.lat, o.lng)) }, supportingContent = { Text(who(o.name) + " · " + km(away(o)) + if (done) " · " + t("contacted") else "") },
+            trailingContent = { Row { Call(o.phone); IconButton({ model.launch { change("offers", o.id, if (done) "open" else "contacted") } }) { Icon(if (done) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, t(if (done) "Not contacted yet" else "Mark as contacted")) } } })
+    }
+    item { Heading(t("Team")) }
+    items(team, { "team" + it.user_id }) { m ->
+        Item({ Text(who(m.name)) }, supportingContent = { Text(t(roleNames[m.role] ?: "Volunteer")) }, leadingContent = { Face(m.avatar, 40.dp) }, trailingContent = { Row { Call(m.phone); RoleMenu(live, m.user_id, m.role, m.account == 1) } })
+    }
+    item { Go(t("Invite"), Icons.Default.PersonAdd) { desk.open("invite") } }
+}
+
+/** Gives somebody who is already here another role in this search. Moderators may only approve and ban; the team belongs to the admins. */
+@Composable private fun RoleMenu(live: Live, id: String, current: String?, account: Boolean) {
+    val model = LocalModel.current; val admin = live.role == "admin"; val team = current == "admin" || current == "moderator"
+    var open by remember { mutableStateOf(false) }; var banning by remember { mutableStateOf(false) }
+    if (!admin && team) return
+    Box {
+        IconButton({ open = true }) { Icon(Icons.Default.MoreVert, t("Change role")) }
+        DropdownMenu(open, { open = false }) {
+            @Composable fun line(label: String, role: String?, enabled: Boolean = true) = DropdownMenuItem({ Text(t(label)) }, { open = false; if (role == "blocked") banning = true else model.role(id, role) }, enabled = enabled)
+            if (admin) {
+                if (current != "admin") line("Make admin", "admin", account)
+                if (current != "moderator") line("Make moderator", "moderator", account)
+                if (!account) Hint(t("They can only join the team once they have registered."), Modifier.padding(horizontal = 12.dp).widthIn(max = 240.dp))
+            }
+            if (current != "trusted" && !team) line("Approve as volunteer", "trusted")
+            if (current != null) line(if (current == "blocked") "Lift the ban" else "Make regular volunteer", null)
+            if (current != "blocked") line("Ban from this search", "blocked")
+        }
+    }
+    if (banning) Confirm(t("Ban from this search"), null, t("Ban from this search"), true, { banning = false }) { model.role(id, "blocked") }
+}
+
+@Serializable private data class Pending(val id: String, val role: String, val name: String, val expires: Double)
+@Serializable private data class Made(val code: String? = null)
+private val hints = mapOf("volunteer" to "Anyone can use it, as often as needed.", "trusted" to "Sees protected details too. A whole group can use it for 7 days, so only send it to people you trust.",
+    "moderator" to "Edits details and checks reports. For one person, within 7 days.", "admin" to "Manages everything, including the team. For one person, within 7 days.")
+
+/** Access by link, for people with or without an account. The server ties the role to the link. */
+@Composable fun Invite(live: Live, close: () -> Unit) {
+    val model = LocalModel.current; val go = starter(); val id = live.info.id
+    var role by remember { mutableStateOf("volunteer") }; var open by remember { mutableStateOf(emptyList<Pending>()) }
+    var links by remember { mutableStateOf(mapOf("volunteer" to model.server.url("/s/$id"))) } // the address of the search: nothing is created for it
+    suspend fun load() { try { open = model.get("/api/cases/$id/invites") } catch (_: ApiError) {} }
+    LaunchedEffect(Unit) { load() }
+    Page(t("Invite"), close) { padding ->
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 16.dp)) {
+            for (r in if (live.role == "admin") listOf("volunteer", "trusted", "moderator", "admin") else listOf("volunteer", "trusted"))
+                Item({ Text(t(roleNames[r] ?: "Volunteer")) }, Modifier.clickable { role = r }, supportingContent = { Text(t(hints[r]!!)) }, leadingContent = { RadioButton(r == role, { role = r }) })
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            val url = links[role]
+            if (url == null) Box(Modifier.padding(16.dp)) { Big(t("Create a link")) { val wanted = role; model.launch { attempt { decode<Made>(server.post("/api/cases/$id/invites") { put("role", wanted) }).code?.let { links = links + (wanted to server.url("/join/$it")) } }; load() } } }
+            else {
+                QR(url)
+                Go(t("Share"), Icons.Default.Share) { go(shared(t("Help find {name}", "name" to live.info.name) + " " + url)) }
+                CopyLink(url)
+            }
+            if (open.isNotEmpty()) Heading(t("Open invitations"))
+            for (l in open) Item({ Text(t(roleNames[l.role] ?: "Volunteer")) }, supportingContent = { Text(who(l.name) + " · " + t("until {when}", "when" to time(l.expires))) },
+                trailingContent = { OutlinedButton({ model.launch { if (act("DELETE", "invites/${l.id}")) { links = links.filterKeys { it == "volunteer" }; load() } } }) { Text(t("Withdraw")) } })
+        }
+    }
+}
+
+@Serializable private data class Entry(val text: String, val detail: String = "", val name: String = "", val t: Double, val target: String? = null)
+@Composable fun LogPage(close: () -> Unit) {
+    val model = LocalModel.current; var list by remember { mutableStateOf(emptyList<Entry>()) }
+    LaunchedEffect(Unit) { model.attempt { list = model.get("/api/cases/${model.caseId}/log") } }
+    Page(t("Log"), close) { padding ->
+        androidx.compose.foundation.lazy.LazyColumn(contentPadding = padding) {
+            items(list) { e -> Item({ Text(who(e.name) + " " + t(e.text, "detail" to t(e.detail)) + (e.target?.let { ": " + who(it) } ?: "")) }, supportingContent = { Text(time(e.t)) }) }
+        }
+    }
+}
