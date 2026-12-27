@@ -80,7 +80,7 @@ private val kinds = listOf(
 
     Page(t(when (type) { "sos" -> "Are you in trouble?"; "found" -> "I found them"; else -> "What are you reporting?" }), close) { padding ->
         val kind = type
-        if (kind == null) Column(Modifier.verticalScroll(rememberScrollState()).padding(padding)) { for ((id, label, icon) in kinds) Go(t(label), icon) { type = id } }
+        if (kind == null) Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(16.dp, 8.dp)) { Panel { for ((id, label, icon) in kinds) Go(t(label), icon) { type = id } } }
         else Form(padding) {
             if (kind == "sos" || kind == "found") Emergency()
             Place(live, here(live)) { at = it }

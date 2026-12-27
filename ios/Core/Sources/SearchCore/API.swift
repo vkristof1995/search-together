@@ -33,7 +33,8 @@ public final class HTTPServer: Server {
         live = URLSession(configuration: c)
     }
 
-    public func url(_ path: String) -> URL { URL(string: path, relativeTo: base)!.absoluteURL }
+    /// The server may live under a path of its own (https://example.org/search), so the path is added to the address.
+    public func url(_ path: String) -> URL { URL(string: base.absoluteString.trimmingCharacters(in: ["/"]) + path)! }
 
     public func send(_ method: String, _ path: String, _ body: Data?) async throws -> Data {
         var r = URLRequest(url: url(path))

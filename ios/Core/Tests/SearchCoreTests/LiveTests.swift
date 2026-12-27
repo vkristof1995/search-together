@@ -65,3 +65,9 @@ private final class Refusing: Server, @unchecked Sendable {
     #expect(await box.flush(to: server) == ["no"])
     #expect(await box.count == 0)
 }
+
+@Test func aServerMayLiveUnderAPath() {
+    for (base, whole) in [("https://example.org", "https://example.org/api/me"), ("https://example.org:10/st/", "https://example.org:10/st/api/me")] {
+        #expect(HTTPServer(base: URL(string: base)!, userAgent: "t").url("/api/me").absoluteString == whole)
+    }
+}
