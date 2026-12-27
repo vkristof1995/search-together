@@ -51,7 +51,7 @@ struct Face: View {
     let photo: String?, size: CGFloat
     var body: some View {
         AsyncImage(url: photo.map { model.server.url("/photos/\($0)") }) { $0.resizable().scaledToFill() } placeholder: {
-            Image(systemName: "person.fill").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity).background(.quaternary)
+            Image(systemName: "person.fill").font(.system(size: size * 0.42)).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity).background(.quaternary)
         }
         .frame(width: size, height: size).clipShape(.circle).accessibilityHidden(true)
     }
@@ -75,21 +75,29 @@ struct Home: View {
     var body: some View {
         NavigationStack {
             List {
-                if !model.online { Label(t("Can’t reach the server"), systemImage: "wifi.slash").foregroundStyle(.secondary) }
+                if !model.online {
+                    HStack(spacing: 14) {
+                        Image(systemName: "wifi.slash").font(.title2).foregroundStyle(.orange).frame(width: 34).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) { Text(t("Can’t reach the server")).font(.headline); Text(t("The app keeps trying by itself.")).font(.subheadline).foregroundStyle(.secondary); if let why = model.trouble { Text(why).font(.footnote).foregroundStyle(.secondary) } }
+                        Spacer()
+                        Button(t("Try again")) { Task { await model.refresh() } }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    }.padding(.vertical, 4)
+                }
                 if let n = model.found { Label { Text(t("People found so far: {n}", ["n": n])) } icon: { Image(systemName: "heart.fill").foregroundStyle(.green) }.font(.headline) }
                 Section {
                     ForEach(model.list.filter { $0.status == "active" }) { c in
                         Button { model.open(c.id) } label: {
                             HStack(spacing: 14) {
-                                Face(photo: c.photo, size: 60)
+                                Face(photo: c.photo, size: 72)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(c.name + (c.age.map { ", \($0)" } ?? "")).font(.headline)
                                     Text(t("Last seen {when}", ["when": when(c.seen_at)])).font(.subheadline).foregroundStyle(.secondary)
                                     if !c.seen_place.isEmpty { Text(c.seen_place).font(.subheadline).foregroundStyle(.secondary) }
+                                    if c.listed == false { Text(t("Waiting for approval")).font(.footnote.weight(.medium)).foregroundStyle(.orange) }
                                 }
                                 Spacer()
-                                if c.listed == false { Text(t("Waiting for approval")).font(.footnote).foregroundStyle(.orange) }
-                                if c.live > 0 { Label("\(c.live)", systemImage: "figure.walk").font(.subheadline.weight(.semibold)).foregroundStyle(.green) }
+                                if c.live > 0 { Label("\(c.live)", systemImage: "figure.walk").labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold)).foregroundStyle(.green).padding(.horizontal, 10).padding(.vertical, 5).background(.green.opacity(0.14), in: .capsule).fixedSize().accessibilityLabel(t("Searching") + ": \(c.live)") }
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
                             }.padding(.vertical, 4).contentShape(.rect)
                         }.buttonStyle(.plain)
                     }
@@ -130,38 +138,40 @@ struct Join: View {
     @State private var phone = ""
     @State private var anonymous = false
     @State private var accepted = false
-    @State private var busy = false
     @State private var signIn = false
 
     var body: some View {
         NavigationStack {
             Form {
+                Section { Hero(title: t("Help with the search"), text: t("No account needed. Say who you are, and you can start.")) }
                 Section {
-                    if !anonymous { TextField(t("Your name"), text: $name).textContentType(.name) }
-                    Toggle(t("Anonymously"), isOn: $anonymous.animation())
+                    if !anonymous { Row(icon: "person") { TextField(t("Your name"), text: $name).textContentType(.name) } }
+                    Row(icon: "eye.slash") { Toggle(t("Anonymously"), isOn: $anonymous.animation()) }
                 }
-                Section { TextField(t("Phone number"), text: $phone).textContentType(.telephoneNumber).keyboardType(.phonePad) }
+                Section { Row(icon: "phone") { TextField(t("Phone number"), text: $phone).textContentType(.telephoneNumber).keyboardType(.phonePad) } }
                     footer: { Text(t("Only the team of this search can see it, to reach you in an emergency.")) }
-                Section { Toggle(t("I accept the terms and the privacy notice"), isOn: $accepted); TermsLinks() }
-                Section { Button(t("I already have an account")) { signIn = true } }
-            }
-            .navigationTitle(t("Join")).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(t("Join")) {
-                        busy = true
-                        Task {
-                            if model.terms.isEmpty { await model.refresh() }
-                            if await model.join(name: name, anonymous: anonymous, phone: phone) { if let id = model.caseId { model.open(id) }; dismiss() }
-                            busy = false
-                        }
-                    }.disabled(busy || !accepted || (!anonymous && name.trimmingCharacters(in: .whitespaces).isEmpty))
+                Section { Agree(accepted: $accepted) }
+                Section {
+                    Big(label: t("Join")) {
+                        if model.terms.isEmpty { await model.refresh() }
+                        if await model.join(name: name, anonymous: anonymous, phone: phone) { if let id = model.caseId { model.open(id) }; dismiss() }
+                    }.disabled(!accepted || (!anonymous && name.trimmingCharacters(in: .whitespaces).isEmpty))
+                    Button(t("I already have an account")) { signIn = true }.quiet()
                 }
             }
+            .scrollDismissesKeyboard(.interactively).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { dismiss() } } }
             .navigationDestination(isPresented: $signIn) { Account(register: false) { dismiss() } }
             .overlay(alignment: .top) { Toast() }
         }
+    }
+}
+
+struct Agree: View {
+    @Binding var accepted: Bool
+    var body: some View {
+        Row(icon: "checkmark.shield") { Toggle(t("I accept the terms and the privacy notice"), isOn: $accepted) }
+        Group { TermsLinks() }.font(.subheadline)
     }
 }
 
@@ -171,10 +181,11 @@ struct Terms: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section { Hero(icon: "checkmark.shield", title: t("Terms and privacy"), text: t("They have changed. Please read them before you go on.")) }
                 Section { TermsLinks() }
-                Button(t("I accept the terms and the privacy notice")) { Task { if await model.acceptTerms() { dismiss() } } }
-            }.navigationTitle(t("Terms and privacy")).navigationBarTitleDisplayMode(.inline)
-        }.presentationDetents([.medium])
+                Section { Big(label: t("I accept")) { if await model.acceptTerms() { dismiss() } } }
+            }.navigationBarTitleDisplayMode(.inline)
+        }.presentationDetents([.medium, .large])
     }
 }
 
@@ -187,27 +198,31 @@ struct Account: View {
     @State private var email = ""
     @State private var password = ""
     @State private var accepted = false
+    @State private var signIn = false
     var body: some View {
         let agree = register && !model.joined // who has joined already accepted them
         Form {
-            if let note { Text(note) }
-            if register { TextField(t("Your name"), text: $name).textContentType(.name) }
-            TextField(t("E-mail"), text: $email).textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField(t("Password"), text: $password).textContentType(register ? .newPassword : .password)
-            if agree { Toggle(t("I accept the terms and the privacy notice"), isOn: $accepted); TermsLinks() }
-            Button(register ? t("Register") : t("Sign in")) {
-                Task {
+            Section { Hero(title: register ? t("Create an account") : t("Welcome back"), text: note ?? (register ? t("With an account you can start a search and use all your devices.") : t("Sign in to go on where you left off."))) }
+            Section {
+                if register { Row(icon: "person") { TextField(t("Your name"), text: $name).textContentType(.name) } }
+                Row(icon: "envelope") { TextField(t("E-mail"), text: $email).textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled() }
+                Password(label: t("Password"), text: $password, new: register)
+            } footer: { if register { Text(t("At least 10 characters. A few random words are easy to remember.")) } }
+            if agree { Section { Agree(accepted: $accepted) } }
+            Section {
+                Big(label: register ? t("Register") : t("Sign in")) {
                     var body: [String: any Sendable] = ["email": email, "password": password]
                     if register { body["name"] = name }
                     if await model.account(register ? "/api/register" : "/api/login", body) { done() }
+                }.disabled(email.isEmpty || password.isEmpty || (agree && !accepted))
+                if register { Button(t("I already have an account")) { signIn = true }.quiet() }
+                if !register, model.mail {
+                    Button(t("Forgotten password")) { Task { if await model.attempt({ try await model.server.post("/api/forgot", ["email": email]) }) { model.toast = t("If this address has an account, a link is on its way. It works for an hour.") } } }.disabled(email.isEmpty).quiet()
                 }
-            }.disabled(email.isEmpty || password.isEmpty || (agree && !accepted))
-            if register { NavigationLink(t("I already have an account")) { Account(register: false, done: done) } }
-            if !register, model.mail {
-                Button(t("Forgotten password")) { Task { if await model.attempt({ try await model.server.post("/api/forgot", ["email": email]) }) { model.toast = t("If this address has an account, a link is on its way. It works for an hour.") } } }.disabled(email.isEmpty)
             }
         }
-        .navigationTitle(register ? t("Register") : t("Sign in"))
+        .scrollDismissesKeyboard(.interactively).navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $signIn) { Account(register: false, done: done) }
         .onAppear { if model.me?.anon != true { name = model.me?.name ?? "" } }
     }
 }
@@ -221,25 +236,34 @@ struct Profile: View {
         NavigationStack {
             Form {
                 if model.joined {
-                    Section { NavigationLink { EditMe() } label: { LabeledContent(t("Your name"), value: model.me?.anon == true ? t("Anonymous") : model.me?.name ?? "") }
+                    Section { NavigationLink { EditMe() } label: {
+                        HStack(spacing: 14) {
+                            Face(photo: model.me?.anon == true ? nil : model.me?.avatar, size: 60)
+                            VStack(alignment: .leading, spacing: 2) { Text(model.me?.anon == true ? t("Anonymous") : model.me?.name ?? "").font(.title3.weight(.semibold)); Text(t("Edit profile")).font(.subheadline).foregroundStyle(.secondary) }
+                        }.padding(.vertical, 4) } }
+                    Section {
                         if let e = model.me?.email {
-                            NavigationLink { Secret(kind: .email) } label: { LabeledContent(t("E-mail"), value: e) }
+                            NavigationLink { Secret(kind: .email) } label: { LabeledContent { Text(e).lineLimit(1).truncationMode(.middle) } label: { Entry(t("E-mail"), "envelope.fill", .blue) } }
                             if model.me?.verified != true, model.mail { Button(t("Send the link again")) { Task { if await model.attempt({ try await model.server.post("/api/me/verify") }) { model.toast = t("Sent. Check your e-mail.") } } } }
-                            NavigationLink(t("Change password")) { Secret(kind: .password) }
-                            NavigationLink(t("Signed-in devices")) { Devices() }
-                            NavigationLink(t("Use on another device")) { DeviceLink() }
+                            NavigationLink { Secret(kind: .password) } label: { Entry(t("Change password"), "lock.fill", .gray) }
+                            NavigationLink { Devices() } label: { Entry(t("Signed-in devices"), "laptopcomputer.and.iphone", .indigo) }
+                            NavigationLink { DeviceLink() } label: { Entry(t("Use on another device"), "qrcode", .teal) }
                             Button(t("Sign out")) { Task { await model.signOut(); dismiss() } }
                         } }
                     if model.me?.email == nil {
-                        Section { NavigationLink(t("Register")) { Account(register: true) { dismiss() } }; NavigationLink(t("Sign in")) { Account(register: false) { dismiss() } } }
+                        Section { NavigationLink { Account(register: true) { dismiss() } } label: { Entry(t("Create an account"), "person.badge.plus", .blue) }; NavigationLink { Account(register: false) { dismiss() } } label: { Entry(t("I already have an account"), "person.crop.circle", .gray) } }
                             footer: { Text(t("Without an account you can’t get this profile back.")) }
                     }
-                    Section { NavigationLink(t("Notifications")) { Notifications() } }
-                    if model.me?.admin == true { Section { NavigationLink(t("Operators")) { Operators() } } }
-                    if model.me?.admin != true { Section { NavigationLink(t("Operator key")) { Secret(kind: .key) } } }
+                    Section { NavigationLink { Notifications() } label: { Entry(t("Notifications"), "bell.fill", .red) } }
+                    if model.me?.admin == true { Section { NavigationLink { Operators() } label: { Entry(t("Operators"), "person.2.fill", .purple) } } }
+                    if model.me?.admin != true { Section { NavigationLink { Secret(kind: .key) } label: { Entry(t("Operator key"), "key.fill", .orange) } } }
                     Section { FileButton(title: t("Download my data"), icon: "square.and.arrow.down", path: "/api/me/data", name: "my-data.json"); Button(t("Delete my profile"), role: .destructive) { deleting = true } }
                 } else {
-                    Section { Button(t("Join")) { dismiss(); model.asking = .join }; NavigationLink(t("Sign in")) { Account(register: false) { dismiss() } } }
+                    Section { Hero(title: t("Help with the search"), text: t("No account needed. Say who you are, and you can start.")) }
+                    Section { Big(label: t("Join")) { dismiss(); model.asking = .join } }
+                    Section {
+                        NavigationLink { Account(register: false) { dismiss() } } label: { Row(icon: "person.crop.circle") { Text(t("I already have an account")) } }
+                    }
                 }
                 Section {
                     PasteButton(payloadType: String.self) { list in

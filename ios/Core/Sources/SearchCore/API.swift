@@ -41,7 +41,7 @@ public final class HTTPServer: Server {
         r.httpBody = body
         if path == "/api/photos" { r.timeoutInterval = 120 }
         let data: Data, response: URLResponse
-        do { (data, response) = try await session.data(for: r) } catch { throw APIError.offline }
+        do { (data, response) = try await session.data(for: r) } catch { throw APIError(code: nil, message: APIError.offline.message, params: ["why": error.localizedDescription]) }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {
             let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]

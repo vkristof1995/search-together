@@ -1,12 +1,14 @@
 package app
 
 import android.content.ClipboardManager
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,14 +37,15 @@ import kotlinx.serialization.json.put
     var anonymous by rememberSaveable { mutableStateOf(false) }; var accepted by rememberSaveable { mutableStateOf(false) }
     var signIn by rememberSaveable { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }
     if (signIn) return Account(false, { signIn = false }, close)
-    Page(t("Join"), close) { padding ->
+    Page(t("Join"), close, hero = true) { padding ->
         Form(padding) {
+            Hero(t("Help with the search"), t("No account needed. Say who you are, and you can start."))
             Toggle(t("Anonymously"), anonymous) { anonymous = it }
-            if (!anonymous) Field(name, { name = it }, t("Your name"))
-            Field(phone, { phone = it }, t("Phone number"), KeyboardType.Phone, hint = t("Only the team of this search can see it, to reach you in an emergency."))
+            if (!anonymous) Field(name, { name = it }, t("Your name"), icon = Icons.Outlined.Person)
+            Field(phone, { phone = it }, t("Phone number"), KeyboardType.Phone, hint = t("Only the team of this search can see it, to reach you in an emergency."), icon = Icons.Outlined.Phone)
             Toggle(t("I accept the terms and the privacy notice"), accepted) { accepted = it }
             TermsLinks()
-            Big(t("Join"), !busy && accepted && (anonymous || name.isNotBlank())) { scope.launch { busy = true; if (model.join(name, anonymous, phone)) close(); busy = false } }
+            Big(t("Join"), accepted && (anonymous || name.isNotBlank()), busy = busy) { scope.launch { busy = true; if (model.join(name, anonymous, phone)) close(); busy = false } }
             TextButton({ signIn = true }, Modifier.fillMaxWidth()) { Text(t("I already have an account")) }
         }
     }
@@ -60,18 +63,18 @@ import kotlinx.serialization.json.put
     val model = LocalModel.current; val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf(model.me?.takeIf { !it.anon }?.name.orEmpty()) }
     var email by rememberSaveable { mutableStateOf("") }; var password by remember { mutableStateOf("") }
-    val title = t(if (register) "Register" else "Sign in")
-    Page(title, close) { padding ->
+    var busy by remember { mutableStateOf(false) }
+    Page(t(if (register) "Register" else "Sign in"), close, hero = true) { padding ->
         Form(padding) {
-            if (note != null) Text(note)
-            if (register) Field(name, { name = it }, t("Your name"))
-            Field(email, { email = it }, t("E-mail"), KeyboardType.Email)
+            Hero(t(if (register) "Create an account" else "Welcome back"), if (!register) t("Sign in to go on where you left off.") else note ?: t("With an account you can start a search and use all your devices."))
+            if (register) Field(name, { name = it }, t("Your name"), icon = Icons.Outlined.Person)
+            Field(email, { email = it }, t("E-mail"), KeyboardType.Email, icon = Icons.Outlined.Email)
             Field(password, { password = it }, t("Password"), KeyboardType.Password, hint = if (register) t("At least 10 characters. A few random words are easy to remember.") else null)
             val agree = register && !model.joined // who has joined already accepted them
             if (agree) { Toggle(t("I accept the terms and the privacy notice"), accepted) { accepted = it }; TermsLinks() }
-            Big(title, (!agree || accepted) && email.isNotBlank() && password.isNotEmpty()) { scope.launch { if (model.account(register, name, email.trim(), password)) done() } }
+            Big(t(if (register) "Register" else "Sign in"), (!agree || accepted) && email.isNotBlank() && password.isNotEmpty(), busy = busy) { scope.launch { busy = true; if (model.account(register, name, email.trim(), password)) done(); busy = false } }
             if (register) TextButton({ register = false }, Modifier.fillMaxWidth()) { Text(t("I already have an account")) }
-            if (!register && model.mail) TextButton({ model.launch { if (attempt { server.post("/api/forgot") { put("email", email.trim()) } }) toast = t("If this address has an account, a link is on its way. It works for an hour.") } }, enabled = email.isNotBlank()) { Text(t("Forgotten password")) }
+            if (!register && model.mail) TextButton({ model.launch { if (attempt { server.post("/api/forgot") { put("email", email.trim()) } }) toast = t("If this address has an account, a link is on its way. It works for an hour.") } }, Modifier.fillMaxWidth(), enabled = email.isNotBlank()) { Text(t("Forgotten password")) }
         }
     }
 }
@@ -93,8 +96,11 @@ import kotlinx.serialization.json.put
     Page(t("Profile"), close) { padding ->
         Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 16.dp)) {
             val me = model.me; val account = me?.email != null
-            if (model.joined) Go(if (me?.anon == true) t("Anonymous") else me?.name.orEmpty(), Icons.Default.Person, me?.phone) { page = "me" }
-            else Go(t("Join"), Icons.Default.PersonAdd) { close(); model.asking = Model.Ask.JOIN }
+            if (model.joined) Item({ Text(if (me?.anon == true) t("Anonymous") else me?.name.orEmpty(), style = MaterialTheme.typography.titleLarge) }, Modifier.clickable { page = "me" }, supportingContent = { Text(t("Edit profile")) }, leadingContent = { Face(me?.avatar?.takeIf { !me.anon }, 64.dp) })
+            else Column(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp)) {
+                Hero(t("Help with the search"), t("No account needed. Say who you are, and you can start."))
+                Big(t("Join")) { close(); model.asking = Model.Ask.JOIN }
+            }
             if (account) {
                 Go(me.email!!, Icons.Default.Email, t("Change e-mail address")) { page = "email" }
                 if (!me.verified && model.mail) Go(t("Send the link again"), Icons.Default.MarkEmailUnread) { model.launch { if (attempt { server.post("/api/me/verify") }) toast = t("Sent. Check your e-mail.") } }
@@ -104,7 +110,7 @@ import kotlinx.serialization.json.put
                 Go(t("Sign out"), Icons.AutoMirrored.Filled.Logout) { model.launch { signOut() }; close() }
             } else {
                 if (model.joined) Go(t("Register"), Icons.Default.PersonAdd, t("Without an account you can’t get this profile back.")) { page = "register" }
-                Go(t("Sign in"), Icons.AutoMirrored.Filled.Login) { page = "signin" }
+                Go(t(if (model.joined) "Sign in" else "I already have an account"), Icons.AutoMirrored.Filled.Login) { page = "signin" }
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Go(t("I have an invitation"), Icons.Default.ContentPaste, t("Copy the link you received, then paste it here.")) {
@@ -147,7 +153,7 @@ import kotlinx.serialization.json.put
     val model = LocalModel.current
     var email by rememberSaveable { mutableStateOf("") }; var old by remember { mutableStateOf("") }; var new by remember { mutableStateOf("") }
     val title = when (kind) { "password" -> "Change password"; "email" -> "Change e-mail address"; "key" -> "Operator key"; else -> "New password" }
-    FormPage(t(title), t("Save"), close, submit = {
+    FormPage(t(title), t("Save"), close, hero = true, submit = {
         when (kind) {
             "password" -> model.attempt { model.server.post("/api/me/password") { put("old", old); put("password", new) } }
             "email" -> model.update("/api/me/email") { put("email", email.trim()); put("password", old) }
@@ -155,9 +161,10 @@ import kotlinx.serialization.json.put
             else -> model.attempt { model.server.post("/api/links/${model.reset}") { put("password", new) } }.also { if (it) model.refresh() }
         }
     }) {
-        if (kind == "email") Field(email, { email = it }, t("New e-mail address"), KeyboardType.Email)
-        if (kind != "reset") Field(old, { old = it }, t(when (kind) { "password" -> "Current password"; "key" -> "Key"; else -> "Password" }), KeyboardType.Password, hint = if (kind == "key") t("The site operator can edit every search and approves new ones.") else null)
-        if (kind == "password" || kind == "reset") Field(new, { new = it }, t("New password"), KeyboardType.Password, hint = t("At least 10 characters. A few random words are easy to remember.") + "\n" + t("All your other devices will be signed out."))
+        Hero(t(title), t(when (kind) { "email" -> "You will sign in with the new address."; "key" -> "The site operator can edit every search and approves new ones."; else -> "All your other devices will be signed out." }), when (kind) { "email" -> Icons.Outlined.Email; "key" -> Icons.Outlined.Key; else -> Icons.Outlined.Lock })
+        if (kind == "email") Field(email, { email = it }, t("New e-mail address"), KeyboardType.Email, icon = Icons.Outlined.Email)
+        if (kind != "reset") Field(old, { old = it }, t(when (kind) { "password" -> "Current password"; "key" -> "Key"; else -> "Password" }), KeyboardType.Password)
+        if (kind == "password" || kind == "reset") Field(new, { new = it }, t("New password"), KeyboardType.Password, hint = t("At least 10 characters. A few random words are easy to remember."))
     }
 }
 

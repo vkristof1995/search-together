@@ -390,18 +390,23 @@ struct Secret: View {
     @State private var new = ""
     var body: some View {
         Form {
+            Section { Hero(icon: icon, title: title, text: hint) }
             switch kind {
-            case .password: SecureField(t("Current password"), text: $old).textContentType(.password); fresh
+            case .password: Section { Password(label: t("Current password"), text: $old) }; fresh
             case .reset: fresh
             case .email:
-                TextField(t("New e-mail address"), text: $email).textContentType(.emailAddress).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                SecureField(t("Password"), text: $old).textContentType(.password)
-            case .key: Section { SecureField(t("Key"), text: $old) } footer: { Text(t("The site operator can edit every search and approves new ones.")) }
+                Section {
+                    Row(icon: "envelope") { TextField(t("New e-mail address"), text: $email).textContentType(.emailAddress).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled() }
+                    Password(label: t("Password"), text: $old)
+                }
+            case .key: Section { Row(icon: "key") { SecureField(t("Key"), text: $old) } }
             }
-            Button(t("Save")) { Task { if await save() { dismiss(); done() } } }
-        }.navigationTitle(title)
+            Section { Big(label: t("Save")) { if await save() { dismiss(); done() } } }
+        }.scrollDismissesKeyboard(.interactively).navigationBarTitleDisplayMode(.inline)
     }
-    private var fresh: some View { Section { SecureField(t("New password"), text: $new).textContentType(.newPassword) } footer: { Text(t("At least 10 characters. A few random words are easy to remember.") + "\n" + t("All your other devices will be signed out.")) } }
+    private var fresh: some View { Section { Password(label: t("New password"), text: $new, new: true) } footer: { Text(t("At least 10 characters. A few random words are easy to remember.")) } }
+    private var icon: String { switch kind { case .password, .reset: "lock.rotation"; case .email: "envelope"; case .key: "key" } }
+    private var hint: String { switch kind { case .password, .reset: t("All your other devices will be signed out."); case .email: t("You will sign in with the new address."); case .key: t("The site operator can edit every search and approves new ones.") } }
     private var title: String { switch kind { case .password: t("Change password"); case .reset: t("New password"); case .email: t("Change e-mail address"); case .key: t("Operator key") } }
     private func save() async -> Bool {
         await model.attempt {

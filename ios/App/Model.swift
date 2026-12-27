@@ -20,6 +20,8 @@ import SwiftUI
     var live: Live?
     var caseId: String?
     var online = true
+    /// Why the server can’t be reached, in the words of the phone.
+    private(set) var trouble: String?
     var toast: String?
     var asking: Ask?
     /// An invitation that waits until the person has a name or an account.
@@ -83,11 +85,11 @@ import SwiftUI
             (terms, mail, found) = (c.terms, c.mail == true, c.found)
             me = try await server.get("/api/me")
             list = try await server.get("/api/overview")
-            online = true
+            (online, trouble) = (true, nil)
             canPush = c.push?.ios == true
             // Apple may change the address of the phone, and signing in elsewhere ends the old one.
             if pushOn, canPush, let id = me?.id, pushedFor != id { _ = await turnPush(true, quietly: true) }
-        } catch { online = false }
+        } catch { (online, trouble) = (false, (error as? APIError).map { $0.params["why"] ?? t($0.message, $0.params) }) }
         loaded = true
     }
     func turnPush(_ on: Bool, quietly: Bool = false) async -> Bool {

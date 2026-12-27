@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -39,11 +40,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -66,14 +70,14 @@ import okhttp3.Request
 /** Tablets and unfolded phones. Decided by the window, not by the device. */
 @Composable fun isWide() = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
 
-/** A page over the rest, closed with the X or the back gesture. It fills a phone and floats in the middle of a wide window. */
+/** A page over the rest, closed with the X or the back gesture. It fills a phone and floats in the middle of a wide window. hero: it begins with a Hero, which says the title. */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun Page(title: String, close: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, bottom: @Composable () -> Unit = {}, content: @Composable (PaddingValues) -> Unit) {
+@Composable fun Page(title: String, close: () -> Unit, hero: Boolean = false, actions: @Composable RowScope.() -> Unit = {}, bottom: @Composable () -> Unit = {}, content: @Composable (PaddingValues) -> Unit) {
     BackHandler(onBack = close)
     val wide = isWide()
     @Composable fun body(modifier: Modifier) = Scaffold(
         modifier.semantics { paneTitle = title }, bottomBar = bottom, content = content,
-        topBar = { TopAppBar({ Text(title) }, navigationIcon = { IconButton(close) { Icon(Icons.Default.Close, t("Close")) } }, actions = actions, windowInsets = if (wide) WindowInsets(0) else TopAppBarDefaults.windowInsets) },
+        topBar = { TopAppBar({ if (!hero) Text(title) }, navigationIcon = { IconButton(close) { Icon(Icons.Default.Close, t("Close")) } }, actions = actions, windowInsets = if (wide) WindowInsets(0) else TopAppBarDefaults.windowInsets) },
         contentWindowInsets = if (wide) WindowInsets(0) else ScaffoldDefaults.contentWindowInsets,
     )
     if (!wide) return body(Modifier.fillMaxSize().imePadding())
@@ -85,23 +89,36 @@ import okhttp3.Request
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(16.dp), content = content)
 
 /** A form that stays open when the server says no. */
-@Composable fun FormPage(title: String, button: String, close: () -> Unit, ready: Boolean = true, submit: suspend () -> Boolean, content: @Composable ColumnScope.() -> Unit) {
+@Composable fun FormPage(title: String, button: String, close: () -> Unit, ready: Boolean = true, submit: suspend () -> Boolean, hero: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val scope = rememberCoroutineScope(); var busy by remember { mutableStateOf(false) }
-    Page(title, close, actions = { Button({ scope.launch { busy = true; if (submit()) close(); busy = false } }, Modifier.padding(end = 8.dp), enabled = ready && !busy) { Text(button) } }) { Form(it, content) }
+    Page(title, close, hero, actions = { Button({ scope.launch { busy = true; if (submit()) close(); busy = false } }, Modifier.padding(end = 8.dp), enabled = ready && !busy) { Text(button) } }) { Form(it, content) }
 }
 
-@Composable fun Field(value: String, change: (String) -> Unit, label: String, keyboard: KeyboardType = KeyboardType.Text, lines: Int = 1, hint: String? = null) = OutlinedTextField(
-    value, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = lines == 1, minLines = lines, supportingText = hint?.let { { Text(it) } },
-    visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
-    keyboardOptions = KeyboardOptions(keyboardType = keyboard, capitalization = if (keyboard == KeyboardType.Text) KeyboardCapitalization.Sentences else KeyboardCapitalization.None),
-)
+@Composable fun Field(value: String, change: (String) -> Unit, label: String, keyboard: KeyboardType = KeyboardType.Text, lines: Int = 1, hint: String? = null, icon: ImageVector? = null) {
+    val secret = keyboard == KeyboardType.Password; var shown by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = lines == 1, minLines = lines, supportingText = hint?.let { { Text(it) } }, shape = RoundedCornerShape(16.dp),
+        leadingIcon = (icon ?: if (secret) Icons.Outlined.Lock else null)?.let { { Icon(it, null) } },
+        trailingIcon = if (secret) ({ IconButton({ shown = !shown }) { Icon(if (shown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, t(if (shown) "Hide password" else "Show password")) } }) else null,
+        visualTransformation = if (secret && !shown) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, capitalization = if (keyboard == KeyboardType.Text) KeyboardCapitalization.Sentences else KeyboardCapitalization.None),
+    )
+}
+/** The top of a page: a picture, what the page is, and why it is there. */
+@Composable fun Hero(title: String, text: String, icon: ImageVector? = null) = Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+    val box = Modifier.size(80.dp).clip(RoundedCornerShape(24.dp))
+    if (icon != null) Box(box.background(MaterialTheme.colorScheme.primaryContainer), Alignment.Center) { Icon(icon, null, Modifier.size(38.dp), MaterialTheme.colorScheme.onPrimaryContainer) }
+    else Box(box.background(colorResource(R.color.icon)), Alignment.Center) { Image(painterResource(R.drawable.mark), null, Modifier.requiredSize(120.dp)) } // the drawing has the margin of a launcher icon
+    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+    Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+}
 @Composable fun Toggle(label: String, value: Boolean, hint: String? = null, change: (Boolean) -> Unit) = Row(
     Modifier.fillMaxWidth().toggleable(value, role = Role.Switch, onValueChange = change).padding(vertical = 4.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
 ) { Column(Modifier.weight(1f)) { Text(label, style = MaterialTheme.typography.bodyLarge); if (hint != null) Hint(hint) }; Switch(value, null) }
 @Composable fun Hint(text: String, modifier: Modifier = Modifier) = Text(text, modifier, MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
 @Composable fun Heading(text: String) = Text(text, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp).semantics { heading() }, MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-@Composable fun Big(label: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) = Button(onClick, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled,
-    colors = if (danger) ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError) else ButtonDefaults.buttonColors()) { Text(label, style = MaterialTheme.typography.titleMedium) }
+@Composable fun Big(label: String, enabled: Boolean = true, danger: Boolean = false, busy: Boolean = false, onClick: () -> Unit) = Button(onClick, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled && !busy,
+    colors = if (danger) ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError) else ButtonDefaults.buttonColors()) { if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp) else Text(label, style = MaterialTheme.typography.titleMedium) }
 @Composable fun Stepper(label: String, hint: String?, value: Int, change: (Int) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f)) { Text(label, style = MaterialTheme.typography.bodyLarge); if (hint != null) Hint(hint) }
     FilledTonalIconButton({ change(value - 1) }, enabled = value > 1) { Icon(Icons.Default.Remove, t("Fewer")) }

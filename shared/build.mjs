@@ -75,6 +75,8 @@ function ios() {
     save(path.join(set, `${name}.colorset/Contents.json`), json({ colors: [{ idiom: 'universal', color: shade(light) }, { idiom: 'universal', appearances: [{ appearance: 'luminosity', value: 'dark' }], color: shade(dark) }], info }));
   save(path.join(set, 'AppIcon.appiconset/Contents.json'), json({ images: [{ filename: 'icon.png', idiom: 'universal', platform: 'ios', size: '1024x1024' }], info }));
   png(path.join(set, 'AppIcon.appiconset/icon.png'), 1024);
+  save(path.join(set, 'Logo.imageset/Contents.json'), json({ images: [{ filename: 'logo.svg', idiom: 'universal' }], info, properties: { 'preserves-vector-representation': true } }));
+  save(path.join(set, 'Logo.imageset/logo.svg'), icon);
   for (const [name, style] of Object.entries(styles)) save(path.join(to, `${name}.json`), JSON.stringify(style));
 }
 
