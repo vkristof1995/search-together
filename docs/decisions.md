@@ -4,7 +4,7 @@ Method: question every requirement, delete what is not needed, simplify what rem
 
 | Decision | Why |
 |---|---|
-| Web page, no native app | Volunteers arrive through a shared link and have to be useful within a minute. The price: GPS only works while the page is open and the screen is on. The app keeps the screen awake, has a pocket mode, and says so when there was a gap. |
+| Web page first | Volunteers arrive through a shared link and have to be useful within a minute. The price: GPS only works while the page is open and the screen is on. The app keeps the screen awake, has a pocket mode, and says so when there was a gap. |
 | Node + SQLite, no dependencies, no build | One process and one file to back up. Anyone can run and change it. |
 | Live updates with server-sent events | One-way updates are enough, and they reconnect by themselves. |
 | Covered ground is a grid of about 13 m squares | Shows how often a place was searched, is cheap to store, and contains no personal data. |
@@ -25,3 +25,4 @@ Method: question every requirement, delete what is not needed, simplify what rem
 | One process on one core | Enough for 1000 people at once. Several processes would have to agree on bans and deletions, and a mistake there could show somebody what they must not see. |
 | A shared link shows only that search | People could mix up the searches and report in the wrong place. The list is on the main address. |
 | English source, Hungarian dictionary | The English text is the key. A new language is one file. |
+| Two native apps next to the web page | Only an app can record with the screen off. Swift and Kotlin separately, because background location is where shared frameworks are weakest. See [phone apps](native.md). |

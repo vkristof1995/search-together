@@ -26,6 +26,10 @@
 - [x] Load test with up to 1000 simulated phones
 - [ ] Load test on the rented server
 
+## In progress
+
+- [ ] Native iOS and Android apps, recording with the screen off, see [phone apps](native.md)
+
 ## Next, if real use asks for it
 
 1. Notifications (web push) for new tasks nearby and for the team
@@ -38,6 +42,5 @@
 
 ## Left out on purpose
 
-- Native app: only if field tests show that the open screen is a real obstacle
 - Face recognition and automatic matching of sightings
 - Reactions, badges, rankings: this is not a game

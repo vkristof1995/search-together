@@ -59,6 +59,7 @@ npm run e2e            # plays through a search in Chrome, saves screenshots to 
 - [Privacy and safety](docs/privacy.md)
 - [Scope and roadmap](docs/roadmap.md)
 - [Deployment](docs/deployment.md)
+- [API](docs/api.md) and [phone apps](docs/native.md)
 
 ## License
 

@@ -1,0 +1,101 @@
+# API
+
+What a client of the server needs to know. The web page, the iOS app and the Android app all use this. `server/app.mjs` is the source of truth; `public/js/` shows it in use.
+
+## Basics
+
+- JSON in, JSON out. Times are milliseconds since 1970, positions are `lat`/`lng`, polygons are `[[lat, lng], …]` (3–100 corners, max. 10 km²).
+- **Signing in is a cookie** called `st` (HttpOnly, one year). There is no token header. Keep it across restarts, in protected storage. The device name in the profile comes from `User-Agent`.
+- Do not send an `Origin` header, or make it match the host.
+- Errors: `{ "error": "English text with {field}", "params": { "field": "name" } }`. The English text is the key of the dictionary in `public/js/hu.js`; translate it, then fill in the parameters (translate their values too).
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 401 | Not joined yet | Show the join form |
+| 403 | Not allowed, or waiting for approval | Show the message |
+| 404 | Gone, or never existed | Leave the search |
+| 409 | Conflict, for example the search is closed | Show the message |
+| 410 | This walk was ended, for example on another phone | Stop recording |
+| **428** | The current terms are not accepted | Show the terms, then try again |
+| 429, 5xx, no answer | Temporary | Keep it and try again later |
+
+Anything else in the 4xx range is final: do not resend it. An unknown answer never means that something was stored.
+
+## Sending twice is safe
+
+`POST` of sessions, pins and messages takes `once`: a random string of at least 12 characters, created when the user taps and kept with the item. Sending the same key again does not store it twice.
+
+Things recorded without signal carry `late`: how many milliseconds ago they happened, calculated when sending. Up to 3 days (`grounds`: 60 days).
+
+A photo can be attached once. If the answer to a request with a photo is lost, sending it again with the same `once` is still safe.
+
+## Who I am
+
+| | |
+|---|---|
+| `GET /api/config` | `terms` (version to accept), `httpsUrl`, `mail`, `operator` |
+| `GET /api/me` | Profile; `id: null` when not joined. `terms: false` means they have to be accepted |
+| `POST /api/me` | Join or edit: `{ name \| anon: true, phone?, avatar?, terms }`. Always send every field: what is missing is cleared |
+| `POST /api/me/terms` | `{ terms }` |
+| `GET /api/me/data` | Everything stored about me |
+| `DELETE /api/me` | `{ password }` if registered |
+| `POST /api/register` | `{ name, email, password, terms }`; turns the current guest into an account |
+| `POST /api/login`, `/api/logout`, `/api/forgot` | `{ email, password }`, –, `{ email }` |
+| `GET, POST /api/links/:code` | Look at, then use an invitation or device link (`/join/:code`) |
+
+The terms themselves are the pages `/terms` and `/privacy`.
+
+## Searches
+
+| | |
+|---|---|
+| `GET /api/overview` | List of searches |
+| `GET /api/cases/:id` | Everything about one search except the two lists below |
+| `GET /api/cases/:id/cells` | Covered ground: `[[x, y, passes, t], …]` |
+| `GET /api/cases/:id/searchers` | People on the ground |
+| `GET /api/cases/:id/weather` | |
+| `POST /api/cases/:id/join` | Ask to be approved, in a protected search |
+| `GET /api/cases/:id/stream` | Live updates, see below |
+
+`GET /api/cases/:id` returns `case`, `role` (`admin`, `moderator`, `trusted`, `pending`, `blocked` or `null`), `can` (what this person may see: `details`, `place`, `health`, `people`, `ground`, `reports`, `chat`), `pins`, `areas`, `tasks`, `grounds`, `offers`, `resources`, `messages`, `team`, `stats`, `settings`, and `mine`: ids of my running walks. **Build the screen from `can`, never from guesses**: the server has already removed what must not be seen. With `case.vague` the place is only a rounded area; never draw it as an exact point. A closed search may have an empty name.
+
+A person who opened the link of one search (`/s/:id`) sees that search only, without a way to the list. This is on purpose: people must not mix up the searches.
+
+## Recording a walk
+
+1. `POST /api/cases/:id/sessions` `{ mode: foot|dog|bike|car, people, once, late }` → `{ id }`. It ends any other walk of the same person.
+2. `POST /api/sessions/:sid/points` `{ now, battery, points: [{ lat, lng, acc, t }] }` → `{ meters, every }`. At most 500 points at once, oldest first. `now` is the phone's clock when sending; the server corrects a wrong clock with it. `battery` is a whole number or `null`. Wait at least `every` milliseconds before the next upload; it grows with the crowd.
+3. `POST /api/sessions/:sid/stop`
+
+Keep a point after 5 seconds or 8 meters. Points already received are ignored, so resend after a lost answer. Write every point to disk before anything else, and upload whole walks in the order they were made, even if a walk was finished without signal.
+
+What counts as searched is in `public/geo.js`. Clients repeat it to colour the strip at once, also offline. `test/vectors/geo.json` holds cases with the expected result; every client has a test that runs them.
+
+## Everything else that can be sent
+
+| `POST /api/cases/:id/…` | |
+|---|---|
+| `pins` | `{ type, lat, lng, text?, photo?, staff?, tell?, once, late }`; type: `sighting clue danger camera building meeting other sos found` |
+| `offers` | `{ text, phone, lat, lng, late }`; one per person, a new one replaces it |
+| `messages` | `{ text?, photo?, lat?, lng?, staff?, once, late }` |
+| `grounds` | `{ polygon, people, note, late }` |
+
+`PATCH …/areas/:id` or `…/tasks/:id` with `{ status: "taken" | "done" | "open" }` takes, finishes or gives back a job. `PATCH …/pins/:id` `{ status: "done" }` settles my own SOS. `DELETE` works on my own pins, offers, messages and grounds.
+
+`found` goes to the organisers only, unless `tell: true`. Do not notify other volunteers in any other way: nobody should learn bad news from an alert.
+
+Photos: `POST /api/photos` with the raw JPEG as body → `{ photo }`, shown at `/photos/:photo`. **Before uploading, shrink to 1600 px, re-encode, and remove the metadata**, which can contain the place.
+
+## Live updates
+
+`GET /api/cases/:id/stream` is a server-sent event stream. Connect first, hold the events back, load the search, then apply them; otherwise something is missed. There is a `ping` every 15 seconds; after 40 seconds of silence, reconnect. After every reconnection load the search again. Respect `retry`. Close the stream in the background.
+
+| Event | |
+|---|---|
+| `case settings pins resources areas grounds tasks offers team stats` | The new value of that key, complete |
+| `searchers` | Complete list |
+| `moved` | `{ t, set, gone, origin, at }`: `set` are complete rows, `gone` is a list of `n`. `at` is flat, four numbers for each person: `n, dLat, dLng, meters`; position = (`origin` + d) / 100000 |
+| `cells` | `{ t, c }`: `c` is flat, three numbers for each square: `dx, dy, passes`, where dx and dy are the difference from the previous square, starting at 0 |
+| `message`, `unmessage` | One message; `{ id }` of a deleted one |
+| `alert` | `{ id, type }` of an SOS or found report: vibrate |
+| `reload` | My rights changed: reconnect and load everything again |
