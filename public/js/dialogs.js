@@ -1,7 +1,7 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
 import { MODES } from '/geo.js';
 import { lang, setLang, t } from './i18n.js';
-import { $, MODE_ICON, PINS, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, rich, toast, uploadPhoto, when, who } from './core.js';
+import { $, MODE_ICON, PINS, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, rich, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { caseTitle, manage as tools, offerCard, pinCard } from './views.js';
 import { satellite } from './map.js';
 import { drawCard } from './card.js';
@@ -10,7 +10,8 @@ const el = $('#dialog');
 let current = null;
 
 export const closeDialog = (value = null) => { const c = current; current = null; if (el.open) el.close(); c?.(value); };
-el.addEventListener('cancel', (e) => { e.preventDefault(); closeDialog(); });
+// Dismissing the file picker also sends a cancel event, which must not close the form with everything typed in it.
+el.addEventListener('cancel', (e) => { if (e.target !== el) return; e.preventDefault(); closeDialog(); });
 el.addEventListener('mousedown', (e) => { if (e.target === el) closeDialog(); });
 addEventListener('popstate', () => closeDialog());
 
@@ -167,7 +168,7 @@ export const report = () => dialog(t('What are you reporting?'), html`
   ${field('text', t('Description'), { max: 1500, rows: 3, req: true, ph: t('When, which way were they going, what were they wearing?') })}
   ${photoField(t('Add a photo'))}
   ${check('staff', t('Only visible to the team'), t('For sensitive details, such as someone’s home.'))}
-  ${submitBtn(t('Submit'))}`, (d) => ({ body: { type: d.type, text: d.text, staff: !!d.staff }, file: fileOf(d) }));
+  ${submitBtn(t('Submit'))}`, async (d) => ({ body: { type: d.type, text: d.text, staff: !!d.staff }, file: fileOf(d) && await shrink(fileOf(d)) }));
 export const urgent = (type) => dialog(type === 'sos' ? t('Are you in trouble?') : t('Did you find them?'), html`
   <a class="btn big red" href="tel:112">${icon('phone')}<span>${t('Call 112')}</span></a>
   <p>${type === 'sos' ? t('Call 112 first. If you also report it here, other searchers can see where you are.') : t('Call 112 first and stay with them. Only the organisers see the exact place.')}</p>
@@ -272,6 +273,27 @@ export const noticeForm = () => dialog(t('Announcement'), html`<p>${t('Everyone 
   (d) => api('PATCH', `/api/cases/${S.caseId}`, { notice: d.notice }));
 export const taskForm = () => dialog(t('New task'), html`${field('text', t('What needs doing?'), { req: true, ph: t('Posters to the train station') })}${submitBtn(t('Post it'))}`, (d) => api('POST', `/api/cases/${S.caseId}/tasks`, d));
 export const areaForm = (polygon) => dialog(t('New area'), html`${field('name', t('Area name'), { max: 60, req: true, ph: t('Creek, north side') })}${submitBtn(t('Save'))}`, (d) => api('POST', `/api/cases/${S.caseId}/areas`, { ...d, polygon }));
+// Handheld GPS units, sports watches and dog collars save their track as a GPX file.
+const readGpx = async (file) => {
+  const points = [];
+  for (const p of new DOMParser().parseFromString(await file.text(), 'text/xml').getElementsByTagNameNS('*', 'trkpt')) {
+    const at = Date.parse(p.getElementsByTagNameNS('*', 'time')[0]?.textContent);
+    if (at && !(at - points.at(-1)?.t < 3000)) points.push({ lat: Number(p.getAttribute('lat')), lng: Number(p.getAttribute('lon')), t: at });
+  }
+  if (points.length < 2) throw new Error(t('There is no track with times in this file'));
+  return points;
+};
+export function trackForm() {
+  const done = dialog(t('Add a recorded track'), html`<p>${t('From a handheld GPS, a sports watch or a dog collar. The ground it covered appears on the map.')}</p>
+  <div class="pick four">${Object.entries(MODES).map(([id, m], i) => html`<label><input type="radio" name="mode" value="${id}" ${i ? '' : html`checked`}><span>${icon(MODE_ICON[id])}<b>${t(m.label)}</b></span></label>`)}</div>
+  <label class="btn big"><span>${t('Choose a GPX file')}</span><input type="file" name="gpx" accept=".gpx,application/gpx+xml" hidden></label>
+  ${submitBtn(t('Add'))}`, async (d) => {
+  if (!d.gpx?.size) throw new Error(t('Choose a GPX file'));
+  return api('POST', `/api/cases/${S.caseId}/tracks`, { mode: d.mode, points: await readGpx(d.gpx) });
+  });
+  $('[name=gpx]', el).onchange = (e) => { if (e.target.files[0]) e.target.previousElementSibling.textContent = e.target.files[0].name; };
+  return done;
+}
 export const closeForm = () => dialog(t('Close the search'), html`<p>${t('GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains.')}</p>
   ${check('backup', t('Save everything first'), t('Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.'), true)}
   <button class="btn big green" name="status" value="found">${icon('heart')}<span>${t('Found')}</span></button><button class="btn big" name="status" value="closed">${t('Close without a reason')}</button>

@@ -21,4 +21,7 @@ Method: question every requirement, delete what is not needed, simplify what rem
 | Starting a search or being on its team needs an account | These people see phone numbers and hidden places, so they must be able to sign in again, change their password and sign out a lost phone. Registering keeps the profile somebody already helps with. |
 | Text message invitations go out from the inviter's own phone | No gateway, no cost, and people trust a message from a number they know. On a computer a QR code hands the finished message to the phone. |
 | Team invitations work once, for 7 days | A forwarded link must not let in a second person. Links for approved volunteers can be shared by a group. |
+| Only movement is sent, once prepared for everyone | Sending the full list to everybody grew with the square of the number of people and froze at 200. The bigger the crowd, the less often phones upload and get updates, at most every 20 seconds. |
+| One process on one core | Enough for 1000 people at once. Several processes would have to agree on bans and deletions, and a mistake there could show somebody what they must not see. |
+| A shared link shows only that search | People could mix up the searches and report in the wrong place. The list is on the main address. |
 | English source, Hungarian dictionary | The English text is the key. A new language is one file. |

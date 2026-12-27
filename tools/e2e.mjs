@@ -35,7 +35,7 @@ const settle = async (page) => { await page.waitForLoadState('networkidle', { ti
 const shot = async (page, name) => { await settle(page); await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
 const act = (page, a, extra = '') => page.locator(`[data-act="${a}"]${extra}:visible`).first();
 const tab = (page, id) => act(page, 'tab', `[data-id="${id}"]`).click();
-const submit = (page) => page.locator('dialog form .btn.big:not([type=button])').first().click();
+const submit = (page) => page.locator('dialog form button.btn.big:not([type=button])').first().click();
 const step = async (name, fn) => { await fn(); console.log('ok  ', name); };
 const caseUrl = `/api/cases/${ids[0]}`, state = () => admin.call('GET', caseUrl);
 const desktop = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 };
@@ -74,7 +74,7 @@ try {
     await phone.locator('.me-dot').waitFor();
     await go(4);
     await phone.waitForTimeout(8500);
-    const mine = (await state()).searchers.find((s) => s.people === 3);
+    const mine = (await admin.call('GET', `${caseUrl}/searchers`)).find((s) => s.people === 3);
     assert.ok(mine && /\d{4}$/.test(mine.name), 'the team sees the anonymous group');
     assert.ok(await phone.locator('.mk .person.live').count() >= 5);
     await shot(phone, 'phone-5-searching');
@@ -274,7 +274,8 @@ try {
     await act(p, 'close').click();
     await act(p, 'profile').click();
     await act(p, 'logout').click();
-    await p.waitForURL(base + '/');
+    await act(p, 'manage').waitFor({ state: 'detached' });
+    await p.locator('#view .photo').waitFor();
     await act(p, 'profile').click();
     await p.locator('dialog [name=email]').fill('nora@example.com');
     await p.locator('dialog [name=password]').fill('wrong password');
@@ -329,12 +330,55 @@ try {
     await dark.locator('.mk .person.live').first().waitFor();
     await shot(dark, 'tablet-dark');
   });
+  await step('from a shared link there is no way to the other searches; from the list there is', async () => {
+    const shared = await open(devices['iPhone 14'], `/s/${ids[0]}`);
+    await shared.locator('#view .photo').waitFor();
+    assert.equal(await act(shared, 'home').count(), 0);
+    await shot(shared, 'phone-14-shared-link');
+    await shared.reload();
+    await shared.locator('#view .photo').waitFor();
+    assert.equal(await act(shared, 'home').count(), 0);
+    await shared.goto(base);
+    await shared.locator(`#view [data-act="open-case"][data-id="${ids[0]}"]`).click();
+    await act(shared, 'home').waitFor();
+    await shared.reload();
+    await act(shared, 'home').click();
+    await shared.locator('#view [data-act="open-case"]').first().waitFor();
+    await shared.context().close();
+  });
   await step('no sideways scrolling, even with large text on a small phone', async () => {
     const small = await open({ ...devices['iPhone SE'], viewport: { width: 320, height: 568 } }, `/s/${ids[0]}`, people[0].cookie);
     await small.addStyleTag({ content: 'html { font-size: 130%; }' });
     await tab(small, 'areas').catch(async () => { await small.locator('#grip').click(); await tab(small, 'areas'); });
     await shot(small, 'phone-13-large-text');
     assert.ok(await small.evaluate(() => document.querySelector('#view').scrollWidth <= document.querySelector('#view').clientWidth + 1));
+  });
+  await step('the track of another GPS is added from a file', async () => {
+    const before = (await admin.call('GET', `${caseUrl}/cells`)).length, from = Date.now() - 86400_000;
+    const points = Array.from({ length: 40 }, (_, i) => `<trkpt lat="${home.lat + 0.012}" lon="${home.lng + i * 1e-4}"><time>${new Date(from + i * 6000).toISOString()}</time></trkpt>`).join('');
+    await act(desk, 'manage').click();
+    await act(desk, 'add-track').click();
+    await desk.locator('dialog [name=gpx]').setInputFiles({ name: 'dog.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from(`<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>${points}</trkseg></trk></gpx>`) });
+    await shot(desk, 'desktop-12b-track');
+    await desk.locator('dialog [name=gpx]').dispatchEvent('cancel', { bubbles: true });
+    assert.ok(await desk.locator('dialog[open]').isVisible(), 'dismissing the file picker keeps the form');
+    await submit(desk);
+    await desk.locator('dialog').waitFor({ state: 'hidden' });
+    const added = (await admin.call('GET', `${caseUrl}/cells`)).length - before;
+    assert.ok(added > 15, `${added} squares added`);
+  });
+  await step('a second tab continues the tracking, the first one lets go', async () => {
+    const one = await open(devices['iPhone 14'], `/s/${ids[0]}`, people[1].cookie);
+    await act(one, 'start').click();
+    await submit(one);
+    await act(one, 'stop').waitFor();
+    const two = await one.context().newPage();
+    await two.goto(`${base}/s/${ids[0]}`);
+    await act(two, 'stop').waitFor();
+    await act(one, 'start').waitFor({ state: 'attached' });
+    await two.waitForTimeout(9000);
+    assert.equal(await two.evaluate(() => JSON.parse(localStorage.getItem('jobs')).length), 1, 'the first tab must not erase it');
+    await one.context().close();
   });
   await step('close with a backup, check the saved file, delete from the server', async () => {
     await act(desk, 'manage').click();
@@ -351,8 +395,15 @@ try {
     await shot(desk, 'desktop-14-backup');
     await desk.locator('#b-delete').click();
     await desk.locator('dialog .btn.red').click();
-    await desk.waitForURL(`${base}/`);
-    await desk.waitForFunction((id) => !document.querySelector(`#view [data-id="${id}"]`), ids[0]);
+    await desk.locator('#view .empty').waitFor();
+    assert.equal(await desk.locator('[data-act="open-case"]').count(), 0, 'from a link of one search the others never show');
+    await desk.goto(base);
+    // The operator can still bring it back.
+    await desk.locator(`#view [data-act="restore"][data-id="${ids[0]}"]`).waitFor();
+    assert.equal(await desk.locator(`#view [data-act="open-case"][data-id="${ids[0]}"]`).count(), 0);
+    await shot(desk, 'desktop-15-deleted');
+    await act(desk, 'restore').click();
+    await desk.locator(`#view [data-act="open-case"][data-id="${ids[0]}"]`).waitFor();
   });
   assert.deepEqual(errors, [], 'no script errors');
   console.log('all good');

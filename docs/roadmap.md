@@ -19,8 +19,10 @@
 - [ ] Field test: 5–10 people, an hour in a wood, old phones too
 - [ ] Privacy notice and terms, reviewed by a lawyer
 - [ ] Automatic deletion of closed searches after a set time
-- [ ] Daily backup, uptime alert
-- [ ] Load test with a few hundred phones
+- [x] Daily copy of the database on the server
+- [ ] Daily backup to another place, uptime alert
+- [x] Load test with up to 1000 simulated phones
+- [ ] Load test on the rented server
 
 ## Next, if real use asks for it
 

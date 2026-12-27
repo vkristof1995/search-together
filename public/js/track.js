@@ -2,7 +2,7 @@
 // awake and tell the user about gaps. No signal needed: every search is a "job" on the phone that uploads
 // later, even if it was finished in the meantime.
 import { distance, searchedCells } from '/geo.js';
-import { api } from './core.js';
+import { S, api, onceKey } from './core.js';
 import { t } from './i18n.js';
 
 const KEY = 'jobs';
@@ -14,10 +14,16 @@ export const track = {
   change: () => {}, // something was updated
   cells: () => {}, // squares covered just now, even offline
   dropped: () => {}, // the server rejected it for good
+  taken: () => {}, // another tab of this browser continues it
 };
+export const isMine = (s) => s.id === track.on?.sid || !!S.data?.mine?.includes(s.id);
+let every = 0, sentAt = 0; // the server asks for fewer uploads when very many people are searching
 let jobs = [], watch = null, lock = null, sending = false, last = null, hiddenAt = 0, battery = null;
 
+// Only one tab may write the track, otherwise they would overwrite each other. The one looked at last has it.
+let owner = false;
 const save = () => {
+  if (!owner) return;
   try { localStorage.setItem(KEY, JSON.stringify(jobs)); } catch (e) { console.error('Does not fit on the phone:', e); }
 };
 export const waiting = () => jobs.reduce((n, j) => n + j.queue.length, 0);
@@ -61,23 +67,24 @@ function keep({ coords: c, timestamp }) {
 
 // Uploads jobs in order: finishes the old one before starting the next.
 export async function flush() {
-  if (sending) return;
+  if (sending || !owner) return;
   sending = true;
   try {
-    while (jobs.length) {
+    while (owner && jobs.length) {
       const j = jobs[0];
       try {
-        if (!j.sid) j.sid = (await api('POST', `/api/cases/${j.caseId}/sessions`, { mode: j.mode, people: j.people, late: Date.now() - j.started })).id;
-        while (j.queue.length) {
+        if (!j.sid) j.sid = (await api('POST', `/api/cases/${j.caseId}/sessions`, { mode: j.mode, people: j.people, once: j.once, late: Date.now() - j.started })).id;
+        while (owner && j.queue.length) {
           const points = j.queue.slice(0, 400);
-          await api('POST', `/api/sessions/${j.sid}/points`, { now: Date.now(), battery, points });
+          every = (await api('POST', `/api/sessions/${j.sid}/points`, { now: Date.now(), battery, points })).every ?? 0;
+          sentAt = Date.now();
           j.queue.splice(0, points.length);
           save();
         }
-        if (!j.done) break;
+        if (!owner || !j.done) break;
         await api('POST', `/api/sessions/${j.sid}/stop`);
       } catch (e) {
-        if (e.offline || e.code === 429 || e.code >= 500) break; // try again later
+        if (!owner || e.offline || e.code === 429 || e.code >= 500) break; // try again later
         console.error('The server rejected the search:', e.message);
         if (track.on === j) halt();
         track.dropped(e.message);
@@ -100,8 +107,10 @@ function halt() {
   lock = null; track.on = null; track.pos = null; track.awake = false;
 }
 
-export function start(caseId, mode, people) {
-  track.on = { sid: null, caseId, mode, people, started: Date.now(), queue: [], meters: 0, done: false };
+export async function start(caseId, mode, people) {
+  if (!owner) await take();
+  if (track.on) return; // it was already running in another tab
+  track.on = { sid: null, once: onceKey(), caseId, mode, people, started: Date.now(), queue: [], meters: 0, done: false };
   track.gap = 0;
   jobs.push(track.on);
   save(); run(); flush();
@@ -114,18 +123,31 @@ export function stop() {
   return j;
 }
 
-// After a reload, continue where it left off.
-export function resume() {
+// Takes the track over from any other tab, and continues where it left off.
+async function take() {
+  if (navigator.locks) {
+    await new Promise((ok) => {
+      navigator.locks.request('track', { steal: true }, () => { ok(); return new Promise(() => {}); }).catch(() => {
+        owner = false; jobs = [];
+        if (track.on) { halt(); track.taken(); }
+      });
+    });
+  }
+  owner = true;
   try { jobs = JSON.parse(localStorage.getItem(KEY)) ?? []; } catch { jobs = []; }
   track.on = jobs.find((j) => !j.done) ?? null;
   if (track.on && gpsProblem()) { track.on.done = true; track.on = null; }
   if (track.on) run();
-  setInterval(() => { flush(); if (track.on) track.change(); }, FLUSH_MS);
+}
+export async function resume() {
+  if (!document.hidden) await take();
+  setInterval(() => { if (Date.now() - sentAt > every - 2000) flush(); if (track.on) track.change(); }, FLUSH_MS);
   addEventListener('online', flush);
   flush();
 }
 
-document.addEventListener('visibilitychange', () => {
+document.addEventListener('visibilitychange', async () => {
+  if (!owner && !document.hidden) { await take(); track.change(); flush(); return; }
   if (!track.on) return;
   if (document.hidden) { hiddenAt = Date.now(); flush(); return; }
   if (hiddenAt && Date.now() - hiddenAt > 60_000) track.gap = Math.round((Date.now() - hiddenAt) / 60_000);

@@ -40,6 +40,8 @@ Each line can be changed on its own. The operator can choose the preset for new 
 - Once a link or picture is on Facebook, it stays there after the search is closed.
 - The operator of the site can read everything.
 - There is no automatic deletion of closed searches yet. Admins of a closed search can delete it with all data and photos, but only after saving a backup.
+- A deleted search disappears for everyone at once, but for 30 days the site operator can still restore it, because an admin could be involved in the disappearance. After that, or when the operator deletes it for good, its data and photos are removed. During the 30 days a photo still opens for somebody who kept its exact address.
+- The server also keeps a daily copy of the database (without photos) for 7 days, so anything deleted stays in those copies for up to a week longer. This applies to deleted profiles too.
 
 ## Backup as evidence
 
@@ -47,7 +49,7 @@ Each line can be changed on its own. The operator can choose the preset for new 
 - Only admins of the search can download it. Anonymous helpers stay anonymous in it, and e-mail addresses are left out. It does contain names, phone numbers and who went where, so keep it safe.
 - The backup stays on the server until the search is deleted. For that, the admin has to show the downloaded file, which proves that it is complete.
 - The server keeps the fingerprint (SHA-256) of the file even after the deletion. `sha256sum` of a copy must match the `archives` table; if it does, the copy is unchanged. The fingerprint shows that nobody altered the file after it was saved, not that the reports in it are true.
-- Risk to know about: an admin could be involved in the disappearance. The operator should keep [server backups](deployment.md) for a while, because deleting a search does not touch them.
+- Risk to know about: an admin could be involved in the disappearance. That is why deletion can be undone by the operator for 30 days, see above.
 
 Whoever runs a public site is the data controller under the GDPR and needs a privacy notice, a contact for deletion requests, and a legal basis for publishing health data.
 

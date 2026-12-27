@@ -135,7 +135,8 @@ if (process.argv[1] === import.meta.filename) {
   if (process.argv.includes('--remove')) {
     const admin = await Client.person(base, 'demo');
     await admin.call('POST', '/api/admin', { key });
-    for (const c of await admin.call('GET', '/api/overview')) if (c.demo) { await admin.call('DELETE', `/api/cases/${c.id}`); console.log('removed', c.name); }
+    for (const c of await admin.call('GET', '/api/overview')) if (c.demo) { for (let i = c.deleted_t ? 1 : 0; i < 2; i++) await admin.call('DELETE', `/api/cases/${c.id}`); // the second time is for good
+      console.log('removed', c.name); }
   } else {
     const { people, ids, home } = await seed(base, key, opt('lang', 'hu'));
     console.log(`${base}/s/${ids[0]}`);

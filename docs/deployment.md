@@ -39,11 +39,20 @@ On Windows, `start-hidden.vbs` starts the server without a window.
 
 ## Small server or AWS
 
-A Lightsail or EC2 instance with 1 GB of memory should do for a start; load has not been measured yet.
+A Lightsail or EC2 instance with 1 GB of memory should do for a start; see the measurement below.
+
+Measured with simulated phones on a 4-core Intel N150 mini PC, all in one search, everybody sending GPS and watching the map:
+
+| Searching at once | CPU (of one core) | Download per person | 95% of uploads answered in | Memory |
+|---|---|---|---|---|
+| 200 | 8% | 0.8 KB/s | 18 ms | 65 MB |
+| 1000 | 19% | 2.9 KB/s | 106 ms | 68 MB |
+
+With 2000 the server used about a third of a core, but uploads became slow or were refused. The simulated phones ran on the same machine, so this says little about a real server. The program uses one core.
 
 1. Install Node 22, copy the project, run `node server.mjs` as a systemd service with its own user.
 2. Put Caddy in front: `example.org { reverse_proxy 127.0.0.1:8470 }` gets a certificate by itself.
 3. Open ports 80 and 443 only. 8470 stays closed.
-4. Back up `data/`: `sqlite3 data/db.sqlite ".backup backup.sqlite"` plus the `photos` folder, encrypted, to S3.
+4. The server puts a copy of the database into `data/backups` every day and keeps seven. That helps against mistakes, not against losing the disk, so also back up `data/` elsewhere: `sqlite3 data/db.sqlite ".backup backup.sqlite"` plus the `photos` folder, encrypted, to S3.
 
 SQLite and the live stream need a single process with a persistent disk, so Lambda and several parallel instances do not fit. If one server is ever too small, the database and the stream have to be moved out first.

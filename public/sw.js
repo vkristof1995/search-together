@@ -13,17 +13,32 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => ![SHELL, DATA, TILES].includes(k)).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
+// Only the first answer has a time limit: a slow download that has started may finish. After one timeout the saved copy
+// of the page itself comes first for a while, otherwise every single file would wait on a bad signal.
+let slowUntil = 0;
 async function fresh(req, name, key = req, wait = 6000) {
-  const cache = await caches.open(name);
+  const cache = await caches.open(name), ctl = new AbortController();
+  if (name === SHELL && Date.now() < slowUntil) { const hit = await cache.match(key); if (hit) return hit; }
+  const timer = setTimeout(() => { slowUntil = Date.now() + 30_000; ctl.abort(); }, wait);
   try {
-    const r = await fetch(req, { signal: AbortSignal.timeout(wait) });
-    if (r.ok) cache.put(key, r.clone());
+    const r = await fetch(req, { signal: ctl.signal });
+    clearTimeout(timer);
+    if (r.ok) cache.put(key, r.clone()).catch(() => {}); // the download broke off, or the phone is full
     return r;
   } catch (err) {
+    clearTimeout(timer);
     const hit = await cache.match(key);
     if (hit) return hit;
     throw err;
   }
+}
+// A picture never changes under the same name.
+async function photo(req) {
+  const cache = await caches.open(DATA), hit = await cache.match(req);
+  if (hit) return hit;
+  const r = await fetch(req);
+  if (r.ok) cache.put(req, r.clone()).catch(() => {});
+  return r;
 }
 // Map pieces that were viewed, or fetched when a search was started, stay available offline.
 async function tile(req) {
@@ -45,6 +60,6 @@ self.addEventListener('fetch', (e) => {
   if (req.url === 'https://tiles.openfreemap.org/planet') { e.respondWith(fresh(req, DATA)); return; }
   if (url.origin !== location.origin || url.pathname.endsWith('/stream') || url.pathname.endsWith('/gpx')) return;
   if (req.mode === 'navigate') { if (!/^\/(poster|paper|phone)/.test(url.pathname)) e.respondWith(fresh(req, SHELL, '/')); return; }
-  if (url.pathname.startsWith('/api/')) { if (/^\/api\/(me|config|overview|cases\/[\w-]+(\/(cells|weather))?)$/.test(url.pathname)) e.respondWith(fresh(req, DATA)); return; }
-  e.respondWith(fresh(req, url.pathname.startsWith('/photos/') ? DATA : SHELL));
+  if (url.pathname.startsWith('/api/')) { if (/^\/api\/(me|config|overview|cases\/[\w-]+(\/(cells|searchers|weather))?)$/.test(url.pathname)) e.respondWith(fresh(req, DATA)); return; }
+  e.respondWith(url.pathname.startsWith('/photos/') ? photo(req) : fresh(req, SHELL));
 });

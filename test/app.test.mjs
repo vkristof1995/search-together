@@ -53,7 +53,7 @@ async function world(t, opts = {}) {
   const anna = await person('Anna');
   const { id: cid } = await anna.ok('POST', '/api/cases', { name: 'Kiss Béla', age: 74, seen_at: clock.t - 3600_000, seen_lat: HOME.lat, seen_lng: HOME.lng });
   const url = `/api/cases/${cid}`;
-  return { dataDir, clock, client, person, anna, cid, url, start: (c, mode = 'foot') => c.ok('POST', `${url}/sessions`, { mode }) };
+  return { app, dataDir, clock, client, person, anna, cid, url, start: (c, mode = 'foot') => c.ok('POST', `${url}/sessions`, { mode }) };
 }
 
 async function listen(url, cookie, signal) {
@@ -64,8 +64,9 @@ async function listen(url, cookie, signal) {
     for await (const d of r.body.pipeThrough(new TextDecoderStream())) {
       buf += d;
       for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
-        const [, event, data] = /^event: (.*)\ndata: (.*)$/s.exec(buf.slice(0, i));
+        const [, event, data] = /^event: (.*)\ndata: (.*)$/s.exec(buf.slice(0, i)) ?? [];
         buf = buf.slice(i + 2);
+        if (!event) continue;
         events.push({ event, data: JSON.parse(data) });
         for (const w of waiting) w();
       }
@@ -158,12 +159,12 @@ test('the number of searchers is live; people who lose signal no longer count as
   const w = await world(t), guest = await w.person('Gina'), live = await guest.stream(w.cid);
   const s = await w.start(w.anna);
   await w.anna.walk(s.id, HOME, 30);
-  assert.ok((await live.next('cells')).length > 0);
+  assert.ok((await live.next('cells')).c.length > 0);
   const [a] = await live.next('searchers');
   assert.equal(a.live, true);
   assert.equal(a.phone, undefined);
-  assert.deepEqual((await w.client().ok('GET', w.url)).searchers, [], 'visitors who have not joined do not see where people are');
-  const one = async () => (await guest.ok('GET', w.url)).searchers[0];
+  assert.deepEqual(await w.client().ok('GET', `${w.url}/searchers`), [], 'visitors who have not joined do not see where people are');
+  const one = async () => (await guest.ok('GET', `${w.url}/searchers`))[0];
   w.clock.t += 10 * 60_000;
   assert.equal((await one()).live, false, 'stays grey: signal was lost here');
   await w.anna.ok('POST', `/api/sessions/${s.id}/stop`);
@@ -180,12 +181,12 @@ test('people can help anonymously: nobody sees the name or picture, not even the
   await vol.ok('POST', `${w.url}/pins`, { type: 'clue', text: 'scarf', ...HOME });
   const seen = await w.anna.ok('GET', w.url);
   assert.equal(seen.messages[0].author, 'Secret Will');
-  assert.equal(seen.searchers[0].avatar, avatar);
-  const { user_id } = seen.searchers[0];
+  const [{ user_id, avatar: face }] = await w.anna.ok('GET', `${w.url}/searchers`);
+  assert.equal(face, avatar);
 
   await vol.ok('POST', '/api/me', { name: 'Secret Will', avatar, anon: true });
   await w.anna.ok('POST', `${w.url}/roles`, { user_id, role: 'moderator' });
-  const after = JSON.stringify([await w.anna.ok('GET', w.url), await w.anna.ok('GET', `${w.url}/log`)]);
+  const after = JSON.stringify([await w.anna.ok('GET', w.url), await w.anna.ok('GET', `${w.url}/searchers`), await w.anna.ok('GET', `${w.url}/log`)]);
   assert.doesNotMatch(after, /Secret/);
   assert.ok(!after.includes(avatar));
   assert.match(after, /Anonymous \d{4}/);
@@ -277,7 +278,7 @@ test('closing a search stops tracking and deletes personal tracks', async (t) =>
   await w.anna.ok('POST', `${w.url}/status`, { status: 'found' });
   assert.equal((await w.anna.call('POST', `/api/sessions/${s.id}/points`, { now: w.clock.t, points: [] })).status, 410);
   assert.doesNotMatch(await w.anna.ok('GET', `${w.url}/gpx`), /<trkpt/);
-  assert.deepEqual((await w.anna.ok('GET', w.url)).searchers, []);
+  assert.deepEqual(await w.anna.ok('GET', `${w.url}/searchers`), []);
   assert.ok((await w.anna.ok('GET', `${w.url}/cells`)).length > 0, 'the anonymous map stays');
   assert.equal((await w.anna.call('POST', `${w.url}/sessions`, { mode: 'foot' })).status, 409);
 });
@@ -299,8 +300,8 @@ test('a banned person cannot write and their tracking stops; only the team sees 
   await vol.ok('POST', '/api/me', { name: 'Vili', phone: '+36301112233' });
   const s = await w.start(vol);
   await vol.walk(s.id, HOME, 30);
-  assert.equal((await other.ok('GET', w.url)).searchers[0].phone, undefined);
-  assert.equal((await w.anna.ok('GET', w.url)).searchers[0].phone, '+36301112233');
+  assert.equal((await other.ok('GET', `${w.url}/searchers`))[0].phone, undefined);
+  assert.equal((await w.anna.ok('GET', `${w.url}/searchers`))[0].phone, '+36301112233');
   await w.anna.ok('POST', `${w.url}/roles`, { user_id: vol.me.id, role: 'blocked' });
   assert.equal((await vol.call('POST', `${w.url}/messages`, { text: 'hello' })).status, 403);
   assert.equal((await vol.call('POST', `/api/sessions/${s.id}/points`, { now: w.clock.t, points: [] })).status, 410);
@@ -368,7 +369,7 @@ test('a protected search reveals neither place nor movement to people the team h
   const live = await vol.stream(w.cid);
   await w.anna.ok('POST', `${w.url}/settings`, { ...SETTINGS, place: 2 }); // everything that gives the place away follows it
   await live.next('reload');
-  const all = async (c) => JSON.stringify([await c.ok('GET', w.url), await c.ok('GET', `${w.url}/cells`), await c.ok('GET', `${w.url}/public`), (await c.call('GET', `/s/${w.cid}`)).data]);
+  const all = async (c) => JSON.stringify([await c.ok('GET', w.url), await c.ok('GET', `${w.url}/cells`), await c.ok('GET', `${w.url}/searchers`), await c.ok('GET', `${w.url}/public`), (await c.call('GET', `/s/${w.cid}`)).data]);
   assert.doesNotMatch(await all(vol), /Mill Street|47\.7123|secret|Secret|diabetes/);
   assert.deepEqual(await vol.ok('GET', `${w.url}/cells`), []);
   assert.equal((await vol.call('POST', `${w.url}/sessions`, { mode: 'foot' })).status, 403);
@@ -617,7 +618,75 @@ test('closing with a backup saves everything first; only then can an admin delet
   await w.anna.ok('POST', `${w.url}/archives/${a.id}/check`, { receipt: a.id, size: a.size });
   assert.equal((await vol.call('DELETE', w.url)).status, 403);
   await w.anna.ok('DELETE', w.url);
-  assert.equal((await w.anna.call('GET', w.url)).status, 404);
+  for (const u of ['', '/cells', '/searchers', '/log', '/public']) assert.equal((await w.anna.call('GET', w.url + u)).status, 404);
+  assert.deepEqual(await w.anna.ok('GET', '/api/overview'), []);
+  assert.equal((await w.anna.call('POST', `${w.url}/restore`)).status, 404);
+
+  const boss = await w.person('Boss');
+  await boss.ok('POST', '/api/admin', { key: 'secret' });
+  assert.ok((await boss.ok('GET', '/api/overview'))[0].deleted_t, 'the operator still sees it');
+  await boss.ok('POST', `${w.url}/restore`);
+  assert.equal((await w.anna.ok('GET', w.url)).pins[0].text, 'grey <hat>', 'and can bring it back whole');
+  [a] = await w.anna.ok('POST', `${w.url}/archives`);
+  await w.anna.ok('POST', `${w.url}/archives/${a.id}/check`, { receipt: a.id, size: a.size });
+  await w.anna.ok('DELETE', w.url);
+  w.clock.t += 29 * 86400_000;
+  await w.app.tidy();
+  assert.equal((await boss.ok('GET', '/api/overview')).length, 1);
+  w.clock.t += 2 * 86400_000;
+  await w.app.tidy();
+  assert.deepEqual(await boss.ok('GET', '/api/overview'), []);
   assert.equal((await w.anna.call('GET', `/photos/${photo}`)).status, 404);
   assert.deepEqual(await readdir(path.join(w.dataDir, 'archives')), []);
+});
+
+test('nobody can attach, and so delete, a picture somebody else uploaded', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga');
+  const { photo } = await vol.ok('POST', '/api/photos', JPG), clue = { type: 'clue', text: 'glove', photo, ...HOME };
+  assert.equal((await other.call('POST', `${w.url}/pins`, clue)).status, 400);
+  await vol.ok('POST', `${w.url}/pins`, clue);
+  assert.equal((await other.call('POST', `${w.url}/messages`, { text: 'x', photo })).status, 400);
+  assert.equal((await vol.call('GET', `/photos/${photo}`)).status, 200);
+});
+
+test('something sent again after a lost answer is stored once', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga'), once = 'a1b2c3d4e5f6a7b8';
+  const pin = { type: 'danger', text: 'well', once, ...HOME };
+  assert.equal((await vol.ok('POST', `${w.url}/pins`, pin)).id, (await vol.ok('POST', `${w.url}/pins`, pin)).id);
+  await other.ok('POST', `${w.url}/pins`, pin);
+  for (let i = 0; i < 2; i++) await vol.ok('POST', `${w.url}/messages`, { text: 'hi', once });
+  const a = await vol.ok('POST', `${w.url}/sessions`, { mode: 'foot', once }), b = await vol.ok('POST', `${w.url}/sessions`, { mode: 'foot', once });
+  assert.equal(a.id, b.id);
+  const seen = await w.anna.ok('GET', w.url);
+  assert.deepEqual([seen.pins.length, seen.messages.length], [2, 1]);
+});
+
+test('the track of another device marks the ground it covered, once', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), day = 86400_000;
+  const points = (from) => Array.from({ length: 30 }, (_, i) => ({ ...east(i * 7), t: from + i * 6000 })), body = { mode: 'dog', points: points(w.clock.t - 3 * day) };
+  assert.equal((await vol.call('POST', `${w.url}/tracks`, body)).status, 403);
+  assert.ok(Math.abs((await w.anna.ok('POST', `${w.url}/tracks`, body)).meters - 203) < 10);
+  const cells = await w.anna.ok('GET', `${w.url}/cells`);
+  assert.ok(cells.length > 0 && cells.every((c) => c[3] < w.clock.t - 2 * day));
+  assert.deepEqual(await w.anna.ok('GET', `${w.url}/searchers`), [], 'nobody is walking there now');
+  assert.equal((await w.anna.call('POST', `${w.url}/tracks`, body)).status, 409);
+  assert.equal((await w.anna.call('POST', `${w.url}/tracks`, { ...body, points: points(w.clock.t - 90 * day) })).status, 400);
+  assert.equal((await w.anna.call('POST', `${w.url}/tracks`, { ...body, points: [HOME, HOME] })).status, 400);
+});
+
+test('after the first picture only the movement is sent, and nobody gets more than they may see', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga');
+  await vol.ok('POST', '/api/me', { name: 'Vili', phone: '+36301112233' });
+  const team = await w.anna.stream(w.cid), live = await other.stream(w.cid), stranger = await w.client().stream(w.cid), s = await w.start(vol);
+  await vol.walk(s.id, HOME, 30);
+  const [first] = await live.next('searchers');
+  assert.equal((await team.next('searchers'))[0].phone, '+36301112233');
+  assert.equal(first.phone ?? first.user_id ?? first.battery, undefined);
+  await vol.walk(s.id, east(30), 30);
+  const m = await live.next('moved');
+  assert.equal(m.at[0], first.n);
+  assert.ok(distance({ lat: (m.origin[0] + m.at[1]) / 1e5, lng: (m.origin[1] + m.at[2]) / 1e5 }, east(60)) < 8);
+  await vol.ok('POST', `/api/sessions/${s.id}/stop`);
+  assert.deepEqual((await live.next('moved')).gone, [first.n]);
+  await assert.rejects(Promise.race([stranger.next('moved'), stranger.next('searchers'), new Promise((_, no) => { setTimeout(no, 300, new Error('nothing')); })]));
 });

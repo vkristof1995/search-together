@@ -3,7 +3,8 @@ import { lang, t } from './i18n.js';
 import { MODES } from '/geo.js';
 
 export const S = {
-  me: null, config: {}, overview: [], caseId: null, data: null, cells: new Map(), manual: new Set(), weather: null,
+  me: null, config: {}, solo: false, // solo: opened from the link of one search, so the others stay out of the way
+  overview: [], caseId: null, data: null, cells: new Map(), manual: new Set(), weather: null,
   view: 'info', open: false, channel: 'all', full: false, online: true, query: '', crew: 'ground',
   layers: { heat: true, recent: false, people: true, pins: false, areas: false, rings: false, offers: false, ...JSON.parse(localStorage.getItem('layers') ?? '{}') },
 };
@@ -23,27 +24,31 @@ export const rich = (text) => html`${text.split('**').map((p, i) => (i % 2 ? htm
 export const icon = (name) => html`<svg class="i" aria-hidden="true"><use href="/icons.svg#${name}"/></svg>`;
 
 const translated = (params) => params && Object.fromEntries(Object.entries(params).map(([k, v]) => [k, t(String(v))]));
+// On a very weak signal a request can hang for minutes. After a while it counts as having no signal, and is tried again later.
 export async function api(method, url, body) {
-  let r;
+  const wait = method === 'GET' || !/photos|archives|status|tracks/.test(url) ? 20_000 : 120_000, ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), wait);
+  let r, data;
   try {
-    r = await fetch(url, { method, body: body instanceof Blob ? body : body && JSON.stringify(body) });
+    r = await fetch(url, { method, signal: ctl.signal, body: body instanceof Blob ? body : body && JSON.stringify(body) });
+    data = await r.json().catch((e) => { if (r.ok) throw e; return {}; });
   } catch {
     throw Object.assign(new Error(t('No internet connection')), { offline: true });
-  }
-  const data = await r.json().catch(() => ({}));
+  } finally { clearTimeout(timer); }
   if (!r.ok) throw Object.assign(new Error(data.error ? t(data.error, translated(data.params)) : t('Error ({code})', { code: r.status })), { code: r.status });
   return data;
 }
 
 // Shrink before upload: faster on weak signal, and the GPS position hidden in the picture stays private.
-export async function uploadPhoto(file, max = 1600) {
+export async function shrink(file, max = 1600) {
   const img = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => { throw new Error(t('This picture can’t be opened')); });
   const k = Math.min(1, max / Math.max(img.width, img.height));
   const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
-  return (await api('POST', '/api/photos', blob)).photo;
+  return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
 }
+export const uploadPhoto = async (file, max) => (await api('POST', '/api/photos', await shrink(file, max))).photo;
+// The server stores things with the same key only once, so sending again after a lost answer is safe.
+export const onceKey = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 let toastTimer;
 export function toast(msg, bad = false) {

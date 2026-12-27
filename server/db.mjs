@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS users(
   id TEXT PRIMARY KEY, num INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', anon INTEGER NOT NULL DEFAULT 0,
@@ -20,7 +21,9 @@ CREATE TABLE IF NOT EXISTS cases(
   notice TEXT NOT NULL DEFAULT '', notice_t INTEGER,
   card TEXT, settings TEXT NOT NULL DEFAULT '{}',
   status TEXT NOT NULL DEFAULT 'active', listed INTEGER NOT NULL DEFAULT 0, demo INTEGER NOT NULL DEFAULT 0,
-  t INTEGER NOT NULL, closed_t INTEGER);
+  t INTEGER NOT NULL, closed_t INTEGER, deleted_t INTEGER);
+-- Pictures that were uploaded but not attached to anything yet.
+CREATE TABLE IF NOT EXISTS uploads(photo TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), t INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS links(
   code TEXT PRIMARY KEY, kind TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id),
   case_id TEXT REFERENCES cases(id) ON DELETE CASCADE, role TEXT, email TEXT, t INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL);
@@ -80,7 +83,7 @@ CREATE TABLE IF NOT EXISTS archives(
 const ADDED = [
   ['users', 'email', 'TEXT'], ['users', 'pass', 'TEXT'], ['users', 'verified', 'INTEGER NOT NULL DEFAULT 0'],
   ['tokens', 'device', "TEXT NOT NULL DEFAULT ''"], ['tokens', 'last_t', 'INTEGER NOT NULL DEFAULT 0'],
-  ['links', 'email', 'TEXT'], ['links', 't', 'INTEGER NOT NULL DEFAULT 0'],
+  ['cases', 'deleted_t', 'INTEGER'], ['links', 'email', 'TEXT'], ['links', 't', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 export function openDb(file) {
@@ -91,7 +94,13 @@ export function openDb(file) {
   }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email)');
   const cache = new Map();
-  const st = (sql) => cache.get(sql) ?? (cache.set(sql, db.prepare(sql)), cache.get(sql));
+  // Counts every change of people, rights and searches, so that what was worked out from them can be reused until then.
+  let epoch = 0;
+  const st = (sql) => {
+    if (/^\s*(INSERT|UPDATE|DELETE)[\w\s]*?\b(users|roles|cases)\b/i.test(sql)) epoch++;
+    if (!cache.has(sql)) cache.set(sql, db.prepare(sql));
+    return cache.get(sql);
+  };
   return {
     get: (sql, ...a) => st(sql).get(...a),
     all: (sql, ...a) => st(sql).all(...a),
@@ -104,6 +113,8 @@ export function openDb(file) {
       db.exec('BEGIN');
       try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
     },
+    epoch: () => epoch,
+    copyTo: (file) => db.exec(`VACUUM INTO '${file.replaceAll("'", "''")}'`),
     close: () => db.close(),
   };
 }

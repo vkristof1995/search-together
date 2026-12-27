@@ -2,6 +2,7 @@ import { AttributionControl, LngLatBounds, Map as GlMap, Marker, setWorkerUrl } 
 import { GRID, cellCenter, polygonCells, toCell } from '/geo.js';
 import { t } from './i18n.js';
 import { mapStyle } from './style.js';
+import { isMine } from './track.js';
 import { $, PINS, S, face, helpIcon, html, icon, matches, wide, who } from './core.js';
 
 setWorkerUrl('/vendor/maplibre/maplibre-gl-worker.mjs');
@@ -18,7 +19,7 @@ export const setSatellite = (on) => { satellite = on; localStorage.setItem('sate
 night.addEventListener('change', () => map.setStyle(style(), { diff: false }));
 
 // ---- our own layers, added again whenever the base style changes ----
-const shapes = { rings: [], grounds: [], areas: [], draft: [] };
+const shapes = { rings: [], grounds: [], areas: [], draft: [], crowd: [] };
 const collection = (features) => ({ type: 'FeatureCollection', features });
 let ready = false;
 map.on('style.load', () => {
@@ -39,6 +40,7 @@ map.on('style.load', () => {
     id: 'area-l', type: 'symbol', source: 'areas', layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 14, 'text-max-width': 7 },
     paint: { 'text-color': color, 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 },
   });
+  map.addLayer({ id: 'crowd', type: 'circle', source: 'crowd', paint: { 'circle-radius': 6, 'circle-color': ['case', ['get', 'live'], '#0a6cff', '#8e8e93'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
   heat.draw();
 });
 const setShape = (id, features) => { shapes[id] = features; if (ready) map.getSource(id)?.setData(collection(features)); };
@@ -82,6 +84,12 @@ export const heat = {
 };
 const mergeLevel = () => Math.max(0, Math.round(14 - map.getZoom()));
 map.on('zoomend', () => { if (S.cells.size && heat.k !== mergeLevel()) heat.soon(); });
+// Compact form of a live update: every square is given by its distance from the previous one.
+export const addMoved = ({ t: at, c }) => {
+  const list = [];
+  for (let i = 0, x = 0, y = 0; i < c.length; i += 3) list.push([x += c[i], y += c[i + 1], c[i + 2], at]);
+  addCells(list);
+};
 export const addCells = (list) => { for (const c of list) S.cells.set(c[0] * GRID + c[1], c); heat.soon(); };
 
 // ---- markers ----
@@ -101,7 +109,7 @@ export function drawOverview(onPick) {
   clear('cases');
   if (S.caseId) return;
   for (const c of S.overview) {
-    if (c.status === 'active') groups.cases.push(mark(c.seen_lat, c.seen_lng, html`<div class="case-mk">${face(c)}<span>${c.name}</span></div>`, { title: c.name, z: 5, pick: () => onPick(c.id) }));
+    if (c.status === 'active' && !c.deleted_t) groups.cases.push(mark(c.seen_lat, c.seen_lng, html`<div class="case-mk">${face(c)}<span>${c.name}</span></div>`, { title: c.name, z: 5, pick: () => onPick(c.id) }));
   }
 }
 export function drawCase() {
@@ -145,9 +153,16 @@ export function drawOffers(onPick) {
   }
 }
 
+// Up to this many people get a marker of their own; a bigger crowd is drawn by the map itself, which stays smooth with thousands.
+const CROWD = 150;
 const people = new Map();
+let crowdPick = () => {};
+map.on('click', 'crowd', () => crowdPick());
 export function drawPeople(onPick) {
-  const list = (S.layers.people || S.view === 'people' ? S.data?.searchers ?? [] : []).filter((s) => !(s.mine && myDot)), ids = new Set(list.map((s) => s.id));
+  crowdPick = onPick;
+  const all = (S.layers.people || S.view === 'people' ? S.data?.searchers ?? [] : []).filter((s) => !(myDot && isMine(s))), many = all.length > CROWD, list = many ? [] : all;
+  if (many || shapes.crowd.length) setShape('crowd', many ? all.map((s) => ({ type: 'Feature', properties: { live: s.live }, geometry: { type: 'Point', coordinates: [s.lng, s.lat] } })) : []);
+  const ids = new Set(list.map((s) => s.id));
   for (const [id, m] of people) if (!ids.has(id)) { m.remove(); people.delete(id); }
   for (const s of list) {
     const content = String(html`<div class="person ${s.live ? 'live' : 'lost'}">${S.view === 'people' && S.crew === 'ground' ? face(s) : ''}</div>`);

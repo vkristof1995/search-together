@@ -27,6 +27,7 @@ A web app for finding missing people together. Volunteers open a link on their p
 - Decide [who sees what](docs/privacy.md)
 - Invite volunteers and team members by QR code, link, e-mail or text message
 - Export GPX for rescue teams
+- Add recorded tracks (GPX) from handheld GPS units, sports watches and dog collars
 - Close the search with a full backup as evidence, then delete it from the server
 
 English and Hungarian. Light and dark. Map or satellite.

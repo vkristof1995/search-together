@@ -1,8 +1,10 @@
 import http from 'node:http';
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import { gzip as gzipCb } from 'node:zlib';
 import { Zip, collect, photosOf, report } from './archive.mjs';
 import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
@@ -10,7 +12,7 @@ import { LEVELS, FLAGS, PRESETS, access, caseView, levelOf, settingsOf } from '.
 import { sharePage } from './share.mjs';
 import { translator } from './text.mjs';
 import { fetchWeather } from './weather.mjs';
-import { MODES, REPASS_S, distance, polygonKm2, searchedCells } from '../public/geo.js';
+import { GRID, MODES, REPASS_S, distance, polygonKm2, searchedCells } from '../public/geo.js';
 
 const PUBLIC = path.join(import.meta.dirname, '..', 'public');
 const MIME = {
@@ -46,10 +48,10 @@ const position = (o) => {
 };
 const oneOf = (v, list, label) => { need(list.includes(v), 'Invalid value: {field}', 400, { field: label }); return v; };
 // For things recorded without signal, the phone tells how many milliseconds ago they happened.
-const MAX_LATE = 72 * 3600_000;
-const lateness = (v) => {
+const DAY = 86400_000, MAX_LATE = 3 * DAY;
+const lateness = (v, max = MAX_LATE) => {
   if (v === undefined) return 0;
-  need(Number.isFinite(v) && v <= MAX_LATE, 'Too old');
+  need(Number.isFinite(v) && v <= max, 'Too old');
   return Math.max(0, Math.round(v));
 };
 const headcount = (v = 1) => { need(Number.isInteger(v) && v >= 1 && v <= 500, 'Invalid number of people'); return v; };
@@ -64,17 +66,20 @@ const passwordOf = (v) => {
   need(v.length <= 200, 'Too long: {field} (max. {max} characters)', 400, { field: 'password', max: 200 });
   return v;
 };
-const IDLE_MS = 365 * 86400_000; // a device not used for this long is signed out
+const gzip = promisify(gzipCb);
+const KEEP_DELETED = 30 * DAY; // until then the site operator can bring back a deleted search
+const IDLE_MS = 365 * DAY; // a device not used for this long is signed out
 const QUIET = 2;
 const isStaff = (role) => role === 'admin' || role === 'moderator';
 
-export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, lan = null, now = Date.now, weather = fetchWeather, limits = true }) {
+export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, lan = null, now = Date.now, weather = fetchWeather, limits = true, backups = false }) {
   if (!PRESETS[privacy]) throw new Error(`Unknown privacy preset: ${privacy}`);
   const photoDir = path.join(dataDir, 'photos');
   const archiveDir = path.join(dataDir, 'archives');
   for (const d of [photoDir, archiveDir]) await mkdir(d, { recursive: true });
   const db = openDb(path.join(dataDir, 'db.sqlite'));
   const streams = new Set(); // { res, caseId, userId, token }
+  const rooms = new Map(); // case id → the streams watching it, and what they were told last
   const tr = translator(lang);
   if (mail && !httpsUrl) throw new Error('Set HTTPS_URL too: links in e-mails need the address of the site');
 
@@ -85,9 +90,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     if (user.admin) return 'admin';
     return db.get('SELECT role FROM roles WHERE case_id=? AND user_id=?', cid, user.id)?.role ?? null;
   };
-  const getCase = (cid) => {
+  // A deleted search does not exist for anyone but the site operator, who can still restore it.
+  const getCase = (cid, user = null) => {
     const c = db.get('SELECT * FROM cases WHERE id=?', cid);
-    need(c, 'No such search', 404);
+    need(c && (!c.deleted_t || user?.admin), 'No such search', 404);
     return c;
   };
   const log = (cid, user, what, detail = '', target = null) => db.insert('log', { case_id: cid, user_id: user.id, target_id: target, text: what, detail, t: now() });
@@ -113,8 +119,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const liveCount = (cid) => db.get('SELECT COALESCE(SUM(people),0) n FROM sessions WHERE case_id=? AND ended IS NULL AND last_t>?', cid, now() - LIVE_MS).n;
 
   const views = {
-    case: (cid, user, staff, can) => caseView(getCase(cid), can, staff),
-    settings: (cid, user, staff) => (staff ? settingsOf(getCase(cid), privacy) : null),
+    case: (cid, user, staff, can) => caseView(getCase(cid, user), can, staff),
+    settings: (cid, user, staff) => (staff ? settingsOf(getCase(cid, user), privacy) : null),
     pins: (cid, user, staff, can) => db.all(`${PIN} WHERE p.case_id=? ORDER BY p.t DESC`, cid).map((p) => pinView(p, user, staff, can)).filter(Boolean),
     resources: (cid, user, staff) => db.all('SELECT id,kind,title,value,staff,t FROM resources WHERE case_id=? AND (staff=0 OR ?) ORDER BY t', cid, staff ? 1 : 0)
       .map((r) => ({ ...r, staff: !!r.staff })),
@@ -129,14 +135,6 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       .map(({ case_id, user_id, ...o }) => ({ ...o, mine: user_id === user.id })) : []),
     team: (cid, user, staff) => (staff
       ? db.all('SELECT r.user_id,r.role,u.name,u.avatar,u.phone,a.email IS NOT NULL AS account FROM roles r JOIN people u ON u.id=r.user_id JOIN users a ON a.id=r.user_id WHERE r.case_id=? ORDER BY r.role,u.name', cid) : []),
-    searchers: (cid, user, staff, can) => db.all(
-      `SELECT s.*, u.name, u.avatar, u.phone, a.email IS NOT NULL AS account FROM sessions s JOIN people u ON u.id=s.user_id JOIN users a ON a.id=s.user_id
-       WHERE s.case_id=? AND s.ended IS NULL AND s.last_t>? ORDER BY s.started`, cid, now() - LOST_MS,
-    ).filter((s) => can.people || s.user_id === user?.id).map((s) => ({
-      id: s.id, mode: s.mode, people: s.people, started: s.started, meters: Math.round(s.meters), t: s.last_t, lat: s.lat, lng: s.lng, acc: s.acc,
-      live: s.last_t > now() - LIVE_MS, mine: s.user_id === user?.id, name: user ? s.name : null, avatar: user ? s.avatar : null,
-      ...(staff ? { user_id: s.user_id, account: s.account, phone: s.phone, battery: s.battery } : {}),
-    })),
     stats: (cid) => ({
       live: liveCount(cid),
       helpers: db.get('SELECT COALESCE(SUM(p),0) n FROM (SELECT MAX(people) p FROM sessions WHERE case_id=? AND last_t IS NOT NULL GROUP BY user_id)', cid).n
@@ -146,29 +144,131 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     }),
   };
 
+  // Everyone on the ground. `n` is a short key for position updates; user_id never leaves the server except for the team.
+  const searchersOf = (cid) => db.all(
+    `SELECT s.rowid AS n, s.id, s.user_id, s.mode, s.people, s.started, s.meters, s.last_t, s.lat, s.lng, s.acc, s.battery, u.name, u.avatar, u.phone, a.email IS NOT NULL AS account
+     FROM sessions s JOIN people u ON u.id=s.user_id JOIN users a ON a.id=s.user_id WHERE s.case_id=? AND s.ended IS NULL AND s.last_t>? ORDER BY s.started`, cid, now() - LOST_MS);
+  const searcherView = (s, kind) => ({
+    n: s.n, id: s.id, mode: s.mode, people: s.people, started: s.started, meters: Math.round(s.meters), t: s.last_t, lat: s.lat, lng: s.lng, acc: s.acc,
+    live: s.last_t > now() - LIVE_MS, name: kind === 'visitor' ? null : s.name, avatar: kind === 'visitor' ? null : s.avatar,
+    ...(kind === 'team' ? { user_id: s.user_id, account: s.account, phone: s.phone, battery: s.battery } : {}),
+  });
+  // Viewers of one kind get the same bytes, so these are only made once however many are watching.
+  const kindOf = (user, staff, can) => { if (staff) return 'team'; if (!can.people) return 'own'; return user ? 'joined' : 'visitor'; };
+
   // ---- live stream ----
-  const push = (s, event, data) => s.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  const MAX_BACKLOG = 2_000_000; // a phone that cannot keep up is cut off; it reconnects and loads everything again
+  const write = (s, chunk) => { if (s.res.writableLength > MAX_BACKLOG) s.res.destroy(); else s.res.write(chunk); };
+  const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const push = (s, event, data) => write(s, frame(event, data));
   const canSee = (c, user, role) => access(c, levelOf(user, role), privacy);
-  const eachStream = (cid, fn) => {
-    const c = db.get('SELECT * FROM cases WHERE id=?', cid);
-    for (const s of streams) {
-      if (s.caseId !== cid) continue;
-      const user = s.userId ? db.get('SELECT * FROM users WHERE id=?', s.userId) : null;
-      const role = roleOf(user, cid);
-      fn(s, user, isStaff(role), role, c ? canSee(c, user, role) : {});
+  // Who is behind a connection is remembered until somebody's profile, rights or a search changes.
+  const audience = (s) => {
+    if (s.epoch !== db.epoch()) {
+      const c = db.get('SELECT * FROM cases WHERE id=?', s.caseId), user = s.userId ? db.get('SELECT * FROM users WHERE id=?', s.userId) : null, role = roleOf(user, s.caseId);
+      Object.assign(s, { epoch: db.epoch(), user, role, staff: isStaff(role), can: c && (!c.deleted_t || user?.admin) ? canSee(c, user, role) : {} });
+      s.kind = kindOf(user, s.staff, s.can);
+      s.rights = `${!!user} ${s.staff} ${JSON.stringify(s.can)}`;
+    }
+    return s;
+  };
+  const watching = (cid) => rooms.get(cid)?.streams ?? new Set();
+  const eachStream = (cid, fn) => { for (const s of [...watching(cid)]) { const { user, staff, role, can } = audience(s); fn(s, user, staff, role, can); } };
+  // These lists mark what belongs to the viewer; people without anything in them share the same copy.
+  const PERSONAL = ['pins', 'areas', 'tasks', 'grounds', 'offers'];
+  const changed = (cid, ...kinds) => {
+    if (!watching(cid).size) return;
+    for (const k of kinds) {
+      const own = new Set(PERSONAL.includes(k) ? db.all(`SELECT DISTINCT user_id FROM ${k} WHERE case_id=?`, cid).map((r) => r.user_id) : []), made = new Map();
+      eachStream(cid, (s, user, staff, role, can) => {
+        const make = () => frame(k, views[k](cid, user, staff, can));
+        if (own.has(s.userId)) { write(s, make()); return; }
+        if (!made.has(s.rights)) made.set(s.rights, make());
+        write(s, made.get(s.rights));
+      });
     }
   };
-  const changed = (cid, ...kinds) => eachStream(cid, (s, user, staff, role, can) => { for (const k of kinds) push(s, k, views[k](cid, user, staff, can)); });
   const reloadAll = (cid) => eachStream(cid, (s) => push(s, 'reload', {}));
   const roleChanged = (cid, userId) => eachStream(cid, (s, user) => { if (user?.id === userId) push(s, 'reload', {}); });
-  // Movement changes often: sent at most every 2 seconds per search.
-  const pending = new Map();
-  const moved = (cid) => {
-    if (!pending.has(cid)) pending.set(cid, setTimeout(() => { pending.delete(cid); changed(cid, 'searchers', 'stats'); }, 2000).unref());
+
+  // Movement: compared with what the viewers were told last, and only the difference is sent.
+  // The more people there are, the less often: with 2000 searchers every 20 seconds.
+  const deg = (v) => Math.round(v * 1e5); // about a meter
+  const sameRow = (a, b, kind) => a.live === b.live && a.name === b.name && a.avatar === b.avatar && a.phone === b.phone && a.account === b.account
+    && (kind !== 'team' || Math.ceil((a.battery ?? 100) / 5) === Math.ceil((b.battery ?? 100) / 5));
+  const tick = (cid) => {
+    const room = rooms.get(cid);
+    if (!room) return;
+    room.timer = null;
+    forget(cid);
+    const rows = searchersOf(cid).map((r) => ({ ...r, live: r.last_t > now() - LIVE_MS })), before = room.rows, next = new Map(rows.map((r) => [r.id, r]));
+    room.rows = next;
+    room.count = rows.length;
+    const cells = [...room.cells.values()], made = new Map(), stats = frame('stats', views.stats(cid)), news = stats !== room.stats;
+    room.cells.clear();
+    room.stats = stats;
+    let covered = '';
+    if (cells.length) {
+      const flat = [];
+      let px = 0, py = 0;
+      for (const [x, y, passes] of cells) { flat.push(x - px, y - py, passes); px = x; py = y; }
+      covered = frame('cells', { t: now(), c: flat });
+    }
+    const movement = (kind) => {
+      if (!before) return frame('searchers', rows.map((r) => searcherView(r, kind)));
+      const set = [], at = [], gone = [...before.values()].filter((r) => !next.has(r.id)).map((r) => r.n);
+      let origin = null;
+      for (const r of rows) {
+        const old = before.get(r.id);
+        if (!old || !sameRow(old, r, kind)) set.push(searcherView(r, kind));
+        else if (old.last_t !== r.last_t) {
+          origin ??= [deg(r.lat), deg(r.lng)];
+          at.push(r.n, deg(r.lat) - origin[0], deg(r.lng) - origin[1], Math.round(r.meters));
+        }
+      }
+      return set.length || at.length || gone.length ? frame('moved', { t: now(), set, gone, origin, at }) : '';
+    };
+    const send = (s) => {
+      if (!room.streams.has(s)) return;
+      const { kind, user, can } = audience(s);
+      if (kind === 'own') {
+        const mine = user ? rows.filter((r) => r.user_id === user.id) : [];
+        if (mine.length || s.hadOwn) push(s, 'searchers', mine.map((r) => searcherView(r, 'joined')));
+        s.hadOwn = !!mine.length;
+      } else {
+        if (!made.has(kind)) made.set(kind, movement(kind));
+        if (made.get(kind)) write(s, made.get(kind));
+      }
+      if (covered && can.ground) write(s, covered);
+      if (news) write(s, stats);
+    };
+    // In small groups, so requests get their turn in between: 2000 viewers are served within 5 seconds.
+    const list = [...room.streams], go = (i) => { for (const s of list.slice(i, i + 40)) send(s); if (i + 40 < list.length) setTimeout(go, 100, i + 40).unref(); };
+    go(0);
+  };
+  const pace = (room) => Math.min(20_000, Math.max(2000, (room?.count ?? 0) * 10));
+  // walking: just new positions, for which the ready lists may be a little old until the next update.
+  const moved = (cid, walking = false) => {
+    const room = rooms.get(cid);
+    if (!walking) forget(cid);
+    if (room) room.timer ??= setTimeout(tick, pace(room), cid).unref();
+    else forget(cid);
+  };
+  const enter = (s) => {
+    streams.add(s);
+    if (!rooms.has(s.caseId)) rooms.set(s.caseId, { streams: new Set(), rows: null, cells: new Map(), count: 0, stats: '', timer: null });
+    rooms.get(s.caseId).streams.add(s);
+  };
+  const leave = (s) => {
+    streams.delete(s);
+    const room = rooms.get(s.caseId);
+    room?.streams.delete(s);
+    if (room && !room.streams.size) { clearTimeout(room.timer); rooms.delete(s.caseId); }
   };
   const beat = setInterval(() => {
-    for (const s of streams) push(s, 'ping', now());
-    for (const cid of new Set([...streams].map((s) => s.caseId))) moved(cid); // this is how people who lost signal turn grey
+    const ping = frame('ping', now());
+    for (const s of [...streams]) write(s, ping);
+    for (const cid of rooms.keys()) moved(cid, true); // this is how people who lost signal turn grey
   }, 15_000).unref();
 
   // ---- rate limits ----
@@ -215,14 +315,16 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const freeEmail = (email, me) => need(!db.get('SELECT 1 FROM users WHERE email=? AND id<>?', email, me), 'This e-mail address already has an account. Sign in.', 409);
   const meView = (u) => ({ id: u.id, num: u.num, email: u.email ?? null, verified: !!u.verified, name: u.name, anon: !!u.anon, avatar: u.avatar, phone: u.phone, admin: !!u.admin });
   const stopSessions = (cid, userId = null) => db.run('UPDATE sessions SET ended=? WHERE case_id=? AND ended IS NULL AND (? IS NULL OR user_id=?)', now(), cid, userId, userId);
-  const photoOf = async (v) => {
+  // A picture can be used once, by the person who uploaded it. Otherwise somebody could attach another person's
+  // picture to something of their own, and delete it together with that. `old`: what is there already.
+  const photoOf = (v, user, old = null) => {
     if (!v) return null;
-    need(typeof v === 'string' && /^[\w-]{16,}\.(jpg|png|webp)$/.test(v), 'Invalid photo');
-    need(await stat(path.join(photoDir, v)).catch(() => null), 'No such photo');
+    if (v === old) return v;
+    need(typeof v === 'string' && db.run('DELETE FROM uploads WHERE photo=? AND user_id=?', v, user.id).changes, 'No such photo');
     return v;
   };
   const dropPhoto = (f) => { if (f) unlink(path.join(photoDir, f)).catch((e) => console.error('Could not delete photo:', e.message)); };
-  const caseFields = async (b, old) => {
+  const caseFields = (b, user, old) => {
     const seen = b.seen_at ?? old?.seen_at;
     need(Number.isFinite(seen) && seen <= now() + 60_000, 'Invalid time last seen');
     const rawAge = b.age === undefined ? old?.age ?? null : b.age;
@@ -231,7 +333,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const pos = position({ lat: b.seen_lat ?? old?.seen_lat, lng: b.seen_lng ?? old?.seen_lng });
     const f = (k, max, label, req) => text(b[k] ?? old?.[k], max, label, req);
     return {
-      name: f('name', 80, 'name', true), age, photo: b.photo === undefined ? old?.photo ?? null : await photoOf(b.photo),
+      name: f('name', 80, 'name', true), age, photo: b.photo === undefined ? old?.photo ?? null : photoOf(b.photo, user, old?.photo),
       description: f('description', 3000, 'description'), clothing: f('clothing', 600, 'clothing'), health: f('health', 600, 'health'),
       seen_at: seen, seen_lat: pos.lat, seen_lng: pos.lng, seen_place: f('seen_place', 200, 'place last seen'),
       police_ref: f('police_ref', 80, 'police case number'),
@@ -245,18 +347,19 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
 
   on('GET', '/api/config', {}, () => ({ httpsUrl, mail: !!mail, lanPort: lan?.port ?? null }));
   on('GET', '/api/me', {}, ({ user }) => (user ? meView(user) : { id: null }));
-  on('POST', '/api/me', {}, async ({ req, user, body, res, ip }) => {
+  on('POST', '/api/me', {}, ({ req, user, body, res, ip }) => {
     const anon = body.anon ? 1 : 0, phone = text(body.phone, 30, 'phone number');
     const name = text(body.name, 40, 'name', !anon);
     reserved(name);
     need(!phone || PHONE.test(phone), 'Invalid phone number');
-    const avatar = await photoOf(body.avatar);
+    need(user || !body.avatar, 'No such photo');
     if (!user) {
-      limit(`new:${ip}`, 60, 3600_000);
+      limit(`new:${ip}`, 1000, 3600_000); // hundreds of phones can share one address in a mobile network
       user = { id: id(), num: randomInt(1000, 10000), admin: 0 };
       db.insert('users', { id: user.id, num: user.num, t: now() });
       giveToken(res, user.id, req);
     }
+    const avatar = photoOf(body.avatar, user, user.avatar);
     db.run('UPDATE users SET name=?, anon=?, phone=?, avatar=? WHERE id=?', name, anon, phone, avatar, user.id);
     if (user.avatar && user.avatar !== avatar) dropPhoto(user.avatar);
     for (const { case_id } of db.all('SELECT case_id FROM sessions WHERE user_id=? AND ended IS NULL', user.id)) moved(case_id);
@@ -269,7 +372,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // ---- accounts ----
   // Helping needs no account. Registering turns the current guest into an account, so nothing is lost.
   on('POST', '/api/register', {}, async ({ req, res, user, token, body, ip }) => {
-    limit(`register:${ip}`, 20, 3600_000);
+    limit(`register:${ip}`, 100, 3600_000);
     need(!user?.email, 'You already have an account', 409);
     const email = emailOf(body.email), name = text(body.name, 40, 'name', true), password = passwordOf(body.password);
     reserved(name);
@@ -286,7 +389,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
   on('POST', '/api/login', {}, async ({ req, res, token, body, ip }) => {
     const email = text(body.email, 200, 'e-mail address', true).toLowerCase(), password = String(body.password ?? '').slice(0, 200);
-    limit(`login:${ip}`, 30, 600_000);
+    limit(`login:${ip}`, 100, 600_000);
     limit(`login:${email}`, 10, 600_000);
     const u = db.get('SELECT * FROM users WHERE email=?', email);
     need(await checkPassword(password, u?.pass), 'Wrong e-mail address or password', 403);
@@ -342,7 +445,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
   on('DELETE', '/api/me', { user: true }, async ({ user, res, body }) => {
     if (user.email) await confirmed(user, body.password);
-    const alone = db.get(`SELECT c.name FROM roles r JOIN cases c ON c.id=r.case_id WHERE r.user_id=? AND r.role='admin' AND c.status='active'
+    const alone = db.get(`SELECT c.name FROM roles r JOIN cases c ON c.id=r.case_id WHERE r.user_id=? AND r.role='admin' AND c.status='active' AND c.deleted_t IS NULL
       AND NOT EXISTS (SELECT 1 FROM roles o WHERE o.case_id=c.id AND o.role='admin' AND o.user_id<>r.user_id)`, user.id);
     need(!alone, 'You are the only admin in the search for {name}. Hand it over or close it first.', 409, { name: alone?.name });
     const touched = db.all('SELECT case_id FROM roles WHERE user_id=? UNION SELECT case_id FROM sessions WHERE user_id=? UNION SELECT case_id FROM offers WHERE user_id=?', user.id, user.id, user.id);
@@ -370,9 +473,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(l, 'This link has expired or was already used. Ask for a new one.', 404);
     return l;
   };
-  on('GET', '/api/links/:code', {}, ({ p }) => {
+  on('GET', '/api/links/:code', {}, ({ p, user }) => {
     const l = getLink(p.code);
-    return { kind: l.kind, role: l.role, case_id: l.case_id, case_name: l.case_id ? getCase(l.case_id).name : null };
+    return { kind: l.kind, role: l.role, case_id: l.case_id, case_name: l.case_id ? getCase(l.case_id, user).name : null };
   });
   on('POST', '/api/links/:code', {}, async ({ req, p, user, token, res, body }) => {
     const l = getLink(p.code);
@@ -388,6 +491,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     else if (l.kind === 'device') { if (token) dropTokens([token]); giveToken(res, l.user_id, req); }
     else {
       need(user, 'Join first', 401);
+      getCase(l.case_id, user);
       need(!isStaff(l.role) || user.email || user.admin, 'Create an account first', 403);
       const old = db.get('SELECT role FROM roles WHERE case_id=? AND user_id=?', l.case_id, user.id)?.role;
       need(old !== 'blocked', 'You are banned from this search', 403);
@@ -401,13 +505,13 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
 
   on('GET', '/api/overview', {}, ({ user }) => db.all(
-    `SELECT * FROM cases WHERE listed=1 OR ? OR id IN (SELECT case_id FROM roles WHERE user_id=? AND role<>'blocked')
-     ORDER BY status='active' DESC, seen_at DESC`, user?.admin ? 1 : 0, user?.id ?? '',
+    `SELECT * FROM cases WHERE CASE WHEN ? THEN 1 ELSE deleted_t IS NULL AND (listed=1 OR id IN (SELECT case_id FROM roles WHERE user_id=? AND role<>'blocked')) END
+     ORDER BY deleted_t IS NOT NULL, status='active' DESC, seen_at DESC`, user?.admin ? 1 : 0, user?.id ?? '',
   ).map((row) => {
     const role = roleOf(user, row.id), can = canSee(row, user, role), c = caseView(row, can, false);
     return can.details && {
       id: c.id, name: c.name, age: c.age, photo: c.photo, seen_at: c.seen_at, seen_place: c.seen_place, seen_lat: c.seen_lat, seen_lng: c.seen_lng,
-      status: c.status, listed: c.listed, demo: c.demo, live: liveCount(c.id), role,
+      status: c.status, listed: c.listed, demo: c.demo, deleted_t: c.deleted_t, live: liveCount(c.id), role,
     };
   }).filter(Boolean));
 
@@ -422,13 +526,14 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(ext, 'Only JPG, PNG or WebP images can be uploaded');
     const photo = `${id(16)}.${ext}`;
     await writeFile(path.join(photoDir, photo), body);
+    db.insert('uploads', { photo, user_id: user.id, t: now() });
     return { photo };
   });
 
   // searches
-  on('POST', '/api/cases', { user: true }, async ({ user, body }) => {
+  on('POST', '/api/cases', { user: true }, ({ user, body }) => {
     need(user.email || user.admin, 'Create an account first', 403);
-    const c = { id: id(), ...(await caseFields(body)), listed: user.admin ? 1 : 0, demo: user.admin && body.demo ? 1 : 0, t: now() };
+    const c = { id: id(), ...caseFields(body, user), listed: user.admin ? 1 : 0, demo: user.admin && body.demo ? 1 : 0, t: now() };
     if (!user.admin) limit(`case:${user.id}`, 3, 86400_000);
     db.tx(() => {
       db.insert('cases', c);
@@ -443,7 +548,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     return { case: views.case(c.id, null, false, can), resources: views.resources(c.id, null, false) };
   });
   on('GET', '/api/cases/:cid', {}, ({ c, user, role, staff, can }) => {
-    const out = { role, can, messages: [] };
+    const out = { role, can, messages: [], mine: user ? db.all('SELECT id FROM sessions WHERE case_id=? AND user_id=? AND ended IS NULL', c.id, user.id).map((s) => s.id) : [] };
     for (const k of Object.keys(views)) out[k] = views[k](c.id, user, staff, can);
     if (can.chat) {
       const roles = roleMap(c.id);
@@ -452,12 +557,36 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     }
     return out;
   });
-  on('GET', '/api/cases/:cid/cells', {}, ({ c, can }) => (!can.ground ? [] : db.all('SELECT x,y,passes,t FROM cells WHERE case_id=?', c.id).map((r) => [r.x, r.y, r.passes, r.t])));
+  // The two big lists are the same for many people. After a restart everyone asks at once, so a ready answer is kept for a moment.
+  const ready = new Map();
+  const shared = (key, make) => {
+    const hit = ready.get(key);
+    if (hit && now() - hit.t < 3000 && hit.epoch === db.epoch()) return hit.body;
+    const body = gzip(JSON.stringify(make()), { level: 4 });
+    ready.set(key, { t: now(), epoch: db.epoch(), body });
+    setTimeout(() => { if (ready.get(key)?.body === body) ready.delete(key); }, 5000).unref();
+    return body;
+  };
+  // Whoever loads the lists after an update was sent must not get an answer from before it.
+  const forget = (cid) => { for (const k of ready.keys()) if (k.startsWith(cid)) ready.delete(k); };
+  const packed = async (res, body) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Encoding', 'gzip');
+    res.end(await body);
+    return res;
+  };
+  on('GET', '/api/cases/:cid/cells', {}, ({ c, can, res }) => (!can.ground ? []
+    : packed(res, shared(`${c.id} cells`, () => db.all('SELECT x,y,passes,t FROM cells WHERE case_id=?', c.id).map((r) => [r.x, r.y, r.passes, r.t])))));
+  on('GET', '/api/cases/:cid/searchers', {}, ({ c, user, staff, can, res }) => {
+    const kind = kindOf(user, staff, can);
+    if (kind === 'own') return user ? searchersOf(c.id).filter((s) => s.user_id === user.id).map((s) => searcherView(s, 'joined')) : [];
+    return packed(res, shared(`${c.id} searchers ${kind}`, () => searchersOf(c.id).map((s) => searcherView(s, kind))));
+  });
   on('GET', '/api/cases/:cid/weather', {}, async ({ c }) => ({ weather: await weather(c.seen_lat, c.seen_lng) }));
   // The picture shown when the link is shared. A browser of the team draws it; it is thrown away when the data changes.
   const dropCard = (c) => { db.run('UPDATE cases SET card=NULL WHERE id=?', c.id); dropPhoto(c.card); };
-  on('POST', '/api/cases/:cid/card', { staff: true, open: true }, async ({ c, body }) => {
-    const card = await photoOf(body.photo);
+  on('POST', '/api/cases/:cid/card', { staff: true, open: true }, ({ c, user, body }) => {
+    const card = photoOf(body.photo, user);
     need(card, 'Invalid photo');
     dropCard(c);
     db.run('UPDATE cases SET card=? WHERE id=?', card, c.id);
@@ -479,8 +608,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     changed(c.id, 'team');
     roleChanged(c.id, user.id);
   });
-  on('PATCH', '/api/cases/:cid', { staff: true }, async ({ c, user, body }) => {
-    const f = await caseFields(body, c);
+  on('PATCH', '/api/cases/:cid', { staff: true }, ({ c, user, body }) => {
+    const f = caseFields(body, user, c);
     if (body.notice !== undefined) {
       f.notice = text(body.notice, 500, 'announcement');
       f.notice_t = f.notice ? now() : null;
@@ -583,19 +712,51 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     changed(c.id, 'case');
   });
   // Admins can only delete what has been saved: every backup must be checked, and the last one must be up to date.
+  // An admin may be involved in what happened, so for 30 days the site operator can still bring the search back.
+  const purge = async (c) => {
+    const photos = photosOf(db, c), saved = db.all('SELECT id FROM archives WHERE case_id=?', c.id);
+    db.run('DELETE FROM cases WHERE id=?', c.id);
+    for (const f of [...photos, c.card]) dropPhoto(f);
+    for (const a of saved) await unlink(archiveFile(a)).catch((e) => console.error('Could not delete backup:', e.message));
+  };
   on('DELETE', '/api/cases/:cid', { user: true }, async ({ c, user, role }) => {
-    const saved = archives(c.id);
     if (!user.admin) {
+      const saved = archives(c.id);
       need(role === 'admin', 'Admin rights needed', 403);
       need(c.status !== 'active', 'Close the search first', 409);
       need(!saving.has(c.id) && saved[0]?.current && saved.every((a) => a.checked), 'Save an up-to-date backup and check it first', 409);
     }
-    const photos = photosOf(db, c);
-    db.run('DELETE FROM cases WHERE id=?', c.id);
-    for (const f of [...photos, c.card]) dropPhoto(f);
-    for (const a of saved) await unlink(archiveFile(a)).catch((e) => console.error('Could not delete backup:', e.message));
-    eachStream(c.id, (s) => s.res.end());
+    if (c.deleted_t) await purge(c);
+    else {
+      stopSessions(c.id);
+      log(c.id, user, 'deleted the search');
+      db.run('UPDATE cases SET deleted_t=? WHERE id=?', now(), c.id);
+    }
+    for (const s of [...watching(c.id)]) s.res.end();
   });
+  on('POST', '/api/cases/:cid/restore', { user: true }, ({ c, user }) => {
+    need(user.admin, 'Only the site operator can do this', 403);
+    db.run('UPDATE cases SET deleted_t=NULL WHERE id=?', c.id);
+    log(c.id, user, 'restored the search');
+    reloadAll(c.id);
+  });
+  // Once an hour: what was deleted long enough ago goes for good, and so do pictures that were uploaded but never used.
+  const tidy = async () => {
+    for (const c of db.all('SELECT * FROM cases WHERE deleted_t<?', now() - KEEP_DELETED)) await purge(c);
+    for (const { photo } of db.all('DELETE FROM uploads WHERE t<? RETURNING photo', now() - DAY)) dropPhoto(photo);
+    if (backups) await dailyBackup();
+  };
+  // One copy of the database a day, for seven days. Against mistakes, not against losing the disk.
+  const dailyBackup = async () => {
+    const dir = path.join(dataDir, 'backups'), file = path.join(dir, `db-${new Date(now()).toISOString().slice(0, 10)}.sqlite`);
+    await mkdir(dir, { recursive: true });
+    if (existsSync(file)) return;
+    db.copyTo(file);
+    for (const f of (await readdir(dir)).filter((n) => /^db-[\d-]+\.sqlite$/.test(n)).sort().slice(0, -7)) await unlink(path.join(dir, f));
+  };
+  const tidying = () => tidy().catch((e) => console.error(new Date().toISOString(), 'Housekeeping failed:', e));
+  const hourly = setInterval(tidying, 3600_000).unref();
+  if (backups) tidying();
   on('GET', '/api/cases/:cid/log', { staff: true }, ({ c }) => db.all(
     `SELECT l.text, l.detail, l.t, u.name, v.name AS target FROM log l JOIN people u ON u.id=l.user_id LEFT JOIN people v ON v.id=l.target_id
      WHERE l.case_id=? ORDER BY l.id DESC LIMIT 200`, c.id));
@@ -655,7 +816,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     if (!isStaff(next)) db.run('DELETE FROM links WHERE case_id=? AND user_id=?', c.id, target.id); // their invitations go too
     if (next === 'blocked') stopSessions(c.id, target.id);
     log(c.id, user, { admin: 'made admin', moderator: 'made moderator', trusted: 'approved as volunteer', blocked: 'banned' }[next] ?? 'made regular volunteer', '', target.id);
-    changed(c.id, 'team', 'searchers');
+    changed(c.id, 'team');
+    moved(c.id);
     roleChanged(c.id, target.id);
   });
   on('POST', '/api/cases/:cid/resources', { staff: true }, ({ c, user, body }) => {
@@ -680,7 +842,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // searching with GPS
   on('POST', '/api/cases/:cid/sessions', { user: true, open: true }, ({ c, user, can, body }) => {
     need(can.ground, 'The team has to approve you first', 403);
-    const s = { id: id(), case_id: c.id, user_id: user.id, mode: oneOf(body.mode, Object.keys(MODES), 'mode'), people: headcount(body.people), started: now() - lateness(body.late) };
+    const key = idOf(user, body.once), sent = db.get('SELECT id, started FROM sessions WHERE id=?', key);
+    if (sent) return sent;
+    const s = { id: key, case_id: c.id, user_id: user.id, mode: oneOf(body.mode, Object.keys(MODES), 'mode'), people: headcount(body.people), started: now() - lateness(body.late) };
     // One person searches in one place at a time.
     for (const o of db.all('UPDATE sessions SET ended=? WHERE user_id=? AND ended IS NULL RETURNING case_id', now(), user.id)) moved(o.case_id);
     db.insert('sessions', s);
@@ -697,34 +861,57 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(Array.isArray(body.points) && body.points.length <= 500 && Number.isFinite(body.now), 'Invalid data');
     for (const q of body.points) { position(q); need(Number.isFinite(q.t) && Number.isFinite(q.acc) && q.acc >= 0, 'Invalid data'); }
     const skew = now() - body.now; // the phone’s clock may be wrong
-    let prev = s.last_t ? { lat: s.lat, lng: s.lng, acc: s.acc, t: s.last_t } : null, clientT = s.client_t, meters = s.meters;
+    const battery = Number.isInteger(body.battery) && body.battery >= 0 && body.battery <= 100 ? body.battery : null;
+    return { meters: record(s, body.points.map((q) => ({ ...q, client: q.t, t: Math.min(now(), Math.round(q.t + skew)) })), { battery, walker: user.id }), every: pace(rooms.get(s.case_id)) }; // sending more often than the others are told would be a waste
+  });
+  // Stores the points of a walk and marks the ground they cover. walker: passes of the same walker count once per half an hour.
+  const record = (s, points, { battery = null, walker }) => {
+    let prev = s.last_t ? { lat: s.lat, lng: s.lng, acc: s.acc, t: s.last_t } : null, clientT = s.client_t ?? 0, meters = s.meters ?? 0;
     const cells = new Map();
     db.tx(() => {
-      for (const q of body.points) {
-        if (q.t <= clientT) continue; // already received (resent)
-        clientT = q.t;
-        const pt = { lat: q.lat, lng: q.lng, acc: q.acc, t: Math.min(now(), Math.round(q.t + skew)) };
+      for (const q of points) {
+        if (q.client <= clientT) continue; // already received (resent)
+        clientT = q.client;
+        const pt = { lat: q.lat, lng: q.lng, acc: q.acc, t: q.t };
         if (pt.t < s.started - 60_000 || (prev && pt.t <= prev.t)) continue;
         db.insert('points', { session_id: s.id, t: pt.t, lat: pt.lat, lng: pt.lng, acc: pt.acc });
         const marked = searchedCells(prev, pt, s.mode);
         if (marked.length) meters += distance(prev, pt);
         for (const [x, y] of marked) {
-          const seen = db.get('SELECT t FROM cell_users WHERE case_id=? AND x=? AND y=? AND user_id=?', s.case_id, x, y, user.id);
-          const pass = !seen || pt.t - seen.t > REPASS_S * 1000 ? 1 : 0;
-          db.run('INSERT OR REPLACE INTO cell_users VALUES(?,?,?,?,?)', s.case_id, x, y, user.id, pt.t);
-          const r = db.get('INSERT INTO cells VALUES(?,?,?,1,?) ON CONFLICT DO UPDATE SET passes=passes+?, t=MAX(t,excluded.t) RETURNING passes,t', s.case_id, x, y, pt.t, pass);
-          cells.set(`${x},${y}`, [x, y, r.passes, r.t]);
+          const seen = db.get('SELECT t FROM cell_users WHERE case_id=? AND x=? AND y=? AND user_id=?', s.case_id, x, y, walker);
+          if (seen && pt.t - seen.t < 60_000) continue; // still standing on it
+          db.run('INSERT OR REPLACE INTO cell_users VALUES(?,?,?,?,?)', s.case_id, x, y, walker, pt.t);
+          if (seen && pt.t - seen.t <= REPASS_S * 1000) continue;
+          const r = db.get('INSERT INTO cells VALUES(?,?,?,1,?) ON CONFLICT DO UPDATE SET passes=passes+1, t=MAX(t,excluded.t) RETURNING passes', s.case_id, x, y, pt.t);
+          cells.set(x * GRID + y, [x, y, r.passes]);
         }
         prev = pt;
       }
-      const battery = Number.isInteger(body.battery) && body.battery >= 0 && body.battery <= 100 ? body.battery : null;
-      if (prev) {
-        db.run('UPDATE sessions SET lat=?,lng=?,acc=?,last_t=?,client_t=?,meters=?,battery=? WHERE id=?', prev.lat, prev.lng, prev.acc, prev.t, clientT, meters, battery, s.id);
-      }
+      if (prev) db.run('UPDATE sessions SET lat=?,lng=?,acc=?,last_t=?,client_t=?,meters=?,battery=? WHERE id=?', prev.lat, prev.lng, prev.acc, prev.t, clientT, meters, battery, s.id);
     });
-    if (cells.size) { const list = [...cells.values()]; eachStream(s.case_id, (st, u, sf, r, can) => { if (can.ground) push(st, 'cells', list); }); }
-    moved(s.case_id);
-    return { meters: Math.round(meters) };
+    const room = rooms.get(s.case_id);
+    if (room) for (const [k, c] of cells) room.cells.set(k, c);
+    moved(s.case_id, true);
+    return Math.round(meters);
+  };
+  // A recording of another device, such as a handheld GPS or the collar of a search dog.
+  on('POST', '/api/cases/:cid/tracks', { staff: true, open: true, max: 4_000_000 }, ({ c, user, body }) => {
+    limit(`track:${user.id}`, 60, 3600_000);
+    need(Array.isArray(body.points) && body.points.length >= 2 && body.points.length <= 40_000, 'There is no track with times in this file');
+    const points = body.points.map((q) => {
+      need(Number.isFinite(q?.t), 'There is no track with times in this file');
+      return { ...position(q), acc: 10, t: Math.round(q.t), client: Math.round(q.t) };
+    }).sort((a, b) => a.t - b.t);
+    const started = points[0].t, ended = points.at(-1).t;
+    need(ended <= now() + 60_000 && started > now() - 60 * DAY, 'The track must be from the last 60 days');
+    need(!db.get('SELECT 1 FROM sessions WHERE case_id=? AND started=? AND ended=?', c.id, started, ended), 'This track was already added', 409);
+    const s = { id: id(), case_id: c.id, user_id: user.id, mode: oneOf(body.mode, Object.keys(MODES), 'mode'), people: headcount(body.people), started, ended };
+    db.insert('sessions', s);
+    const meters = record(s, points, { walker: `track:${s.id}` });
+    db.run('UPDATE sessions SET lat=NULL, lng=NULL WHERE id=?', s.id);
+    moved(c.id);
+    log(c.id, user, 'added a recorded track: {detail}', `${(meters / 1000).toFixed(1)} km`);
+    return { meters };
   });
   on('POST', '/api/sessions/:sid/stop', { user: true }, ({ p, user }) => {
     const s = mySession(p.sid, user);
@@ -733,12 +920,16 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
 
   // reports
-  on('POST', '/api/cases/:cid/pins', { user: true, open: true }, async ({ c, user, staff, body }) => {
+  // A phone that got no answer sends the same thing again. `once` is the same then, so it is stored only once.
+  const idOf = (user, once) => (typeof once === 'string' && once.length >= 12 ? hash(`${user.id} ${once}`).slice(0, 16) : id());
+  on('POST', '/api/cases/:cid/pins', { user: true, open: true }, ({ c, user, staff, body }) => {
+    const key = idOf(user, body.once);
+    if (db.get('SELECT 1 FROM pins WHERE id=?', key)) return { id: key };
     limit(`pin:${user.id}`, 30, 3600_000);
     const type = oneOf(body.type, PIN_TYPES, 'type'), pos = position(body);
     const pin = {
-      id: id(), case_id: c.id, user_id: user.id, type, text: text(body.text, 1500, 'description', ['sighting', 'clue', 'other'].includes(type)),
-      photo: await photoOf(body.photo), ...pos, staff: type === 'found' ? (body.tell === true ? 1 : QUIET) : body.staff && type !== 'sos' ? 1 : 0, t: now() - lateness(body.late),
+      id: key, case_id: c.id, user_id: user.id, type, text: text(body.text, 1500, 'description', ['sighting', 'clue', 'other'].includes(type)),
+      photo: photoOf(body.photo, user), ...pos, staff: type === 'found' ? (body.tell === true ? 1 : QUIET) : body.staff && type !== 'sos' ? 1 : 0, t: now() - lateness(body.late),
     };
     if (staff && !pin.staff && !SAFETY.includes(type)) pin.status = 'verified'; // the team’s own reports need no check
     db.insert('pins', pin);
@@ -815,7 +1006,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   on('POST', '/api/cases/:cid/grounds', { user: true, open: true }, ({ c, user, staff, can, body }) => {
     limit(`ground:${user.id}`, 20, 3600_000);
     need(can.ground, 'The team has to approve you first', 403);
-    db.insert('grounds', { id: id(), case_id: c.id, user_id: user.id, polygon: outline(body.polygon), people: headcount(body.people), note: text(body.note, 300, 'description', true), status: staff ? 'verified' : 'open', t: now() - lateness(body.late) });
+    db.insert('grounds', { id: id(), case_id: c.id, user_id: user.id, polygon: outline(body.polygon), people: headcount(body.people), note: text(body.note, 300, 'description', true), status: staff ? 'verified' : 'open', t: now() - lateness(body.late, 60 * DAY) });
     changed(c.id, 'grounds', 'stats');
   });
   on('PATCH', '/api/cases/:cid/grounds/:xid', { staff: true }, ({ c, p, user }) => {
@@ -851,12 +1042,14 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
 
   // chat
-  on('POST', '/api/cases/:cid/messages', { user: true }, async ({ c, user, staff, can, body }) => {
+  on('POST', '/api/cases/:cid/messages', { user: true }, ({ c, user, staff, can, body }) => {
     need(can.chat, 'The team has to approve you first', 403);
+    const key = idOf(user, body.once);
+    if (db.get('SELECT 1 FROM messages WHERE id=?', key)) return { id: key };
     limit(`msg:${user.id}`, 30, 60_000);
     need(!body.staff || staff, 'This is the team’s channel', 403);
-    const photo = await photoOf(body.photo), pos = body.lat === undefined ? { lat: null, lng: null } : position(body);
-    const m = { id: id(), case_id: c.id, user_id: user.id, staff: body.staff ? 1 : 0, text: text(body.text, 2000, 'message', !photo && pos.lat === null), photo, ...pos, t: now() - lateness(body.late) };
+    const photo = photoOf(body.photo, user), pos = body.lat === undefined ? { lat: null, lng: null } : position(body);
+    const m = { id: key, case_id: c.id, user_id: user.id, staff: body.staff ? 1 : 0, text: text(body.text, 2000, 'message', !photo && pos.lat === null), photo, ...pos, t: now() - lateness(body.late) };
     db.insert('messages', m);
     const row = db.get(`${MSG} WHERE m.id=?`, m.id), roles = roleMap(c.id);
     eachStream(c.id, (s, u, st, r, can2) => { if (can2.chat && (!m.staff || st)) push(s, 'message', msgView(row, u, st, roles)); });
@@ -896,17 +1089,18 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       // Other websites must not send requests on behalf of the visitor.
       const o = req.headers.origin;
       need(!o || (URL.canParse(o) && new URL(o).host === req.headers.host), 'Request came from another site', 403);
-      limit(`w:${ip}`, 600, 60_000);
     }
     const { user, token } = signedIn(req);
+    if (req.method !== 'GET') limit(`w:${user?.id ?? ip}`, 600, 60_000);
     const stream = req.method === 'GET' && /^\/api\/cases\/([\w-]+)\/stream$/.exec(url.pathname);
     if (stream) {
-      getCase(stream[1]);
+      getCase(stream[1], user);
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
       const s = { res, caseId: stream[1], userId: user?.id, token };
-      streams.add(s);
-      push(s, 'ping', now());
-      res.on('close', () => streams.delete(s));
+      enter(s);
+      // After a restart the phones should not all come back in the same second.
+      write(s, `retry: ${randomInt(2000, 9000)}\n\n${frame('ping', now())}`);
+      res.on('close', () => leave(s));
       return;
     }
     for (const r of routes) {
@@ -915,7 +1109,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       const { opts } = r, p = m.groups ?? {}, ctx = { req, res, user, token, p, ip, body: {} };
       need(!(opts.user || opts.staff || opts.caseAdmin) || user, 'Join first', 401);
       if (p.cid) {
-        ctx.c = getCase(p.cid);
+        ctx.c = getCase(p.cid, user);
         ctx.role = roleOf(user, p.cid);
         ctx.staff = isStaff(ctx.role);
         ctx.can = canSee(ctx.c, user, ctx.role);
@@ -925,7 +1119,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         need(!opts.open || ctx.c.status === 'active', 'This search is closed', 409);
       }
       if (req.method !== 'GET') {
-        const buf = await readBody(req, opts.raw ?? 200_000);
+        const buf = await readBody(req, opts.raw ?? opts.max ?? 200_000);
         if (opts.raw) ctx.body = buf;
         else if (buf.length) {
           try { ctx.body = JSON.parse(buf); } catch { need(false, 'Invalid request'); }
@@ -936,11 +1130,20 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       if (out === res) return; // it is sending a file
       if (Buffer.isBuffer(out)) { res.end(out); return; }
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify(out ?? {}));
+      await finish(req, res, Buffer.from(JSON.stringify(out ?? {})));
       return;
     }
     need(false, 'Not found', 404);
   }
+
+  // Text shrinks to a quarter, which matters most where the signal is weak.
+  const packs = (req) => /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
+  const finish = async (req, res, body) => {
+    res.setHeader('Vary', 'Accept-Encoding');
+    if (body.length > 1400 && packs(req)) { body = await gzip(body, { level: 5 }); res.setHeader('Content-Encoding', 'gzip'); }
+    res.end(body);
+  };
+  const small = new Map(); // packed files of the site, by path and version
 
   async function sendFile(req, res, full, cache) {
     const info = await stat(full).catch(() => null);
@@ -950,6 +1153,15 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     res.setHeader('Cache-Control', cache);
     if (req.headers['if-none-match'] === etag) { res.statusCode = 304; res.end(); return; }
     res.setHeader('Content-Type', MIME[path.extname(full)] ?? 'application/octet-stream');
+    if (/\.(js|mjs|css|svg|html|webmanifest)$/.test(full) && packs(req)) {
+      if (small.get(full)?.etag !== etag) small.set(full, { etag, body: gzip(await readFile(full), { level: 9 }) });
+      const body = await small.get(full).body;
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Length', body.length);
+      res.end(req.method === 'HEAD' ? undefined : body);
+      return;
+    }
     res.setHeader('Content-Length', info.size);
     if (req.method === 'HEAD') { res.end(); return; }
     createReadStream(full).on('error', () => res.destroy()).pipe(res);
@@ -980,7 +1192,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       }
       const photo = /^\/photos\/([\w-]+\.(?:jpg|png|webp))$/.exec(url.pathname);
       if (photo) await sendFile(req, res, path.join(photoDir, photo[1]), 'private, max-age=604800, immutable');
-      else if (/^\/s\/[\w-]+$/.test(url.pathname) && db.get('SELECT 1 FROM cases WHERE id=?', url.pathname.slice(3))) {
+      else if (/^\/s\/[\w-]+$/.test(url.pathname) && db.get('SELECT 1 FROM cases WHERE id=? AND deleted_t IS NULL', url.pathname.slice(3))) {
         // Link previews (Facebook, Messenger, Viber…) are built from the tags in the page itself.
         const c = getCase(url.pathname.slice(3)), origin = `${res.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`;
         const can = canSee(c, null, null);
@@ -997,7 +1209,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       }
     } catch (e) {
       let code = 500;
-      if (e instanceof Fail) code = e.code; else if (e instanceof URIError) code = 400;
+      if (e instanceof Fail) code = e.code; else if (e instanceof URIError || e.code === 'ERR_INVALID_URL') code = 400;
       if (code === 500) console.error(new Date().toISOString(), req.method, req.url, e);
       if (res.headersSent) { res.destroy(); return; }
       res.statusCode = code;
@@ -1006,11 +1218,11 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     }
   });
   const close = () => new Promise((ok) => {
-    clearInterval(beat);
-    for (const t of pending.values()) clearTimeout(t);
+    clearInterval(beat); clearInterval(hourly);
+    for (const r of rooms.values()) clearTimeout(r.timer);
     for (const s of streams) s.res.end();
     server.close(() => { db.close(); ok(); });
     server.closeAllConnections();
   });
-  return { server, db, close };
+  return { server, db, close, tidy };
 }
