@@ -23,9 +23,10 @@ import UserNotifications
     }
 
     static func blocked() async -> Bool { await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied }
+    static func allow() async -> Bool { (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) == true }
     /// The address of this phone at Apple, or nil without permission or connection.
     static func register() async -> String? {
-        guard (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) == true else { return nil }
+        guard await allow() else { return nil }
         return await withCheckedContinuation { done in
             var open = true
             let finish = { (t: String?) in if open { open = false; done.resume(returning: t) } }

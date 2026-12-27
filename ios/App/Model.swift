@@ -88,10 +88,22 @@ import SwiftUI
             list = try await server.get("/api/overview")
             (online, trouble) = (true, nil)
             canPush = c.push?.ios == true
-            // Apple may change the address of the phone, and signing in elsewhere ends the old one.
-            if pushOn, canPush, let id = me?.id, pushedFor != id { _ = await turnPush(true, quietly: true) }
+            Task { await askPush(); await renewPush() }
         } catch { (online, trouble) = (false, (error as? APIError).map { $0.params["why"] ?? t($0.message, $0.params) }) }
         loaded = true
+    }
+    /// Asked once, right after the first start. Who says yes is signed up as soon as there is a profile.
+    private func askPush() async {
+        guard canPush, !UserDefaults.standard.bool(forKey: "pushAsked") else { return }
+        UserDefaults.standard.set(true, forKey: "pushAsked")
+        if await Push.allow() { pushOn = true }
+    }
+    /// Apple may change the address of the phone, so it is sent again after every start. And every new sign-in, registering too, ends the subscription of the old one.
+    private func renewPush() async {
+        guard pushOn, canPush, let id = me?.id else { return }
+        struct Mine: Decodable { let on: Bool }
+        if pushedFor == id, (try? await server.get("/api/me/push", as: Mine.self))?.on != false { return }
+        _ = await turnPush(true, quietly: true)
     }
     func turnPush(_ on: Bool, quietly: Bool = false) async -> Bool {
         if !on {
@@ -115,7 +127,7 @@ import SwiftUI
     }
     func join(name: String, anonymous: Bool, phone: String) async -> Bool {
         let ok = await attempt { me = try server.decode(await server.post("/api/me", ["name": anonymous ? "" : name, "anon": anonymous, "phone": phone, "terms": terms])) }
-        if ok { continueInvitation() }
+        if ok { continueInvitation(); Task { await renewPush() } }
         return ok
     }
     func acceptTerms() async -> Bool {

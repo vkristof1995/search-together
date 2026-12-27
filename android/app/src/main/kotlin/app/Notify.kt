@@ -102,6 +102,15 @@ private fun hint(id: String, role: String?) = when (id) {
     val ask = rememberLauncherForActivityResult(RequestPermission()) { go() } // turnPush says it when the answer was no
     return { if (Build.VERSION.SDK_INT >= 33 && !Push.allowed(context)) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else go() }
 }
+/** Right after the first start, as soon as the server has said that it can send any. */
+@Composable fun AskForNotifications() {
+    val model = LocalModel.current; val context = LocalContext.current
+    val ask = rememberLauncherForActivityResult(RequestPermission()) { if (it) model.pushAllowed() }
+    LaunchedEffect(model.canPush) {
+        if (!model.canPush || !model.askPush()) return@LaunchedEffect
+        if (Push.allowed(context)) model.pushAllowed() else if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+}
 @Composable private fun Obstacle() {
     val model = LocalModel.current; val context = LocalContext.current
     if (!model.canPush) Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Icon(Icons.Default.NotificationsOff, null); Text(t("This server can’t send notifications to the app yet.")) }

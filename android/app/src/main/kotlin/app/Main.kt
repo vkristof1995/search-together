@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         loadTexts(this) // the language may have changed since the process started
         if (state == null) link(intent)
-        setContent { CompositionLocalProvider(LocalModel provides model) { Theme { Root() } } }
+        setContent { CompositionLocalProvider(LocalModel provides model) { Theme { Root(); AskForNotifications() } } }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); link(intent) }
     /** From a link, or from a notification that was tapped. */

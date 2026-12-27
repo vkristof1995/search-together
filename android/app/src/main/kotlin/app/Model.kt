@@ -126,7 +126,7 @@ class Model(private val app: Application) {
             me = get("/api/me")
             list = get("/api/overview")
             canPush = c.push?.android?.let { g -> runCatching { Push.prepare(app, g); saved.edit().putString("google", json.encodeToString(g)).apply() }.isSuccess } == true
-            if (pushOn && canPush && me?.id != null && pushedFor != me?.id) launch { renewPush() } // signing in elsewhere ends the old one
+            if (pushOn && canPush && me?.id != null) launch { if (pushedFor != me?.id || !stillOn()) renewPush() } // every new sign-in, registering too, ends the subscription of the old one
             true
         } catch (_: ApiError) { false }
         loaded = true
@@ -141,7 +141,12 @@ class Model(private val app: Application) {
         val address = Push.address() ?: run { toast = t(if (online) "Google Play services are missing or don’t answer, so this phone can’t get notifications." else "Can’t reach the server"); return false }
         return attempt { signUp(address) }
     }
+    /** Asked once, right after the first start. Who says yes is signed up as soon as there is a profile. */
+    fun askPush(): Boolean = canPush && !saved.getBoolean("pushAsked", false).also { if (!it) saved.edit().putBoolean("pushAsked", true).apply() }
+    fun pushAllowed() { setPush(true); if (me?.id != null) launch { renewPush() } }
     /** Google may change the address of the phone. */
+    @Serializable private data class Subscribed(val on: Boolean = true)
+    private suspend fun stillOn() = try { get<Subscribed>("/api/me/push").on } catch (_: ApiError) { true }
     suspend fun renewPush() { if (pushOn) try { Push.address()?.let { signUp(it) } } catch (_: ApiError) {} }
     private suspend fun signUp(address: String) {
         server.post("/api/me/push") { put("kind", "android"); put("address", address); put("lang", language) }
@@ -166,7 +171,7 @@ class Model(private val app: Application) {
         val ok = attempt {
             me = decode(server.post(if (register) "/api/register" else "/api/login") { put("email", email); put("password", password); put("terms", terms); if (register) put("name", name) })
         }
-        if (ok) { caseId?.let(::open); continueInvitation() }
+        if (ok) { refresh(); caseId?.let(::open); continueInvitation() }
         return ok
     }
     suspend fun deleteProfile(password: String): Boolean {
