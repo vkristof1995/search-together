@@ -3,8 +3,8 @@ import { lang, t } from './i18n.js';
 import { MODES } from '/geo.js';
 
 export const S = {
-  me: null, config: {}, overview: [], caseId: null, data: null, cells: new Map(), weather: null,
-  view: 'info', open: false, channel: 'all', full: false, online: true, skill: null,
+  me: null, config: {}, overview: [], caseId: null, data: null, cells: new Map(), manual: new Set(), weather: null,
+  view: 'info', open: false, channel: 'all', full: false, online: true, query: '',
   layers: { heat: true, recent: false, people: true, pins: false, areas: false, rings: false, offers: false, ...JSON.parse(localStorage.getItem('layers') ?? '{}') },
 };
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -88,11 +88,15 @@ export const PINS = {
   sos: { label: t('I’m in trouble'), long: t('Needs help'), icon: 'siren', tone: 'red' },
   found: { label: t('I found them'), long: t('Found?'), icon: 'heart', tone: 'green' },
 };
-export const SKILLS = {
-  search: { label: t('Searching'), icon: 'footprints' }, dog: { label: t('Dog'), icon: 'dog' }, drone: { label: t('Drone'), icon: 'drone' }, offroad: { label: t('Off-road vehicle'), icon: 'truck' },
-  boat: { label: t('Boat, diving'), icon: 'sailboat' }, equipment: { label: t('Equipment'), icon: 'flashlight' }, medical: { label: t('First aid'), icon: 'heart-pulse' }, food: { label: t('Food, drinks'), icon: 'soup' },
-  posters: { label: t('Posters'), icon: 'printer' }, calls: { label: t('Phone calls'), icon: 'phone' }, lodging: { label: t('Accommodation'), icon: 'bed' }, other: { label: t('Other'), icon: 'ellipsis' },
-};
+// Offers of help are free text. These are only examples to tap when writing one, and shortcuts when searching among them.
+export const HELP = [
+  { label: t('Dog'), icon: 'dog' }, { label: t('Drone'), icon: 'drone' }, { label: t('Off-road vehicle'), icon: 'truck' }, { label: t('Boat'), icon: 'sailboat' }, { label: t('First aid'), icon: 'heart-pulse' },
+  { label: t('Food'), icon: 'soup' }, { label: t('Posters'), icon: 'printer' }, { label: t('Phone calls'), icon: 'phone' }, { label: t('Accommodation'), icon: 'bed' },
+];
+// Ignores accents and case, so "dron" finds "Drónnal".
+const fold = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+export const matches = (o, query) => { const text = fold(`${o.text} ${who(o.name)}`); return fold(query).split(/[\s,]+/).every((w) => text.includes(w)); };
+export const helpIcon = (o) => (HELP.find((h) => (!S.query || matches({ text: h.label, name: '' }, S.query)) && matches(o, h.label)) ?? HELP.find((h) => matches(o, h.label)))?.icon ?? 'heart-handshake';
 export const PIN_STATUS = { open: t('To be checked'), verified: t('Confirmed'), rejected: t('Ruled out'), done: t('Settled') };
 
 // Anonymous helpers arrive from the server as "Anonymous 1234".

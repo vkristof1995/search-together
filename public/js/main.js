@@ -1,9 +1,10 @@
 import { t } from './i18n.js';
-import { $, PINS, S, api, html, icon, isStaff, toast, ultra, who, wide } from './core.js';
+import { $, PINS, S, api, html, icon, isStaff, matches, toast, uploadPhoto, ultra, who, wide } from './core.js';
 import * as V from './views.js';
 import * as D from './dialogs.js';
 import * as M from './map.js';
 import { flush, gpsProblem, locate, resume, start, stop, track } from './track.js';
+import { drawCard } from './card.js';
 import { flushOutbox, outbox, send } from './outbox.js';
 
 // ---- rendering ----
@@ -26,7 +27,10 @@ function draw() {
   if (!has) put('#view', S.caseId ? '' : V.home());
   else if (S.view !== 'chat') {
     const opened = !!$('#view details[open]');
+    // Typing in the search box must survive a live update.
+    const q = document.activeElement?.name === 'query' ? document.activeElement.selectionStart : null;
     put('#view', V.VIEWS[S.view]());
+    if (q !== null) { const box = $('[name=query]'); box?.focus(); box?.setSelectionRange(q, q); }
     if (opened && $('#view details')) $('#view details').open = true;
   }
   drawChat();
@@ -54,7 +58,7 @@ function drawChat() {
   put('#channels', V.channels());
   const before = box.last;
   put('#messages', html`${V.messages()}${V.queued()}`);
-  $('#composer').hidden = !S.me;
+  $('#composer').hidden = !S.data.can.chat;
   if (!$('#composer').firstChild) put('#composer', V.composer());
   if (box.last !== before && atEnd) requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
   if (!document.hidden) {
@@ -62,7 +66,7 @@ function drawChat() {
     if (seen && V.unread()) { localStorage.setItem(`seen:${S.caseId}`, seen); put('#tabs', V.tabs()); }
   }
 }
-const drawMap = () => { M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawPeople(showPerson); M.drawOffers(showOffer); M.heat.soon(); };
+const drawMap = () => { M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawGrounds(); M.drawPeople(showPerson); M.drawOffers(showOffer); M.heat.soon(); };
 
 function showTab(view, open = true) {
   S.view = view; S.open = open;
@@ -74,6 +78,14 @@ function showTab(view, open = true) {
 const showPin = (id) => { const p = S.data.pins.find((x) => x.id === id); if (p) D.pin(p); };
 const showArea = () => { if (!placing) showTab('areas'); };
 const showPerson = () => showTab('people');
+function findOffers(query) {
+  S.query = query;
+  if ($('[name=query]').value !== query) $('[name=query]').value = query;
+  put('#offer-chips', V.offerChips()); put('#offers', V.offerList());
+  M.drawOffers(showOffer);
+  const hits = S.data.offers.filter((o) => query && matches(o, query));
+  if (hits.length && wide.matches) M.fit([[S.data.case.seen_lat, S.data.case.seen_lng], ...hits.map((o) => [o.lat, o.lng])], 14);
+}
 const showOffer = (id) => D.offer(S.data.offers.find((o) => o.id === id));
 
 // ---- data ----
@@ -83,21 +95,36 @@ async function loadOverview() {
   if (!S.caseId) M.drawOverview(openCase);
   if (!S.caseId) draw();
 }
+const named = (c) => { c.name ||= t('Closed search'); return c; }; // the name is not public any more
+
+// Keeps the link preview picture up to date; the server drops it whenever the public data changes.
+let drawing = false;
+async function ensureCard() {
+  const id = S.caseId;
+  if (drawing || !isStaff() || S.data.case.card || S.data.case.status !== 'active') return;
+  drawing = true;
+  try {
+    const { case: c } = await api('GET', `/api/cases/${id}/public`);
+    await api('POST', `/api/cases/${id}/card`, { photo: await uploadPhoto(await drawCard(c, true)) });
+  } catch (e) { console.warn('No link preview picture:', e.message); } finally { drawing = false; }
+}
 async function loadCase() {
   const id = S.caseId, [data, cells] = await Promise.all([api('GET', `/api/cases/${id}`), api('GET', `/api/cases/${id}/cells`)]);
   if (S.caseId !== id) return;
-  S.data = data;
+  S.data = data; named(data.case);
   S.cells.clear(); M.addCells(cells);
-  drawMap(); draw();
+  drawMap(); draw(); ensureCard();
 }
 async function openCase(id, push = true) {
   D.closeDialog();
   es?.close(); es = null;
-  Object.assign(S, { caseId: id, data: null, weather: null, channel: 'all', view: 'info', open: !id, full: false, skill: null });
+  Object.assign(S, { caseId: id, data: null, weather: null, channel: 'all', view: 'info', open: !id, full: false, query: '' });
   S.cells.clear();
   if (push) history.pushState(null, '', id ? `/s/${id}` : '/');
   if (!id) { drawMap(); draw(); fitHome(); await loadOverview(); return; }
   try { await loadCase(); } catch (e) { toast(e.message, true); if (e.code === 404) await openCase(null); return; }
+  // Someone arriving through a shared link first needs to see who is missing.
+  if (!S.me && !wide.matches) { S.open = true; draw(); }
   M.fitCase();
   connect();
   api('GET', `/api/cases/${id}/weather`).then((r) => { if (S.caseId === id) { S.weather = r.weather; draw(); } }).catch(() => {});
@@ -118,7 +145,9 @@ function connect() {
   on('cells', M.addCells);
   on('searchers', (d) => { S.data.searchers = d; M.drawPeople(showPerson); draw(); });
   for (const k of ['stats', 'resources', 'tasks', 'team']) on(k, (d) => { S.data[k] = d; draw(); });
-  on('case', (d) => { S.data.case = d; M.drawCase(); draw(); loadOverview(); });
+  on('case', (d) => { S.data.case = named(d); M.drawCase(); draw(); loadOverview(); ensureCard(); });
+  on('settings', (d) => { S.data.settings = d; });
+  on('grounds', (d) => { S.data.grounds = d; M.drawGrounds(); draw(); });
   on('pins', (d) => { S.data.pins = d; M.drawPins(showPin); draw(); drawAlert(); });
   on('areas', (d) => { S.data.areas = d; M.drawAreas(showArea); draw(); });
   on('offers', (d) => { S.data.offers = d; M.drawOffers(showOffer); draw(); });
@@ -160,7 +189,7 @@ const crossPos = () => {
   const r = $('#cross').getBoundingClientRect();
   return M.atPixel(r.x + r.width / 2, r.y + r.height / 2);
 };
-async function drawNewArea() {
+async function outline(save) {
   S.open = false; draw();
   const tool = M.drawArea((n) => put('#placing', html`<p>${n < 3 ? t('Tap the corners of the area on the map.') : t('{n} corners. Save when the outline is complete.', { n })}</p><div><button class="btn" data-act="place-no">${t('Cancel')}</button><button class="btn" data-act="area-undo" aria-label="${t('Undo')}">${icon('undo-2')}</button><button class="btn solid" data-act="place-ok" ${n < 3 ? html`disabled` : ''}>${t('Done')}</button></div>`));
   document.body.classList.add('placing');
@@ -168,7 +197,7 @@ async function drawNewArea() {
   put('#placing', html`<p>${t('Tap the corners of the area on the map.')}</p><div><button class="btn" data-act="place-no">${t('Cancel')}</button></div>`);
   const ok = await new Promise((done) => { placing = { done, undo: () => tool.undo() }; });
   placing = null; document.body.classList.remove('placing'); $('#placing').hidden = true;
-  if (ok) await D.areaForm(tool.pts);
+  if (ok) await save(tool.pts);
   tool.stop();
   showTab('areas');
 }
@@ -216,12 +245,12 @@ const ACT = {
     localStorage.setItem('layers', JSON.stringify(S.layers));
     drawMap();
   }),
-  skill: (id) => { S.skill = S.skill === id ? null : id; draw(); M.drawOffers(showOffer); },
+  query: (word) => findOffers(S.query === word ? '' : word),
   async offer() {
     if (isStaff() && S.data.offers.some((o) => !o.mine)) { showTab('people'); return; }
     if (!await needMe(t('You can help with your name or anonymously.'))) return;
     const old = S.data.offers.find((o) => o.mine), r = await D.offerForm(old);
-    if (!r?.skills) return;
+    if (!r?.text) return;
     const pos = await place(t('Show roughly where you are or can help.'), old ?? await (gpsProblem() ? null : locate().catch(() => null)));
     if (pos) toast(await send(`${url()}/offers`, { ...r, ...pos }) ? t('Thank you! The team will contact you.') : t('No signal. Saved, and it will be sent automatically.'));
   },
@@ -236,7 +265,7 @@ const ACT = {
     if (!await needMe(t('You can help with your name or anonymously.'))) return;
     const r = await D.startSearch();
     if (!r) return;
-    start(S.caseId, r.mode);
+    start(S.caseId, r.mode, r.people);
     navigator.storage?.persist?.();
     M.saveMapAround({ lat: S.data.case.seen_lat, lng: S.data.case.seen_lng });
     centered = false; S.open = false; draw();
@@ -266,9 +295,20 @@ const ACT = {
   'person-goto'(id) { const s = S.data.searchers.find((x) => x.id === id); S.open = false; draw(); M.goTo(s.lat, s.lng); },
   'person-menu'(id) { const s = S.data.searchers.find((x) => x.id === id); D.memberForm({ ...s, role: S.data.team.find((m) => m.user_id === s.user_id)?.role }); },
   member: (id) => D.memberForm(S.data.team.find((m) => m.user_id === id)),
-  async claim(id, d) { if (await needMe(t('Tell us who is taking it.'))) await api('PATCH', `${url()}/${d.kind}/${id}`, { status: d.v }); },
+  async claim(id, d) { if (await needMe(t('Tell us who is taking it.'))) {
+    await api('PATCH', `${url()}/${d.kind}/${id}`, { status: d.v });
+    const a = d.v === 'done' && d.kind === 'areas' && S.data.areas.find((x) => x.id === id), p = a && V.covered(a);
+    if (a && p < 60 && await D.confirmBox(t('Was the rest searched too?'), t('Phones recorded only {n}% of this area. If others searched it without the app, mark it as searched.', { n: p }), t('Yes, mark it'))) await D.groundForm(a.polygon);
+  } },
   async 'del-claim'(id, d) { if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/${d.kind}/${id}`); },
-  'draw-area': drawNewArea, 'area-undo': () => placing?.undo?.(),
+  'draw-area': () => outline(D.areaForm),
+  async 'add-ground'() { if (await needMe(t('Tell us who is reporting it.'))) await outline((pts) => D.groundForm(pts)); },
+  'ground-ok': (id) => api('PATCH', `${url()}/grounds/${id}`, {}),
+  async 'ground-del'(id) { if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/grounds/${id}`); },
+  'ground-goto'(id) { const g = S.data.grounds.find((x) => x.id === id); S.open = false; draw(); M.fit(g.polygon, 17); },
+  async join() { if (await needMe(t('The team sees this name when deciding.'))) { await api('POST', `${url()}/join`, {}); toast(t('Sent. The team will let you in.')); } },
+  'let-in': (id) => api('POST', `${url()}/roles`, { user_id: id, role: 'trusted' }), refuse: (id) => api('POST', `${url()}/roles`, { user_id: id, role: null }),
+  privacy: D.privacy, 'area-undo': () => placing?.undo?.(),
   'place-ok': () => placing?.done($('#cross').hidden ? true : crossPos()), 'place-no': () => placing?.done(null),
   'add-task': D.taskForm, 'add-resource': D.resourceForm, notice: D.noticeForm, team: D.team, log: D.logBox,
   async 'del-resource'(id) { if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/resources/${id}`); },
@@ -280,13 +320,9 @@ const ACT = {
   approve: () => api('POST', `${url()}/listed`, { listed: true }), unlist: () => api('POST', `${url()}/listed`, { listed: false }),
   async invite(role) {
     const { code } = await api('POST', `${url()}/invites`, { role });
-    D.showLink(role === 'admin' ? t('Invite an admin') : t('Invite a moderator'), t('Send it to someone you trust. One person can use it, within 7 days.'), `${location.origin}/join/${code}`);
+    D.showLink(role === 'admin' ? t('Invite an admin') : role === 'trusted' ? t('Link for approved volunteers') : t('Invite a moderator'), role === 'trusted' ? t('Everyone who opens it becomes an approved volunteer, for 7 days. Only send it to groups you trust.') : t('Send it to someone you trust. One person can use it, within 7 days.'), `${location.origin}/join/${code}`);
   },
-  async share() {
-    const link = `${location.origin}/s/${S.caseId}`, c = S.data.case;
-    if (navigator.share) await navigator.share({ title: t('Missing: {name}', { name: V.caseTitle(c) }), text: t('Help find {name}. {place}', { name: V.caseTitle(c), place: c.seen_place }), url: link }).catch(() => {});
-    else D.showLink(t('Share'), t('Anyone who opens it can join right away.'), link);
-  },
+  share: () => D.share(`${location.origin}/s/${S.caseId}`),
   channel: (id) => { S.channel = id; draw(); $('#messages').scrollTop = 1e9; },
   'msg-goto': (id, d) => { S.open = false; draw(); M.goTo(+d.lat, +d.lng); },
   async 'msg-here'() { const p = await here(); if (p) await say({ lat: p.lat, lng: p.lng }); },
@@ -306,6 +342,7 @@ document.addEventListener('click', async (e) => {
   if (!b) return;
   try { await ACT[b.dataset.act]?.(b.dataset.id, b.dataset); } catch (err) { fail(err); }
 });
+$('#view').addEventListener('input', (e) => { if (e.target.name === 'query') findOffers(e.target.value.trimStart()); });
 document.addEventListener('submit', async (e) => {
   if (e.target.dataset.form !== 'message') return;
   e.preventDefault();
@@ -374,7 +411,7 @@ async function acceptLink(code) {
   if (l.kind === 'device') {
     if (!await D.confirmBox(t('Sign in on this device'), t('You’ll use the same profile that created the link.'), t('Join'))) return null;
   } else {
-    const role = l.role === 'admin' ? 'admin' : t('moderator');
+    const role = { admin: 'admin', moderator: t('moderator'), trusted: t('approved volunteer') }[l.role];
     if (!await D.confirmBox(t('Team invitation'), t('You will be {role} in the search for {name}.', { role, name: l.case_name }), t('Accept'))) return null;
     if (!await needMe(t('Choose how the team sees you.'))) return null;
   }

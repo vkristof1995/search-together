@@ -67,7 +67,7 @@ export async function flush() {
     while (jobs.length) {
       const j = jobs[0];
       try {
-        if (!j.sid) j.sid = (await api('POST', `/api/cases/${j.caseId}/sessions`, { mode: j.mode, late: Date.now() - j.started })).id;
+        if (!j.sid) j.sid = (await api('POST', `/api/cases/${j.caseId}/sessions`, { mode: j.mode, people: j.people, late: Date.now() - j.started })).id;
         while (j.queue.length) {
           const points = j.queue.slice(0, 400);
           await api('POST', `/api/sessions/${j.sid}/points`, { now: Date.now(), battery, points });
@@ -100,8 +100,8 @@ function halt() {
   lock = null; track.on = null; track.pos = null; track.awake = false;
 }
 
-export function start(caseId, mode) {
-  track.on = { sid: null, caseId, mode, started: Date.now(), queue: [], meters: 0, done: false };
+export function start(caseId, mode, people) {
+  track.on = { sid: null, caseId, mode, people, started: Date.now(), queue: [], meters: 0, done: false };
   track.gap = 0;
   jobs.push(track.on);
   save(); run(); flush();

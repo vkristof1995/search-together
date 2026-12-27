@@ -1,7 +1,7 @@
 // What we show: the side sheet (header, main action, tabs, views) and the chat.
 import { cellMeters, polygonCoverage, GRID } from '/geo.js';
 import { lang, t } from './i18n.js';
-import { PINS, PIN_STATUS, S, SKILLS, ago, face, html, icon, isAdmin, isStaff, km, modeLabel, ultra, when, who } from './core.js';
+import { PINS, PIN_STATUS, S, HELP, ago, face, helpIcon, html, icon, isAdmin, isStaff, km, matches, modeLabel, ultra, when, who } from './core.js';
 import { track, waiting } from './track.js';
 import { outbox } from './outbox.js';
 import { distance } from '/geo.js';
@@ -10,7 +10,7 @@ const btn = (act, label, { ic, cls = '', id = '' } = {}) => html`<button class="
 const circle = (act, ic, label, cls = '') => html`<button class="circle ${cls}" data-act="${act}" aria-label="${label}">${icon(ic)}</button>`;
 const empty = (ic, title, text) => html`<div class="empty">${icon(ic)}<b>${title}</b><p>${text}</p></div>`;
 const active = () => S.data.case.status === 'active';
-const live = () => S.data.searchers.filter((s) => s.live).length;
+const live = () => S.data.stats.live;
 export const caseTitle = (c) => (c.age === null ? c.name : `${c.name}, ${c.age}`);
 const searching = (n) => (n ? html`<i class="on"></i>${t('{n} searching now', { n })}` : t('nobody is searching right now'));
 
@@ -33,6 +33,7 @@ export function main() {
   if (!S.data) return '';
   if (track.on) return tracking();
   if (!active()) return '';
+  if (!S.data.can.ground) return html`<div class="duo">${S.data.role === 'pending' ? html`<button class="btn go" disabled>${t('Waiting for approval')}</button>` : btn('join', t('Ask to join'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
   return html`<div class="duo">${btn('start', t('Search'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
 }
 function tracking() {
@@ -52,11 +53,12 @@ export const unread = () => {
   const seen = Number(localStorage.getItem(`seen:${S.caseId}`) ?? 0);
   return (S.data?.messages ?? []).filter((m) => m.t > seen && !m.mine).length;
 };
+const requests = () => (isStaff() ? S.data.team.filter((m) => m.role === 'pending') : []);
 const newOffers = () => (isStaff() ? S.data.offers.filter((o) => o.status === 'open').length : 0);
 const TABS = [['info', t('Details')], ['pins', t('Reports')], ['areas', t('Tasks')], ['people', t('Helpers')], ['chat', t('Chat')]];
 export const tabs = () => (S.data ? TABS.filter(([id]) => (id !== 'chat' || !ultra.matches) && (id !== 'people' || (isStaff() && ultra.matches))).map(([id, label]) => {
   const on = S.view === id || (id === 'info' && S.view === 'people' && !(isStaff() && ultra.matches));
-  return html`<button role="tab" aria-selected="${String(on)}" data-act="tab" data-id="${id}">${label}${(id === 'chat' && unread()) || (id === 'people' && newOffers()) ? html`<i></i>` : ''}</button>`;
+  return html`<button role="tab" aria-selected="${String(on)}" data-act="tab" data-id="${id}">${label}${(id === 'chat' && unread()) || (id === 'people' && (newOffers() || requests().length)) || (id === 'pins' && isStaff() && S.data.pins.some((p) => p.status === 'open' && p.type !== 'danger' && p.type !== 'meeting')) || (id === 'areas' && isStaff() && S.data.grounds.some((g) => g.status === 'open')) ? html`<i></i>` : ''}</button>`;
 }) : '');
 
 // ---- views ----
@@ -79,11 +81,12 @@ const resource = (r) => {
 const offerTitle = () => (isStaff() && newOffers() ? t('{n} new offers of help', { n: newOffers() }) : S.data.offers.some((o) => o.mine) ? t('Your offer of help') : t('Offer other help'));
 function info() {
   const { case: c, stats, resources } = S.data, staff = isStaff(), w = S.weather;
-  const km2 = (stats.cells * cellMeters(c.seen_lat) ** 2) / 1e6;
+  const km2 = ((S.data.can.ground ? S.cells.size + [...S.manual].filter((k) => !S.cells.has(k)).length : stats.cells) * cellMeters(c.seen_lat) ** 2) / 1e6;
   const fact = (label, v) => v && html`<div class="fact"><small>${label}</small><p>${v}</p></div>`;
   return html`
     ${c.status === 'found' ? html`<div class="notice good"><b>${t('Found')}</b><p>${t('Thank you to everyone who helped.')}</p></div>` : ''}
     ${!c.listed ? html`<div class="notice"><b>${t('Only reachable by link')}</b><p>${t('It appears on the public list once the site operator approves it. You can share the link in the meantime.')}</p>${S.me?.admin ? btn('approve', t('Approve'), { cls: 'go' }) : ''}</div>` : ''}
+    ${c.vague ? html`<div class="notice"><b>${t('Some details are protected')}</b><p>${t('For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.', { name: c.name })}</p></div>` : ''}
     ${c.notice ? html`<div class="notice"><p>${c.notice}</p><small>${when(c.notice_t)}</small></div>` : ''}
     ${c.photo ? html`<button class="photo" data-act="photo" data-id="${c.photo}"><img src="/photos/${c.photo}" alt="${t('Photo of {name}', { name: c.name })}"></button>` : ''}
     <div class="group">
@@ -96,8 +99,8 @@ function info() {
       ${fact(t('Police case number'), c.police_ref)}
     </div>
     <div class="group">
-      ${row(html`<span class="t"><b>${live() ? t('{n} searching now', { n: live() }) : t('Nobody is searching right now')}</b><small>${t('{n} people helped · {km2} km² searched', { n: stats.helpers, km2: km2.toLocaleString(lang, { maximumFractionDigits: 1 }) })}</small></span>`, 'tab', 'people')}
-      ${active() ? row(html`<span class="t"><b>${offerTitle()}</b><small>${t('Dog, drone, food, posters, phone calls…')}</small></span>`, 'offer') : ''}
+      ${row(html`<span class="t two"><b>${live() ? t('{n} searching now', { n: live() }) : t('Nobody is searching right now')}</b><small>${t('{n} people helped · {km2} km² searched', { n: stats.helpers, km2: km2.toLocaleString(lang, { maximumFractionDigits: 1 }) })}</small></span>`, 'tab', 'people')}
+      ${active() ? row(html`<span class="t"><b>${offerTitle()}</b><small>${t('Dog, drone, food, posters, anything')}</small></span>`, 'offer') : ''}
       ${w ? html`<div class="fact"><small>${t('Weather on site')}</small><p>${t('{temp}°, {min}° at night · dark from {sunset}', { temp: Math.round(w.temp), min: Math.round(w.min), sunset: w.sunset })}</p></div>` : ''}
     </div>
     <div class="group"><div class="row"><a href="tel:112"><span class="t"><b>112</b><small>${t('If you found them, or someone is in trouble')}</small></span><span class="tint">${icon('phone')}</span></a></div>${resources.map(resource)}
@@ -114,17 +117,18 @@ function info() {
 }
 const tool = (act, label) => html`<div class="row"><button data-act="${act}"><span class="t"><b>${label}</b></span>${icon('chevron-right')}</button></div>`;
 const staffTools = (c) => html`<h2>${t('Coordination')}</h2><div class="group">
-  ${tool('edit-case', t('Edit details'))}${tool('notice', t('Announcement'))}${tool('team', t('Team'))}${tool('log', t('Log'))}
+  ${tool('edit-case', t('Edit details'))}${tool('notice', t('Announcement'))}${isAdmin() ? tool('privacy', t('Who sees what')) : ''}${tool('team', t('Team'))}${tool('log', t('Log'))}
   <div class="row"><a href="/api/cases/${c.id}/gpx" download><span class="t"><b>${t('GPX for rescue teams')}</b></span>${icon('download')}</a></div>
   ${isAdmin() ? tool('close-case', active() ? t('Close the search') : t('Reopen')) : ''}${S.me?.admin && c.listed ? tool('unlist', t('Remove from list')) : ''}</div>`;
 
 function pins() {
   const list = S.data.pins;
+  if (!S.data.can.reports && !list.length) return empty('lock', t('Only the team sees the reports'), t('Did you see them? Found something? Put it on the map with the Report button.'));
   if (!list.length) return empty('flag', t('No reports yet'), t('Did you see them? Found something? Put it on the map with the Report button.'));
   return html`<div class="group">${list.map((p) => (p.hidden
     ? html`<div class="row"><div class="cell"><span class="ic t-green">${icon('heart')}</span><span class="t"><b>${t('Someone reported finding them')}</b><small>${t('{when} · the team is checking', { when: ago(p.t) })}</small></span></div></div>`
     : row(html`${p.photo ? html`<img class="thumb" src="/photos/${p.photo}" alt="" loading="lazy">` : html`<span class="ic t-${PINS[p.type].tone}">${icon(PINS[p.type].icon)}</span>`}
-      <span class="t two"><b>${p.text || PINS[p.type].long}</b><small class="st ${p.status}">${p.staff ? icon('lock') : ''}${ago(p.t)}${p.status === 'open' ? '' : ` · ${PIN_STATUS[p.status]}`}</small></span>`, 'pin-open', p.id)))}</div>`;
+      <span class="t two"><b>${p.text || PINS[p.type].long}</b><small class="st ${p.status}">${p.staff ? icon('lock') : ''}${ago(p.t)}${p.waiting ? ` · ${t('the team is checking')}` : p.status === 'open' ? isStaff() ? ` · ${PIN_STATUS.open}` : '' : ` · ${PIN_STATUS[p.status]}`}</small></span>`, 'pin-open', p.id)))}</div>`;
 }
 // The full report, shown in a dialog.
 export function pinCard(p) {
@@ -139,7 +143,7 @@ export function pinCard(p) {
     ${staff || p.mine ? html`<button type="button" class="btn bad" data-act="pin-del" data-id="${p.id}">${t('Delete')}</button>` : ''}`;
 }
 
-export const covered = (a) => Math.round(polygonCoverage(a.polygon, (x, y) => S.cells.has(x * GRID + y)) * 100);
+export const covered = (a) => Math.round(polygonCoverage(a.polygon, (x, y) => S.cells.has(x * GRID + y) || S.manual.has(x * GRID + y)) * 100);
 function claimRow(kind, x) {
   const attrs = (v) => html`data-act="claim" data-kind="${kind}" data-id="${x.id}" data-v="${v}"`, area = kind === 'areas', p = area && covered(x);
   const state = { open: '', taken: x.mine ? t('You took it') : who(x.who) ?? t('Taken'), done: t('Done') }[x.status];
@@ -149,42 +153,52 @@ function claimRow(kind, x) {
     ${x.status === 'open' && active() ? html`<button class="btn sm" ${attrs('taken')}>${t('I’ll take it')}</button>` : ''}
     ${x.status === 'taken' && (x.mine || isStaff()) ? html`<button class="btn sm" ${attrs('done')}>${t('Done')}</button>` : ''}
     ${x.status !== 'open' && (x.mine || isStaff()) && active() ? html`<button class="mini" ${attrs('open')} aria-label="${t('Give back')}">${icon('undo-2')}</button>` : ''}
+    ${area && isStaff() && x.status !== 'done' ? html`<a class="mini" href="/paper/${S.caseId}/${x.id}" target="_blank" aria-label="${t('Print a paper map')}">${icon('printer')}</a>` : ''}
     ${isStaff() && x.status !== 'taken' ? html`<button class="mini" data-act="del-claim" data-kind="${kind}" data-id="${x.id}" aria-label="${t('Delete')}">${icon('trash-2')}</button>` : ''}</div>`;
 }
+const groundRow = (g) => html`<div class="row"><button data-act="ground-goto" data-id="${g.id}"><span class="t two"><b>${g.note}</b><small>${t('{n} people', { n: g.people })} · ${when(g.t)}${g.status === 'open' && !isStaff() ? ` · ${t('the team is checking')}` : ''}</small></span></button>
+  ${g.status === 'open' && isStaff() ? html`<button class="btn sm" data-act="ground-ok" data-id="${g.id}">${t('Confirm')}</button>` : ''}${isStaff() || g.mine ? html`<button class="mini" data-act="ground-del" data-id="${g.id}" aria-label="${t('Delete')}">${icon('trash-2')}</button>` : ''}</div>`;
 function areas() {
-  const { areas: list, tasks } = S.data, staff = isStaff() && active();
-  if (!list.length && !tasks.length && !staff) return empty('list-checks', t('No tasks'), t('When the team posts one, you can take it on here.'));
+  const { areas: list, tasks, grounds, can } = S.data, staff = isStaff() && active();
+  if (!can.ground) return empty('lock', t('Only for approved volunteers'), t('Ask to join, and the team will let you in.'));
+  if (!list.length && !tasks.length && !grounds.length && !active()) return empty('list-checks', t('No tasks'), t('When the team posts one, you can take it on here.'));
   const add = (act, label) => staff && html`<div class="row"><button class="add" data-act="${act}">${label}</button></div>`;
   return html`${list.length || staff ? html`<h2>${t('Search an area')}</h2><div class="group">${list.map((a) => claimRow('areas', a))}${add('draw-area', t('Draw an area on the map'))}</div>` : ''}
-    ${tasks.length || staff ? html`<h2>${t('Help in other ways')}</h2><div class="group">${tasks.map((k) => claimRow('tasks', k))}${add('add-task', t('Add a task'))}</div>` : ''}`;
+    ${tasks.length || staff ? html`<h2>${t('Help in other ways')}</h2><div class="group">${tasks.map((k) => claimRow('tasks', k))}${add('add-task', t('Add a task'))}</div>` : ''}
+    <h2>${t('Searched without the app')}</h2><div class="group">${grounds.map(groundRow)}${active() ? html`<div class="row"><button class="add" data-act="add-ground">${t('Mark searched ground')}</button></div>` : ''}</div>
+    <p class="hint pad">${t('For neighbours, firefighters, or anyone who searched without a phone.')}</p>`;
 }
 
-// The control room's list of offers: nearest first, filter by skill, one tap to call.
+// The control room's list of offers: type what is needed, the list and the map follow. Nearest first, one tap to call.
+export const offerList = () => {
+  const c = S.data.case, at = { lat: c.seen_lat, lng: c.seen_lng };
+  const list = S.data.offers.filter((o) => !S.query || matches(o, S.query)).sort((a, b) => (a.status === 'contacted') - (b.status === 'contacted') || distance(at, a) - distance(at, b));
+  if (!list.length) return html`<p class="hint pad">${t('Nobody offered this yet.')}</p>`;
+  return html`<div class="group">${list.map((o) => html`<div class="row ${o.status === 'contacted' ? 'done' : ''}"><button data-act="offer-open" data-id="${o.id}"><span class="ic">${icon(helpIcon(o))}</span><span class="t two"><b>${o.text}</b><small>${who(o.name)} · ${km(distance(at, o))}${o.status === 'contacted' ? ` · ${t('contacted')}` : ''}</small></span></button>
+    <a class="mini tint" href="tel:${tel(o.phone)}" aria-label="${t('Call')}">${icon('phone')}</a></div>`)}</div>`;
+};
+export const offerChips = () => HELP.filter((h) => S.data.offers.some((o) => matches(o, h.label))).map((h) => html`<button data-act="query" data-id="${h.label}" aria-pressed="${String(S.query === h.label)}">${icon(h.icon)}${h.label}</button>`);
 function offers() {
-  const c = S.data.case, at = { lat: c.seen_lat, lng: c.seen_lng }, all = S.data.offers;
   if (!isStaff()) return '';
-  const used = Object.keys(SKILLS).filter((k) => all.some((o) => o.skills.includes(k)));
-  const list = all.filter((o) => !S.skill || o.skills.includes(S.skill)).sort((a, b) => (a.status === 'contacted') - (b.status === 'contacted') || distance(at, a) - distance(at, b));
-  return html`<h2>${t('Offers of help')}</h2>${all.length ? html`<div class="chips">${used.map((k) => html`<button data-act="skill" data-id="${k}" aria-pressed="${String(S.skill === k)}">${icon(SKILLS[k].icon)}${SKILLS[k].label}</button>`)}</div>
-    <div class="group">${list.map((o) => html`<div class="row ${o.status === 'contacted' ? 'done' : ''}"><button data-act="offer-open" data-id="${o.id}">${face(o)}<span class="t two"><b>${who(o.name)}</b><small>${t('{km} away', { km: km(distance(at, o)) })}${o.status === 'contacted' ? ` · ${t('contacted')}` : ''}</small><small class="skills">${o.skills.map((k) => icon(SKILLS[k].icon))}</small></span></button>
-      <a class="mini tint" href="tel:${tel(o.phone)}" aria-label="${t('Call')}">${icon('phone')}</a></div>`)}</div>` : html`<p class="hint pad">${t('Offers appear here as people volunteer.')}</p>`}`;
+  return html`<h2>${t('Offers of help')}</h2>${S.data.offers.length ? html`<label class="search">${icon('search')}<input name="query" type="search" placeholder="${t('What do you need?')}" aria-label="${t('What do you need?')}" value="${S.query}" autocomplete="off" enterkeyhint="search"></label>
+    <div class="chips" id="offer-chips">${offerChips()}</div><div id="offers">${offerList()}</div>` : html`<p class="hint pad">${t('Offers appear here as people volunteer.')}</p>`}`;
 }
 const tel = (p) => p.replace(/[^+\d]/g, '');
-export const offerCard = (o) => html`<div class="chips">${o.skills.map((k) => html`<span>${icon(SKILLS[k].icon)}${SKILLS[k].label}</span>`)}</div>
-  ${o.note ? html`<p class="big">${o.note}</p>` : ''}<p class="hint">${o.phone} · ${t('{km} away', { km: km(distance({ lat: S.data.case.seen_lat, lng: S.data.case.seen_lng }, o)) })} · ${when(o.t)}</p>
+export const offerCard = (o) => html`<p class="big">${o.text}</p><p class="hint">${o.phone} · ${t('{km} away', { km: km(distance({ lat: S.data.case.seen_lat, lng: S.data.case.seen_lng }, o)) })} · ${when(o.t)}</p>
   <div class="duo"><a class="btn go" href="tel:${tel(o.phone)}">${icon('phone')}${t('Call')}</a><a class="btn" href="sms:${tel(o.phone)}">${icon('message-circle')}${t('Text message')}</a></div>
   <div class="duo"><button type="button" class="btn" data-act="offer-goto" data-id="${o.id}">${t('On map')}</button><button type="button" class="btn" data-act="offer-status" data-id="${o.id}" data-v="${o.status === 'open' ? 'contacted' : 'open'}">${o.status === 'open' ? t('Mark as contacted') : t('Not contacted yet')}</button></div>`;
 
 function people() {
-  return html`${isStaff() ? html`<h2>${t('On the ground')}</h2>` : ''}${searchersList()}${offers()}`;
+  return html`${requests().length ? html`<h2>${t('Asking to join')}</h2><div class="group">${requests().map((m) => html`<div class="row"><div class="cell">${face(m)}<span class="t"><b>${who(m.name)}</b>${m.phone ? html`<small>${m.phone}</small>` : ''}</span></div><button class="btn sm" data-act="let-in" data-id="${m.user_id}">${t('Let in')}</button><button class="mini" data-act="refuse" data-id="${m.user_id}" aria-label="${t('Refuse')}">${icon('x')}</button></div>`)}</div>` : ''}${isStaff() ? html`<h2>${t('On the ground')}</h2>` : ''}${searchersList()}${offers()}`;
 }
 function searchersList() {
   const list = [...S.data.searchers].sort((a, b) => b.live - a.live || b.t - a.t);
   if (!list.length && isStaff()) return html`<p class="hint pad">${t('Nobody is searching right now')}</p>`;
+  if (!list.length && live()) return empty('users-round', t('{n} searching now', { n: live() }), t('To protect them, only volunteers of this search see where they are.'));
   if (!list.length) return empty('users-round', t('Nobody is searching right now'), active() ? t('Start searching and you’ll be the first on the map.') : t('This search is closed.'));
   return html`<div class="group">${list.map((s) => html`<div class="row"><button data-act="person-goto" data-id="${s.id}">
       <span class="person ${s.live ? 'live' : 'lost'}">${face(s)}</span>
-      <span class="t"><b>${s.mine ? t('{name} (you)', { name: who(s.name) }) : who(s.name) ?? t('Volunteer')}</b><small>${s.live ? `${modeLabel(s.mode)} · ${km(s.meters)}` : t('no signal, {when}', { when: ago(s.t) })}${s.battery !== null && s.battery !== undefined && s.battery <= 20 ? html` · <em>${icon('battery-low')}${s.battery}%</em>` : ''}</small></span></button>
+      <span class="t"><b>${s.mine ? t('{name} (you)', { name: who(s.name) }) : who(s.name) ?? t('Volunteer')}</b><small>${s.live ? `${modeLabel(s.mode)}${s.people > 1 ? ` · ${t('{n} people', { n: s.people })}` : ''} · ${km(s.meters)}` : t('no signal, {when}', { when: ago(s.t) })}${s.battery !== null && s.battery !== undefined && s.battery <= 20 ? html` · <em>${icon('battery-low')}${s.battery}%</em>` : ''}</small></span></button>
       ${s.phone ? html`<a class="mini" href="tel:${s.phone.replace(/[^+\d]/g, '')}" aria-label="${t('Call')}">${icon('phone')}</a>` : ''}
       ${isStaff() && !s.mine ? html`<button class="mini" data-act="person-menu" data-id="${s.id}" aria-label="${t('Permissions')}">${icon('ellipsis')}</button>` : ''}</div>`)}</div>`;
 }
@@ -197,6 +211,7 @@ export const channels = () => {
     ${fb ? html`<a class="lnk" href="${fb.value}" target="_blank" rel="noopener noreferrer">${t('Facebook group')}</a>` : ''}`;
 };
 export function messages() {
+  if (S.me && !S.data.can.chat) return empty('lock', t('Only for approved volunteers'), t('Ask to join, and the team will let you in.'));
   if (!S.me) return html`<div class="empty">${icon('message-circle')}<b>${t('Agree on who goes where')}</b><p>${t('Join with your name or anonymously to use the chat.')}</p>${btn('profile', t('Join'), { cls: 'go' })}</div>`;
   const list = S.data.messages.filter((m) => m.staff === (S.channel === 'staff'));
   if (!list.length) return empty('message-circle', S.channel === 'staff' ? t('Only the team can see this') : t('No messages yet'), S.channel === 'staff' ? t('Discuss sensitive details here.') : t('Say where you are heading, or ask a question.'));

@@ -1,0 +1,160 @@
+{
+  "people": [
+    "Judith Ward",
+    "Daniel Hart",
+    "Rose Kelly",
+    "Tom Barlow",
+    "Anna Black",
+    "",
+    "Peter Miller"
+  ],
+  "cases": [
+    {
+      "name": "Helen Smith",
+      "age": 78,
+      "seen_place": "Pilisszentkereszt, path behind the church",
+      "clothing": "Burgundy coat, grey knitted hat, brown shoes",
+      "description": "160 cm, slim, short grey hair, glasses.\nWalks slowly with a cane. Often heads for the old garden.",
+      "health": "May be disoriented, responds to her name.",
+      "police_ref": "SAMPLE-001"
+    },
+    {
+      "name": "Mark Taylor",
+      "age": 34,
+      "seen_place": "Budapest, Normafa",
+      "clothing": "Blue running jacket, black trousers",
+      "description": "182 cm, brown hair, beard. Went for a run."
+    },
+    {
+      "name": "George Brown",
+      "age": 61,
+      "seen_place": "Gárdony, near the harbour",
+      "clothing": "Green fishing vest",
+      "description": "175 cm, bald, moustache."
+    }
+  ],
+  "notice": "Next group leaves today at 14:00 from the car park by the church. Bring a high-visibility vest.",
+  "resources": [
+    {
+      "kind": "link",
+      "title": "Facebook group",
+      "value": "https://www.facebook.com/groups/sample-search"
+    },
+    {
+      "kind": "phone",
+      "title": "Organiser (Judith)",
+      "value": "+36 1 555 0101"
+    },
+    {
+      "kind": "phone",
+      "title": "Family, team only",
+      "value": "+36 1 555 0102",
+      "staff": true
+    }
+  ],
+  "areas": [
+    "Eastern hillside",
+    "Old gardens",
+    "Creek bank",
+    "Southern wood"
+  ],
+  "tasks": [
+    "Posters at the bus stops",
+    "Ask the shop for camera footage",
+    "Call the hospitals"
+  ],
+  "pins": [
+    {
+      "type": "sighting",
+      "text": "A lady in a burgundy coat walked slowly towards the wood around 8 am.",
+      "hours": 6,
+      "status": "verified"
+    },
+    {
+      "type": "clue",
+      "text": "Grey knitted hat next to the path. We didn’t touch it.",
+      "hours": 2,
+      "photo": "clue.jpg"
+    },
+    {
+      "type": "danger",
+      "text": "Crumbling cellar door, keep away.",
+      "hours": 5
+    },
+    {
+      "type": "camera",
+      "text": "The corner house has a camera facing the road. The owner keeps footage for 3 days.",
+      "hours": 4
+    },
+    {
+      "type": "building",
+      "text": "Empty press house, checked inside too.",
+      "hours": 3,
+      "status": "done"
+    }
+  ],
+  "offers": [
+    {
+      "text": "I can come with a rescue dog, all weekend."
+    },
+    {
+      "text": "Thermal camera drone, I fly at night too. Batteries last about two hours."
+    },
+    {
+      "text": "I’ll bring hot tea and food for 30 people."
+    },
+    {
+      "text": "I can print posters and put them up at the train stops."
+    },
+    {
+      "text": "I can take the team to the upper road with my off-road vehicle."
+    },
+    {
+      "name": "Esther Todd",
+      "text": "I am a nurse and can give first aid."
+    },
+    {
+      "name": "Leo Pope",
+      "text": "Old hunter, I know the wood well. Coming on foot."
+    }
+  ],
+  "grounds": [
+    "Village seniors on foot, streets and gardens",
+    "Volunteer firefighters along the creek"
+  ],
+  "messages": [
+    {
+      "who": 1,
+      "text": "We finished the eastern hillside, nothing there."
+    },
+    {
+      "who": 2,
+      "text": "Two of us are at the old gardens."
+    },
+    {
+      "who": 0,
+      "text": "Thanks! The creek bank is still free, who can go?"
+    },
+    {
+      "who": 5,
+      "text": "I’ll be there in fifteen minutes."
+    },
+    {
+      "who": 1,
+      "text": "Spoke to the family, they are coming in the afternoon.",
+      "staff": true
+    },
+    {
+      "who": 3,
+      "text": "Heading north along the creek with my dog."
+    },
+    {
+      "who": 2,
+      "text": "We found a grey hat, it’s on the map with a photo."
+    },
+    {
+      "who": 0,
+      "text": "I told the police, please stay away from it."
+    }
+  ]
+}

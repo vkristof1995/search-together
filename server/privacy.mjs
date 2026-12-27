@@ -1,0 +1,35 @@
+// Who sees what. Every search has its own settings, changed by its admins.
+// Levels: 0 anyone, 1 joined volunteers, 2 volunteers approved by the team, 3 the team only.
+// Anyone can join, even anonymously, so only level 2 and 3 keep a determined stranger out.
+export const PRESETS = {
+  open: { place: 0, health: 0, people: 0, ground: 0, reports: 0, chat: 1, review: false, hide_closed: true },
+  balanced: { place: 0, health: 3, people: 1, ground: 0, reports: 1, chat: 1, review: true, hide_closed: true },
+  protected: { place: 2, health: 3, people: 3, ground: 2, reports: 2, chat: 2, review: true, hide_closed: true },
+};
+export const LEVELS = ['place', 'health', 'people', 'ground', 'reports', 'chat'];
+export const FLAGS = ['review', 'hide_closed'];
+// These would give away the place, so they are never more visible than the place itself.
+const REVEALS_PLACE = ['people', 'ground', 'reports', 'chat'];
+
+export const settingsOf = (c, preset) => ({ ...PRESETS[preset], ...JSON.parse(c.settings) });
+export const levelOf = (user, role) => {
+  if (role === 'admin' || role === 'moderator') return 3;
+  if (!user || role === 'blocked') return 0;
+  return role === 'trusted' ? 2 : 1;
+};
+export function access(c, level, preset) {
+  const s = settingsOf(c, preset), over = c.status !== 'active' && s.hide_closed;
+  const can = { review: s.review, details: !over || level === 3 };
+  for (const k of LEVELS) can[k] = level >= (over ? 3 : Math.max(s[k], REVEALS_PLACE.includes(k) ? s.place : 0, k === 'chat' ? 1 : 0));
+  return can;
+}
+// The case as a person with this access may see it. Without access to the place, only a ~5 km area is given.
+export function caseView({ settings, ...c }, can, staff) {
+  const v = { ...c, listed: !!c.listed, demo: !!c.demo };
+  const about = (x) => Math.round(x * 20) / 20;
+  if (!can.health) v.health = '';
+  if (!can.place) Object.assign(v, { seen_place: '', seen_lat: about(c.seen_lat), seen_lng: about(c.seen_lng), vague: true });
+  if (!can.details) Object.assign(v, { name: '', age: null, photo: null, card: null, description: '', clothing: '', police_ref: '', notice: '' });
+  if (!staff) delete v.card;
+  return v;
+}

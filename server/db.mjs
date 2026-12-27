@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS cases(
   clothing TEXT NOT NULL DEFAULT '', health TEXT NOT NULL DEFAULT '', seen_at INTEGER NOT NULL,
   seen_lat REAL NOT NULL, seen_lng REAL NOT NULL, seen_place TEXT NOT NULL DEFAULT '', police_ref TEXT NOT NULL DEFAULT '',
   notice TEXT NOT NULL DEFAULT '', notice_t INTEGER,
+  card TEXT, settings TEXT NOT NULL DEFAULT '{}',
   status TEXT NOT NULL DEFAULT 'active', listed INTEGER NOT NULL DEFAULT 0, demo INTEGER NOT NULL DEFAULT 0,
   t INTEGER NOT NULL, closed_t INTEGER);
 CREATE TABLE IF NOT EXISTS links(
@@ -23,13 +24,13 @@ CREATE TABLE IF NOT EXISTS links(
   case_id TEXT REFERENCES cases(id) ON DELETE CASCADE, role TEXT, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS roles(
   case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
-  role TEXT NOT NULL CHECK(role IN ('admin','moderator','blocked')), PRIMARY KEY(case_id, user_id));
+  role TEXT NOT NULL CHECK(role IN ('admin','moderator','trusted','pending','blocked')), PRIMARY KEY(case_id, user_id));
 CREATE TABLE IF NOT EXISTS resources(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, kind TEXT NOT NULL,
   title TEXT NOT NULL, value TEXT NOT NULL, staff INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
-  mode TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER, meters REAL NOT NULL DEFAULT 0,
+  mode TEXT NOT NULL, people INTEGER NOT NULL DEFAULT 1, started INTEGER NOT NULL, ended INTEGER, meters REAL NOT NULL DEFAULT 0,
   client_t INTEGER NOT NULL DEFAULT 0, last_t INTEGER, lat REAL, lng REAL, acc REAL, battery INTEGER);
 CREATE INDEX IF NOT EXISTS sessions_case ON sessions(case_id, ended);
 CREATE TABLE IF NOT EXISTS points(
@@ -54,8 +55,12 @@ CREATE TABLE IF NOT EXISTS tasks(
   status TEXT NOT NULL DEFAULT 'open', user_id TEXT REFERENCES users(id), t INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS offers(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
-  skills TEXT NOT NULL, phone TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', lat REAL NOT NULL, lng REAL NOT NULL,
+  text TEXT NOT NULL, phone TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
   status TEXT NOT NULL DEFAULT 'open', t INTEGER NOT NULL, UNIQUE(case_id, user_id));
+-- Ground searched by people who do not use the app; counts once the team has confirmed it.
+CREATE TABLE IF NOT EXISTS grounds(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
+  polygon TEXT NOT NULL, people INTEGER NOT NULL, note TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', t INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS messages(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
   staff INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, photo TEXT, lat REAL, lng REAL, t INTEGER NOT NULL);

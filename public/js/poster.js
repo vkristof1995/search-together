@@ -2,7 +2,7 @@ import { $, api, html } from './core.js';
 import { lang, t } from './i18n.js';
 
 const id = location.pathname.split('/').pop();
-const { case: c, resources } = await api('GET', `/api/cases/${id}`);
+const { case: c, resources } = await api('GET', `/api/cases/${id}/public`);
 const q = window.qrcode(0, 'M');
 q.addData(`${location.origin}/s/${id}`); q.make();
 const seen = new Date(c.seen_at).toLocaleString(lang, { dateStyle: 'long', timeStyle: 'short' });

@@ -4,6 +4,8 @@ import { createReadStream } from 'node:fs';
 import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { openDb } from './db.mjs';
+import { LEVELS, FLAGS, PRESETS, access, caseView, levelOf, settingsOf } from './privacy.mjs';
+import { sharePage } from './share.mjs';
 import { fetchWeather } from './weather.mjs';
 import { MODES, REPASS_S, distance, polygonKm2, searchedCells } from '../public/geo.js';
 
@@ -17,8 +19,9 @@ const TILES = 'https://tiles.openfreemap.org https://server.arcgisonline.com';
 const CSP = `default-src 'self'; img-src 'self' data: blob: ${TILES}; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob: ${TILES}; worker-src 'self' blob:; `
   + "frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-export const SKILLS = ['search', 'dog', 'drone', 'offroad', 'boat', 'equipment', 'medical', 'food', 'posters', 'calls', 'lodging', 'other'];
 export const PIN_TYPES = ['sighting', 'clue', 'danger', 'camera', 'building', 'meeting', 'other', 'sos', 'found'];
+const SAFETY = ['danger', 'meeting', 'sos']; // shown at once, without waiting for the team
+const RANK = { pending: 1, trusted: 2, moderator: 3, admin: 4 };
 const LIVE_MS = 3 * 60_000; // until then someone counts as searching right now
 const LOST_MS = 3 * 3600_000; // until then we show where their signal was lost
 
@@ -46,10 +49,12 @@ const lateness = (v) => {
   need(Number.isFinite(v) && v <= MAX_LATE, 'Too old');
   return Math.max(0, Math.round(v));
 };
+const headcount = (v = 1) => { need(Number.isInteger(v) && v >= 1 && v <= 500, 'Invalid number of people'); return v; };
 const PHONE = /^[+\d][\d\s/()-]{5,}$/;
 const isStaff = (role) => role === 'admin' || role === 'moderator';
 
-export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.now, weather = fetchWeather, limits = true }) {
+export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', now = Date.now, weather = fetchWeather, limits = true }) {
+  if (!PRESETS[privacy]) throw new Error(`Unknown privacy preset: ${privacy}`);
   const photoDir = path.join(dataDir, 'photos');
   await mkdir(photoDir, { recursive: true });
   const db = openDb(path.join(dataDir, 'db.sqlite'));
@@ -73,44 +78,50 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
   const PIN = 'SELECT p.*, u.name AS author, u.avatar FROM pins p JOIN people u ON u.id=p.user_id';
   const MSG = 'SELECT m.*, u.name AS author, u.avatar FROM messages m JOIN people u ON u.id=m.user_id';
   // Place, text and photo of "found" and team-only reports go to the team and the author only.
-  const pinView = ({ user_id, case_id, author, avatar, ...p }, user, staff) => {
+  const pinView = ({ user_id, case_id, author, avatar, ...p }, user, staff, can) => {
     const mine = user?.id === user_id;
+    if (!staff && !mine && (!can.reports || (can.review && p.status === 'open' && p.type !== 'found' && !SAFETY.includes(p.type)))) return null;
     if (p.staff && !staff && !mine) {
       return p.type === 'found' ? { id: p.id, type: p.type, status: p.status, t: p.t, hidden: true } : null;
     }
-    return { ...p, staff: !!p.staff, mine, author: user ? author : null, avatar: user ? avatar : null };
+    return { ...p, staff: !!p.staff, mine, waiting: mine && !staff && can.review && p.status === 'open' && !SAFETY.includes(p.type) && p.type !== 'found', author: user ? author : null, avatar: user ? avatar : null };
   };
   const msgView = ({ case_id, user_id, ...m }, user, staff, roles) => ({
     ...m, staff: !!m.staff, mine: user_id === user.id, role: roles.get(user_id) ?? null, ...(staff ? { user_id } : {}),
   });
-  const roleMap = (cid) => new Map(db.all("SELECT user_id, role FROM roles WHERE case_id=? AND role<>'blocked'", cid).map((r) => [r.user_id, r.role]));
+  const roleMap = (cid) => new Map(db.all("SELECT user_id, role FROM roles WHERE case_id=? AND role IN ('admin','moderator')", cid).map((r) => [r.user_id, r.role]));
   const claimView = (user) => ({ user_id, who, ...row }) => ({ ...row, who: user ? who : null, mine: !!user && user_id === user.id });
-  const liveCount = (cid) => db.get('SELECT COUNT(DISTINCT user_id) n FROM sessions WHERE case_id=? AND ended IS NULL AND last_t>?', cid, now() - LIVE_MS).n;
+  const liveCount = (cid) => db.get('SELECT COALESCE(SUM(people),0) n FROM sessions WHERE case_id=? AND ended IS NULL AND last_t>?', cid, now() - LIVE_MS).n;
 
   const views = {
-    case: (cid) => { const c = getCase(cid); return { ...c, listed: !!c.listed, demo: !!c.demo }; },
-    pins: (cid, user, staff) => db.all(`${PIN} WHERE p.case_id=? ORDER BY p.t DESC`, cid).map((p) => pinView(p, user, staff)).filter(Boolean),
+    case: (cid, user, staff, can) => caseView(getCase(cid), can, staff),
+    settings: (cid, user, staff) => (staff ? settingsOf(getCase(cid), privacy) : null),
+    pins: (cid, user, staff, can) => db.all(`${PIN} WHERE p.case_id=? ORDER BY p.t DESC`, cid).map((p) => pinView(p, user, staff, can)).filter(Boolean),
     resources: (cid, user, staff) => db.all('SELECT id,kind,title,value,staff,t FROM resources WHERE case_id=? AND (staff=0 OR ?) ORDER BY t', cid, staff ? 1 : 0)
       .map((r) => ({ ...r, staff: !!r.staff })),
-    areas: (cid, user) => db.all('SELECT a.id,a.name,a.polygon,a.status,a.user_id,u.name AS who FROM areas a LEFT JOIN people u ON u.id=a.user_id WHERE a.case_id=? ORDER BY a.t', cid)
-      .map((a) => ({ ...a, polygon: JSON.parse(a.polygon) })).map(claimView(user)),
-    tasks: (cid, user) => db.all('SELECT k.id,k.text,k.status,k.user_id,u.name AS who FROM tasks k LEFT JOIN people u ON u.id=k.user_id WHERE k.case_id=? ORDER BY k.t', cid)
-      .map(claimView(user)),
+    areas: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT a.id,a.name,a.polygon,a.status,a.user_id,u.name AS who FROM areas a LEFT JOIN people u ON u.id=a.user_id WHERE a.case_id=? ORDER BY a.t', cid)
+      .map((a) => ({ ...a, polygon: JSON.parse(a.polygon) })).map(claimView(user))),
+    grounds: (cid, user, staff, can) => (!can.ground ? [] : db.all("SELECT id,user_id,polygon,people,note,status,t FROM grounds WHERE case_id=? AND (status='verified' OR ? OR user_id=?) ORDER BY t DESC", cid, staff ? 1 : 0, user?.id ?? ''))
+      .map(({ user_id, ...g }) => ({ ...g, polygon: JSON.parse(g.polygon), mine: user_id === user?.id })),
+    tasks: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT k.id,k.text,k.status,k.user_id,u.name AS who FROM tasks k LEFT JOIN people u ON u.id=k.user_id WHERE k.case_id=? ORDER BY k.t', cid)
+      .map(claimView(user))),
     // Offers contain contact details: the team sees all of them, everyone else only their own.
     offers: (cid, user, staff) => (user ? db.all('SELECT o.*, u.name, u.avatar FROM offers o JOIN people u ON u.id=o.user_id WHERE o.case_id=? AND (? OR o.user_id=?) ORDER BY o.t DESC', cid, staff ? 1 : 0, user.id)
-      .map(({ case_id, user_id, ...o }) => ({ ...o, skills: JSON.parse(o.skills), mine: user_id === user.id })) : []),
+      .map(({ case_id, user_id, ...o }) => ({ ...o, mine: user_id === user.id })) : []),
     team: (cid, user, staff) => (staff
       ? db.all('SELECT r.user_id,r.role,u.name,u.avatar,u.phone FROM roles r JOIN people u ON u.id=r.user_id WHERE r.case_id=? ORDER BY r.role,u.name', cid) : []),
-    searchers: (cid, user, staff) => db.all(
+    searchers: (cid, user, staff, can) => db.all(
       `SELECT s.*, u.name, u.avatar, u.phone FROM sessions s JOIN people u ON u.id=s.user_id
        WHERE s.case_id=? AND s.ended IS NULL AND s.last_t>? ORDER BY s.started`, cid, now() - LOST_MS,
-    ).map((s) => ({
-      id: s.id, mode: s.mode, started: s.started, meters: Math.round(s.meters), t: s.last_t, lat: s.lat, lng: s.lng, acc: s.acc,
+    ).filter((s) => can.people || s.user_id === user?.id).map((s) => ({
+      id: s.id, mode: s.mode, people: s.people, started: s.started, meters: Math.round(s.meters), t: s.last_t, lat: s.lat, lng: s.lng, acc: s.acc,
       live: s.last_t > now() - LIVE_MS, mine: s.user_id === user?.id, name: user ? s.name : null, avatar: user ? s.avatar : null,
       ...(staff ? { user_id: s.user_id, phone: s.phone, battery: s.battery } : {}),
     })),
     stats: (cid) => ({
-      helpers: db.get('SELECT COUNT(DISTINCT user_id) n FROM sessions WHERE case_id=? AND last_t IS NOT NULL', cid).n,
+      live: liveCount(cid),
+      helpers: db.get('SELECT COALESCE(SUM(p),0) n FROM (SELECT MAX(people) p FROM sessions WHERE case_id=? AND last_t IS NOT NULL GROUP BY user_id)', cid).n
+        + db.get("SELECT COALESCE(SUM(people),0) n FROM grounds WHERE case_id=? AND status='verified'", cid).n,
       meters: Math.round(db.get('SELECT COALESCE(SUM(meters),0) n FROM sessions WHERE case_id=?', cid).n),
       cells: db.get('SELECT COUNT(*) n FROM cells WHERE case_id=?', cid).n,
     }),
@@ -118,15 +129,18 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
 
   // ---- live stream ----
   const push = (s, event, data) => s.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  const canSee = (c, user, role) => access(c, levelOf(user, role), privacy);
   const eachStream = (cid, fn) => {
+    const c = db.get('SELECT * FROM cases WHERE id=?', cid);
     for (const s of streams) {
       if (s.caseId !== cid) continue;
       const user = s.userId ? db.get('SELECT * FROM users WHERE id=?', s.userId) : null;
       const role = roleOf(user, cid);
-      fn(s, user, isStaff(role), role);
+      fn(s, user, isStaff(role), role, c ? canSee(c, user, role) : {});
     }
   };
-  const changed = (cid, ...kinds) => eachStream(cid, (s, user, staff) => { for (const k of kinds) push(s, k, views[k](cid, user, staff)); });
+  const changed = (cid, ...kinds) => eachStream(cid, (s, user, staff, role, can) => { for (const k of kinds) push(s, k, views[k](cid, user, staff, can)); });
+  const reloadAll = (cid) => eachStream(cid, (s) => push(s, 'reload', {}));
   const roleChanged = (cid, userId) => eachStream(cid, (s, user) => { if (user?.id === userId) push(s, 'reload', {}); });
   // Movement changes often: sent at most every 2 seconds per search.
   const pending = new Map();
@@ -234,23 +248,25 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
       need(user, 'Join first', 401);
       const old = db.get('SELECT role FROM roles WHERE case_id=? AND user_id=?', l.case_id, user.id)?.role;
       need(old !== 'blocked', 'You are banned from this search', 403);
-      if (old !== 'admin') db.run('INSERT OR REPLACE INTO roles VALUES(?,?,?)', l.case_id, user.id, l.role);
+      if ((RANK[old] ?? 0) < RANK[l.role]) db.run('INSERT OR REPLACE INTO roles VALUES(?,?,?)', l.case_id, user.id, l.role);
       log(l.case_id, user, 'joined the team as {detail}', l.role);
       changed(l.case_id, 'team');
       roleChanged(l.case_id, user.id);
     }
-    db.run('DELETE FROM links WHERE code=?', l.code);
+    if (l.role !== 'trusted') db.run('DELETE FROM links WHERE code=?', l.code); // volunteers of one group share a link
     return { case_id: l.case_id };
   });
 
   on('GET', '/api/overview', {}, ({ user }) => db.all(
     `SELECT * FROM cases WHERE listed=1 OR ? OR id IN (SELECT case_id FROM roles WHERE user_id=? AND role<>'blocked')
      ORDER BY status='active' DESC, seen_at DESC`, user?.admin ? 1 : 0, user?.id ?? '',
-  ).map((c) => ({
-    id: c.id, name: c.name, age: c.age, photo: c.photo, seen_at: c.seen_at, seen_place: c.seen_place, seen_lat: c.seen_lat, seen_lng: c.seen_lng,
-    status: c.status, listed: !!c.listed, demo: !!c.demo, live: liveCount(c.id), role: roleOf(user, c.id),
-    positions: db.all('SELECT lat,lng FROM sessions WHERE case_id=? AND ended IS NULL AND last_t>?', c.id, now() - LIVE_MS),
-  })));
+  ).map((row) => {
+    const role = roleOf(user, row.id), can = canSee(row, user, role), c = caseView(row, can, false);
+    return can.details && {
+      id: c.id, name: c.name, age: c.age, photo: c.photo, seen_at: c.seen_at, seen_place: c.seen_place, seen_lat: c.seen_lat, seen_lng: c.seen_lng,
+      status: c.status, listed: c.listed, demo: c.demo, live: liveCount(c.id), role,
+    };
+  }).filter(Boolean));
 
   on('POST', '/api/photos', { user: true, raw: 6_000_000 }, async ({ user, body }) => {
     limit(`photo:${user.id}`, 40, 3600_000);
@@ -277,18 +293,48 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
     });
     return { id: c.id };
   });
-  on('GET', '/api/cases/:cid', {}, ({ c, user, role, staff }) => {
-    const out = { role, messages: [] };
-    for (const k of Object.keys(views)) out[k] = views[k](c.id, user, staff);
-    if (user && role !== 'blocked') {
+  // What a stranger sees: the poster and the pictures made for sharing contain nothing else.
+  on('GET', '/api/cases/:cid/public', {}, ({ c }) => {
+    const can = canSee(c, null, null);
+    return { case: views.case(c.id, null, false, can), resources: views.resources(c.id, null, false) };
+  });
+  on('GET', '/api/cases/:cid', {}, ({ c, user, role, staff, can }) => {
+    const out = { role, can, messages: [] };
+    for (const k of Object.keys(views)) out[k] = views[k](c.id, user, staff, can);
+    if (can.chat) {
       const roles = roleMap(c.id);
       out.messages = db.all(`SELECT * FROM (${MSG} WHERE m.case_id=? AND (m.staff=0 OR ?) ORDER BY m.t DESC LIMIT 300) ORDER BY t`, c.id, staff ? 1 : 0)
         .map((m) => msgView(m, user, staff, roles));
     }
     return out;
   });
-  on('GET', '/api/cases/:cid/cells', {}, ({ c }) => db.all('SELECT x,y,passes,t FROM cells WHERE case_id=?', c.id).map((r) => [r.x, r.y, r.passes, r.t]));
+  on('GET', '/api/cases/:cid/cells', {}, ({ c, can }) => (!can.ground ? [] : db.all('SELECT x,y,passes,t FROM cells WHERE case_id=?', c.id).map((r) => [r.x, r.y, r.passes, r.t])));
   on('GET', '/api/cases/:cid/weather', {}, async ({ c }) => ({ weather: await weather(c.seen_lat, c.seen_lng) }));
+  // The picture shown when the link is shared. A browser of the team draws it; it is thrown away when the data changes.
+  const dropCard = (c) => { db.run('UPDATE cases SET card=NULL WHERE id=?', c.id); dropPhoto(c.card); };
+  on('POST', '/api/cases/:cid/card', { staff: true, open: true }, async ({ c, body }) => {
+    const card = await photoOf(body.photo);
+    need(card, 'Invalid photo');
+    dropCard(c);
+    db.run('UPDATE cases SET card=? WHERE id=?', card, c.id);
+    changed(c.id, 'case');
+  });
+  on('POST', '/api/cases/:cid/settings', { caseAdmin: true }, ({ c, user, body }) => {
+    const s = {};
+    for (const k of LEVELS) { need([0, 1, 2, 3].includes(body[k]), 'Invalid value: {field}', 400, { field: k }); s[k] = body[k]; }
+    for (const k of FLAGS) { need(typeof body[k] === 'boolean', 'Invalid value: {field}', 400, { field: k }); s[k] = body[k]; }
+    db.run('UPDATE cases SET settings=? WHERE id=?', JSON.stringify(s), c.id);
+    dropCard(c);
+    log(c.id, user, 'changed who can see what');
+    reloadAll(c.id);
+  });
+  // Asking the team for access to a protected search
+  on('POST', '/api/cases/:cid/join', { user: true, open: true }, ({ c, user, role }) => {
+    if (role) return;
+    db.insert('roles', { case_id: c.id, user_id: user.id, role: 'pending' });
+    changed(c.id, 'team');
+    roleChanged(c.id, user.id);
+  });
   on('PATCH', '/api/cases/:cid', { staff: true }, async ({ c, user, body }) => {
     const f = await caseFields(body, c);
     if (body.notice !== undefined) {
@@ -297,6 +343,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
     }
     db.run(`UPDATE cases SET ${Object.keys(f).map((k) => `${k}=?`)} WHERE id=?`, ...Object.values(f), c.id);
     if (c.photo && c.photo !== f.photo) dropPhoto(c.photo);
+    dropCard(c);
     if (body.notice === undefined) log(c.id, user, 'edited the details');
     else if (f.notice) log(c.id, user, 'posted an announcement: {detail}', f.notice);
     else log(c.id, user, 'removed the announcement');
@@ -317,7 +364,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
       }
       log(c.id, user, { active: 'reopened the search', found: 'closed the search: found', closed: 'closed the search' }[status]);
     });
-    changed(c.id, 'case', 'searchers', 'pins', 'offers');
+    dropCard(c);
+    reloadAll(c.id);
   });
   on('POST', '/api/cases/:cid/listed', { user: true }, ({ c, user, body }) => {
     need(user.admin, 'Only the site operator can do this', 403);
@@ -329,7 +377,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
     need(user.admin, 'Only the site operator can do this', 403);
     const photos = db.all('SELECT photo FROM pins WHERE case_id=? UNION SELECT photo FROM messages WHERE case_id=?', c.id, c.id);
     db.run('DELETE FROM cases WHERE id=?', c.id);
-    for (const { photo } of [...photos, c]) dropPhoto(photo);
+    for (const { photo } of [...photos, c, { photo: c.card }]) dropPhoto(photo);
     eachStream(c.id, (s) => s.res.end());
   });
   on('GET', '/api/cases/:cid/log', { staff: true }, ({ c }) => db.all(
@@ -350,14 +398,15 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
   });
 
   // team
-  on('POST', '/api/cases/:cid/invites', { caseAdmin: true }, ({ c, user, body }) => {
-    const role = oneOf(body.role, ['admin', 'moderator'], 'role'), code = id(18);
+  on('POST', '/api/cases/:cid/invites', { staff: true }, ({ c, user, role: mine, body }) => {
+    const role = oneOf(body.role, ['admin', 'moderator', 'trusted'], 'role'), code = id(18);
+    need(mine === 'admin' || role === 'trusted', 'Admin rights needed', 403);
     db.insert('links', { code: hash(code), kind: 'invite', user_id: user.id, case_id: c.id, role, expires: now() + 7 * 86400_000 });
     log(c.id, user, 'created an invitation: {detail}', role);
     return { code };
   });
   on('POST', '/api/cases/:cid/roles', { staff: true }, ({ c, user, role, body }) => {
-    const next = oneOf(body.role ?? null, ['admin', 'moderator', 'blocked', null], 'role');
+    const next = oneOf(body.role ?? null, ['admin', 'moderator', 'trusted', 'blocked', null], 'role');
     const target = db.get('SELECT id FROM users WHERE id=?', String(body.user_id));
     need(target, 'No such person', 404);
     const cur = db.get('SELECT role FROM roles WHERE case_id=? AND user_id=?', c.id, target.id)?.role ?? null;
@@ -369,7 +418,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
     if (next) db.run('INSERT OR REPLACE INTO roles VALUES(?,?,?)', c.id, target.id, next);
     else db.run('DELETE FROM roles WHERE case_id=? AND user_id=?', c.id, target.id);
     if (next === 'blocked') stopSessions(c.id, target.id);
-    log(c.id, user, { admin: 'made admin', moderator: 'made moderator', blocked: 'banned' }[next] ?? 'made regular volunteer', '', target.id);
+    log(c.id, user, { admin: 'made admin', moderator: 'made moderator', trusted: 'approved as volunteer', blocked: 'banned' }[next] ?? 'made regular volunteer', '', target.id);
     changed(c.id, 'team', 'searchers');
     roleChanged(c.id, target.id);
   });
@@ -393,8 +442,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
   });
 
   // searching with GPS
-  on('POST', '/api/cases/:cid/sessions', { user: true, open: true }, ({ c, user, body }) => {
-    const s = { id: id(), case_id: c.id, user_id: user.id, mode: oneOf(body.mode, Object.keys(MODES), 'mode'), started: now() - lateness(body.late) };
+  on('POST', '/api/cases/:cid/sessions', { user: true, open: true }, ({ c, user, can, body }) => {
+    need(can.ground, 'The team has to approve you first', 403);
+    const s = { id: id(), case_id: c.id, user_id: user.id, mode: oneOf(body.mode, Object.keys(MODES), 'mode'), people: headcount(body.people), started: now() - lateness(body.late) };
     // One person searches in one place at a time.
     for (const o of db.all('UPDATE sessions SET ended=? WHERE user_id=? AND ended IS NULL RETURNING case_id', now(), user.id)) moved(o.case_id);
     db.insert('sessions', s);
@@ -436,7 +486,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
         db.run('UPDATE sessions SET lat=?,lng=?,acc=?,last_t=?,client_t=?,meters=?,battery=? WHERE id=?', prev.lat, prev.lng, prev.acc, prev.t, clientT, meters, battery, s.id);
       }
     });
-    if (cells.size) { const list = [...cells.values()]; eachStream(s.case_id, (st) => push(st, 'cells', list)); }
+    if (cells.size) { const list = [...cells.values()]; eachStream(s.case_id, (st, u, sf, r, can) => { if (can.ground) push(st, 'cells', list); }); }
     moved(s.case_id);
     return { meters: Math.round(meters) };
   });
@@ -447,16 +497,17 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
   });
 
   // reports
-  on('POST', '/api/cases/:cid/pins', { user: true, open: true }, async ({ c, user, body }) => {
+  on('POST', '/api/cases/:cid/pins', { user: true, open: true }, async ({ c, user, staff, body }) => {
     limit(`pin:${user.id}`, 30, 3600_000);
     const type = oneOf(body.type, PIN_TYPES, 'type'), pos = position(body);
     const pin = {
       id: id(), case_id: c.id, user_id: user.id, type, text: text(body.text, 1500, 'description', ['sighting', 'clue', 'other'].includes(type)),
       photo: await photoOf(body.photo), ...pos, staff: type === 'found' || (body.staff && type !== 'sos') ? 1 : 0, t: now() - lateness(body.late),
     };
+    if (staff && !pin.staff && !SAFETY.includes(type)) pin.status = 'verified'; // the team’s own reports need no check
     db.insert('pins', pin);
     changed(c.id, 'pins');
-    if (type === 'sos' || type === 'found') eachStream(c.id, (s) => push(s, 'alert', { id: pin.id, type }));
+    if (type === 'sos' || type === 'found') eachStream(c.id, (s, u, st, r, can) => { if (can.reports) push(s, 'alert', { id: pin.id, type }); });
     return { id: pin.id };
   });
   const getPin = (c, pid) => { const x = db.get('SELECT * FROM pins WHERE id=? AND case_id=?', pid, c.id); need(x, 'It is already gone', 404); return x; };
@@ -477,13 +528,15 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
   });
 
   // areas and tasks: posted by the team, anyone can take them
-  on('POST', '/api/cases/:cid/areas', { staff: true, open: true }, ({ c, user, body }) => {
-    const poly = body.polygon;
+  const outline = (poly) => {
     need(Array.isArray(poly) && poly.length >= 3 && poly.length <= 100, 'At least 3 points are needed');
     const clean = poly.map((q) => { const o = position({ lat: q?.[0], lng: q?.[1] }); return [o.lat, o.lng]; });
     need(polygonKm2(clean) <= 10, 'The area is too large (max. 10 km²). Split it up so people can take parts of it.');
-    const name = text(body.name, 60, 'name', true);
-    db.insert('areas', { id: id(), case_id: c.id, name, polygon: JSON.stringify(clean), t: now() });
+    return JSON.stringify(clean);
+  };
+  on('POST', '/api/cases/:cid/areas', { staff: true, open: true }, ({ c, user, body }) => {
+    const polygon = outline(body.polygon), name = text(body.name, 60, 'name', true);
+    db.insert('areas', { id: id(), case_id: c.id, name, polygon, t: now() });
     log(c.id, user, 'new area: {detail}', name);
     changed(c.id, 'areas');
   });
@@ -494,7 +547,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
     changed(c.id, 'tasks');
   });
   for (const kind of ['areas', 'tasks']) {
-    on('PATCH', `/api/cases/:cid/${kind}/:xid`, { user: true, open: true }, ({ c, p, user, staff, body }) => {
+    on('PATCH', `/api/cases/:cid/${kind}/:xid`, { user: true, open: true }, ({ c, p, user, staff, can, body }) => {
+      need(can.ground, 'The team has to approve you first', 403);
       const row = db.get(`SELECT * FROM ${kind} WHERE id=? AND case_id=?`, p.xid, c.id);
       need(row, 'It is already gone', 404);
       const status = oneOf(body.status, ['open', 'taken', 'done'], 'status');
@@ -511,16 +565,32 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
     });
   }
 
+  // ground searched without the app, reported by someone who knows about it
+  on('POST', '/api/cases/:cid/grounds', { user: true, open: true }, ({ c, user, staff, can, body }) => {
+    limit(`ground:${user.id}`, 20, 3600_000);
+    need(can.ground, 'The team has to approve you first', 403);
+    db.insert('grounds', { id: id(), case_id: c.id, user_id: user.id, polygon: outline(body.polygon), people: headcount(body.people), note: text(body.note, 300, 'description', true), status: staff ? 'verified' : 'open', t: now() - lateness(body.late) });
+    changed(c.id, 'grounds', 'stats');
+  });
+  on('PATCH', '/api/cases/:cid/grounds/:xid', { staff: true }, ({ c, p, user }) => {
+    need(db.run("UPDATE grounds SET status='verified' WHERE id=? AND case_id=?", p.xid, c.id).changes, 'It is already gone', 404);
+    log(c.id, user, 'confirmed ground searched without the app');
+    changed(c.id, 'grounds', 'stats');
+  });
+  on('DELETE', '/api/cases/:cid/grounds/:xid', { user: true }, ({ c, p, user, staff }) => {
+    need(db.run('DELETE FROM grounds WHERE id=? AND case_id=? AND (? OR user_id=?)', p.xid, c.id, staff ? 1 : 0, user.id).changes, 'It is already gone', 404);
+    if (staff) log(c.id, user, 'removed ground searched without the app');
+    changed(c.id, 'grounds', 'stats');
+  });
+
   // offers of help: one per person, sending it again replaces the old one
   on('POST', '/api/cases/:cid/offers', { user: true, open: true }, ({ c, user, body }) => {
     limit(`offer:${user.id}`, 20, 3600_000);
-    const skills = Array.isArray(body.skills) ? [...new Set(body.skills)] : [];
-    need(skills.length, 'Choose at least one way to help');
-    for (const s of skills) oneOf(s, SKILLS, 'type');
+    const what = text(body.text, 600, 'description', true);
     const phone = text(body.phone, 30, 'phone number', true);
     need(PHONE.test(phone), 'Invalid phone number');
     db.run('DELETE FROM offers WHERE case_id=? AND user_id=?', c.id, user.id);
-    db.insert('offers', { id: id(), case_id: c.id, user_id: user.id, skills: JSON.stringify(skills), phone, note: text(body.note, 500, 'message'), ...position(body), t: now() - lateness(body.late) });
+    db.insert('offers', { id: id(), case_id: c.id, user_id: user.id, text: what, phone, ...position(body), t: now() - lateness(body.late) });
     changed(c.id, 'offers');
   });
   on('PATCH', '/api/cases/:cid/offers/:xid', { staff: true }, ({ c, p, body }) => {
@@ -535,14 +605,15 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
   });
 
   // chat
-  on('POST', '/api/cases/:cid/messages', { user: true }, async ({ c, user, staff, body }) => {
+  on('POST', '/api/cases/:cid/messages', { user: true }, async ({ c, user, staff, can, body }) => {
+    need(can.chat, 'The team has to approve you first', 403);
     limit(`msg:${user.id}`, 30, 60_000);
     need(!body.staff || staff, 'This is the team’s channel', 403);
     const photo = await photoOf(body.photo), pos = body.lat === undefined ? { lat: null, lng: null } : position(body);
     const m = { id: id(), case_id: c.id, user_id: user.id, staff: body.staff ? 1 : 0, text: text(body.text, 2000, 'message', !photo && pos.lat === null), photo, ...pos, t: now() - lateness(body.late) };
     db.insert('messages', m);
     const row = db.get(`${MSG} WHERE m.id=?`, m.id), roles = roleMap(c.id);
-    eachStream(c.id, (s, u, st, r) => { if (u && r !== 'blocked' && (!m.staff || st)) push(s, 'message', msgView(row, u, st, roles)); });
+    eachStream(c.id, (s, u, st, r, can2) => { if (can2.chat && (!m.staff || st)) push(s, 'message', msgView(row, u, st, roles)); });
     return { id: m.id };
   });
   on('DELETE', '/api/cases/:cid/messages/:xid', { user: true }, ({ c, p, user, staff }) => {
@@ -597,6 +668,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
         ctx.c = getCase(p.cid);
         ctx.role = roleOf(user, p.cid);
         ctx.staff = isStaff(ctx.role);
+        ctx.can = canSee(ctx.c, user, ctx.role);
         need(req.method === 'GET' || ctx.role !== 'blocked', 'You are banned from this search', 403);
         need(!opts.staff || ctx.staff, 'Moderator rights needed', 403);
         need(!opts.caseAdmin || ctx.role === 'admin', 'Admin rights needed', 403);
@@ -651,6 +723,14 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', now = Date.n
       need(req.method === 'GET' || req.method === 'HEAD', 'Not found', 404);
       const photo = /^\/photos\/([\w-]+\.(?:jpg|png|webp))$/.exec(url.pathname);
       if (photo) await sendFile(req, res, path.join(photoDir, photo[1]), 'private, max-age=604800, immutable');
+      else if (/^\/s\/[\w-]+$/.test(url.pathname) && db.get('SELECT 1 FROM cases WHERE id=?', url.pathname.slice(3))) {
+        // Link previews (Facebook, Messenger, Viber…) are built from the tags in the page itself.
+        const c = getCase(url.pathname.slice(3)), origin = `${res.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`;
+        const can = canSee(c, null, null);
+        res.setHeader('Content-Type', MIME['.html']);
+        res.setHeader('Cache-Control', 'no-cache');
+        res.end(await sharePage(path.join(PUBLIC, 'index.html'), { ...caseView(c, can, false), card: can.details ? c.card : null }, origin, lang));
+      } else if (/^\/paper\/[\w-]+\/[\w-]+$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'paper.html'), 'no-cache');
       else if (/^\/poster\/[\w-]+$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'poster.html'), 'no-cache');
       else if (/^\/((s|join)\/[\w-]+)?$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'index.html'), 'no-cache');
       else {

@@ -148,13 +148,14 @@ test('a search started and finished without signal is uploaded later with its re
 });
 
 test('the number of searchers is live; people who lose signal no longer count as live', async (t) => {
-  const w = await world(t), guest = w.client(), live = await guest.stream(w.cid);
+  const w = await world(t), guest = await w.person('Gina'), live = await guest.stream(w.cid);
   const s = await w.start(w.anna);
   await w.anna.walk(s.id, HOME, 30);
   assert.ok((await live.next('cells')).length > 0);
   const [a] = await live.next('searchers');
   assert.equal(a.live, true);
-  assert.equal(a.name, null, 'visitors who have not joined see no names');
+  assert.equal(a.phone, undefined);
+  assert.deepEqual((await w.client().ok('GET', w.url)).searchers, [], 'visitors who have not joined do not see where people are');
   const one = async () => (await guest.ok('GET', w.url)).searchers[0];
   w.clock.t += 10 * 60_000;
   assert.equal((await one()).live, false, 'stays grey: signal was lost here');
@@ -278,12 +279,12 @@ test('a banned person cannot write and their tracking stops; only the team sees 
 
 test('offers of help reach the team with a phone number; other volunteers do not see them', async (t) => {
   const w = await world(t), vol = await w.person('Will'), other = await w.person('Olga'), live = await w.anna.stream(w.cid);
-  const offer = { skills: ['drone', 'food'], phone: '+36 30 111 2233', note: 'weekends', ...HOME };
+  const offer = { text: 'I can fly a thermal drone at weekends', phone: '+36 30 111 2233', ...HOME };
   assert.equal((await vol.call('POST', `${w.url}/offers`, { ...offer, phone: '' })).status, 400, 'the team must be able to call back');
-  assert.equal((await vol.call('POST', `${w.url}/offers`, { ...offer, skills: [] })).status, 400);
+  assert.equal((await vol.call('POST', `${w.url}/offers`, { ...offer, text: ' ' })).status, 400);
   await vol.ok('POST', `${w.url}/offers`, offer);
   const [seen] = await live.next('offers');
-  assert.deepEqual([seen.name, seen.phone, seen.skills], ['Will', offer.phone, offer.skills]);
+  assert.deepEqual([seen.name, seen.phone, seen.text], ['Will', offer.phone, offer.text]);
   assert.deepEqual((await other.ok('GET', w.url)).offers, []);
   assert.deepEqual((await w.client().ok('GET', w.url)).offers, []);
   assert.equal((await vol.ok('GET', w.url)).offers[0].mine, true);
@@ -305,6 +306,95 @@ test('an area can be taken by one person at a time', async (t) => {
   assert.equal((await other.call('PATCH', area, { status: 'taken' })).status, 409);
   assert.equal((await other.call('PATCH', area, { status: 'done' })).status, 403);
   await vol.ok('PATCH', area, { status: 'done' });
+});
+
+const SETTINGS = { place: 0, health: 3, people: 1, ground: 0, reports: 1, chat: 1, review: true, hide_closed: true };
+
+test('a volunteer’s sighting stays with the team until it is confirmed; danger is shown at once', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga');
+  await vol.ok('POST', `${w.url}/pins`, { type: 'sighting', text: 'near the mill', ...HOME });
+  await vol.ok('POST', `${w.url}/pins`, { type: 'danger', text: 'old well', ...HOME });
+  const seen = async (c) => (await c.ok('GET', w.url)).pins.map((p) => p.text).sort();
+  assert.deepEqual(await seen(other), ['old well']);
+  assert.deepEqual(await seen(vol), ['near the mill', 'old well']);
+  assert.deepEqual(await seen(w.client()), [], 'strangers see no reports');
+  const pin = (await w.anna.ok('GET', w.url)).pins.find((p) => p.type === 'sighting');
+  await w.anna.ok('PATCH', `${w.url}/pins/${pin.id}`, { status: 'verified' });
+  assert.deepEqual(await seen(other), ['near the mill', 'old well']);
+  await w.anna.ok('POST', `${w.url}/settings`, { ...SETTINGS, review: false });
+  await vol.ok('POST', `${w.url}/pins`, { type: 'clue', text: 'glove', ...HOME });
+  assert.ok((await seen(other)).includes('glove'), 'the check can be switched off');
+});
+
+test('a protected search reveals neither place nor movement to people the team has not approved', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), exact = String(HOME.lat);
+  await w.anna.ok('PATCH', w.url, { seen_place: 'Mill Street 5', health: 'diabetes', seen_lat: 47.7123, seen_lng: 18.9512 });
+  assert.equal((await vol.ok('GET', w.url)).case.health, '', 'health is for the team by default');
+  assert.equal((await vol.call('POST', `${w.url}/settings`, SETTINGS)).status, 403);
+  assert.equal((await w.anna.call('POST', `${w.url}/settings`, { ...SETTINGS, place: 9 })).status, 400);
+  const s = await w.start(w.anna);
+  await w.anna.walk(s.id, HOME, 60);
+  await w.anna.ok('POST', `${w.url}/areas`, { name: 'Secret area', polygon: [[47.7, 18.95], [47.7, 18.96], [47.71, 18.96]] });
+  await w.anna.ok('POST', `${w.url}/messages`, { text: 'secret plan' });
+  const live = await vol.stream(w.cid);
+  await w.anna.ok('POST', `${w.url}/settings`, { ...SETTINGS, place: 2 }); // everything that gives the place away follows it
+  await live.next('reload');
+  const all = async (c) => JSON.stringify([await c.ok('GET', w.url), await c.ok('GET', `${w.url}/cells`), await c.ok('GET', `${w.url}/public`), (await c.call('GET', `/s/${w.cid}`)).data]);
+  assert.doesNotMatch(await all(vol), /Mill Street|47\.7123|secret|Secret|diabetes/);
+  assert.deepEqual(await vol.ok('GET', `${w.url}/cells`), []);
+  assert.equal((await vol.call('POST', `${w.url}/sessions`, { mode: 'foot' })).status, 403);
+  await vol.ok('POST', `${w.url}/pins`, { type: 'sighting', text: 'tip', ...HOME }); // but anyone can still send a tip
+
+  await vol.ok('POST', `${w.url}/join`);
+  const ask = (await w.anna.ok('GET', w.url)).team.find((m) => m.role === 'pending');
+  assert.equal(ask.name, 'Vili');
+  assert.doesNotMatch(await all(vol), /Mill Street/, 'asking is not enough');
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: ask.user_id, role: 'trusted' });
+  assert.match(await all(vol), /Mill Street/);
+  assert.equal((await vol.call('PATCH', w.url, { name: 'X' })).status, 403, 'approved volunteers still cannot edit');
+  assert.equal((await vol.ok('GET', w.url)).settings, null);
+  assert.ok(exact);
+});
+
+test('one link can let in a whole group of approved volunteers; it never lowers a role', async (t) => {
+  const w = await world(t), a = await w.person('A'), b = await w.person('B');
+  await w.anna.ok('POST', `${w.url}/settings`, { ...SETTINGS, place: 2 });
+  const { code } = await w.anna.ok('POST', `${w.url}/invites`, { role: 'trusted' });
+  for (const c of [a, b, w.anna]) await c.ok('POST', `/api/links/${code}`);
+  assert.equal((await b.ok('GET', w.url)).role, 'trusted');
+  assert.equal((await w.anna.ok('GET', w.url)).role, 'admin');
+});
+
+test('once closed, name, photo and details disappear for everyone but the team', async (t) => {
+  const w = await world(t), vol = await w.person('Vili');
+  await w.anna.ok('PATCH', w.url, { clothing: 'red coat' });
+  assert.match((await vol.call('GET', `/s/${w.cid}`)).data, /og:title" content="Missing: Kiss Béla, 74"/);
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'found' });
+  const all = JSON.stringify([await vol.ok('GET', w.url), await vol.ok('GET', '/api/overview'), (await vol.call('GET', `/s/${w.cid}`)).data]);
+  assert.doesNotMatch(all, /Kiss|red coat/);
+  assert.equal((await w.anna.ok('GET', w.url)).case.name, 'Kiss Béla');
+});
+
+test('ground searched without the app counts after the team confirms it', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga');
+  const g = { polygon: [[47.7, 18.95], [47.7, 18.96], [47.71, 18.96]], people: 12, note: 'Village seniors, on foot' };
+  await vol.ok('POST', `${w.url}/grounds`, g);
+  assert.deepEqual((await other.ok('GET', w.url)).grounds, []);
+  const [open] = (await w.anna.ok('GET', w.url)).grounds;
+  assert.equal((await vol.call('PATCH', `${w.url}/grounds/${open.id}`, {})).status, 403);
+  await w.anna.ok('PATCH', `${w.url}/grounds/${open.id}`, {});
+  const seen = await other.ok('GET', w.url);
+  assert.equal(seen.grounds[0].note, g.note);
+  assert.equal(seen.stats.helpers, 12);
+  assert.equal((await other.call('DELETE', `${w.url}/grounds/${open.id}`)).status, 404);
+  assert.equal((await vol.call('POST', `${w.url}/grounds`, { ...g, people: 0 })).status, 400);
+});
+
+test('one phone can stand for a whole group', async (t) => {
+  const w = await world(t), s = await w.anna.ok('POST', `${w.url}/sessions`, { mode: 'foot', people: 8 });
+  await w.anna.walk(s.id, HOME, 30);
+  const { stats } = await w.anna.ok('GET', w.url);
+  assert.deepEqual([stats.live, stats.helpers], [8, 8]);
 });
 
 test('photos can be uploaded and viewed, other files cannot', async (t) => {

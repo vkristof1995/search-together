@@ -93,6 +93,16 @@ export async function seed(base, adminKey, lang = 'hu') {
     const { id } = await people[i % 5].call('POST', `${url}/pins`, body);
     if (p.status) await admin.call('PATCH', `${url}/pins/${id}`, { status: p.status });
   }
+  const far = [[900, 700], [-2600, 1500], [3400, -2100], [-900, -1700], [5200, 3100], [1500, -3600], [-4800, -900]];
+  for (const [i, o] of T.offers.entries()) {
+    const c = i < 5 ? people[i] : await Client.person(base, o.name);
+    await c.call('POST', `${url}/offers`, { text: o.text, phone: `+36 1 555 02${10 + i}`, ...move(home, ...far[i]), late: (i + 1) * 40 * 60_000 });
+  }
+  const { offers } = await admin.call('GET', url);
+  await admin.call('PATCH', `${url}/offers/${offers.at(-1).id}`, { status: 'contacted' });
+  const strip = (x, y, w, h) => box(move(home, x, y), w, h);
+  await admin.call('POST', `${url}/grounds`, { polygon: strip(-980, -260, 420, 380), people: 14, note: T.grounds[0], late: 6 * 3600_000 });
+  await people[1].call('POST', `${url}/grounds`, { polygon: strip(-300, -980, 460, 340), people: 5, note: T.grounds[1], late: 2 * 3600_000 });
   for (const [i, m] of T.messages.entries()) {
     await [admin, ...people][m.who].call('POST', `${url}/messages`, { text: m.text, staff: !!m.staff, late: (T.messages.length - i) * 7 * 60_000 });
   }

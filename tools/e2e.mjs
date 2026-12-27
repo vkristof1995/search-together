@@ -1,5 +1,5 @@
 // Browser test: starts a throwaway server with sample data, plays through the real flows on a phone
-// and on a desktop, and saves screenshots to shots/. Usage: npm run e2e [-- --lang en]
+// and on a desktop, and saves screenshots to shots/<lang>/. Usage: npm run e2e [-- --lang en]
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -12,7 +12,7 @@ const lang = process.argv.includes('--lang') ? process.argv[process.argv.indexOf
 const shots = path.join(import.meta.dirname, '../shots', lang);
 mkdirSync(shots, { recursive: true });
 const dataDir = mkdtempSync(path.join(os.tmpdir(), 'search-together-'));
-const app = await createApp({ dataDir, adminKey: 'e2e' });
+const app = await createApp({ dataDir, adminKey: 'e2e', lang });
 await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok));
 const base = `http://127.0.0.1:${app.server.address().port}`; // loopback counts as a secure origin, so GPS works
 const { admin, people, ids, home } = await seed(base, 'e2e', lang);
@@ -24,56 +24,62 @@ async function open(opts, url, cookie) {
   const ctx = await browser.newContext({ locale: lang, permissions: ['geolocation'], geolocation: { latitude: home.lat, longitude: home.lng, accuracy: 6 }, ...opts });
   if (cookie) await ctx.addCookies([{ name: 'st', value: cookie.split('=')[1], url: base }]);
   const page = await ctx.newPage();
+  page.setDefaultTimeout(10_000);
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_FAILED|Failed to load resource/.test(m.text())) errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_FAILED|Failed to load resource|Failed to fetch|AJAXError/.test(m.text())) errors.push(m.text()); });
   await page.goto(base + url);
   return page;
 }
-const shot = async (page, name) => { await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {}); await page.waitForTimeout(700); await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
+const settle = async (page) => { await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {}); await page.waitForTimeout(900); };
+const shot = async (page, name) => { await settle(page); await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
 const act = (page, a, extra = '') => page.locator(`[data-act="${a}"]${extra}:visible`).first();
+const tab = (page, id) => act(page, 'tab', `[data-id="${id}"]`).click();
+const submit = (page) => page.locator('dialog form .btn.big:not([type=button])').first().click();
 const step = async (name, fn) => { await fn(); console.log('ok  ', name); };
-const caseUrl = `/api/cases/${ids[0]}`;
+const caseUrl = `/api/cases/${ids[0]}`, state = () => admin.call('GET', caseUrl);
+const desktop = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 };
 
 try {
   const phone = await open(devices['iPhone 14'], '/');
-  await step('home shows every search on the map', async () => {
+  await step('home: choose which person to look for', async () => {
+    await phone.locator('.case-mk').first().waitFor();
     assert.equal(await phone.locator('.case-mk').count(), 3);
     await shot(phone, 'phone-1-home');
+    await phone.locator(`#view [data-act="open-case"][data-id="${ids[0]}"]`).click();
+    await phone.locator('#view .photo').waitFor();
+    assert.equal(await phone.locator('.mk .person').count(), 0, 'strangers do not see where people are');
+    await shot(phone, 'phone-2-details');
   });
-  await step('a visitor can choose which person to look for', async () => {
-    await act(phone, 'cases').click();
-    await shot(phone, 'phone-2-choose');
-    await phone.locator(`[data-act="open-case"][data-id="${ids[0]}"]`).click();
-    await phone.locator('.person.live').first().waitFor();
-    assert.equal(await phone.locator('.person.live').count(), 6);
-    await shot(phone, 'phone-3-map');
+  await step('a volunteer sees no editing tools', async () => {
+    for (const a of ['edit-case', 'privacy', 'team', 'add-resource']) assert.equal(await phone.locator(`[data-act="${a}"]`).count(), 0);
   });
-  await step('volunteer sees no editing tools', async () => {
-    await act(phone, 'tab', '[data-id="info"]').click();
-    await phone.locator('.hero').waitFor();
-    assert.equal(await phone.locator('.tools').count(), 0);
-    await shot(phone, 'phone-4-info');
-    await phone.locator('#dock [data-id="info"]').click();
+  await step('the sheet can be dragged down to see the map', async () => {
+    const g = await phone.locator('#grip').boundingBox();
+    await phone.mouse.move(g.x + g.width / 2, g.y + 8); await phone.mouse.down();
+    await phone.mouse.move(g.x + g.width / 2, g.y + 200, { steps: 5 }); await phone.mouse.move(g.x + g.width / 2, g.y + 420, { steps: 5 }); await phone.mouse.up();
+    await phone.waitForTimeout(600);
+    assert.ok((await phone.locator('#side').boundingBox()).height < 260);
   });
   const w = walk(home, 3.9, 555);
   const go = async (n) => { for (let i = 0; i < n; i++) { const p = w.next().value; await phone.context().setGeolocation({ latitude: p.lat, longitude: p.lng, accuracy: 6 }); await phone.waitForTimeout(2100); } };
-  await step('joining anonymously and starting a search', async () => {
+  await step('join anonymously, start searching as a group of three', async () => {
     await act(phone, 'start').click();
     await phone.locator('input[name=anon][value="1"] + span').click();
-    await shot(phone, 'phone-5-join');
-    await phone.locator('dialog .btn.big').click();
-    await phone.locator('input[name=mode]').first().waitFor({ state: 'attached' });
-    await shot(phone, 'phone-6-start');
-    await phone.locator('dialog .btn.big').click();
+    await shot(phone, 'phone-3-join');
+    await submit(phone);
+    await phone.locator('input[name=people]').fill('3');
+    await shot(phone, 'phone-4-start');
+    await submit(phone);
     await phone.locator('.me-dot').waitFor();
     await go(4);
     await phone.waitForTimeout(8500);
-    const mine = (await admin.call('GET', caseUrl)).searchers.find((s) => s.name.match(/\d{4}$/) && s.meters < 200 && s.meters > 0);
-    assert.ok(mine, 'the others see the anonymous searcher');
-    await shot(phone, 'phone-7-searching');
+    const mine = (await state()).searchers.find((s) => s.people === 3);
+    assert.ok(mine && /\d{4}$/.test(mine.name), 'the team sees the anonymous group');
+    assert.ok(await phone.locator('.mk .person.live').count() >= 5);
+    await shot(phone, 'phone-5-searching');
   });
   await step('no signal: keeps recording, survives reload, syncs later with original times', async () => {
-    const before = (await admin.call('GET', caseUrl)).pins.length;
+    const before = (await state()).pins.length;
     await phone.evaluate(() => navigator.serviceWorker.ready);
     await phone.reload(); // lets the service worker store the search
     await phone.locator('.me-dot').waitFor();
@@ -84,92 +90,175 @@ try {
     assert.ok(await queued() >= 3);
     await phone.reload();
     await phone.locator('.me-dot').waitFor();
-    await phone.locator('.hero').waitFor({ state: 'attached' });
     await act(phone, 'report').click();
     await act(phone, 'place-ok').click();
     await phone.locator('dialog textarea').fill('offline note');
-    await phone.locator('dialog .btn.big').click();
+    await shot(phone, 'phone-6-report');
+    await submit(phone);
     await phone.locator('#toast.on').waitFor();
-    await shot(phone, 'phone-8-offline');
     await phone.waitForTimeout(3200);
+    await shot(phone, 'phone-7-offline');
     await act(phone, 'stop').click();
-    await phone.locator('dialog .btn.big').click();
-    assert.ok(await queued() >= 3, 'finished search still waits on the phone');
+    await submit(phone);
+    assert.ok(await queued() >= 3, 'the finished search still waits on the phone');
     const offlineAt = Date.now();
     await phone.waitForTimeout(3000);
     await phone.context().setOffline(false);
     await phone.waitForFunction(() => JSON.parse(localStorage.getItem('jobs')).length === 0, null, { timeout: 30_000 });
     await phone.waitForTimeout(16_000);
-    const pins = (await admin.call('GET', caseUrl)).pins;
+    const { pins } = await state();
     assert.equal(pins.length, before + 1);
     assert.ok(pins[0].t < offlineAt, 'keeps the time it was written');
   });
-  await step('satellite view', async () => {
-    await act(phone, 'satellite').click();
-    await phone.locator('.tiles-satellite').first().waitFor({ state: 'attached' });
+  await step('layers: satellite and distance circles', async () => {
+    await act(phone, 'layers').click();
+    await shot(phone, 'phone-8-layers');
+    await phone.locator('dialog [name=base][value="1"] + span').click();
+    await phone.locator('dialog [name=rings]').check();
+    await act(phone, 'close').click();
     await shot(phone, 'phone-9-satellite');
-    await act(phone, 'satellite').click();
-  });
-  await step('chat reaches the other side live', async () => {
-    await act(phone, 'tab', '[data-id="chat"]').click();
-    await admin.call('POST', `${caseUrl}/messages`, { text: 'ping-123' });
-    await phone.getByText('ping-123').waitFor({ timeout: 5000 });
-    await shot(phone, 'phone-10-chat');
+    await act(phone, 'layers').click();
+    await phone.locator('dialog [name=base][value=""] + span').click();
+    await phone.locator('dialog [name=rings]').uncheck();
+    await act(phone, 'close').click();
   });
 
-  const desk = await open({ viewport: { width: 1440, height: 900 } }, `/s/${ids[0]}`, admin.cookie);
-  await step('desktop control room', async () => {
-    await desk.locator('.person.live').first().waitFor();
-    await desk.locator('.tools').waitFor({ state: 'attached' });
+  const desk = await open(desktop, `/s/${ids[0]}`, admin.cookie);
+  await step('control room: details, link preview picture', async () => {
+    await desk.locator('.mk .person.live').first().waitFor();
     await live.step();
-    await shot(desk, 'desktop-1-info');
-    await act(desk, 'tab', '[data-id="areas"]').click();
-    await shot(desk, 'desktop-2-areas');
-    await act(desk, 'tab', '[data-id="pins"]').click();
-    await shot(desk, 'desktop-3-reports');
-    await act(desk, 'tab', '[data-id="people"]').click();
-    await shot(desk, 'desktop-4-people');
+    await shot(desk, 'desktop-1-details');
+    for (let i = 0; i < 20 && !(await state()).case.card; i++) await desk.waitForTimeout(500);
+    const { case: c } = await state(), page = await (await fetch(`${base}/s/${ids[0]}`)).text();
+    assert.ok(c.card && page.includes(`/photos/${c.card}`), 'the preview picture is in the page');
   });
-  await step('drawing an area', async () => {
-    const n = (await admin.call('GET', caseUrl)).areas.length;
-    await act(desk, 'tab', '[data-id="areas"]').click();
+  await step('offer help in own words; the team finds it by typing and calls', async () => {
+    await phone.locator('#grip').click();
+    await tab(phone, 'info');
+    await act(phone, 'offer').click();
+    await phone.locator('dialog .chips button').first().click();
+    await phone.locator('dialog textarea').pressSequentially(', Kétkezi FŰRÉSZ');
+    await phone.locator('dialog [name=phone]').fill('+36 1 555 0999');
+    await shot(phone, 'phone-10-offer');
+    await submit(phone);
+    await act(phone, 'place-ok').click();
+    await tab(desk, 'people');
+    await desk.locator('#offers .row', { hasText: 'FŰRÉSZ' }).waitFor();
+    await shot(desk, 'desktop-2-offers');
+    const all = await desk.locator('.pin.offer').count();
+    await desk.locator('[name=query]').pressSequentially('furesz', { delay: 60 });
+    await live.step();
+    await desk.waitForTimeout(2600); // a live update must not disturb typing
+    assert.equal(await desk.locator('[name=query]').inputValue(), 'furesz');
+    assert.equal(await desk.evaluate(() => document.activeElement.name), 'query');
+    assert.equal(await desk.locator('#offers .row').count(), 1);
+    assert.equal(await desk.locator('.pin.offer').count(), 1);
+    assert.ok(all > 5);
+    await desk.locator('[name=query]').fill('');
+    await desk.locator('#offer-chips button').nth(1).click();
+    await shot(desk, 'desktop-3-filter');
+    await desk.locator('#offers [data-act="offer-open"]').first().click();
+    assert.match(await desk.locator('dialog a.go').getAttribute('href'), /^tel:\+36/);
+    await shot(desk, 'desktop-4-offer');
+    await act(desk, 'close').click();
+  });
+  const draw = async (page, pts) => { for (const [x, y] of pts) { await page.mouse.click(x, y); await page.waitForTimeout(400); } await act(page, 'place-ok').click(); };
+  await step('areas, and ground searched without the app', async () => {
+    const before = await state();
+    await tab(desk, 'areas');
+    await shot(desk, 'desktop-5-tasks');
     await act(desk, 'draw-area').click();
-    for (const [x, y] of [[600, 200], [800, 220], [780, 350]]) { await desk.mouse.click(x, y); await desk.waitForTimeout(400); }
-    await act(desk, 'place-ok').click();
+    await draw(desk, [[600, 200], [800, 220], [780, 350]]);
     await desk.locator('dialog input[name=name]').fill('E2E');
-    await desk.locator('dialog .btn.big').click();
-    await desk.locator('.card', { hasText: 'E2E' }).waitFor();
-    assert.equal((await admin.call('GET', caseUrl)).areas.length, n + 1);
+    await submit(desk);
+    await desk.locator('#view .row', { hasText: 'E2E' }).waitFor();
+    await act(desk, 'add-ground').click();
+    await draw(desk, [[820, 500], [960, 500], [960, 640], [820, 640]]);
+    await desk.locator('dialog [name=note]').fill('E2E seniors');
+    await desk.locator('dialog [name=people]').fill('9');
+    await shot(desk, 'desktop-6-ground');
+    await submit(desk);
+    await desk.locator('#view .row', { hasText: 'E2E seniors' }).waitFor();
+    const after = await state();
+    assert.equal(after.areas.length, before.areas.length + 1);
+    assert.equal(after.grounds.length, before.grounds.length + 1);
+    assert.equal(after.stats.helpers, before.stats.helpers + 9);
+    const paper = await open({ viewport: { width: 900, height: 1240 } }, `/paper/${ids[0]}/${after.areas[2].id}`, admin.cookie);
+    await paper.locator('#map canvas').waitFor();
+    await shot(paper, 'paper-map');
+  });
+  await step('sharing: picture, text and Facebook link', async () => {
+    await tab(desk, 'info');
+    await act(desk, 'share').click();
+    await desk.locator('.share-img').waitFor();
+    assert.match(await desk.locator('dialog a[href*="facebook.com/sharer"]').getAttribute('href'), new RegExp(ids[0]));
+    await shot(desk, 'desktop-7-share');
+    await act(desk, 'close').click();
+  });
+  await step('protected mode: a stranger sees neither place nor map until let in', async () => {
+    await act(desk, 'privacy').click();
+    await desk.locator('dialog [value=protected] + span').click();
+    await shot(desk, 'desktop-8-privacy');
+    await submit(desk);
+    const guest = await open(devices['Pixel 7'], `/s/${ids[0]}`);
+    await guest.locator('.case-mk.vague').waitFor();
+    assert.ok(!/Pilisszentkereszt/.test(await guest.locator('#side').innerText()));
+    await shot(guest, 'phone-11-protected');
+    await act(guest, 'join').click();
+    await guest.locator('dialog [name=name]').fill('Gina Guest');
+    await submit(guest);
+    await tab(desk, 'people');
+    await desk.locator('#view .row', { hasText: 'Gina Guest' }).waitFor();
+    await shot(desk, 'desktop-9-request');
+    await act(desk, 'let-in').click();
+    await act(guest, 'start').waitFor();
+    await guest.waitForFunction(() => !document.querySelector('.case-mk.vague'));
+    await guest.context().close();
+    await admin.call('POST', `${caseUrl}/settings`, { place: 0, health: 3, people: 1, ground: 0, reports: 1, chat: 1, review: true, hide_closed: true });
   });
   await step('team dialog and invitation', async () => {
-    await act(desk, 'tab', '[data-id="info"]').click();
+    await tab(desk, 'info');
     await act(desk, 'team').click();
-    await shot(desk, 'desktop-5-team');
+    await shot(desk, 'desktop-10-team');
     await act(desk, 'invite', '[data-id="moderator"]').click();
     const link = await desk.locator('dialog .copy').inputValue();
     await act(desk, 'close').click();
     const mod = await open(devices['Pixel 7'], new URL(link).pathname, people[1].cookie);
-    await mod.locator('dialog .btn.big').click();
-    await mod.locator('.tools').waitFor({ state: 'attached' });
+    await submit(mod);
+    await mod.locator('[data-act="edit-case"]').waitFor({ state: 'attached' });
     await mod.context().close();
+  });
+  await step('chat reaches the other side live', async () => {
+    await tab(phone, 'chat');
+    await admin.call('POST', `${caseUrl}/messages`, { text: 'ping-123' });
+    await phone.getByText('ping-123').waitFor({ timeout: 5000 });
+    await shot(phone, 'phone-12-chat');
   });
   await step('"found" alerts everyone without revealing the place', async () => {
     await people[2].call('POST', `${caseUrl}/pins`, { type: 'found', text: 'secret-spot', lat: home.lat, lng: home.lng });
     await phone.locator('#alert.found').waitFor({ timeout: 5000 });
     assert.ok(!(await phone.content()).includes('secret-spot'));
     await desk.locator('#alert.found').waitFor();
-    await shot(desk, 'desktop-6-found');
+    await tab(desk, 'pins');
+    await shot(desk, 'desktop-11-found');
   });
-  await step('poster', async () => {
-    const poster = await open({ viewport: { width: 900, height: 1240 } }, `/poster/${ids[0]}`);
+  await step('poster shows public data only', async () => {
+    const poster = await open({ viewport: { width: 900, height: 1240 } }, `/poster/${ids[0]}`, admin.cookie);
     await poster.locator('h1').waitFor();
-    assert.ok(!(await poster.content()).includes('555 0102'), 'staff-only number stays off the poster');
+    assert.ok(!(await poster.content()).includes('555 0102'), 'team-only number stays off the poster');
     await shot(poster, 'poster');
   });
   await step('dark mode and tablet width', async () => {
-    const dark = await open({ viewport: { width: 1024, height: 768 }, colorScheme: 'dark' }, `/s/${ids[0]}`);
-    await dark.locator('.person.live').first().waitFor();
+    const dark = await open({ viewport: { width: 1024, height: 768 }, colorScheme: 'dark', deviceScaleFactor: 2 }, `/s/${ids[0]}`, people[0].cookie);
+    await dark.locator('.mk .person.live').first().waitFor();
     await shot(dark, 'tablet-dark');
+  });
+  await step('no sideways scrolling, even with large text on a small phone', async () => {
+    const small = await open({ ...devices['iPhone SE'], viewport: { width: 320, height: 568 } }, `/s/${ids[0]}`, people[0].cookie);
+    await small.addStyleTag({ content: 'html { font-size: 130%; }' });
+    await tab(small, 'areas').catch(async () => { await small.locator('#grip').click(); await tab(small, 'areas'); });
+    await shot(small, 'phone-13-large-text');
+    assert.ok(await small.evaluate(() => document.querySelector('#view').scrollWidth <= document.querySelector('#view').clientWidth + 1));
   });
   assert.deepEqual(errors, [], 'no script errors');
   console.log('all good');

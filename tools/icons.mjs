@@ -2,10 +2,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-const names = `drone truck sailboat flashlight soup bed ellipsis arrow-up satellite layers printer eye search cctv house triangle-alert
-flag info siren heart footprints dog heart-pulse phone user-round x camera lock link smartphone radio pencil user-plus shield
-undo-2 navigation chevron-right trash-2 chevron-down download list-checks message-circle users-round battery-low map-pin
-bike car plus moon external-link`.split(/\s+/);
+const names = `arrow-up battery-low bed bike camera car cctv chevron-down chevron-right dog download drone ellipsis external-link eye flag
+footprints heart heart-handshake heart-pulse house info layers link list-checks lock map-pin message-circle moon navigation
+pencil phone plus printer radio sailboat search shield siren smartphone soup trash-2 triangle-alert truck undo-2 user-plus
+user-round users-round x`.split(/\s+/);
 
 const src = process.argv[2];
 const out = names.map((n) => {

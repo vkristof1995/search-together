@@ -79,19 +79,22 @@ export function polygonKm2(poly) {
   return (Math.abs(s) / 2) * ((rad * R) / 1000) ** 2;
 }
 
-// Share of the polygon that has been covered (0–1). `has(x, y)`: is this cell covered?
-export function polygonCoverage(poly, has) {
+// All cells whose center lies in the polygon.
+export function polygonCells(poly) {
   const lats = poly.map((p) => p[0]), lngs = poly.map((p) => p[1]);
   const [x0, y0] = toCell(Math.max(...lats), Math.min(...lngs));
   const [x1, y1] = toCell(Math.min(...lats), Math.max(...lngs));
-  let all = 0, done = 0;
+  const out = [];
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
       const [lat, lng] = cellCenter(x, y);
-      if (!inPolygon(lat, lng, poly)) continue;
-      all++;
-      if (has(x, y)) done++;
+      if (inPolygon(lat, lng, poly)) out.push([x, y]);
     }
   }
-  return all ? done / all : 0;
+  return out;
+}
+// Share of the polygon that has been covered (0–1). `has(x, y)`: is this cell covered?
+export function polygonCoverage(poly, has) {
+  const all = polygonCells(poly);
+  return all.length ? all.filter(([x, y]) => has(x, y)).length / all.length : 0;
 }

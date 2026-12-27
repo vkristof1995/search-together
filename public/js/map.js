@@ -1,8 +1,8 @@
 import { AttributionControl, LngLatBounds, Map as GlMap, Marker, setWorkerUrl } from '/vendor/maplibre/maplibre-gl.mjs';
-import { GRID, cellCenter, toCell } from '/geo.js';
+import { GRID, cellCenter, polygonCells, toCell } from '/geo.js';
 import { t } from './i18n.js';
 import { mapStyle } from './style.js';
-import { $, PINS, S, SKILLS, face, html, icon, wide, who } from './core.js';
+import { $, PINS, S, face, helpIcon, html, icon, matches, wide, who } from './core.js';
 
 setWorkerUrl('/vendor/maplibre/maplibre-gl-worker.mjs');
 const night = matchMedia('(prefers-color-scheme: dark)');
@@ -12,11 +12,12 @@ const style = () => mapStyle(night.matches, satellite);
 export const map = new GlMap({ container: 'map', style: style(), center: [19.4, 47.16], zoom: 6.3, attributionControl: false, maxZoom: 19, dragRotate: false, pitchWithRotate: false });
 map.touchZoomRotate.disableRotation();
 map.addControl(new AttributionControl({ compact: true }), 'top-left');
+map.once('load', () => { const a = $('.maplibregl-ctrl-attrib'); a?.classList.remove('maplibregl-compact-show'); a?.removeAttribute('open'); });
 export const setSatellite = (on) => { satellite = on; localStorage.setItem('satellite', on ? '1' : '0'); map.setStyle(style(), { diff: false }); };
 night.addEventListener('change', () => map.setStyle(style(), { diff: false }));
 
 // ---- our own layers, added again whenever the base style changes ----
-const shapes = { rings: [], areas: [], draft: [] };
+const shapes = { rings: [], grounds: [], areas: [], draft: [] };
 const collection = (features) => ({ type: 'FeatureCollection', features });
 let ready = false;
 map.on('style.load', () => {
@@ -24,6 +25,9 @@ map.on('style.load', () => {
   const dark = night.matches || satellite;
   for (const k of Object.keys(shapes)) map.addSource(k, { type: 'geojson', data: collection(shapes[k]) });
   const color = ['match', ['get', 'status'], 'done', dark ? '#4cd471' : '#1f9d47', 'taken', dark ? '#5eb0ff' : '#0a6cff', dark ? '#ffffff' : '#1d1d1f'];
+  // Searched without the app: the same color as measured coverage, but flat and dashed, because it is somebody's word.
+  map.addLayer({ id: 'ground-fill', type: 'fill', source: 'grounds', filter: ['==', ['get', 'status'], 'verified'], paint: { 'fill-color': '#ff9f0a', 'fill-opacity': 0.32 } }, 'overlay-anchor');
+  map.addLayer({ id: 'ground-line', type: 'line', source: 'grounds', paint: { 'line-color': dark ? '#ffb340' : '#c25e00', 'line-width': 2, 'line-dasharray': [2, 2] } }, 'overlay-anchor');
   map.addLayer({ id: 'area-fill', type: 'fill', source: 'areas', paint: { 'fill-color': color, 'fill-opacity': 0.1 } }, 'overlay-anchor');
   map.addLayer({ id: 'area-line', type: 'line', source: 'areas', paint: { 'line-color': color, 'line-width': 2.5 }, layout: { 'line-join': 'round' } }, 'overlay-anchor');
   map.addLayer({ id: 'ring', type: 'line', source: 'rings', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': dark ? '#ffffff' : '#1d1d1f', 'line-width': 1.5, 'line-opacity': 0.5, 'line-dasharray': [3, 3] } }, 'overlay-anchor');
@@ -72,7 +76,7 @@ export const heat = {
     const src = map.getSource('heat');
     if (src) { src.updateImage({ url, coordinates }); return; }
     map.addSource('heat', { type: 'image', url, coordinates });
-    map.addLayer({ id: 'heat', type: 'raster', source: 'heat', paint: { 'raster-fade-duration': 0 } }, 'area-fill');
+    map.addLayer({ id: 'heat', type: 'raster', source: 'heat', paint: { 'raster-fade-duration': 0 } }, 'ground-line');
   },
 };
 const mergeLevel = () => Math.max(0, Math.round(14 - map.getZoom()));
@@ -106,7 +110,7 @@ export function drawCase() {
     const dLat = r / 111.195, dLng = dLat / Math.cos((c.seen_lat * Math.PI) / 180), at = (i) => [c.seen_lat + dLat * Math.sin((i * Math.PI) / 48), c.seen_lng + dLng * Math.cos((i * Math.PI) / 48)];
     return [polygon(Array.from({ length: 96 }, (_, i) => at(i))), { type: 'Feature', properties: { label: `${r} km` }, geometry: { type: 'Point', coordinates: [c.seen_lng, c.seen_lat + dLat] } }];
   }) : []);
-  if (c) groups.seen.push(mark(c.seen_lat, c.seen_lng, html`<div class="case-mk">${face(c)}<span>${t('Last seen here')}</span></div>`, { title: t('Last seen here: {name}', { name: c.name }), z: 4 }));
+  if (c) groups.seen.push(mark(c.seen_lat, c.seen_lng, html`<div class="case-mk ${c.vague ? 'vague' : ''}">${face(c)}<span>${c.vague ? t('Somewhere around here') : t('Last seen here')}</span></div>`, { title: t('Last seen here: {name}', { name: c.name }), z: 4 }));
 }
 
 // The map answers one question at a time: a layer shows on its own tab, or when switched on in the layers menu.
@@ -119,6 +123,11 @@ export function drawPins(onPick) {
     groups.pins.push(mark(p.lat, p.lng, html`<div class="pin t-${k.tone} ${urgent ? 'sos' : ''}">${icon(k.icon)}</div>`, { title: k.long, z: urgent ? 20 : 6, pick: () => onPick(p.id) }));
   }
 }
+export function drawGrounds() {
+  const since = S.layers.recent ? Date.now() - 86400_000 : 0, list = (S.data?.grounds ?? []).filter((g) => g.t >= since);
+  setShape('grounds', S.layers.heat ? list.map((g) => polygon(g.polygon, { status: g.status })) : []);
+  S.manual = new Set(list.filter((g) => g.status === 'verified').flatMap((g) => polygonCells(g.polygon).map(([x, y]) => x * GRID + y)));
+}
 let areaPick = () => {};
 export function drawAreas(onPick) {
   areaPick = onPick;
@@ -130,8 +139,8 @@ export function drawOffers(onPick) {
   clear('offers');
   if (S.view !== 'people' && !S.layers.offers) return;
   for (const o of S.data?.offers ?? []) {
-    if (S.skill && !o.skills.includes(S.skill)) continue;
-    groups.offers.push(mark(o.lat, o.lng, html`<div class="pin offer ${o.status}">${icon(SKILLS[S.skill ?? o.skills[0]].icon)}</div>`, { title: who(o.name), z: 5, pick: () => onPick(o.id) }));
+    if (S.query && !matches(o, S.query)) continue;
+    groups.offers.push(mark(o.lat, o.lng, html`<div class="pin offer ${o.status}">${icon(helpIcon(o))}</div>`, { title: who(o.name), z: 5, pick: () => onPick(o.id) }));
   }
 }
 
@@ -170,7 +179,7 @@ export const fit = (pts, maxZoom = 15) => {
 export const goTo = (lat, lng, zoom = 16) => fit([[lat, lng]], Math.max(zoom, Math.min(map.getZoom(), 18)));
 export const jumpTo = (lat, lng, zoom) => map.jumpTo({ center: [lng, lat], zoom: Math.max(zoom, map.getZoom()) });
 export const fitCase = () => {
-  const c = S.data.case, d = 0.007;
+  const c = S.data.case, d = c.vague ? 0.05 : 0.007;
   fit([[c.seen_lat - d, c.seen_lng - d], [c.seen_lat + d, c.seen_lng + d], ...S.data.searchers.filter((s) => s.live).map((s) => [s.lat, s.lng])]);
 };
 export const atPixel = (x, y) => { const p = map.unproject([x, y]); return { lat: p.lat, lng: p.lng }; };
