@@ -35,7 +35,8 @@ const settle = async (page) => { await page.waitForLoadState('networkidle', { ti
 const shot = async (page, name) => { await settle(page); await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
 const act = (page, a, extra = '') => page.locator(`[data-act="${a}"]${extra}:visible`).first();
 const tab = (page, id) => act(page, 'tab', `[data-id="${id}"]`).click();
-const submit = (page) => page.locator('dialog form button.btn.big:not([type=button])').first().click();
+const press = (page) => page.locator('dialog form button.btn.big:not([type=button])').first().click();
+const submit = async (page) => { const terms = page.locator('dialog [name=terms]'); if (await terms.isVisible()) await terms.check(); await press(page); };
 const step = async (name, fn) => { await fn(); console.log('ok  ', name); };
 const caseUrl = `/api/cases/${ids[0]}`, state = () => admin.call('GET', caseUrl);
 const desktop = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 };
@@ -66,6 +67,9 @@ try {
   await step('join anonymously, start searching as a group of three', async () => {
     await act(phone, 'start').click();
     await phone.locator('input[name=anon][value="1"] + span').click();
+    await press(phone);
+    await phone.locator('.err:not(:empty)').waitFor(); // not without the terms
+    await phone.locator('dialog [name=terms]').check();
     await shot(phone, 'phone-3-join');
     await submit(phone);
     await phone.locator('input[name=people]').fill('3');
@@ -324,6 +328,15 @@ try {
     await poster.locator('h1').waitFor();
     assert.ok(!(await poster.content()).includes('555 0102'), 'team-only number stays off the poster');
     await shot(poster, 'poster');
+  });
+  await step('terms and privacy notice', async () => {
+    for (const p of ['terms', 'privacy']) {
+      const legal = await open(devices['iPhone 14'], `/${p}`);
+      await legal.locator('h2').nth(5).waitFor();
+      assert.ok(await legal.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await shot(legal, `phone-16-${p}`);
+      await legal.context().close();
+    }
   });
   await step('dark mode and tablet width', async () => {
     const dark = await open({ viewport: { width: 1024, height: 768 }, colorScheme: 'dark', deviceScaleFactor: 2 }, `/s/${ids[0]}`, people[0].cookie);

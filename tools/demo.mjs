@@ -23,7 +23,7 @@ export class Client {
   }
   static async person(base, name) {
     const c = new Client(base);
-    c.me = await c.call('POST', '/api/me', name ? { name } : { anon: true });
+    c.me = await c.call('POST', '/api/me', { ...(name ? { name } : { anon: true }), terms: (await c.call('GET', '/api/config')).terms });
     return c;
   }
 }

@@ -29,7 +29,7 @@ export function dialog(title, body, submit) {
     if (b?.name) data[b.name] = b.value;
     $('.err', el).textContent = '';
     if (b) b.disabled = true;
-    try { closeDialog((await submit(data, form)) ?? true); } catch (err) { if (el.open) $('.err', el).textContent = err.message; } finally { if (b) b.disabled = false; }
+    try { closeDialog((await submit(data, form)) ?? true); } catch (err) { if (el.open) { $('.err', el).textContent = err.message; $('.err', el).scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } } finally { if (b) b.disabled = false; }
   };
   el.showModal();
   return new Promise((ok) => { current = ok; });
@@ -51,6 +51,17 @@ el.addEventListener('change', (e) => {
 
 export const confirmBox = (title, text, label, cls = 'solid') => dialog(title, html`<p>${text}</p>${submitBtn(label, cls)}`, () => true);
 
+// ---- terms ----
+// Nothing personal is sent before this is ticked; the server refuses it too.
+const termsCheck = () => html`<label class="check terms"><input type="checkbox" name="terms"><span>${t('I am at least 16, I accept the [terms of use], and I have read the [privacy notice].').split(/\[|\]/).map((p, i) => (i % 2 ? html`<a href="${i === 1 ? '/terms' : '/privacy'}" target="_blank">${p}</a>` : p))}</span></label>`;
+const agreed = async (d) => {
+  if (!d.terms) throw new Error(t('Accept the terms first'));
+  S.config.terms ??= (await api('GET', '/api/config')).terms;
+  return S.config.terms;
+};
+export const terms = () => dialog(t('Terms and privacy'), html`<p>${t('Please read and accept them before you share anything.')}</p>${termsCheck()}${submitBtn(t('Continue'))}`,
+  async (d) => { S.me = await api('POST', '/api/me/terms', { terms: await agreed(d) }); });
+
 // ---- who am I ----
 const nameFields = (me) => html`<div class="named">${photoField(me?.avatar ? t('Change picture') : t('Profile picture'), me?.avatar)}${field('name', t('Your name'), { value: me?.name, max: 40, req: true, ac: 'name' })}</div>`;
 const anonHint = () => html`<p class="hint anon-h">${t('Nobody can see your name, not even the team. Your location is still on the map while you search. You can switch any time, and it applies to your earlier posts too.')}</p>`;
@@ -60,6 +71,7 @@ const anonPick = (me) => html`<div class="pick two"><label><input type="radio" n
 async function saveMe(d) {
   const base = { name: d.name, anon: !!d.anon, phone: d.phone, avatar: S.me?.avatar ?? null };
   if (!d.anon && !d.name.trim()) throw new Error(t('Enter your name, or choose anonymous.'));
+  if (!S.me) base.terms = await agreed(d);
   S.me = await api('POST', '/api/me', base);
   const file = fileOf(d);
   if (file && !d.anon) S.me = await api('POST', '/api/me', { ...base, avatar: await uploadPhoto(file, 400) });
@@ -69,7 +81,7 @@ const row = (act, label, ic = 'chevron-right') => html`<div class="row"><button 
 
 // Quick start for volunteers: no account needed.
 export async function guest(why) {
-  const r = await dialog(t('How do you want to help?'), html`${why ? html`<p>${why}</p>` : ''}${anonPick()}${nameFields()}${anonHint()}${phoneField()}
+  const r = await dialog(t('How do you want to help?'), html`${why ? html`<p>${why}</p>` : ''}${anonPick()}${nameFields()}${anonHint()}${phoneField()}${termsCheck()}
     ${submitBtn(t('Continue'))}<div class="links"><button class="lnk" name="go" value="account">${t('Sign in or register')}</button></div>`, async (d) => {
     if (d.go) return { account: true };
     await saveMe(d);
@@ -84,6 +96,7 @@ export async function account(mode = 'login', why = '') {
     <div class="reg">${field('name', t('Your name'), { value: S.me?.name, max: 40, req: true, ac: 'name' })}</div>
     ${field('email', t('E-mail'), { type: 'email', req: true, ac: 'username' })}${field('password', t('Password'), { type: 'password', req: true, ac: 'current-password' })}
     <p class="hint reg">${t('At least 10 characters. A few random words are easy to remember.')}</p>
+    ${S.me ? '' : html`<div class="reg">${termsCheck()}</div>`}
     <button class="btn big solid"><span class="reg">${t('Register')}</span><span class="log-in">${t('Sign in')}</span></button>
     <div class="links log-in"><button class="lnk" name="go" value="forgot">${t('Forgotten password')}</button></div>`, async (d) => {
     if (!d.email.trim()) throw new Error(t('Enter your e-mail address.'));
@@ -92,7 +105,7 @@ export async function account(mode = 'login', why = '') {
       await api('POST', '/api/forgot', { email: d.email });
       return { sent: true };
     }
-    S.me = await api('POST', d.mode === 'register' ? '/api/register' : '/api/login', { name: d.name, email: d.email, password: d.password });
+    S.me = await api('POST', d.mode === 'register' ? '/api/register' : '/api/login', { name: d.name, email: d.email, password: d.password, ...(d.mode === 'register' && !S.me && { terms: await agreed(d) }) });
   });
   const form = $('form', el), sync = () => { form.elements.password.autocomplete = form.elements.mode.value === 'register' ? 'new-password' : 'current-password'; };
   form.addEventListener('change', sync); sync();
@@ -108,7 +121,7 @@ export async function profile() {
     ${me.email ? html`<h2>${t('Account')}</h2>${me.verified || !S.config.mail ? '' : html`<p class="warn">${t('Your e-mail address is not confirmed yet.')} ${link('verify', t('Send the link again'))}</p>`}
       <div class="group">${row('change-email', me.email)}${row('change-password', t('Change password'))}${row('devices', t('Signed-in devices'))}${row('device-link', t('Use on another device'))}${row('logout', t('Sign out'), 'log-out')}</div>`
     : html`<div class="notice"><b>${t('You are helping without an account')}</b><p>${t('Register to keep your profile when you change phones, and to start or coordinate searches.')}</p><button type="button" class="btn go" data-act="register">${t('Register')}</button></div>`}
-    <div class="links">${link('lang', t('Language: English'))}${me.admin ? '' : link('admin-key', t('Operator key'))}${me.email ? '' : link('logout', t('Leave'))}${link('delete-me', t('Delete my profile'))}</div>`, saveMe);
+    <div class="links">${link('lang', t('Language: English'))}${me.admin ? '' : link('admin-key', t('Operator key'))}${me.email ? '' : link('logout', t('Leave'))}<a class="lnk" href="/api/me/data" download>${t('Download my data')}</a>${link('delete-me', t('Delete my profile'))}<a class="lnk" href="/terms" target="_blank">${t('Terms of use')}</a><a class="lnk" href="/privacy" target="_blank">${t('Privacy notice')}</a></div>`, saveMe);
 }
 export const newPassword = (submit, old) => dialog(old ? t('Change password') : t('New password'), html`${old ? field('old', t('Current password'), { type: 'password', req: true, ac: 'current-password' }) : ''}
   ${field('password', t('New password'), { type: 'password', req: true, ac: 'new-password', hint: t('At least 10 characters. A few random words are easy to remember.') })}
@@ -143,7 +156,7 @@ export const caseForm = (c, pos) => dialog(c ? t('Edit details') : t('Someone is
   ${field('description', t('Description'), { value: c?.description, max: 3000, rows: 3, ph: t('Height, hair, distinguishing marks, where they may be heading') })}
   ${field('health', t('Health'), { value: c?.health, max: 600, hint: t('Under “Who sees what” you decide who can read this. By default only the team.') })}
   ${field('police_ref', t('Police case number'), { value: c?.police_ref, max: 80 })}
-  ${c ? '' : check('ok', t('I am a relative, or acting at their request'), t('We don’t look for people who are fleeing abuse. Misuse gets reported.'))}
+  ${c ? '' : check('ok', t('I am a relative, or acting at their request'), t('I may share these details and the photo, and I know that they become public. We don’t look for people who are fleeing abuse. Misuse gets reported.'))}
   ${submitBtn(c ? t('Save') : t('Start the search'))}`, async (d) => {
   if (!c && !d.ok) throw new Error(t('Tick the box to confirm you may start this search.'));
   const file = fileOf(d), body = { ...d, seen_at: new Date(d.seen_at).getTime(), ...pos };

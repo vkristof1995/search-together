@@ -7,7 +7,8 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS users(
   id TEXT PRIMARY KEY, num INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', anon INTEGER NOT NULL DEFAULT 0,
   avatar TEXT, phone TEXT NOT NULL DEFAULT '', admin INTEGER NOT NULL DEFAULT 0,
-  email TEXT, pass TEXT, verified INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL);
+  email TEXT, pass TEXT, verified INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL,
+  terms TEXT, terms_t INTEGER); -- which version of the terms was accepted, and when
 -- People are always shown to others through this view: it never exposes the name or picture of an anonymous helper.
 CREATE VIEW IF NOT EXISTS people AS SELECT id, phone,
   CASE WHEN anon THEN 'Anonymous ' || num ELSE name END AS name,
@@ -81,7 +82,7 @@ CREATE TABLE IF NOT EXISTS archives(
 
 // Columns added since the first version, for databases created before them.
 const ADDED = [
-  ['users', 'email', 'TEXT'], ['users', 'pass', 'TEXT'], ['users', 'verified', 'INTEGER NOT NULL DEFAULT 0'],
+  ['users', 'email', 'TEXT'], ['users', 'pass', 'TEXT'], ['users', 'verified', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'terms', 'TEXT'], ['users', 'terms_t', 'INTEGER'],
   ['tokens', 'device', "TEXT NOT NULL DEFAULT ''"], ['tokens', 'last_t', 'INTEGER NOT NULL DEFAULT 0'],
   ['cases', 'deleted_t', 'INTEGER'], ['links', 'email', 'TEXT'], ['links', 't', 'INTEGER NOT NULL DEFAULT 0'],
 ];

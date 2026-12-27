@@ -10,6 +10,9 @@ One Node process, one `data/` folder. Settings are environment variables; they c
 | `SMTP_URL` | – | mail server, `smtps://user:password@host`; needs `MAIL_FROM` and `HTTPS_URL` too |
 | `MAIL_FROM` | – | sender address of the e-mails |
 | `LAN_HTTPS_PORT` | `PORT` + 2 | local https for testing, see below |
+| `OPERATOR` | – | your name and postal address, shown in the terms and the privacy notice; required by law on a public site |
+| `OPERATOR_EMAIL` | – | address for complaints and data requests; until both are set, the site calls itself a test site |
+| `HOSTING` | – | name, address and e-mail of the hosting company |
 | `SITE_LANG` | `en` | language of link previews (`en`, `hu`) |
 | `PRIVACY` | `balanced` | preset for searches that were not changed: `open`, `balanced`, `protected` |
 

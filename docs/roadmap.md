@@ -18,7 +18,9 @@
 
 - [ ] Field test: 5–10 people, an hour in a wood, old phones too
 - [ ] Privacy notice and terms, reviewed by a lawyer
-- [ ] Automatic deletion of closed searches after a set time
+- [x] Automatic deletion of closed searches after a year
+- [x] Terms of use and privacy notice, accepted before sharing anything
+- [ ] Terms and privacy notice checked by a lawyer
 - [x] Daily copy of the database on the server
 - [ ] Daily backup to another place, uptime alert
 - [x] Load test with up to 1000 simulated phones

@@ -243,8 +243,9 @@ for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('#pocket').ad
 $('#pocket').addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ---- actions ----
-const needMe = async (why) => { if (S.me) return true; const ok = await D.guest(why); if (ok) afterMe(); return ok; };
-const needAccount = async (why) => { if (S.me?.email || S.me?.admin) return true; const ok = await D.account('register', why); if (ok) afterMe(); return ok; };
+const needTerms = async () => !!S.me.terms || !!await D.terms();
+const needMe = async (why) => { if (S.me) return needTerms(); const ok = await D.guest(why); if (ok) afterMe(); return ok; };
+const needAccount = async (why) => { if (S.me?.email || S.me?.admin) return needTerms(); const ok = await D.account('register', why); if (ok) afterMe(); return ok; };
 // Signing in as somebody else would orphan a track that is still on this phone.
 const busy = () => { if (!track.on && !waiting()) return false; toast(t('Finish your search and wait until it is uploaded.'), true); return true; };
 const leave = async () => { await caches.delete('data-1').catch(() => {}); location.href = S.solo && S.caseId ? `/s/${S.caseId}` : '/'; };
@@ -387,7 +388,7 @@ async function urgent(type) {
   const pos = await here().catch(() => null) ?? await place(t('No GPS signal. Show on the map where you are.'));
   if (pos) await sendPin({ ...r.body, lat: pos.lat, lng: pos.lng }, null);
 }
-const say = async (body, file) => { if (!await send(`${url()}/messages`, { ...body, staff: S.channel === 'staff' }, file)) toast(t('No signal. Saved, and it will be sent automatically.')); };
+const say = async (body, file) => { if (!await needMe()) return; if (!await send(`${url()}/messages`, { ...body, staff: S.channel === 'staff' }, file)) toast(t('No signal. Saved, and it will be sent automatically.')); };
 
 const fail = (e) => { console.error(e); toast(e.message, true); };
 document.addEventListener('click', async (e) => {
@@ -492,6 +493,7 @@ async function boot() {
   if (invite) { draw(); fitHome(); try { id = await acceptLink(invite); S.solo = !!id; await loadOverview(); } catch (e) { fail(e); } }
   await openCase(id ?? track.on?.caseId ?? null, location.pathname !== '/phone' && id !== route());
   drawAlert();
+  if (S.me && !S.me.terms && S.online) D.terms();
   if (location.pathname === '/phone' && gpsProblem()) D.insecure();
 }
 boot().catch(fail);

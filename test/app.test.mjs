@@ -6,7 +6,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import { createApp } from '../server/app.mjs';
+import { TERMS, createApp } from '../server/app.mjs';
 import { createMailer } from '../server/mail.mjs';
 import { cellCenter, distance, polygonCoverage, searchedCells, toCell } from '../public/geo.js';
 
@@ -27,6 +27,7 @@ async function world(t, opts = {}) {
   const client = () => {
     let cookie = '';
     const call = async (method, url, body, headers = {}) => {
+      if (/^\/api\/(me|register)$/.test(url) && method === 'POST') body = { terms: TERMS, ...body };
       const r = await fetch(base + url, { method, headers: { cookie, ...headers }, body: Buffer.isBuffer(body) ? body : body && JSON.stringify(body) });
       const set = r.headers.get('set-cookie');
       if (set) cookie = set.split(';')[0];
@@ -689,4 +690,43 @@ test('after the first picture only the movement is sent, and nobody gets more th
   await vol.ok('POST', `/api/sessions/${s.id}/stop`);
   assert.deepEqual((await live.next('moved')).gone, [first.n]);
   await assert.rejects(Promise.race([stranger.next('moved'), stranger.next('searchers'), new Promise((_, no) => { setTimeout(no, 300, new Error('nothing')); })]));
+});
+
+test('nothing personal is accepted before the terms, and new terms are asked again', async (t) => {
+  const w = await world(t), c = w.client();
+  assert.equal((await c.call('POST', '/api/me', { name: 'Vili', terms: null })).status, 428);
+  assert.equal((await c.call('POST', '/api/register', { name: 'Vili', email: 'v@example.com', password: PASS, terms: 'old' })).status, 428);
+  const vol = await w.person('Vili'), s = await w.start(vol);
+  assert.equal(vol.me.terms, true);
+  w.app.db.run('UPDATE users SET terms=? WHERE id=?', '2020-01-01', vol.me.id);
+  assert.equal((await vol.ok('GET', '/api/me')).terms, false);
+  assert.equal((await vol.call('POST', `${w.url}/messages`, { text: 'hi' })).status, 428);
+  await vol.walk(s.id, HOME, 30); // a walk that is going on is not lost
+  await vol.ok('POST', '/api/me/terms', { terms: TERMS });
+  await vol.ok('POST', `${w.url}/messages`, { text: 'hi' });
+});
+
+test('people can download everything stored about them, and only about them', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), s = await w.start(vol);
+  await vol.walk(s.id, HOME, 30);
+  await vol.ok('POST', `${w.url}/messages`, { text: 'from vili' });
+  await w.anna.ok('POST', `${w.url}/messages`, { text: 'from anna' });
+  const data = await vol.ok('GET', '/api/me/data');
+  assert.ok(data.searches[0].points.length > 2 && data.messages[0].text === 'from vili' && data.profile.email === vol.email);
+  assert.doesNotMatch(JSON.stringify(data), /from anna|pass|scrypt/);
+  assert.equal((await w.client().call('GET', '/api/me/data')).status, 401);
+});
+
+test('a closed search does not stay forever', async (t) => {
+  const w = await world(t);
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'found' });
+  w.clock.t += 364 * 86400_000;
+  await w.app.tidy();
+  assert.equal(w.app.db.get('SELECT deleted_t FROM cases').deleted_t, null);
+  w.clock.t += 2 * 86400_000;
+  await w.app.tidy();
+  assert.ok(w.app.db.get('SELECT deleted_t FROM cases').deleted_t);
+  w.clock.t += 31 * 86400_000;
+  await w.app.tidy();
+  assert.equal(w.app.db.get('SELECT 1 AS n FROM cases'), undefined);
 });

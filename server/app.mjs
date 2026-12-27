@@ -68,11 +68,14 @@ const passwordOf = (v) => {
 };
 const gzip = promisify(gzipCb);
 const KEEP_DELETED = 30 * DAY; // until then the site operator can bring back a deleted search
+const KEEP_CLOSED = 365 * DAY; // personal data must not stay forever
+// Date of the current terms and privacy notice (public/js/legal.js). Change it when they change, and everybody is asked again.
+export const TERMS = '2026-12-27';
 const IDLE_MS = 365 * DAY; // a device not used for this long is signed out
 const QUIET = 2;
 const isStaff = (role) => role === 'admin' || role === 'moderator';
 
-export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, lan = null, now = Date.now, weather = fetchWeather, limits = true, backups = false }) {
+export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, lan = null, now = Date.now, weather = fetchWeather, limits = true, backups = false, operator = {} }) {
   if (!PRESETS[privacy]) throw new Error(`Unknown privacy preset: ${privacy}`);
   const photoDir = path.join(dataDir, 'photos');
   const archiveDir = path.join(dataDir, 'archives');
@@ -313,7 +316,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     mailLater({ to: u.email, subject: tr('Confirm your e-mail address'), text: `${tr('Open this link to confirm your address:')}\n\n${httpsUrl}/join/${code}\n\n${tr('If you did not ask for this, ignore this message.')}` });
   };
   const freeEmail = (email, me) => need(!db.get('SELECT 1 FROM users WHERE email=? AND id<>?', email, me), 'This e-mail address already has an account. Sign in.', 409);
-  const meView = (u) => ({ id: u.id, num: u.num, email: u.email ?? null, verified: !!u.verified, name: u.name, anon: !!u.anon, avatar: u.avatar, phone: u.phone, admin: !!u.admin });
+  const meView = (u) => ({ id: u.id, num: u.num, email: u.email ?? null, verified: !!u.verified, name: u.name, anon: !!u.anon, avatar: u.avatar, phone: u.phone, admin: !!u.admin, terms: u.terms === TERMS });
   const stopSessions = (cid, userId = null) => db.run('UPDATE sessions SET ended=? WHERE case_id=? AND ended IS NULL AND (? IS NULL OR user_id=?)', now(), cid, userId, userId);
   // A picture can be used once, by the person who uploaded it. Otherwise somebody could attach another person's
   // picture to something of their own, and delete it together with that. `old`: what is there already.
@@ -345,7 +348,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const routes = [];
   const on = (method, pattern, opts, fn) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[\\w-]+)')}$`), opts, fn });
 
-  on('GET', '/api/config', {}, () => ({ httpsUrl, mail: !!mail, lanPort: lan?.port ?? null }));
+  on('GET', '/api/config', {}, () => ({ httpsUrl, mail: !!mail, lanPort: lan?.port ?? null, terms: TERMS, operator }));
   on('GET', '/api/me', {}, ({ user }) => (user ? meView(user) : { id: null }));
   on('POST', '/api/me', {}, ({ req, user, body, res, ip }) => {
     const anon = body.anon ? 1 : 0, phone = text(body.phone, 30, 'phone number');
@@ -354,16 +357,31 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(!phone || PHONE.test(phone), 'Invalid phone number');
     need(user || !body.avatar, 'No such photo');
     if (!user) {
+      need(body.terms === TERMS, 'Accept the terms first', 428);
       limit(`new:${ip}`, 1000, 3600_000); // hundreds of phones can share one address in a mobile network
       user = { id: id(), num: randomInt(1000, 10000), admin: 0 };
-      db.insert('users', { id: user.id, num: user.num, t: now() });
+      db.insert('users', { id: user.id, num: user.num, t: now(), terms: TERMS, terms_t: now() });
       giveToken(res, user.id, req);
     }
     const avatar = photoOf(body.avatar, user, user.avatar);
     db.run('UPDATE users SET name=?, anon=?, phone=?, avatar=? WHERE id=?', name, anon, phone, avatar, user.id);
     if (user.avatar && user.avatar !== avatar) dropPhoto(user.avatar);
     for (const { case_id } of db.all('SELECT case_id FROM sessions WHERE user_id=? AND ended IS NULL', user.id)) moved(case_id);
-    return meView({ ...user, name, anon, phone, avatar });
+    return meView({ terms: TERMS, ...user, name, anon, phone, avatar });
+  });
+  on('POST', '/api/me/terms', { user: true }, ({ user, body }) => {
+    need(body.terms === TERMS, 'Accept the terms first', 428);
+    db.run('UPDATE users SET terms=?, terms_t=? WHERE id=?', TERMS, now(), user.id);
+    return meView({ ...user, terms: TERMS });
+  });
+  // Everything stored about somebody, for themselves.
+  on('GET', '/api/me/data', { user: true }, ({ user, res }) => {
+    res.setHeader('Content-Disposition', 'attachment; filename="my-data.json"');
+    const { pass, ...profile } = db.get('SELECT * FROM users WHERE id=?', user.id), mine = (table) => db.all(`SELECT * FROM ${table} WHERE user_id=?`, user.id);
+    return {
+      profile, devices: db.all('SELECT device, last_t FROM tokens WHERE user_id=?', user.id), roles: mine('roles'), reports: mine('pins'), messages: mine('messages'), offers: mine('offers'), grounds: mine('grounds'),
+      searches: mine('sessions').map((s) => ({ ...s, points: db.all('SELECT t, lat, lng, acc FROM points WHERE session_id=? ORDER BY t', s.id) })),
+    };
   });
   on('POST', '/api/me/link', { user: true }, ({ user }) => {
     return { code: newLink({ kind: 'device', user_id: user.id }, 15 * 60_000) };
@@ -373,13 +391,14 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // Helping needs no account. Registering turns the current guest into an account, so nothing is lost.
   on('POST', '/api/register', {}, async ({ req, res, user, token, body, ip }) => {
     limit(`register:${ip}`, 100, 3600_000);
+    need(user || body.terms === TERMS, 'Accept the terms first', 428);
     need(!user?.email, 'You already have an account', 409);
     const email = emailOf(body.email), name = text(body.name, 40, 'name', true), password = passwordOf(body.password);
     reserved(name);
     const pass = await hashPassword(password);
     freeEmail(email, user?.id ?? '');
     let uid = user?.id;
-    if (!uid) { uid = id(); db.insert('users', { id: uid, num: randomInt(1000, 10000), t: now() }); }
+    if (!uid) { uid = id(); db.insert('users', { id: uid, num: randomInt(1000, 10000), t: now(), terms: TERMS, terms_t: now() }); }
     db.run('UPDATE users SET name=?, email=?, pass=?, verified=0 WHERE id=?', name, email, pass, uid);
     if (token) dropTokens([token]);
     giveToken(res, uid, req);
@@ -743,6 +762,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // Once an hour: what was deleted long enough ago goes for good, and so do pictures that were uploaded but never used.
   const tidy = async () => {
     for (const c of db.all('SELECT * FROM cases WHERE deleted_t<?', now() - KEEP_DELETED)) await purge(c);
+    db.run("UPDATE cases SET deleted_t=? WHERE status<>'active' AND closed_t<? AND deleted_t IS NULL", now(), now() - KEEP_CLOSED);
     for (const { photo } of db.all('DELETE FROM uploads WHERE t<? RETURNING photo', now() - DAY)) dropPhoto(photo);
     if (backups) await dailyBackup();
   };
@@ -1092,6 +1112,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     }
     const { user, token } = signedIn(req);
     if (req.method !== 'GET') limit(`w:${user?.id ?? ip}`, 600, 60_000);
+    // A walk that is already going on is still saved; leaving and signing in are always possible.
+    if (req.method !== 'GET' && user && user.terms !== TERMS && !(req.method === 'DELETE' && url.pathname === '/api/me') && !/^\/api\/(sessions|links)\/|^\/api\/(me\/terms|login|logout|forgot|admin)$/.test(url.pathname)) need(false, 'Accept the terms first', 428);
     const stream = req.method === 'GET' && /^\/api\/cases\/([\w-]+)\/stream$/.exec(url.pathname);
     if (stream) {
       getCase(stream[1], user);
@@ -1200,6 +1222,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         res.setHeader('Cache-Control', 'no-cache');
         res.end(await sharePage(path.join(PUBLIC, 'index.html'), { ...caseView(c, can, false), card: can.details ? c.card : null }, origin, lang));
       } else if (/^\/paper\/[\w-]+\/[\w-]+$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'paper.html'), 'no-cache');
+      else if (/^\/(terms|privacy)$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'legal.html'), 'no-cache');
       else if (/^\/poster\/[\w-]+$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'poster.html'), 'no-cache');
       else if (/^\/(phone|(s|join)\/[\w-]+)?$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'index.html'), 'no-cache');
       else {

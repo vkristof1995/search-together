@@ -13,7 +13,7 @@ if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(12).toString('base6
 
 // Local https for testing on phones, if tools/lan-cert.mjs has been run.
 const tls = path.join(dataDir, 'tls'), lan = existsSync(path.join(tls, 'cert.pem')) ? { port: Number(process.env.LAN_HTTPS_PORT ?? port + 2), dir: tls } : null;
-const { server } = await createApp({ backups: true, lan, dataDir, adminKey: readFileSync(keyFile, 'utf8').trim(), httpsUrl: (process.env.HTTPS_URL ?? '').replace(/\/$/, ''), mail: process.env.SMTP_URL ? createMailer(process.env.SMTP_URL, process.env.MAIL_FROM) : null, lang: process.env.SITE_LANG ?? 'en', privacy: process.env.PRIVACY ?? 'balanced' });
+const { server } = await createApp({ operator: { name: process.env.OPERATOR ?? '', email: process.env.OPERATOR_EMAIL ?? '', hosting: process.env.HOSTING ?? '' }, backups: true, lan, dataDir, adminKey: readFileSync(keyFile, 'utf8').trim(), httpsUrl: (process.env.HTTPS_URL ?? '').replace(/\/$/, ''), mail: process.env.SMTP_URL ? createMailer(process.env.SMTP_URL, process.env.MAIL_FROM) : null, lang: process.env.SITE_LANG ?? 'en', privacy: process.env.PRIVACY ?? 'balanced' });
 server.listen(port, '0.0.0.0', () => console.log(`Search Together: http://localhost:${port}`));
 if (lan) {
   https.createServer({ key: readFileSync(path.join(tls, 'key.pem')), cert: readFileSync(path.join(tls, 'cert.pem')) }, server.listeners('request')[0])

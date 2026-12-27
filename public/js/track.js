@@ -84,7 +84,7 @@ export async function flush() {
         if (!owner || !j.done) break;
         await api('POST', `/api/sessions/${j.sid}/stop`);
       } catch (e) {
-        if (!owner || e.offline || e.code === 429 || e.code >= 500) break; // try again later
+        if (!owner || e.offline || e.code === 428 || e.code === 429 || e.code >= 500) break; // try again later
         console.error('The server rejected the search:', e.message);
         if (track.on === j) halt();
         track.dropped(e.message);

@@ -62,13 +62,14 @@ export const tabs = () => (S.data ? TABS.filter(([id]) => (id !== 'chat' || !ult
 }) : '');
 
 // ---- views ----
+const legal = () => html`<div class="links legal"><a class="lnk" href="/terms" target="_blank">${t('Terms of use')}</a><a class="lnk" href="/privacy" target="_blank">${t('Privacy notice')}</a>${S.config.operator?.email && html`<a class="lnk" href="mailto:${S.config.operator.email}?subject=${encodeURIComponent(`${t('Problem with this page')}: ${location.href}`)}">${t('Report a problem with this page')}</a>`}</div>`;
 export const home = () => (S.solo ? empty('search', t('This search is no longer available'), t('It may have been closed and deleted.')) : html`
   <div class="group">${S.overview.filter((c) => !c.deleted_t).map((c) => html`<div class="row"><button data-act="open-case" data-id="${c.id}">${face(c, 'lg')}
     <span class="t"><b>${caseTitle(c)}</b><small>${c.status === 'active' ? c.seen_place || t('unknown place') : c.status === 'found' ? t('Found') : t('Closed')}</small>
     <small>${!c.listed ? t('Waiting for approval') : c.status === 'active' ? c.live ? searching(c.live) : t('Last seen {when}', { when: ago(c.seen_at) }) : ''}</small></span>${icon('chevron-right')}</button></div>`)}</div>
   ${S.overview.length ? '' : empty('heart', t('Nobody is missing right now'), '')}
-  ${btn('new-case', t('Someone is missing'), { cls: 'big' })}
-  ${S.overview.some((c) => c.deleted_t) ? html`<h2>${t('Deleted')}</h2><div class="group">${S.overview.filter((c) => c.deleted_t).map((c) => html`<div class="row"><div class="cell"><span class="t"><b>${c.name}</b><small>${t('Gone for good {when}', { when: when(c.deleted_t + 30 * 86400_000) })}</small></span></div><button class="btn sm" data-act="restore" data-id="${c.id}">${t('Restore')}</button><button class="mini" data-act="purge" data-id="${c.id}" aria-label="${t('Delete for good')}">${icon('trash-2')}</button></div>`)}</div>` : ''}`);
+  ${btn('new-case', t('Someone is missing'), { cls: 'big' })}${legal()}
+  ${S.overview.some((c) => c.deleted_t) ? html`<h2>${t('Deleted, can be restored')}</h2><div class="group">${S.overview.filter((c) => c.deleted_t).map((c) => html`<div class="row"><div class="cell"><span class="t"><b>${c.name}</b><small>${t('until {date}', { date: new Date(c.deleted_t + 30 * 86400_000).toLocaleDateString(lang, { month: 'short', day: 'numeric' }) })}</small></span></div><button class="btn sm" data-act="restore" data-id="${c.id}">${t('Restore')}</button><button class="mini" data-act="purge" data-id="${c.id}" aria-label="${t('Delete for good')}">${icon('trash-2')}</button></div>`)}</div>` : ''}`);
 
 const row = (inner, act, id, side = '') => html`<div class="row"><button data-act="${act}" data-id="${id}">${inner}${icon('chevron-right')}</button>${side}</div>`;
 const resource = (r) => {
@@ -113,7 +114,7 @@ function info() {
       <li>${t('Look into thickets, ditches, sheds and under cars. Stop now and then, call their name, and listen.')}</li>
       <li>${t('If you find an object, don’t touch it. Photograph it, report it, and call 112.')}</li>
       <li>${t('Only enter private land with permission.')}</li>
-      <li>${t('If you find them: call 112, stay with them, keep them warm. Don’t post photos of them.')}</li></ul></details>`;
+      <li>${t('If you find them: call 112, stay with them, keep them warm. Don’t post photos of them.')}</li></ul></details>${legal()}`;
 }
 const tool = (act, label) => html`<div class="row"><button type="button" data-act="${act}"><span class="t"><b>${label}</b></span>${icon('chevron-right')}</button></div>`;
 export const manage = (c) => html`<div class="group">

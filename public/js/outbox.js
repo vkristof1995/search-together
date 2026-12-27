@@ -20,7 +20,7 @@ async function deliver({ url, body, file, at }) {
   return api('POST', url, { ...body, ...(photo && { photo }), late: Math.max(0, Date.now() - at) });
 }
 
-const later = (e) => e.offline || e.code === 429 || e.code >= 500;
+const later = (e) => e.offline || e.code === 428 || e.code === 429 || e.code >= 500;
 // Returns true if it was sent right away, false if it was queued.
 export async function send(url, body, file) {
   const item = { url, body: { ...body, once: onceKey() }, file: file ? await shrink(file) : null, at: Date.now() };

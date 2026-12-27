@@ -39,7 +39,7 @@ Each line can be changed on its own. The operator can choose the preset for new 
 - Names are not verified, and an approved volunteer can still leak what they see.
 - Once a link or picture is on Facebook, it stays there after the search is closed.
 - The operator of the site can read everything.
-- There is no automatic deletion of closed searches yet. Admins of a closed search can delete it with all data and photos, but only after saving a backup.
+- A closed search is deleted one year after closing. Admins can delete it earlier with all data and photos, but only after saving a backup.
 - A deleted search disappears for everyone at once, but for 30 days the site operator can still restore it, because an admin could be involved in the disappearance. After that, or when the operator deletes it for good, its data and photos are removed. During the 30 days a photo still opens for somebody who kept its exact address.
 - The server also keeps a daily copy of the database (without photos) for 7 days, so anything deleted stays in those copies for up to a week longer. This applies to deleted profiles too.
 
@@ -51,7 +51,11 @@ Each line can be changed on its own. The operator can choose the preset for new 
 - The server keeps the fingerprint (SHA-256) of the file even after the deletion. `sha256sum` of a copy must match the `archives` table; if it does, the copy is unchanged. The fingerprint shows that nobody altered the file after it was saved, not that the reports in it are true.
 - Risk to know about: an admin could be involved in the disappearance. That is why deletion can be undone by the operator for 30 days, see above.
 
-Whoever runs a public site is the data controller under the GDPR and needs a privacy notice, a contact for deletion requests, and a legal basis for publishing health data.
+## Terms and privacy notice
+
+- `/terms` and `/privacy` are built in, in English and Hungarian (`public/js/legal.js`). Nobody can send anything before accepting them; the server enforces it and stores which version was accepted and when. When `TERMS` in `server/app.mjs` changes, everybody is asked again.
+- Whoever runs a public site is the data controller under the GDPR. Set `OPERATOR`, `OPERATOR_EMAIL` and `HOSTING`, see [deployment](deployment.md).
+- The texts were written with care but not by a lawyer. Have them checked before a public launch, above all the legal basis for publishing the photo and health data of a missing person.
 
 ## Accounts
 
@@ -59,4 +63,5 @@ Whoever runs a public site is the data controller under the GDPR and needs a pri
 - An e-mail address is visible to its owner only, never to the team or other volunteers.
 - "Forgotten password" answers the same whether or not the address is registered.
 - A new password signs out all other devices. People can see and sign out their devices themselves.
+- "Download my data" gives people everything stored about them in one file.
 - "Delete my profile" removes the name, picture, e-mail, phone number, offers and GPS tracks. Reports and messages stay under a number.
