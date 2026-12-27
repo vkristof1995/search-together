@@ -91,7 +91,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun Home(open: (String) -> Unit) {
-    val model = LocalModel.current; val scope = rememberCoroutineScope(); val wide = isWide()
+    val model = LocalModel.current; val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val whole: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }

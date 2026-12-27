@@ -94,14 +94,14 @@ import kotlinx.serialization.json.put
         "notifications" -> return Notifications(back)
     }
     Page(t("Profile"), close) { padding ->
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 16.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(16.dp, 8.dp, 16.dp, 24.dp), Arrangement.spacedBy(14.dp)) {
             val me = model.me; val account = me?.email != null
-            if (model.joined) Item({ Text(if (me?.anon == true) t("Anonymous") else me?.name.orEmpty(), style = MaterialTheme.typography.titleLarge) }, Modifier.clickable { page = "me" }, supportingContent = { Text(t("Edit profile")) }, leadingContent = { Face(me?.avatar?.takeIf { !me.anon }, 64.dp) })
-            else Column(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp)) {
+            if (model.joined) Panel { Item({ Text(if (me?.anon == true) t("Anonymous") else me?.name.orEmpty(), style = MaterialTheme.typography.titleLarge) }, Modifier.clickable { page = "me" }, supportingContent = { Text(t("Edit profile")) }, leadingContent = { Face(me?.avatar?.takeIf { !me.anon }, 64.dp) }) }
+            else Column(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(16.dp)) {
                 Hero(t("Help with the search"), t("No account needed. Say who you are, and you can start."))
                 Big(t("Join")) { close(); model.asking = Model.Ask.JOIN }
             }
-            if (account) {
+            Panel { if (account) {
                 Go(me.email!!, Icons.Default.Email, t("Change e-mail address")) { page = "email" }
                 if (!me.verified && model.mail) Go(t("Send the link again"), Icons.Default.MarkEmailUnread) { model.launch { if (attempt { server.post("/api/me/verify") }) toast = t("Sent. Check your e-mail.") } }
                 Go(t("Change password"), Icons.Default.Password) { page = "password" }
@@ -111,21 +111,21 @@ import kotlinx.serialization.json.put
             } else {
                 if (model.joined) Go(t("Register"), Icons.Default.PersonAdd, t("Without an account you can’t get this profile back.")) { page = "register" }
                 Go(t(if (model.joined) "Sign in" else "I already have an account"), Icons.AutoMirrored.Filled.Login) { page = "signin" }
+            } }
+            Panel {
+                Go(t("I have an invitation"), Icons.Default.ContentPaste, t("Copy the link you received, then paste it here.")) {
+                    val text = context.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                    if (model.use(text)) close() else model.toast = t("This is not an invitation link.")
+                }
+                if (model.joined) Go(t("Notifications"), Icons.Default.Notifications) { page = "notifications" }
+                if (me?.admin == true) Go(t("Operators"), Icons.Default.AdminPanelSettings) { page = "operators" }
+                if (model.joined && me?.admin != true) Go(t("Operator key"), Icons.Default.Key) { page = "key" }
             }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Go(t("I have an invitation"), Icons.Default.ContentPaste, t("Copy the link you received, then paste it here.")) {
-                val text = context.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                if (model.use(text)) close() else model.toast = t("This is not an invitation link.")
-            }
-            if (model.joined) Go(t("Notifications"), Icons.Default.Notifications) { page = "notifications" }
-            if (me?.admin == true) Go(t("Operators"), Icons.Default.AdminPanelSettings) { page = "operators" }
-            if (model.joined && me?.admin != true) Go(t("Operator key"), Icons.Default.Key) { page = "key" }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Box(Modifier.padding(horizontal = 4.dp)) { TermsLinks() }
-            if (model.joined) {
+            if (model.joined) Panel {
                 Go(t("Download my data"), Icons.Default.Download) { save("/api/me/data", "my-data.json") }
                 Go(t("Delete my profile"), Icons.Default.Delete, danger = true) { password = ""; page = "delete" }
             }
+            TermsLinks()
         }
     }
     if (page == "delete") AlertDialog(back, title = { Text(t("Delete my profile")) },
