@@ -15,6 +15,8 @@ export default {
   "How": "Hogyan",
   "Start searching": "Keresés indítása",
   "I already have an account": "Van már fiókom",
+  "Location is off on this phone. Turn it on in Settings.": "A telefonon ki van kapcsolva a helymeghatározás. Kapcsold be a Beállításokban.",
+  "Fewer": "Kevesebb",
   "Call 112": "112 hívása",
   "I accept the terms and the privacy notice": "Elfogadom a feltételeket és az adatkezelési tájékoztatót",
 };

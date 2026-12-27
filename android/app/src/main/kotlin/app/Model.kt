@@ -1,0 +1,276 @@
+package app
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import core.*
+import java.io.File
+import java.io.IOException
+import kotlin.random.Random
+import kotlinx.coroutines.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+
+class App : Application() {
+    lateinit var model: Model
+    override fun onCreate() { super.onCreate(); loadTexts(this); model = Model(this) }
+}
+
+/** The sign-in survives a restart. There is only one server, so cookies always belong to that address. */
+private class Cookies(context: Context, private val base: HttpUrl) : CookieJar {
+    private val saved = context.getSharedPreferences("cookies", Context.MODE_PRIVATE)
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        if (url.host == base.host) saved.edit().apply { cookies.forEach { putString(it.name, it.toString()) } }.apply()
+    }
+    override fun loadForRequest(url: HttpUrl) =
+        saved.all.values.mapNotNull { Cookie.parse(base, it as String) }.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) }
+}
+
+/** Lives as long as the process: a walk goes on when no screen is open. All state is changed on the main thread. */
+class Model(private val app: Application) {
+    enum class Ask { JOIN, TERMS }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val server = HttpServer(BuildConfig.SERVER, "SearchTogether (Android ${Build.VERSION.RELEASE}; ${Build.MODEL.filter { it.code in 32..126 }})", Cookies(app, BuildConfig.SERVER.toHttpUrl()))
+    private val walks = WalkStore(File(app.filesDir, "walks"))
+    private val outbox = Outbox(File(app.filesDir, "outbox"))
+
+    var me by mutableStateOf<Me?>(null); private set
+    private var terms = ""
+    var list by mutableStateOf(emptyList<Summary>()); private set
+    var loaded by mutableStateOf(false); private set
+    var live by mutableStateOf<Live?>(null); private set
+    var caseId by mutableStateOf<String?>(null); private set
+    /** Opened from the link of one search: the others stay out of the way, so nobody reports in the wrong place. */
+    var solo by mutableStateOf(false)
+    var online by mutableStateOf(true); private set
+    var toast by mutableStateOf<String?>(null)
+    var asking by mutableStateOf<Ask?>(null)
+    var alerts by mutableIntStateOf(0); private set
+
+    // recording
+    var walk by mutableStateOf<Walk?>(null); private set
+    var meters by mutableDoubleStateOf(0.0); private set
+    var position by mutableStateOf<Fix?>(null); private set
+    var gap by mutableIntStateOf(0); private set
+    var waiting by mutableIntStateOf(0); private set
+    var unsent by mutableIntStateOf(0); private set
+    var gpsProblem by mutableStateOf<String?>(null)
+    private var recorder: Recorder? = null
+    private var lastUpload = 0L
+    private var stream: Job? = null
+    private var visible = false
+    val fixes = Channel<Fix>(Channel.UNLIMITED)
+
+    val joined get() = me?.id != null
+
+    init {
+        scope.launch {
+            resumeWalk()
+            scope.launch { for (p in fixes) take(p) } // one consumer, so the points stay in order
+            while (true) { sync(); delay(8000) }
+        }
+    }
+
+    // server
+
+    private fun say(e: Throwable) {
+        if (e is CancellationException) throw e
+        if (e !is ApiError) { toast = t("Server error"); return }
+        when (e.code) {
+            428 -> asking = Ask.TERMS
+            401 -> asking = Ask.JOIN
+            else -> toast = t(e.message, e.params)
+        }
+    }
+    /** Runs something the user asked for and shows what went wrong. Returns whether it worked. */
+    private suspend fun attempt(work: suspend () -> Unit) = try { work(); true } catch (e: Exception) { say(e); false }
+    private suspend inline fun <reified T> get(path: String): T = decode(server.send("GET", path))
+    fun launch(work: suspend Model.() -> Unit) { scope.launch { work() } }
+
+    suspend fun refresh() {
+        online = try {
+            terms = get<Config>("/api/config").terms
+            me = get("/api/me")
+            list = get("/api/overview")
+            true
+        } catch (_: ApiError) { false }
+        loaded = true
+    }
+    suspend fun join(name: String, anonymous: Boolean, phone: String): Boolean {
+        if (terms.isEmpty()) refresh()
+        val ok = attempt { me = decode(server.post("/api/me") { put("name", if (anonymous) "" else name); put("anon", anonymous); put("phone", phone); put("terms", terms) }) }
+        if (ok) caseId?.let(::open)
+        return ok
+    }
+    suspend fun acceptTerms() = attempt {
+        terms = get<Config>("/api/config").terms // they may have changed while the app was open
+        me = decode(server.post("/api/me/terms") { put("terms", terms) })
+    }
+    suspend fun account(register: Boolean, name: String, email: String, password: String): Boolean {
+        val ok = attempt {
+            me = decode(server.post(if (register) "/api/register" else "/api/login") { put("email", email); put("password", password); put("terms", terms); if (register) put("name", name) })
+        }
+        if (ok) caseId?.let(::open)
+        return ok
+    }
+    suspend fun deleteProfile(password: String): Boolean {
+        val ok = attempt { server.post("/api/me", "DELETE") { put("password", password) } }
+        if (ok) refresh()
+        return ok
+    }
+
+    // one search
+
+    fun open(id: String) {
+        stream?.cancel()
+        if (caseId != id) live = null
+        caseId = id
+        stream = scope.launch { follow(id) }
+    }
+    fun leave() { stream?.cancel(); live = null; caseId = null; launch { refresh() } }
+    fun active(on: Boolean) {
+        visible = on
+        if (!on) { stream?.cancel(); return }
+        launch { refresh() }
+        caseId?.let(::open)
+        if (walk != null) startService()
+    }
+    fun opened(link: Uri) {
+        val parts = (if (link.scheme == "searchtogether") listOfNotNull(link.host) else emptyList()) + link.pathSegments
+        if (parts.size != 2) return
+        if (parts[0] == "s") { solo = true; open(parts[1]) }
+        if (parts[0] == "join") launch {
+            attempt {
+                val used = decode<Used>(server.post("/api/links/${Uri.encode(parts[1])}"))
+                refresh()
+                used.case_id?.let { solo = true; open(it) }
+            }
+        }
+    }
+    @Serializable private data class Used(val case_id: String? = null)
+
+    private suspend fun load(id: String): Live = coroutineScope {
+        val whole = async { server.send("GET", "/api/cases/$id") }
+        val cells = async { server.send("GET", "/api/cases/$id/cells") }
+        val people = async { server.send("GET", "/api/cases/$id/searchers") }
+        val (a, b, c) = awaitAll(whole, cells, people)
+        withContext(Dispatchers.Default) { recolor(Live.load(a, b, c)) }
+    }
+    /** The strip of the current walk may not have reached the server yet. */
+    private fun recolor(l: Live): Live {
+        val w = walk?.takeIf { it.caseId == l.info.id } ?: return l
+        return l.cover(replay(w.mode, walks.points(w)).second)
+    }
+    private fun replay(mode: Mode, points: List<Fix>): Pair<Recorder, List<Cell>> {
+        val r = Recorder(mode); val cells = mutableListOf<Cell>()
+        for (p in points) r.look(p)?.let { r.keep(p, it); cells += it }
+        return r to cells
+    }
+
+    /** Connects first and loads after the first ping. Events wait in the stream meanwhile, so nothing is missed. */
+    private suspend fun follow(id: String) {
+        while (true) {
+            var ready = false
+            try {
+                server.events(id).collect { (name, data) ->
+                    if (!ready) { live = load(id); online = true; ready = true }
+                    if (name == "reload") throw IOException("reload")
+                    if (name == "alert") alerts++
+                    live = live?.apply(name, data)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: ApiError) { if (e.code == 404) { say(e); leave(); return }; if (e.code == null) online = false }
+            catch (e: IOException) { if (e.message != "reload") online = false }
+            if (live == null) try { live = load(id) } catch (_: ApiError) {} // the stream may be blocked where the rest works
+            delay(Random.nextLong(2000, 6000))
+        }
+    }
+
+    suspend fun askToJoin() { val id = caseId ?: return; if (attempt { server.post("/api/cases/$id/join") }) toast = t("Sent. The team will let you in.") }
+    suspend fun change(kind: String, id: String, status: String) {
+        val case = caseId ?: return
+        attempt { server.post("/api/cases/$case/$kind/$id", "PATCH") { put("status", status) } }
+    }
+    /** Reports, messages and offers. They are on disk when this returns, with or without signal. */
+    suspend fun send(kind: String, photo: ByteArray? = null, body: JsonObjectBuilder.() -> Unit) {
+        val id = caseId ?: return
+        if (!attempt { withContext(Dispatchers.IO) { outbox.add("/api/cases/$id/$kind", buildJsonObject(body), photo) } }) return
+        launch { sync(); if (unsent > 0) toast = t("Saved. It will be sent when there is signal.") }
+    }
+
+    // recording
+
+    /** Location permission has been granted by now. */
+    suspend fun start(mode: Mode, people: Int) {
+        val id = caseId ?: return
+        if (!attempt { walk = withContext(Dispatchers.IO) { walks.start(id, mode, people) } }) return
+        recorder = Recorder(mode); meters = 0.0; gap = 0; gpsProblem = null
+        startService()
+        sync()
+    }
+    suspend fun finish() {
+        attempt { withContext(Dispatchers.IO) { walks.finish() } }
+        stopped()
+        sync()
+        toast = if (waiting > 0) t("Thank you! Your track is on your phone and uploads once there is signal.") else t("Thank you to everyone who helped.")
+    }
+    private fun stopped() { app.stopService(Intent(app, Walking::class.java)); walk = null; recorder = null; position = null; gpsProblem = null }
+
+    /** Android allows this only while the app is on screen. */
+    private fun startService() {
+        try { app.startForegroundService(Intent(app, Walking::class.java)) } catch (_: IllegalStateException) { gpsProblem = t("Location access is blocked. Allow it in Settings.") }
+    }
+
+    /** The app was closed or the phone restarted during a walk: go on, and be honest about the gap. */
+    private suspend fun resumeWalk() {
+        val w = walks.current ?: return
+        val points = withContext(Dispatchers.IO) { walks.points(w) }
+        gap = ((System.currentTimeMillis() - (points.lastOrNull()?.t ?: w.started)) / 60_000).toInt()
+        if (gap > 12 * 60) { withContext(Dispatchers.IO) { walks.finish() }; return } // nobody walks on the next day without noticing
+        val r = replay(w.mode, points).first
+        recorder = r; meters = r.meters; walk = w
+        if (caseId == null) if (visible) open(w.caseId) else caseId = w.caseId
+        if (visible) startService()
+    }
+    private suspend fun take(p: Fix) {
+        if (walk == null) return
+        val r = recorder ?: return
+        position = p
+        gpsProblem = null
+        val cells = r.look(p) ?: return
+        try { withContext(Dispatchers.IO) { walks.add(p) } } catch (_: IOException) { gpsProblem = t("Server error"); return } // not on disk, so it does not count
+        r.keep(p, cells)
+        meters = r.meters
+        if (walk?.caseId == caseId) live = live?.cover(cells)
+        if (System.currentTimeMillis() - lastUpload > 8000) launch { sync() }
+    }
+    private suspend fun sync() {
+        if (System.currentTimeMillis() - lastUpload >= walks.every - 2000) {
+            lastUpload = System.currentTimeMillis()
+            val battery = app.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).takeIf { it in 0..100 }
+            val result = withContext(Dispatchers.IO) { walks.upload(server, battery) }
+            if (result is WalkStore.Outcome.Rejected) {
+                if (walks.current == null && walk != null) stopped()
+                toast = t("Tracking stopped: {error}", "error" to t(result.why))
+            }
+        }
+        for (e in withContext(Dispatchers.IO) { outbox.flush(server) }) toast = t("A saved report could not be sent: {error}", "error" to t(e))
+        val (w, u) = withContext(Dispatchers.IO) { walks.waiting() to outbox.count }
+        waiting = w; unsent = u
+    }
+}
