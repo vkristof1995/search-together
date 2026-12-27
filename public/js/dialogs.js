@@ -347,13 +347,13 @@ export async function backups(list) {
 }
 
 export const manage = () => dialog(t('Coordination'), tools(S.data.case));
-const ROLE = { admin: 'Admin', moderator: t('Moderator'), trusted: t('Approved volunteer'), pending: t('Asking to join'), blocked: t('Banned') };
+const ROLE = { admin: 'Admin', moderator: t('Moderator'), family: t('Close relative'), trusted: t('Approved volunteer'), pending: t('Asking to join'), blocked: t('Banned') };
 export const team = async () => {
   const open = await api('GET', `/api/cases/${S.caseId}/invites`);
   return dialog(t('Team'), html`
   <p>${rich(t('**Admins** manage everything, including the team. **Moderators** edit the details, links, phone numbers and areas, and check reports. Both apply to this search only.'))}</p>
   <div class="rows">${S.data.team.map((m) => html`<div class="row"><div class="cell">${face(m)}<span class="t"><b>${who(m.name)}</b><small>${ROLE[m.role]}${m.phone && ` · ${m.phone}`}</small></span></div>
-    ${isAdmin() || !['admin', 'moderator'].includes(m.role) ? html`<button type="button" class="mini" data-act="member" data-id="${m.user_id}" aria-label="${t('Change role')}">${icon('pencil')}</button>` : ''}</div>`)}</div>
+    ${isAdmin() || !['admin', 'moderator', 'family'].includes(m.role) ? html`<button type="button" class="mini" data-act="member" data-id="${m.user_id}" aria-label="${t('Change role')}">${icon('pencil')}</button>` : ''}</div>`)}</div>
   <button type="button" class="btn big solid" data-act="invite">${icon('user-plus')}<span>${t('Invite')}</span></button>
   ${open.length ? html`<h2>${t('Open invitations')}</h2><div class="group">${open.map((l) => html`<div class="row"><div class="cell"><span class="t"><b>${ROLE[l.role]}</b><small>${who(l.name)} · ${t('until {when}', { when: when(l.expires) })}</small></span></div><button type="button" class="btn sm" data-act="uninvite" data-id="${l.id}">${t('Withdraw')}</button></div>`)}</div>` : ''}`);
 };
@@ -364,6 +364,7 @@ const qr = (text) => { const q = window.qrcode(0, 'M'); q.addData(text); q.make(
 const INVITES = {
   volunteer: [t('Volunteer'), t('Anyone can use it, as often as needed.')],
   trusted: [t('Approved volunteer'), t('Sees protected details too. A whole group can use it for 7 days, so only send it to people you trust.')],
+  family: [t('Close relative'), t('Always sees the exact place and the health details, also after the search is closed. For one person, within 7 days.')],
   moderator: [t('Moderator'), t('Edits details and checks reports. For one person, within 7 days.')],
   admin: ['Admin', t('Manages everything, including the team. For one person, within 7 days.')],
 };
@@ -407,7 +408,7 @@ export function invite() {
   return done;
 }
 export const memberForm = ({ user_id, name, role, account }) => dialog(who(name), html`<div class="stack">
-  ${isAdmin() ? html`${account ? '' : html`<p class="hint">${t('They can only join the team once they have registered.')}</p>`}${role !== 'admin' ? html`<button class="btn big" name="role" value="admin">${t('Make admin')}</button>` : ''}${role !== 'moderator' ? html`<button class="btn big" name="role" value="moderator">${t('Make moderator')}</button>` : ''}` : ''}
+  ${isAdmin() ? html`${account ? '' : html`<p class="hint">${t('They can only join the team once they have registered.')}</p>`}${role !== 'admin' ? html`<button class="btn big" name="role" value="admin">${t('Make admin')}</button>` : ''}${role !== 'moderator' ? html`<button class="btn big" name="role" value="moderator">${t('Make moderator')}</button>` : ''}${role !== 'family' ? html`<button class="btn big" name="role" value="family">${t('Mark as close relative')}</button>` : ''}` : ''}
   ${role !== 'trusted' && !['admin', 'moderator'].includes(role) ? html`<button class="btn big" name="role" value="trusted">${t('Approve as volunteer')}</button>` : ''}
   ${role ? html`<button class="btn big" name="role" value="">${role === 'blocked' ? t('Lift the ban') : t('Make regular volunteer')}</button>` : ''}
   ${role !== 'blocked' ? html`<button class="btn big red" name="role" value="blocked">${t('Ban from this search')}</button>` : ''}</div>`,

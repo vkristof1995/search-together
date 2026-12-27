@@ -147,8 +147,8 @@ import SwiftUI
             case "device": if walk == nil { offer = Offer(code: code, title: t("Sign in on this device"), text: t("You’ll use the same profile that created the link."), button: t("Join")) }
             case "operator": offer = Offer(code: code, title: t("Invitation"), text: t("You will be an operator of this site, with access to every search."), button: t("Accept"), account: true)
             case "invite":
-                let role = link.role == "trusted" ? "approved volunteer" : link.role == "moderator" ? "moderator" : "admin"
-                offer = Offer(code: code, title: t("Invitation"), text: t("You will be {role} in the search for {name}.", ["role": t(role), "name": link.case_name ?? ""]), button: t("Accept"), account: link.role != "trusted")
+                let role = link.role == "trusted" ? "approved volunteer" : link.role == "family" ? "close relative" : link.role == "moderator" ? "moderator" : "admin"
+                offer = Offer(code: code, title: t("Invitation"), text: t("You will be {role} in the search for {name}.", ["role": t(role), "name": link.case_name ?? ""]), button: t("Accept"), account: link.role != "trusted" && link.role != "family")
             default: await accept(code)
             }
         }

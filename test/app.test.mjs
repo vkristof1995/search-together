@@ -6,7 +6,9 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
 import { TERMS, createApp } from '../server/app.mjs';
+import { openDb } from '../server/db.mjs';
 import { createMailer } from '../server/mail.mjs';
 import { cellCenter, distance, polygonCoverage, searchedCells, toCell } from '../public/geo.js';
 
@@ -639,6 +641,49 @@ test('closing with a backup saves everything first; only then can an admin delet
   assert.deepEqual(await boss.ok('GET', '/api/overview'), []);
   assert.equal((await w.anna.call('GET', `/photos/${photo}`)).status, 404);
   assert.deepEqual(await readdir(path.join(w.dataDir, 'archives')), []);
+});
+
+test('a close relative sees the person’s details always, but not what is for the team', async (t) => {
+  const w = await world(t), mum = w.client(), mod = await w.person('Mod'), vol = await w.person('Vili');
+  await w.anna.ok('PATCH', w.url, { health: 'diabetes' });
+  const link = async (role) => (await w.anna.ok('POST', `${w.url}/invites`, { role })).code;
+  await mod.ok('POST', `/api/links/${await link('moderator')}`);
+  assert.equal((await mod.call('POST', `${w.url}/invites`, { role: 'family' })).status, 403, 'only admins give this role');
+
+  const code = await link('family');
+  await mum.ok('POST', '/api/me', { name: 'Mum' });
+  await mum.ok('POST', `/api/links/${code}`);
+  assert.equal((await vol.call('POST', `/api/links/${code}`)).status, 404, 'for one person');
+  let c = await mum.ok('GET', w.url);
+  assert.equal(c.role, 'family');
+  assert.equal(c.case.health, 'diabetes');
+  assert.equal((await vol.ok('GET', w.url)).case.health, '');
+  assert.deepEqual([c.team, c.settings], [[], null]);
+  const id = (await w.anna.ok('GET', w.url)).team.find((m) => m.role === 'family').user_id;
+  assert.equal((await mod.call('POST', `${w.url}/roles`, { user_id: id, role: null })).status, 403);
+
+  await vol.ok('POST', `${w.url}/pins`, { type: 'found', ...HOME, text: 'by the river' });
+  assert.doesNotMatch(JSON.stringify(await mum.ok('GET', w.url)), /river|"found"/, 'the news comes from the team');
+
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'closed' });
+  c = await mum.ok('GET', w.url);
+  assert.deepEqual([c.case.name, c.case.health, c.case.seen_lat, c.pins, c.messages], ['Kiss Béla', 'diabetes', HOME.lat, [], []]);
+  assert.equal((await vol.ok('GET', w.url)).case.name, '');
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: id, role: null });
+  assert.equal((await mum.ok('GET', w.url)).case.name, '');
+});
+
+test('a database from before the close relatives keeps its roles', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'search-together-')), file = path.join(dir, 'db.sqlite');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let db = openDb(file);
+  db.insert('users', { id: 'u', num: 1, t: 0 });
+  db.insert('cases', { id: 'c', name: 'x', seen_at: 0, seen_lat: 0, seen_lng: 0, t: 0 });
+  db.close();
+  const old = new DatabaseSync(file);
+  old.exec("DROP TABLE roles; CREATE TABLE roles(case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('admin','moderator','trusted','pending','blocked')), PRIMARY KEY(case_id, user_id)); INSERT INTO roles VALUES('c','u','trusted')");
+  old.close();
+  for (let i = 0; i < 2; i++) { db = openDb(file); assert.equal(db.get('SELECT role FROM roles').role, i ? 'family' : 'trusted'); db.run("UPDATE roles SET role='family'"); db.close(); }
 });
 
 test('the home page counts everybody found so far, also after the search is deleted', async (t) => {

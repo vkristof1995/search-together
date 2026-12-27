@@ -191,7 +191,7 @@ class Model(private val app: Application) {
                 "reset" -> { reset = code; asking = Ask.RESET; return@attempt }
                 "device" -> if (walk != null) return@attempt else Offer(code, t("Sign in on this device"), t("You’ll use the same profile that created the link."), t("Join"))
                 "operator" -> Offer(code, t("Invitation"), t("You will be an operator of this site, with access to every search."), t("Accept"), true)
-                "invite" -> Offer(code, t("Invitation"), t("You will be {role} in the search for {name}.", "role" to t(when (link.role) { "trusted" -> "approved volunteer"; "moderator" -> "moderator"; else -> "admin" }), "name" to link.case_name), t("Accept"), link.role != "trusted")
+                "invite" -> Offer(code, t("Invitation"), t("You will be {role} in the search for {name}.", "role" to t(when (link.role) { "trusted" -> "approved volunteer"; "family" -> "close relative"; "moderator" -> "moderator"; else -> "admin" }), "name" to link.case_name), t("Accept"), link.role != "trusted" && link.role != "family")
                 else -> { accept(code); return@attempt }
             }
         }

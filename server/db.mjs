@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS links(
   case_id TEXT REFERENCES cases(id) ON DELETE CASCADE, role TEXT, email TEXT, t INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS roles(
   case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
-  role TEXT NOT NULL CHECK(role IN ('admin','moderator','trusted','pending','blocked')), PRIMARY KEY(case_id, user_id));
+  role TEXT NOT NULL CHECK(role IN ('admin','moderator','family','trusted','pending','blocked')), PRIMARY KEY(case_id, user_id));
 CREATE TABLE IF NOT EXISTS resources(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, kind TEXT NOT NULL,
   title TEXT NOT NULL, value TEXT NOT NULL, staff INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL);
@@ -94,6 +94,11 @@ export function openDb(file) {
   db.exec(SCHEMA);
   for (const [table, col, type] of ADDED) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
+  }
+  // The list of roles is part of the table, so an older table has to be copied into a new one.
+  const roles = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='roles'").get().sql;
+  if (!roles.includes("'family'")) {
+    db.exec(`BEGIN; ALTER TABLE roles RENAME TO roles_old; ${roles.replace("'trusted'", "'family','trusted'")}; INSERT INTO roles SELECT * FROM roles_old; DROP TABLE roles_old; COMMIT`);
   }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email)');
   const cache = new Map();

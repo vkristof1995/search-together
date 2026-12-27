@@ -58,7 +58,7 @@ The terms themselves are the pages `/terms` and `/privacy`.
 | `POST /api/cases/:id/join` | Ask to be approved, in a protected search |
 | `GET /api/cases/:id/stream` | Live updates, see below |
 
-`GET /api/cases/:id` returns `case`, `role` (`admin`, `moderator`, `trusted`, `pending`, `blocked` or `null`), `can` (what this person may see: `details`, `place`, `health`, `people`, `ground`, `reports`, `chat`), `pins`, `areas`, `tasks`, `grounds`, `offers`, `resources`, `messages`, `team`, `stats`, `settings`, and `mine`: ids of my running walks. **Build the screen from `can`, never from guesses**: the server has already removed what must not be seen. With `case.vague` the place is only a rounded area; never draw it as an exact point. A closed search may have an empty name.
+`GET /api/cases/:id` returns `case`, `role` (`admin`, `moderator`, `family`, `trusted`, `pending`, `blocked` or `null`), `can` (what this person may see: `details`, `place`, `health`, `people`, `ground`, `reports`, `chat`), `pins`, `areas`, `tasks`, `grounds`, `offers`, `resources`, `messages`, `team`, `stats`, `settings`, and `mine`: ids of my running walks. **Build the screen from `can`, never from guesses**: the server has already removed what must not be seen. With `case.vague` the place is only a rounded area; never draw it as an exact point. A closed search may have an empty name.
 
 A person who opened the link of one search (`/s/:id`) sees that search only, without a way to the list. This is on purpose: people must not mix up the searches.
 

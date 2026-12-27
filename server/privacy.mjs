@@ -15,12 +15,14 @@ export const settingsOf = (c, preset) => ({ ...PRESETS[preset], ...JSON.parse(c.
 export const levelOf = (user, role) => {
   if (role === 'admin' || role === 'moderator') return 3;
   if (!user || role === 'blocked') return 0;
-  return role === 'trusted' ? 2 : 1;
+  return role === 'trusted' || role === 'family' ? 2 : 1;
 };
-export function access(c, level, preset) {
+// Close relatives know who is missing, and from where: they always see that, also after the search was closed.
+export function access(c, level, preset, family = false) {
   const s = settingsOf(c, preset), over = c.status !== 'active' && s.hide_closed;
   const can = { review: s.review, details: !over || level === 3 };
   for (const k of LEVELS) can[k] = level >= (over ? 3 : Math.max(s[k], REVEALS_PLACE.includes(k) ? s.place : 0, k === 'chat' ? 1 : 0));
+  if (family) can.details = can.place = can.health = true;
   return can;
 }
 // The case as a person with this access may see it. Without access to the place, only a ~5 km area is given.

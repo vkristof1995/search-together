@@ -25,7 +25,7 @@ import org.maplibre.android.geometry.LatLng
 private val pinNames = mapOf("sighting" to "Sighting", "clue" to "Clue, object", "camera" to "Camera", "building" to "Checked building", "danger" to "Danger", "meeting" to "Meeting point", "other" to "Other", "sos" to "Needs help", "found" to "Found?")
 private val pinStates = mapOf("open" to "To be checked", "verified" to "Confirmed", "rejected" to "Ruled out", "done" to "Settled")
 private val pinIcons = mapOf("sighting" to Icons.Default.Visibility, "clue" to Icons.Default.Search, "camera" to Icons.Default.Videocam, "building" to Icons.Default.Home, "danger" to Icons.Default.Warning, "meeting" to Icons.Default.Flag, "sos" to Icons.Default.Sos, "found" to Icons.Default.Favorite)
-private val roleNames = mapOf("admin" to "Admin", "moderator" to "Moderator", "trusted" to "Approved volunteer", "pending" to "Asking to join", "blocked" to "Banned")
+private val roleNames = mapOf("admin" to "Admin", "moderator" to "Moderator", "family" to "Close relative", "trusted" to "Approved volunteer", "pending" to "Asking to join", "blocked" to "Banned")
 
 @Serializable private data class Weather(val temp: Double, val min: Double, val sunset: String)
 @Serializable private data class Forecast(val weather: Weather? = null)
@@ -219,7 +219,7 @@ fun LazyListScope.people(live: Live, desk: Desk) {
 @Composable private fun RoleMenu(live: Live, id: String, current: String?, account: Boolean) {
     val model = LocalModel.current; val admin = live.role == "admin"; val team = current == "admin" || current == "moderator"
     var open by remember { mutableStateOf(false) }; var banning by remember { mutableStateOf(false) }
-    if (!admin && team) return
+    if (!admin && (team || current == "family")) return
     Box {
         IconButton({ open = true }) { Icon(Icons.Default.MoreVert, t("Change role")) }
         DropdownMenu(open, { open = false }) {
@@ -227,6 +227,7 @@ fun LazyListScope.people(live: Live, desk: Desk) {
             if (admin) {
                 if (current != "admin") line("Make admin", "admin", account)
                 if (current != "moderator") line("Make moderator", "moderator", account)
+                if (current != "family") line("Mark as close relative", "family")
                 if (!account) Hint(t("They can only join the team once they have registered."), Modifier.padding(horizontal = 12.dp).widthIn(max = 240.dp))
             }
             if (current != "trusted" && !team) line("Approve as volunteer", "trusted")
@@ -240,6 +241,7 @@ fun LazyListScope.people(live: Live, desk: Desk) {
 @Serializable private data class Pending(val id: String, val role: String, val name: String, val expires: Double)
 @Serializable private data class Made(val code: String? = null)
 private val hints = mapOf("volunteer" to "Anyone can use it, as often as needed.", "trusted" to "Sees protected details too. A whole group can use it for 7 days, so only send it to people you trust.",
+    "family" to "Always sees the exact place and the health details, also after the search is closed. For one person, within 7 days.",
     "moderator" to "Edits details and checks reports. For one person, within 7 days.", "admin" to "Manages everything, including the team. For one person, within 7 days.")
 
 /** Access by link, for people with or without an account. The server ties the role to the link. */
@@ -253,7 +255,7 @@ private val hints = mapOf("volunteer" to "Anyone can use it, as often as needed.
     if (mailing) Prompt(t("E-mail"), t("E-mail"), "", t("Send"), close = { mailing = false }) { to -> val r = role; model.launch { if (act("POST", "invites") { put("role", r); put("email", to) }) { toast = t("Invitation sent"); load() } } }
     Page(t("Invite"), close) { padding ->
         Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 16.dp)) {
-            for (r in if (live.role == "admin") listOf("volunteer", "trusted", "moderator", "admin") else listOf("volunteer", "trusted"))
+            for (r in if (live.role == "admin") listOf("volunteer", "trusted", "family", "moderator", "admin") else listOf("volunteer", "trusted"))
                 Item({ Text(t(roleNames[r] ?: "Volunteer")) }, Modifier.clickable { role = r }, supportingContent = { Text(t(hints[r]!!)) }, leadingContent = { RadioButton(r == role, { role = r }) })
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             val url = links[role]

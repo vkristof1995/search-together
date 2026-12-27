@@ -19,6 +19,7 @@ Levels: everyone · joined volunteers · **approved** volunteers · the team.
 
 Each line can be changed on its own. The operator can choose the preset for new searches with `PRIVACY=open|balanced|protected`.
 
+- **Close relatives** see what approved volunteers see, and always the exact place and the health details, also after the search is closed. Only admins can give this role. Relatives do not see phone numbers or what is meant for the team, and news of somebody found reaches them through the team, not the app.
 - **Anyone can join, even anonymously.** "Joined" is therefore not protection. Only "approved" and "team" keep a determined stranger out.
 - Whatever would reveal the place (searchers, covered ground, reports, chat) is never more visible than the place itself. Others see a rounded area of about 5 km.
 - Name, photo, clothing and description are always public while the search is active: that is the poster.

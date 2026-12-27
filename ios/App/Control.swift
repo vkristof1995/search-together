@@ -11,7 +11,7 @@ enum Section_: String, CaseIterable, Identifiable {
 }
 
 func open(_ phone: String) -> URL? { URL(string: "tel:\(phone.filter { $0.isNumber || $0 == "+" })") }
-let roleNames = ["admin": "Admin", "moderator": "Moderator", "trusted": "Approved volunteer", "pending": "Asking to join", "blocked": "Banned"]
+let roleNames = ["admin": "Admin", "moderator": "Moderator", "family": "Close relative", "trusted": "Approved volunteer", "pending": "Asking to join", "blocked": "Banned"]
 
 struct PinLook {
     static let names = ["sighting": "Sighting", "clue": "Clue, object", "camera": "Camera", "building": "Checked building", "danger": "Danger", "meeting": "Meeting point", "other": "Other", "sos": "Needs help", "found": "Found?"]
@@ -280,13 +280,14 @@ struct RoleMenu: View {
     @State private var banning = false
     var body: some View {
         let admin = live.role == "admin", team = current == "admin" || current == "moderator"
-        if admin || !team {
+        if admin || !(team || current == "family") {
             Menu {
                 if admin {
                     Section(account ? "" : t("They can only join the team once they have registered.")) {
                         if current != "admin" { Button(t("Make admin"), systemImage: "key") { set(id, "admin") }.disabled(!account) }
                         if current != "moderator" { Button(t("Make moderator"), systemImage: "person.badge.shield.checkmark") { set(id, "moderator") }.disabled(!account) }
                     }
+                    if current != "family" { Button(t("Mark as close relative"), systemImage: "heart") { set(id, "family") } }
                 }
                 if current != "trusted", !team { Button(t("Approve as volunteer"), systemImage: "checkmark") { set(id, "trusted") } }
                 if current != nil { Button(current == "blocked" ? t("Lift the ban") : t("Make regular volunteer"), systemImage: "person") { set(id, nil) } }
@@ -309,13 +310,14 @@ struct Invite: View {
     private struct Pending: Decodable, Identifiable { let id, role, name: String; let expires: Double }
     private struct Made: Decodable { let code: String? }
     private static let hints = ["volunteer": "Anyone can use it, as often as needed.", "trusted": "Sees protected details too. A whole group can use it for 7 days, so only send it to people you trust.",
+                                "family": "Always sees the exact place and the health details, also after the search is closed. For one person, within 7 days.",
                                 "moderator": "Edits details and checks reports. For one person, within 7 days.", "admin": "Manages everything, including the team. For one person, within 7 days."]
     var body: some View {
         Page(title: t("Invite")) {
             Form {
                 Section {
                     Picker(t("As"), selection: $role) {
-                        ForEach(model.live?.role == "admin" ? ["volunteer", "trusted", "moderator", "admin"] : ["volunteer", "trusted"], id: \.self) { Text(t(roleNames[$0] ?? "Volunteer")).tag($0) }
+                        ForEach(model.live?.role == "admin" ? ["volunteer", "trusted", "family", "moderator", "admin"] : ["volunteer", "trusted"], id: \.self) { Text(t(roleNames[$0] ?? "Volunteer")).tag($0) }
                     }
                 } footer: { Text(t(Self.hints[role]!)) }
                 Section {

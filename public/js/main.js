@@ -476,9 +476,9 @@ async function acceptLink(code) {
     if (!await D.confirmBox(t('Invitation'), t('You will be an operator of this site, with access to every search.'), t('Accept'))) return null;
     if (!await needAccount(t('Operators need an account.'))) return null;
   } else if (l.kind === 'invite') {
-    const role = { admin: 'admin', moderator: t('moderator'), trusted: t('approved volunteer') }[l.role];
+    const role = { admin: 'admin', moderator: t('moderator'), family: t('close relative'), trusted: t('approved volunteer') }[l.role];
     if (!await D.confirmBox(t('Invitation'), t('You will be {role} in the search for {name}.', { role, name: l.case_name }), t('Accept'))) return null;
-    if (!await (l.role === 'trusted' ? needMe(t('Choose how the team sees you.')) : needAccount(t('Members of the team need an account.')))) return null;
+    if (!await (l.role === 'trusted' || l.role === 'family' ? needMe(t('Choose how the team sees you.')) : needAccount(t('Members of the team need an account.')))) return null;
   }
   const r = await api('POST', `/api/links/${code}`);
   await refreshMe();

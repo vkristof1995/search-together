@@ -26,7 +26,7 @@ const CSP = `default-src 'self'; img-src 'self' data: blob: ${TILES}; style-src 
 
 export const PIN_TYPES = ['sighting', 'clue', 'danger', 'camera', 'building', 'meeting', 'other', 'sos', 'found'];
 const SAFETY = ['danger', 'meeting', 'sos']; // shown at once, without waiting for the team
-const RANK = { pending: 1, trusted: 2, moderator: 3, admin: 4 };
+const RANK = { pending: 1, trusted: 2, family: 3, moderator: 4, admin: 5 };
 const LIVE_MS = 3 * 60_000; // until then someone counts as searching right now
 const LOST_MS = 3 * 3600_000; // until then we show where their signal was lost
 
@@ -74,6 +74,7 @@ export const TERMS = '2026-12-27';
 const IDLE_MS = 365 * DAY; // a device not used for this long is signed out
 const QUIET = 2;
 const isStaff = (role) => role === 'admin' || role === 'moderator';
+const byAdmin = (role) => isStaff(role) || role === 'family'; // only admins give and take these
 
 export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, lan = null, now = Date.now, weather = fetchWeather, limits = true, backups = false, operator = {} }) {
   if (!PRESETS[privacy]) throw new Error(`Unknown privacy preset: ${privacy}`);
@@ -164,7 +165,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const write = (s, chunk) => { if (s.res.writableLength > MAX_BACKLOG) s.res.destroy(); else s.res.write(chunk); };
   const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   const push = (s, event, data) => write(s, frame(event, data));
-  const canSee = (c, user, role) => access(c, levelOf(user, role), privacy);
+  const canSee = (c, user, role) => access(c, levelOf(user, role), privacy, role === 'family');
   // Who is behind a connection is remembered until somebody's profile, rights or a search changes.
   const audience = (s) => {
     if (s.epoch !== db.epoch()) {
@@ -818,8 +819,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
 
   // team
   on('POST', '/api/cases/:cid/invites', { staff: true }, async ({ c, user, role: mine, body }) => {
-    const role = oneOf(body.role, ['admin', 'moderator', 'trusted', 'volunteer'], 'role');
-    need(mine === 'admin' || !isStaff(role), 'Admin rights needed', 403);
+    const role = oneOf(body.role, ['admin', 'moderator', 'family', 'trusted', 'volunteer'], 'role');
+    need(mine === 'admin' || !byAdmin(role), 'Admin rights needed', 403);
     const to = body.email === undefined ? null : emailOf(body.email);
     if (to) {
       need(mail, 'This site can’t send e-mail', 409);
@@ -846,18 +847,18 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   on('DELETE', '/api/cases/:cid/invites/:xid', { staff: true }, ({ c, p, user, role }) => {
     const l = db.get('SELECT * FROM links WHERE code=? AND case_id=?', p.xid, c.id);
     need(l, 'It is already gone', 404);
-    need(role === 'admin' || !isStaff(l.role), 'Admin rights needed', 403);
+    need(role === 'admin' || !byAdmin(l.role), 'Admin rights needed', 403);
     db.run('DELETE FROM links WHERE code=?', l.code);
     log(c.id, user, 'withdrew an invitation: {detail}', l.role);
   });
   on('POST', '/api/cases/:cid/roles', { staff: true }, ({ c, user, role, body }) => {
-    const next = oneOf(body.role ?? null, ['admin', 'moderator', 'trusted', 'blocked', null], 'role');
+    const next = oneOf(body.role ?? null, ['admin', 'moderator', 'family', 'trusted', 'blocked', null], 'role');
     const target = db.get('SELECT id, email, admin FROM users WHERE id=?', String(body.user_id));
     need(target, 'No such person', 404);
     need(!isStaff(next) || target.email || target.admin, 'They have to create an account first', 409);
     const cur = db.get('SELECT role FROM roles WHERE case_id=? AND user_id=?', c.id, target.id)?.role ?? null;
     // Moderators can only ban or readmit volunteers; the team is managed by admins.
-    need(role === 'admin' || (!isStaff(cur) && !isStaff(next)), 'Only an admin of this search can do this', 403);
+    need(role === 'admin' || (!byAdmin(cur) && !byAdmin(next)), 'Only an admin of this search can do this', 403);
     if (cur === 'admin' && next !== 'admin') {
       need(db.get("SELECT COUNT(*) n FROM roles WHERE case_id=? AND role='admin'", c.id).n > 1, 'At least one admin has to remain');
     }
@@ -865,7 +866,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     else db.run('DELETE FROM roles WHERE case_id=? AND user_id=?', c.id, target.id);
     if (!isStaff(next)) db.run('DELETE FROM links WHERE case_id=? AND user_id=?', c.id, target.id); // their invitations go too
     if (next === 'blocked') stopSessions(c.id, target.id);
-    log(c.id, user, { admin: 'made admin', moderator: 'made moderator', trusted: 'approved as volunteer', blocked: 'banned' }[next] ?? 'made regular volunteer', '', target.id);
+    log(c.id, user, { admin: 'made admin', moderator: 'made moderator', family: 'marked as close relative', trusted: 'approved as volunteer', blocked: 'banned' }[next] ?? 'made regular volunteer', '', target.id);
     changed(c.id, 'team');
     moved(c.id);
     roleChanged(c.id, target.id);
