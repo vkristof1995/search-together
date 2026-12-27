@@ -8,6 +8,17 @@ private func live() throws -> Live {
     return try Live(whole: Data(whole.utf8), cells: Data("[[10,20,2,123]]".utf8), searchers: Data(people.utf8))
 }
 
+@Test func readsTheTeamAndHowMuchOfAnAreaIsCovered() throws {
+    var l = try live()
+    #expect(!l.staff && l.team.isEmpty)
+    try l.apply("team", Data(#"[{"user_id":"u","role":"moderator","name":"B","avatar":null,"phone":null,"account":1}]"#.utf8))
+    try l.apply("offers", Data(#"[{"id":"o","text":"dog","phone":"1","status":"open","name":"C","avatar":null,"lat":47,"lng":19,"t":1,"mine":false}]"#.utf8))
+    #expect(l.team[0].role == "moderator" && l.offers[0].text == "dog")
+    let square = [[47.501, 19.0], [47.501, 19.002], [47.5, 19.002], [47.5, 19.0]], middle = Geo.cell(47.5005, 19.001)
+    #expect(Geo.coverage(square) { _ in true } == 1 && Geo.coverage(square) { _ in false } == 0)
+    #expect(abs(Geo.coverage(square) { $0.x < middle.x } - 0.5) < 0.1)
+}
+
 @Test func appliesMovementAndSquares() throws {
     var l = try live()
     try l.apply("moved", Data(#"{"t":9,"set":[],"gone":[2],"origin":[4750000,1905000],"at":[1,10,-20,42]}"#.utf8))

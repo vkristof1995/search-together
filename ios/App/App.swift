@@ -11,7 +11,8 @@ import SwiftUI
                 .environment(model)
                 .environment(\.locale, Texts.locale)
                 .onOpenURL { model.opened($0) }
-                .sheet(item: $model.asking) { ask in Group { switch ask { case .join: Join(); case .terms: Terms() } }.environment(model) }
+                .sheet(item: $model.asking) { ask in Group { switch ask { case .join: Join(); case .terms: Terms()
+                    case .register: NavigationStack { Account(register: true, note: t("Create an account first, then the invitation is used by itself.")) { model.asking = nil }.toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { model.asking = nil } } } } } }.environment(model) }
                 .overlay(alignment: .top) { Toast().environment(model) }
         }
         .onChange(of: phase, initial: true) { _, now in
@@ -162,13 +163,16 @@ struct Terms: View {
 
 struct Account: View {
     @Environment(Model.self) private var model
-    let register: Bool, done: () -> Void
+    let register: Bool
+    var note: String?
+    let done: () -> Void
     @State private var name = ""
     @State private var email = ""
     @State private var password = ""
     @State private var accepted = false
     var body: some View {
         Form {
+            if let note { Text(note) }
             if register { TextField(t("Your name"), text: $name).textContentType(.name) }
             TextField(t("E-mail"), text: $email).textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
             SecureField(t("Password"), text: $password).textContentType(register ? .newPassword : .password)
@@ -204,6 +208,11 @@ struct Profile: View {
                 } else {
                     Section { Button(t("Join")) { dismiss(); model.asking = .join }; NavigationLink(t("Sign in")) { Account(register: false) { dismiss() } } }
                 }
+                Section {
+                    PasteButton(payloadType: String.self) { list in
+                        Task { @MainActor in if model.use(list.first ?? "") { dismiss() } else { model.toast = t("This is not an invitation link.") } }
+                    }
+                } header: { Text(t("I have an invitation")) } footer: { Text(t("Copy the link you received, then paste it here.")) }
                 Section { TermsLinks() }
             }
             .navigationTitle(t("Profile")).navigationBarTitleDisplayMode(.inline)

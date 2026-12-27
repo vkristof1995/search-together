@@ -56,6 +56,32 @@ public enum Geo {
         return out
     }
 
+    static func inside(_ lat: Double, _ lng: Double, _ poly: [[Double]]) -> Bool {
+        var inside = false, j = poly.count - 1
+        for i in poly.indices {
+            let (yi, xi, yj, xj) = (poly[i][0], poly[i][1], poly[j][0], poly[j][1])
+            if (yi > lat) != (yj > lat), lng < (xj - xi) * (lat - yi) / (yj - yi) + xi { inside.toggle() }
+            j = i
+        }
+        return inside
+    }
+    /// Share of the polygon that has been covered, 0 to 1.
+    public static func coverage(_ poly: [[Double]], _ covered: (Cell) -> Bool) -> Double {
+        guard poly.count > 2, poly.allSatisfy({ $0.count == 2 }) else { return 0 }
+        let lats = poly.map { $0[0] }, lngs = poly.map { $0[1] }
+        let a = cell(lats.max()!, lngs.min()!), b = cell(lats.min()!, lngs.max()!)
+        var all = 0, done = 0
+        for y in a.y...b.y {
+            for x in a.x...b.x {
+                let c = center(Double(x), Double(y))
+                guard inside(c.lat, c.lng, poly) else { continue }
+                all += 1
+                if covered(Cell(x, y)) { done += 1 }
+            }
+        }
+        return all == 0 ? 0 : Double(done) / Double(all)
+    }
+
     /// Which squares count as searched, given two consecutive GPS points.
     public static func searchedCells(_ prev: Fix?, _ next: Fix, _ mode: Mode) -> [Cell] {
         guard let prev, prev.acc <= maxAcc, next.acc <= maxAcc else { return [] }

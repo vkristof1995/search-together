@@ -18,6 +18,8 @@ import SwiftUI
     var online = true
     var toast: String?
     var asking: Ask?
+    /// An invitation that waits until the person has a name or an account.
+    private var invitation: String?
 
     // recording
     private(set) var walk: Walk?
@@ -31,7 +33,7 @@ import SwiftUI
     private var lastUpload = 0.0
     private var stream: Task<Void, Never>?
 
-    enum Ask: Identifiable { case join, terms; var id: Self { self } }
+    enum Ask: Identifiable { case join, terms, register; var id: Self { self } }
     var joined: Bool { me?.id != nil }
 
     init() {
@@ -76,7 +78,9 @@ import SwiftUI
         loaded = true
     }
     func join(name: String, anonymous: Bool, phone: String) async -> Bool {
-        await attempt { me = try server.decode(await server.post("/api/me", ["name": anonymous ? "" : name, "anon": anonymous, "phone": phone, "terms": terms])) }
+        let ok = await attempt { me = try server.decode(await server.post("/api/me", ["name": anonymous ? "" : name, "anon": anonymous, "phone": phone, "terms": terms])) }
+        if ok { continueInvitation() }
+        return ok
     }
     func acceptTerms() async -> Bool {
         await attempt {
@@ -87,6 +91,7 @@ import SwiftUI
     }
     func account(_ path: String, _ body: [String: any Sendable]) async -> Bool {
         let ok = await attempt { me = try server.decode(await server.post(path, body.merging(["terms": terms]) { a, _ in a })) }
+        if ok { continueInvitation() }
         if ok, let caseId { open(caseId) }
         return ok
     }
@@ -118,11 +123,22 @@ import SwiftUI
     }
     private func useLink(_ code: String) async {
         struct Used: Decodable { let case_id: String? }
-        await attempt {
+        invitation = nil
+        do {
             let u: Used = try server.decode(await server.post("/api/links/\(code)"))
             await refresh()
             if let id = u.case_id { solo = true; open(id) }
-        }
+        } catch let e as APIError where e.code == 401 || (e.code == 403 && e.message == "Create an account first") {
+            invitation = code
+            asking = e.code == 401 ? .join : .register
+        } catch { say(error) }
+    }
+    private func continueInvitation() { if let code = invitation { Task { await useLink(code) } } }
+    /// Accepts the address of a search or an invitation, as it was copied from a message.
+    func use(_ text: String) -> Bool {
+        guard let r = text.firstMatch(of: /\/(s|join)\/([\w-]+)/) else { return false }
+        if r.1 == "s" { solo = true; open(String(r.2)) } else { let code = String(r.2); Task { await useLink(code) } }
+        return true
     }
 
     private func load(_ id: String) async throws -> Live {
@@ -168,6 +184,11 @@ import SwiftUI
         return (r, cells)
     }
 
+    /// Something an organiser does to the open search. The change comes back through the event stream.
+    @discardableResult func act(_ method: String, _ path: String, _ body: [String: any Sendable] = [:]) async -> Bool {
+        guard let caseId else { return false }
+        return await attempt { try await server.post("/api/cases/\(caseId)/\(path)", body, method: method) }
+    }
     func change(_ kind: String, _ id: String, _ status: String) async {
         guard let caseId else { return }
         await attempt { try await server.post("/api/cases/\(caseId)/\(kind)/\(id)", ["status": status], method: "PATCH") }

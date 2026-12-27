@@ -15,37 +15,34 @@ struct Search: View {
 
     /// Enough room for the panel beside the map: iPad, Mac, an unfolded Duo, a phone on its side. Decided by the window, not the device.
     private var wide: Bool { size.width >= 600 }
-    private let side = 360.0
+    /// A half-open Duo stands like a book: the panel ends at the fold.
+    private var side: Double { halfOpen && size.width > size.height ? size.width / 2 - 20 : min(400, max(340, size.width * 0.32)) }
 
-    enum Sheet: String, Identifiable { case details, start, report, sos, found, chat, jobs, offer; var id: Self { self } }
+    @State private var section = Section_.details
+    @State private var chat = false
+    @State private var focus: MapView.Focus?
+    @State private var pin: Pin?
+    @State private var draft: [CLLocationCoordinate2D]?
+    @State private var naming = false
+    @State private var noticing = false
+    @State private var text = ""
+    @State private var halfOpen = false
+
+    enum Sheet: String, Identifiable { case details, start, report, sos, found, chat, jobs, offer, control, invite, log; var id: Self { self } }
 
     var body: some View {
         NavigationStack {
             Group {
-                if let live = model.live {
-                    MapView(live: live, me: model.position, photo: photo, satellite: satellite, follow: follow, showJobs: wide || sheet == .jobs || model.walk != nil,
-                            covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: panelHeight, right: 0)).ignoresSafeArea()
-                        .accessibilityLabel(t("Map"))
-                        .task(id: live.info.photo) { await loadPhoto(live.info.photo) }
-                        .overlay(alignment: .bottom) {
-                            if !wide { panel(live).padding(18).glass(32).padding(.horizontal, 10).frame(maxWidth: 560).onGeometryChange(for: Double.self) { $0.size.height } action: { panelHeight = $0 } }
-                        }
-                        .overlay(alignment: .leading) { if wide { sidePanel(live) } }
-                } else if model.online { ProgressView() }
+                if let live = model.live { map(live) }
+                else if model.online { ProgressView() }
                 else { ContentUnavailableView(t("No internet connection"), systemImage: "wifi.slash") }
             }
-            .toolbar {
-                if !model.solo && model.walk == nil {
-                    ToolbarItem(placement: .topBarLeading) { Button(t("Back"), systemImage: "chevron.backward") { model.leave() } }
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button(satellite ? t("Map") : t("Satellite"), systemImage: satellite ? "map" : "globe.europe.africa") { satellite.toggle() }.keyboardShortcut("k")
-                    if model.position != nil { Button(t("On map"), systemImage: "location") { follow += 1 }.keyboardShortcut("l") }
-                }
-            }
+            .toolbar { tools }
             .toolbarBackground(.hidden, for: .navigationBar)
         }
+        .inspector(isPresented: Binding { chat && roomy } set: { chat = $0 }) { ChatView().inspectorColumnWidth(min: 280, ideal: 340, max: 420) }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        .modifier(Hinge(halfOpen: $halfOpen))
         .sheet(item: $sheet) { s in
             Group {
                 switch s {
@@ -54,16 +51,104 @@ struct Search: View {
                 case .report: Report(type: nil)
                 case .sos: Report(type: "sos")
                 case .found: Report(type: "found")
-                case .chat: Chat()
-                case .jobs: Jobs()
+                case .chat: Page(title: t("Chat")) { ChatView() }
+                case .jobs: Page(title: t("Tasks")) { if let live = model.live { List { JobRows(live: live) } } }.presentationDetents([.medium, .large])
                 case .offer: Offer()
+                case .control: control
+                case .invite: Invite()
+                case .log: LogPage()
                 }
             }.environment(model)
         }
+        .sheet(item: $pin) { p in ReportCard(id: p.id) { focus = .init(at: [$0]) }.environment(model).presentationDetents([.medium, .large]) }
         .confirmationDialog(t("Finish searching?"), isPresented: $finishing, titleVisibility: .visible) {
             Button(t("Finish"), role: .destructive) { Task { await model.finish() } }
             Button(t("Cancel"), role: .cancel) {}
         } message: { Text(t("Your location disappears from the map, the covered strip stays.")) }
+        .alert(t("New area"), isPresented: $naming) {
+            TextField(t("Area name"), text: $text)
+            Button(t("Save")) {
+                let corners = (draft ?? []).map { [$0.latitude, $0.longitude] }, name = text
+                Task { if await model.act("POST", "areas", ["name": name, "polygon": corners]) { draft = nil } }
+            }
+            Button(t("Cancel"), role: .cancel) {}
+        }
+        .alert(t("Announcement"), isPresented: $noticing) {
+            TextField(t("Announcement"), text: $text, axis: .vertical)
+            Button(t("Save")) { let x = text; Task { await model.act("PATCH", "", ["notice": x]) } }
+            Button(t("Cancel"), role: .cancel) {}
+        }
+    }
+
+    /// Room for the chat as a third column.
+    private var roomy: Bool { size.width >= 1000 }
+
+    private func map(_ live: Live) -> some View {
+        MapView(live: live, me: model.position, photo: photo, satellite: satellite, follow: follow, showJobs: wide || sheet == .jobs || model.walk != nil || draft != nil,
+                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: panelHeight, right: 0),
+                focus: focus, draft: draft ?? [], onTap: draft == nil ? nil : { draft?.append($0) }, onPin: { id in pin = live.pins.first { $0.id == id } })
+            .ignoresSafeArea()
+            .accessibilityLabel(t("Map"))
+            .task(id: live.info.photo) { await loadPhoto(live.info.photo) }
+            .overlay(alignment: .bottom) {
+                Group {
+                    if let draft { drawing(draft) } else if !wide { panel(live).padding(18).glass(32) }
+                }.padding(.horizontal, 10).frame(maxWidth: 560).onGeometryChange(for: Double.self) { $0.size.height } action: { panelHeight = $0 }
+                    .padding(.leading, wide ? side + 10 : 0).padding(.bottom, wide ? 10 : 0)
+            }
+            .overlay(alignment: .leading) { if wide { sidePanel(live) } }
+    }
+
+    @ToolbarContentBuilder private var tools: some ToolbarContent {
+        if !model.solo && model.walk == nil {
+            ToolbarItem(placement: .topBarLeading) { Button(t("Back"), systemImage: "chevron.backward") { model.leave() } }
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button(satellite ? t("Map") : t("Satellite"), systemImage: satellite ? "map" : "globe.europe.africa") { satellite.toggle() }.keyboardShortcut("k")
+            if model.position != nil { Button(t("On map"), systemImage: "location") { follow += 1 }.keyboardShortcut("l") }
+            if roomy { Button(t("Chat"), systemImage: chat ? "bubble.right.fill" : "bubble.right") { chat.toggle() }.keyboardShortcut("j") }
+            if let live = model.live, live.staff {
+                Menu(t("Coordination"), systemImage: "person.2.badge.gearshape") {
+                    if !wide { Button(t("Coordination"), systemImage: "list.bullet") { if section == .details { section = .reports }; sheet = .control } }
+                    if live.info.status == "active" { Button(t("Draw an area on the map"), systemImage: "skew") { draft = [] }.keyboardShortcut("d") }
+                    Button(t("Announcement"), systemImage: "megaphone") { text = live.info.notice ?? ""; noticing = true }
+                    Button(t("Invite"), systemImage: "person.badge.plus") { sheet = .invite }.keyboardShortcut("i")
+                    Button(t("Log"), systemImage: "clock.arrow.circlepath") { sheet = .log }
+                }
+            }
+        }
+    }
+
+    private func drawing(_ corners: [CLLocationCoordinate2D]) -> some View {
+        VStack(spacing: 12) {
+            Text(corners.count < 3 ? t("Tap the corners of the area on the map.") : t("{n} corners. Save when the outline is complete.", ["n": corners.count])).font(.headline).multilineTextAlignment(.center)
+            HStack {
+                Button(t("Cancel")) { draft = nil }.keyboardShortcut(.cancelAction)
+                Button(t("Undo"), systemImage: "arrow.uturn.backward") { draft?.removeLast() }.disabled(corners.isEmpty).keyboardShortcut("z")
+                Spacer()
+                Button(t("Save")) { text = ""; naming = true }.buttonStyle(.borderedProminent).disabled(corners.count < 3)
+            }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+        }.padding(18).glass(32)
+    }
+
+    private var tabs: [Section_] { model.live?.staff == true ? Section_.allCases : [.details, .jobs] }
+    private var picker: some View { Picker("", selection: $section) { ForEach(tabs) { Text($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden() }
+    @ViewBuilder private func rows(_ live: Live) -> some View {
+        switch tabs.contains(section) ? section : .details {
+        case .details: DetailRows(live: live, reports: !live.staff, open: { sheet = $0 })
+        case .reports: ReportRows(live: live) { p in
+            if let lat = p.lat, let lng = p.lng { focus = .init(at: [.init(latitude: lat, longitude: lng)]) }
+            if sheet == nil { pin = p } else { sheet = nil; Task { try? await Task.sleep(for: .seconds(0.6)); pin = p } } // one sheet has to go before the next comes
+        }
+        case .jobs: JobRows(live: live, goTo: { p in sheet = nil; focus = .init(at: p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { sheet = nil; draft = [] })
+        case .people: PeopleRows(live: live, goTo: { sheet = nil; focus = .init(at: [$0]) }, invite: { sheet = .invite })
+        }
+    }
+    /// The same lists for an organiser with a phone.
+    private var control: some View {
+        Page(title: t("Coordination")) {
+            if let live = model.live { List { rows(live) }.safeAreaInset(edge: .top) { picker.padding(.horizontal).padding(.bottom, 8) } }
+        }
     }
 
     private func loadPhoto(_ name: String?) async {
@@ -72,11 +157,12 @@ struct Search: View {
     }
 
     private func sidePanel(_ live: Live) -> some View {
-        List {
-            Section { panel(live).padding(.top, 6).listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden) }
-            DetailRows(live: live, open: { sheet = $0 })
+        VStack(spacing: 0) {
+            panel(live).padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 12)
+            picker.padding(.horizontal, 14)
+            List { rows(live) }
+                .listStyle(.insetGrouped).scrollContentBackground(.hidden).contentMargins(.horizontal, 14, for: .scrollContent).contentMargins(.top, 12, for: .scrollContent)
         }
-        .scrollContentBackground(.hidden).contentMargins(.horizontal, 14, for: .scrollContent).contentMargins(.top, 12, for: .scrollContent)
         .clipShape(.rect(cornerRadius: 32)).frame(width: side).glass(32).padding(.leading, 10).padding(.bottom, 10)
     }
 
@@ -110,7 +196,7 @@ struct Search: View {
             if live.info.status == "active" {
                 HStack(alignment: .top) {
                     action("plus", t("Report"), nil, .report)
-                    action("bubble.left", t("Chat"), nil, .chat)
+                    if !(chat && roomy) { action("bubble.left", t("Chat"), nil, .chat) }
                     action("heart", t("Found"), .green, .found)
                     action("light.beacon.max", t("Help"), .red, .sos)
                 }
@@ -287,9 +373,9 @@ struct Details: View {
 
 struct DetailRows: View {
     @Environment(Model.self) private var model
-    let live: Live, open: (Search.Sheet) -> Void
-    private let names = ["sighting": "Sighting", "clue": "Clue, object", "camera": "Camera", "building": "Checked building", "danger": "Danger", "meeting": "Meeting point", "other": "Other", "sos": "Needs help", "found": "Found?"]
-    private let states = ["open": "To be checked", "verified": "Confirmed", "rejected": "Ruled out", "done": "Settled"]
+    let live: Live
+    var reports = true
+    let open: (Search.Sheet) -> Void
     var body: some View {
         let c = live.info
         if let n = c.notice, !n.isEmpty { Section { Label(n, systemImage: "megaphone.fill").font(.headline) } }
@@ -315,12 +401,12 @@ struct DetailRows: View {
                 Button { if model.joined { open(.offer) } else { model.asking = .join } } label: { Label(t("Offer other help"), systemImage: "hands.sparkles") }
             }
         }
-        if live.can.reports || live.pins.contains(where: { $0.mine == true }) {
+        if reports, live.can.reports || live.pins.contains(where: { $0.mine == true }) {
             Section(t("Reports")) {
                 if live.pins.isEmpty { Text(t("No reports yet")).foregroundStyle(.secondary) }
                 ForEach(live.pins) { p in
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack { Text(t(names[p.type] ?? "Other")).font(.headline); Spacer(); Text(t(states[p.status] ?? "")).font(.footnote).foregroundStyle(.secondary) }
+                        HStack { Text(t(PinLook.names[p.type] ?? "Other")).font(.headline); Spacer(); Text(t(PinLook.states[p.status] ?? "")).font(.footnote).foregroundStyle(.secondary) }
                         if let x = p.text, !x.isEmpty { Text(x) }
                         if let f = p.photo { AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 220).clipShape(.rect(cornerRadius: 12)) }
                         Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "")).font(.footnote).foregroundStyle(.secondary)
@@ -335,63 +421,57 @@ struct DetailRows: View {
     }
 }
 
-struct Jobs: View {
-    @Environment(Model.self) private var model
-    var body: some View {
-        Page(title: t("Tasks")) {
-            List {
-                if let live = model.live {
-                    if live.areas.isEmpty && live.tasks.isEmpty { ContentUnavailableView(t("No tasks"), systemImage: "checklist", description: Text(t("When the team posts one, you can take it on here."))) }
-                    ForEach(live.areas) { job("areas", $0) }
-                    ForEach(live.tasks) { job("tasks", $0) }
-                }
-            }
-        }.presentationDetents([.medium, .large])
-    }
-    private func job(_ kind: String, _ j: Job) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(j.name ?? j.text ?? "", systemImage: kind == "areas" ? "map" : "checkmark.circle").font(.headline)
-            if j.status == "done" { Text(t("Done")).foregroundStyle(.green) }
-            else if j.mine {
-                HStack { Button(t("Done")) { set(kind, j, "done") }.buttonStyle(.borderedProminent); Button(t("Give back")) { set(kind, j, "open") }.buttonStyle(.bordered) }
-            } else if j.status == "taken" { Text("\(t("Taken")) \(who(j.who))").foregroundStyle(.secondary) }
-            else { Button(t("I’ll take it")) { if model.joined { set(kind, j, "taken") } else { model.asking = .join } }.buttonStyle(.bordered) }
-        }.padding(.vertical, 4)
-    }
-    private func set(_ kind: String, _ j: Job, _ status: String) { Task { await model.change(kind, j.id, status) } }
-}
-
-struct Chat: View {
+struct ChatView: View {
     @Environment(Model.self) private var model
     @State private var text = ""
+    @State private var team = false
     var body: some View {
-        Page(title: t("Chat")) {
-            if model.live?.can.chat == true {
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        ForEach(model.live?.messages ?? []) { m in
-                            VStack(alignment: .leading, spacing: 3) {
-                                if !m.mine { Text(who(m.author)).font(.footnote.bold()).foregroundStyle(m.role == nil ? Color.secondary : .blue) }
-                                if let f = m.photo { AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 240).clipShape(.rect(cornerRadius: 12)) }
-                                if !m.text.isEmpty { Text(m.text) }
-                                Text(when(m.t)).font(.caption2).foregroundStyle(.secondary)
-                            }
-                            .padding(12).background(m.mine ? Color.blue.opacity(0.18) : Color.gray.opacity(0.15), in: .rect(cornerRadius: 18))
-                            .frame(maxWidth: .infinity, alignment: m.mine ? .trailing : .leading)
+        if let live = model.live, live.can.chat {
+            let list = live.messages.filter { $0.staff == (team && live.staff) }
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    ForEach(list) { m in
+                        VStack(alignment: .leading, spacing: 3) {
+                            if !m.mine { Text(who(m.author)).font(.footnote.bold()).foregroundStyle(m.role == nil ? Color.secondary : .accentColor) }
+                            if let f = m.photo { AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 240).clipShape(.rect(cornerRadius: 12)) }
+                            if !m.text.isEmpty { Text(m.text) }
+                            Text(when(m.t)).font(.caption2).foregroundStyle(.secondary)
                         }
-                    }.padding()
-                }
-                .defaultScrollAnchor(.bottom)
-                .overlay { if model.live?.messages.isEmpty != false { Text(t("No messages yet")).foregroundStyle(.secondary) } }
-                .safeAreaInset(edge: .bottom) {
-                    HStack {
-                        TextField(t("Message"), text: $text, axis: .vertical).lineLimit(1...5).padding(12).background(.quaternary, in: .rect(cornerRadius: 22))
-                        Button { let x = text; text = ""; Task { await model.send("messages", ["text": x]) } } label: { Image(systemName: "arrow.up.circle.fill").font(.largeTitle) }
-                            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityLabel(t("Send")).keyboardShortcut(.return)
-                    }.padding(10).background(.bar)
-                }
-            } else { ContentUnavailableView(t("The team has to approve you first"), systemImage: "bubble.left") }
-        }
+                        .padding(12).background(m.mine ? Color.accentColor.opacity(0.18) : Color.gray.opacity(0.15), in: .rect(cornerRadius: 18))
+                        .contextMenu {
+                            if !m.text.isEmpty { Button(t("Copy text"), systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text } }
+                            if m.mine || live.staff { Button(t("Delete message"), systemImage: "trash", role: .destructive) { Task { await model.act("DELETE", "messages/\(m.id)") } } }
+                        }
+                        .frame(maxWidth: .infinity, alignment: m.mine ? .trailing : .leading)
+                    }
+                }.padding()
+            }
+            .defaultScrollAnchor(.bottom)
+            .overlay { if list.isEmpty { Text(team ? t("Only the team can see this") : t("No messages yet")).foregroundStyle(.secondary) } }
+            .safeAreaInset(edge: .top) {
+                if live.staff { Picker("", selection: $team) { Text(t("Everyone")).tag(false); Text(t("Team")).tag(true) }.pickerStyle(.segmented).labelsHidden().padding(10).background(.bar) }
+            }
+            .safeAreaInset(edge: .bottom) {
+                HStack {
+                    TextField(t("Message"), text: $text, axis: .vertical).lineLimit(1...5).padding(12).background(.quaternary, in: .rect(cornerRadius: 22))
+                    Button {
+                        var body: [String: any Sendable] = ["text": text]
+                        if team && live.staff { body["staff"] = true }
+                        text = ""
+                        Task { await model.send("messages", body) }
+                    } label: { Image(systemName: "arrow.up.circle.fill").font(.largeTitle) }
+                        .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityLabel(t("Send")).keyboardShortcut(.return)
+                }.padding(10).background(.bar)
+            }
+        } else { ContentUnavailableView(t("The team has to approve you first"), systemImage: "bubble.left") }
+    }
+}
+
+/// Tells whether a folding phone is half open.
+struct Hinge: ViewModifier {
+    @Binding var halfOpen: Bool
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) { content.onHingeChange { _, now in halfOpen = now.hinge?.status == .partiallyOpen } } else { content }
     }
 }
 

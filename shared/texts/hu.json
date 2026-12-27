@@ -663,5 +663,11 @@
   "Location is off on this phone. Turn it on in Settings.": "A telefonon ki van kapcsolva a helymeghatározás. Kapcsold be a Beállításokban.",
   "Fewer": "Kevesebb",
   "I accept the terms and the privacy notice": "Elfogadom a feltételeket és az adatkezelési tájékoztatót",
-  "To add a photo to your report.": "Hogy fényképet tehess a bejelentésedhez."
+  "To add a photo to your report.": "Hogy fényképet tehess a bejelentésedhez.",
+  "Admin": "Admin",
+  "Create a link": "Link létrehozása",
+  "I have an invitation": "Meghívót kaptam",
+  "Copy the link you received, then paste it here.": "Másold ki a kapott linket, majd illeszd be ide.",
+  "This is not an invitation link.": "Ez nem meghívó link.",
+  "Create an account first, then the invitation is used by itself.": "Előbb hozz létre fiókot, utána a meghívó magától érvénybe lép."
 }

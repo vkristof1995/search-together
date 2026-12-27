@@ -1,0 +1,354 @@
+import CoreImage.CIFilterBuiltins
+import CoreLocation
+import SearchCore
+import SwiftUI
+
+/// The parts of a search that stand beside the map in a wide window, and in a sheet of their own for organisers on a phone.
+enum Section_: String, CaseIterable, Identifiable {
+    case details, reports, jobs, people
+    var id: Self { self }
+    var title: String { switch self { case .details: t("Details"); case .reports: t("Reports"); case .jobs: t("Tasks"); case .people: t("Helpers") } }
+}
+
+func open(_ phone: String) -> URL? { URL(string: "tel:\(phone.filter { $0.isNumber || $0 == "+" })") }
+let roleNames = ["admin": "Admin", "moderator": "Moderator", "trusted": "Approved volunteer", "pending": "Asking to join", "blocked": "Banned"]
+
+struct PinLook {
+    static let names = ["sighting": "Sighting", "clue": "Clue, object", "camera": "Camera", "building": "Checked building", "danger": "Danger", "meeting": "Meeting point", "other": "Other", "sos": "Needs help", "found": "Found?"]
+    static let icons = ["sighting": "eye", "clue": "magnifyingglass", "camera": "video", "building": "house", "danger": "exclamationmark.triangle", "meeting": "flag", "sos": "light.beacon.max", "found": "heart"]
+    static let states = ["open": "To be checked", "verified": "Confirmed", "rejected": "Ruled out", "done": "Settled"]
+}
+
+/// Reports for the organisers: what waits for a decision comes first.
+struct ReportRows: View {
+    let live: Live, show: (Pin) -> Void
+    var body: some View {
+        let waiting = live.pins.filter { $0.status == "open" }, rest = live.pins.filter { $0.status != "open" }
+        if live.pins.isEmpty { ContentUnavailableView(t("No reports yet"), systemImage: "flag") }
+        if !waiting.isEmpty { Section("\(t("To be checked")) · \(waiting.count)") { ForEach(waiting) { row($0) } } }
+        if !rest.isEmpty { Section { ForEach(rest) { row($0) } } }
+    }
+    private func row(_ p: Pin) -> some View {
+        Button { show(p) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: PinLook.icons[p.type] ?? "info.circle").font(.title3).foregroundStyle(p.type == "sos" ? Color(.red) : Color(.violet)).frame(width: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(p.text.flatMap { $0.isEmpty ? nil : $0 } ?? t(PinLook.names[p.type] ?? "Other")).lineLimit(2)
+                    Text("\(when(p.t)) · \(t(PinLook.states[p.status] ?? ""))").font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if p.photo != nil { Image(systemName: "photo").foregroundStyle(.secondary).accessibilityLabel(t("Photo")) }
+            }.contentShape(.rect)
+        }.buttonStyle(.plain).hoverEffect()
+    }
+}
+
+struct ReportCard: View {
+    @Environment(Model.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let id: String, goTo: (CLLocationCoordinate2D) -> Void
+    @State private var asking: Ask?
+    private enum Ask { case delete, tell }
+    var body: some View {
+        if let live = model.live, let p = live.pins.first(where: { $0.id == id }) {
+            Page(title: t(PinLook.names[p.type] ?? "Other")) {
+                List {
+                    if let f = p.photo {
+                        AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView().frame(maxWidth: .infinity, minHeight: 160) }.listRowInsets(EdgeInsets())
+                    }
+                    Section {
+                        if let x = p.text, !x.isEmpty { Text(x).font(.title3).textSelection(.enabled) }
+                        Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "") + " · \(t(PinLook.states[p.status] ?? ""))").foregroundStyle(.secondary)
+                        if p.quiet == true { Label(t("Only the organisers and the sender know about this."), systemImage: "lock").font(.subheadline) }
+                    }
+                    if let lat = p.lat, let lng = p.lng {
+                        Section {
+                            Button(t("On map"), systemImage: "map") { goTo(.init(latitude: lat, longitude: lng)); dismiss() }
+                            Link(destination: URL(string: "https://maps.apple.com/?daddr=\(lat),\(lng)")!) { Label(t("Directions"), systemImage: "arrow.triangle.turn.up.right.diamond") }
+                        }
+                    }
+                    if live.staff {
+                        Section {
+                            if p.status != "verified" { Button(t("Confirm"), systemImage: "checkmark") { set(p, "verified") } }
+                            if p.status != "rejected" { Button(t("Rule out"), systemImage: "xmark") { set(p, "rejected") } }
+                            if p.status != "done" { Button(p.type == "sos" ? t("Resolved") : t("Settled"), systemImage: "checkmark.circle") { set(p, "done") } }
+                            if p.quiet == true { Button(t("Tell everyone"), systemImage: "megaphone") { asking = .tell } }
+                        }
+                    } else if p.mine == true, p.type == "sos", p.status != "done" { Button(t("Resolved"), systemImage: "checkmark.circle") { set(p, "done") } }
+                    if live.staff || p.mine == true { Button(t("Delete"), systemImage: "trash", role: .destructive) { asking = .delete } }
+                }
+                .confirmationDialog(asking == .tell ? t("Tell everyone") : t("Delete"), isPresented: Binding { asking != nil } set: { if !$0 { asking = nil } }, titleVisibility: .visible, presenting: asking) { a in
+                    Button(a == .tell ? t("Tell everyone") : t("Delete"), role: a == .tell ? nil : .destructive) {
+                        Task {
+                            if a == .tell { await model.act("POST", "pins/\(p.id)/tell") } else if await model.act("DELETE", "pins/\(p.id)") { dismiss() }
+                        }
+                    }
+                } message: { Text($0 == .tell ? t("Every searcher sees that somebody was found, but not where. This can’t be undone.") : t("This can’t be undone.")) }
+            }
+        } else { ContentUnavailableView(t("It is already gone"), systemImage: "flag") }
+    }
+    private func set(_ p: Pin, _ status: String) { Task { await model.change("pins", p.id, status) } }
+}
+
+struct JobRows: View {
+    @Environment(Model.self) private var model
+    let live: Live
+    var goTo: ([[Double]]) -> Void = { _ in }
+    var draw: (() -> Void)?
+    @State private var adding = false
+    @State private var text = ""
+    @State private var shares: [String: Int] = [:]
+    var body: some View {
+        let runs = live.staff && live.info.status == "active"
+        if live.areas.isEmpty && live.tasks.isEmpty && !runs { ContentUnavailableView(t("No tasks"), systemImage: "checklist", description: Text(t("When the team posts one, you can take it on here."))) }
+        if !live.areas.isEmpty || runs {
+            Section(t("Search an area")) {
+                ForEach(live.areas) { job("areas", $0) }
+                if runs, let draw { Button(t("Draw an area on the map"), systemImage: "skew", action: draw) }
+            }.task(id: "\(live.cellsVersion / 20) \(live.areas.map(\.id))") { await measure() }
+        }
+        if !live.tasks.isEmpty || runs {
+            Section(t("Help in other ways")) {
+                ForEach(live.tasks) { job("tasks", $0) }
+                if runs { Button(t("Add a task"), systemImage: "plus") { text = ""; adding = true } }
+            }
+            .alert(t("Add a task"), isPresented: $adding) {
+                TextField(t("Add a task"), text: $text)
+                Button(t("Add")) { let x = text; Task { await model.act("POST", "tasks", ["text": x]) } }
+                Button(t("Cancel"), role: .cancel) {}
+            }
+        }
+        if live.staff, !live.grounds.isEmpty {
+            Section(t("Searched without the app")) {
+                ForEach(live.grounds) { g in
+                    HStack {
+                        Button { goTo(g.polygon) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(g.note ?? "")
+                                Text("\(t("{n} people", ["n": g.people ?? 1])) · \(when(g.t ?? 0))").font(.footnote).foregroundStyle(.secondary)
+                            }.contentShape(.rect)
+                        }.buttonStyle(.plain)
+                        Spacer()
+                        if g.status == "open" { Button(t("Confirm")) { Task { await model.act("PATCH", "grounds/\(g.id)") } }.buttonStyle(.bordered) }
+                    }.swipeActions { Button(t("Delete"), systemImage: "trash", role: .destructive) { Task { await model.act("DELETE", "grounds/\(g.id)") } } }
+                }
+            }
+        }
+    }
+    private func measure() async {
+        let areas = live.areas, cells = live.cells
+        shares = await Task.detached { Dictionary(areas.compactMap { a in a.polygon.map { (a.id, Int((Geo.coverage($0) { cells[$0] != nil } * 100).rounded())) } }, uniquingKeysWith: { a, _ in a }) }.value
+    }
+    private func job(_ kind: String, _ j: Job) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { if let p = j.polygon { goTo(p) } } label: {
+                HStack(spacing: 12) {
+                    if kind == "areas" { Gauge(value: Double(shares[j.id] ?? 0), in: 0...100) { EmptyView() }.gaugeStyle(.accessoryCircularCapacity).tint(Color(.heat)).scaleEffect(0.55).frame(width: 34, height: 34).accessibilityHidden(true) }
+                    else { Image(systemName: j.status == "done" ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(.secondary).frame(width: 34) }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(j.name ?? j.text ?? "").font(.headline)
+                        let state = j.status == "done" ? t("Done") : j.status == "taken" ? (j.mine ? t("You took it") : j.who.map { who($0) } ?? t("Taken")) : ""
+                        let line = [kind == "areas" ? t("{n}% covered", ["n": shares[j.id] ?? 0]) : "", state].filter { !$0.isEmpty }.joined(separator: " · ")
+                        if !line.isEmpty { Text(line).font(.footnote).foregroundStyle(.secondary) }
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(.rect)
+            }.buttonStyle(.plain)
+            if live.info.status == "active" {
+                if j.status == "open" { Button(t("I’ll take it")) { if model.joined { set(kind, j, "taken") } else { model.asking = .join } }.buttonStyle(.bordered) }
+                else if j.mine || live.staff {
+                    HStack {
+                        if j.status == "taken" { Button(t("Done")) { set(kind, j, "done") }.buttonStyle(.borderedProminent) }
+                        Button(t("Give back")) { set(kind, j, "open") }.buttonStyle(.bordered)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .swipeActions { if live.staff, j.status != "taken" { Button(t("Delete"), systemImage: "trash", role: .destructive) { Task { await model.act("DELETE", "\(kind)/\(j.id)") } } } }
+        .contextMenu { if live.staff, j.status != "taken" { Button(t("Delete"), systemImage: "trash", role: .destructive) { Task { await model.act("DELETE", "\(kind)/\(j.id)") } } } }
+    }
+    private func set(_ kind: String, _ j: Job, _ status: String) { Task { await model.change(kind, j.id, status) } }
+}
+
+/// Everybody around the search: who asks to join, who is out there, who offered something, and who runs it.
+struct PeopleRows: View {
+    @Environment(Model.self) private var model
+    let live: Live, goTo: (CLLocationCoordinate2D) -> Void, invite: () -> Void
+    @State private var query = ""
+    var body: some View {
+        let asking = live.team.filter { $0.role == "pending" }, team = live.team.filter { $0.role != "pending" }
+        if !asking.isEmpty {
+            Section(t("Asking to join")) {
+                ForEach(asking) { m in
+                    HStack {
+                        Face(photo: m.avatar, size: 36)
+                        VStack(alignment: .leading) { Text(who(m.name)); if let p = m.phone, !p.isEmpty { Text(p).font(.footnote).foregroundStyle(.secondary) } }
+                        Spacer()
+                        Button(t("Let in")) { role(m.id, "trusted") }.buttonStyle(.borderedProminent)
+                        Button(t("Refuse"), systemImage: "xmark") { role(m.id, nil) }.labelStyle(.iconOnly).buttonStyle(.bordered)
+                    }
+                }
+            }
+        }
+        Section("\(t("On the ground")) · \(live.stats.live)") {
+            if live.searchers.isEmpty { Text(t("Nobody is searching right now")).foregroundStyle(.secondary) }
+            ForEach(live.searchers.sorted { ($0.live ? 1 : 0, $0.t) > ($1.live ? 1 : 0, $1.t) }.prefix(100)) { s in
+                HStack(spacing: 12) {
+                    Button { goTo(.init(latitude: s.lat, longitude: s.lng)) } label: {
+                        HStack(spacing: 12) {
+                            Circle().fill(s.live ? Color(.live) : Color(.gone)).frame(width: 12, height: 12)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(s.name.map { who($0) } ?? t("Volunteer"))
+                                HStack(spacing: 6) {
+                                    Text(s.live ? [(s.people ?? 1) > 1 ? t("{n} people", ["n": s.people ?? 1]) : "", km(s.meters)].filter { !$0.isEmpty }.joined(separator: " · ") : t("no signal, {when}", ["when": when(s.t)]))
+                                    if let b = s.battery, b <= 20 { Label("\(b)%", systemImage: "battery.25percent").foregroundStyle(Color(.red)) }
+                                }.font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }.contentShape(.rect)
+                    }.buttonStyle(.plain)
+                    if let p = s.phone, !p.isEmpty, let u = open(p) { Link(destination: u) { Image(systemName: "phone") }.buttonStyle(.bordered).accessibilityLabel(t("Call")) }
+                    if live.staff, let id = s.user_id { RoleMenu(live: live, id: id, current: live.team.first { $0.id == id }?.role, account: live.team.first { $0.id == id }?.account == 1, set: role) }
+                }
+            }
+        }
+        if live.staff {
+            Section("\(t("Offers of help")) · \(live.offers.count)") {
+                if live.offers.isEmpty { Text(t("Offers appear here as people volunteer.")).foregroundStyle(.secondary) }
+                else { TextField(t("What do you need?"), text: $query, prompt: Text(t("What do you need?"))) }
+                ForEach(offers) { o in
+                    HStack(spacing: 12) {
+                        Button { goTo(.init(latitude: o.lat, longitude: o.lng)) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(o.text).lineLimit(3)
+                                Text("\(who(o.name)) · \(km(away(o)))" + (o.status == "contacted" ? " · \(t("contacted"))" : "")).font(.footnote).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                        }.buttonStyle(.plain)
+                        if let u = open(o.phone) { Link(destination: u) { Image(systemName: "phone") }.buttonStyle(.bordered).accessibilityLabel(t("Call")) }
+                        Button(o.status == "open" ? t("Mark as contacted") : t("Not contacted yet"), systemImage: o.status == "open" ? "circle" : "checkmark.circle.fill") { Task { await model.change("offers", o.id, o.status == "open" ? "contacted" : "open") } }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                    }
+                }
+            }
+            Section(t("Team")) {
+                ForEach(team) { m in
+                    HStack(spacing: 12) {
+                        Face(photo: m.avatar, size: 36)
+                        VStack(alignment: .leading) { Text(who(m.name)); Text(t(roleNames[m.role ?? ""] ?? "Volunteer")).font(.footnote).foregroundStyle(.secondary) }
+                        Spacer()
+                        if let p = m.phone, !p.isEmpty, let u = open(p) { Link(destination: u) { Image(systemName: "phone") }.buttonStyle(.bordered).accessibilityLabel(t("Call")) }
+                        RoleMenu(live: live, id: m.id, current: m.role, account: m.account == 1, set: role)
+                    }
+                }
+                Button(t("Invite"), systemImage: "person.badge.plus", action: invite)
+            }
+        }
+    }
+    private func away(_ o: Help) -> Double { Geo.distance(live.info.seen_lat, live.info.seen_lng, o.lat, o.lng) }
+    private var offers: [Help] {
+        live.offers.filter { query.isEmpty || $0.text.localizedStandardContains(query) }.sorted { a, b in (a.status == "contacted" ? 1 : 0, away(a)) < (b.status == "contacted" ? 1 : 0, away(b)) }
+    }
+    private func role(_ id: String, _ role: String?) { Task { await model.act("POST", "roles", ["user_id": id, "role": role as (any Sendable)? ?? NSNull()]) } }
+}
+
+/// Gives somebody who is already here another role in this search. Moderators may only approve and ban; the team belongs to the admins.
+struct RoleMenu: View {
+    let live: Live, id: String, current: String?, account: Bool, set: (String, String?) -> Void
+    @State private var banning = false
+    var body: some View {
+        let admin = live.role == "admin", team = current == "admin" || current == "moderator"
+        if admin || !team {
+            Menu {
+                if admin {
+                    Section(account ? "" : t("They can only join the team once they have registered.")) {
+                        if current != "admin" { Button(t("Make admin"), systemImage: "key") { set(id, "admin") }.disabled(!account) }
+                        if current != "moderator" { Button(t("Make moderator"), systemImage: "person.badge.shield.checkmark") { set(id, "moderator") }.disabled(!account) }
+                    }
+                }
+                if current != "trusted", !team { Button(t("Approve as volunteer"), systemImage: "checkmark") { set(id, "trusted") } }
+                if current != nil { Button(current == "blocked" ? t("Lift the ban") : t("Make regular volunteer"), systemImage: "person") { set(id, nil) } }
+                if current != "blocked" { Button(t("Ban from this search"), systemImage: "nosign", role: .destructive) { banning = true } }
+            } label: { Image(systemName: "ellipsis.circle").font(.title3) }
+                .accessibilityLabel(t("Change role"))
+                .confirmationDialog(t("Ban from this search"), isPresented: $banning, titleVisibility: .visible) { Button(t("Ban from this search"), role: .destructive) { set(id, "blocked") } }
+        }
+    }
+}
+
+/// Access by link, for people with or without an account. The server ties the role to the link.
+struct Invite: View {
+    @Environment(Model.self) private var model
+    @State private var role = "volunteer"
+    @State private var links: [String: URL] = [:]
+    @State private var open: [Pending] = []
+    private struct Pending: Decodable, Identifiable { let id, role, name: String; let expires: Double }
+    private struct Made: Decodable { let code: String? }
+    private static let hints = ["volunteer": "Anyone can use it, as often as needed.", "trusted": "Sees protected details too. A whole group can use it for 7 days, so only send it to people you trust.",
+                                "moderator": "Edits details and checks reports. For one person, within 7 days.", "admin": "Manages everything, including the team. For one person, within 7 days."]
+    var body: some View {
+        Page(title: t("Invite")) {
+            Form {
+                Section {
+                    Picker(t("As"), selection: $role) {
+                        ForEach(model.live?.role == "admin" ? ["volunteer", "trusted", "moderator", "admin"] : ["volunteer", "trusted"], id: \.self) { Text(t(roleNames[$0] ?? "Volunteer")).tag($0) }
+                    }
+                } footer: { Text(t(Self.hints[role]!)) }
+                Section {
+                    if let url = links[role] {
+                        if let q = qr(url.absoluteString) { Image(uiImage: q).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 220).padding(12).background(.white, in: .rect(cornerRadius: 16)).frame(maxWidth: .infinity).accessibilityLabel(t("QR code")) }
+                        ShareLink(item: url, subject: Text(t("Help find {name}", ["name": model.live?.info.name ?? ""])), message: Text(t("Help find {name}", ["name": model.live?.info.name ?? ""]))) { Label(t("Share"), systemImage: "square.and.arrow.up") }
+                        Button(t("Copy link"), systemImage: "doc.on.doc") { UIPasteboard.general.url = url; model.toast = t("Link copied") }
+                    } else { Button(t("Create a link"), systemImage: "link") { Task { await make() } } }
+                }
+                if !open.isEmpty {
+                    Section(t("Open invitations")) {
+                        ForEach(open) { l in
+                            HStack {
+                                VStack(alignment: .leading) { Text(t(roleNames[l.role] ?? "Volunteer")); Text("\(who(l.name)) · \(t("until {when}", ["when": when(l.expires)]))").font(.footnote).foregroundStyle(.secondary) }
+                                Spacer()
+                                Button(t("Withdraw")) { Task { if await model.act("DELETE", "invites/\(l.id)") { links = links.filter { $0.key == "volunteer" }; await load() } } }.buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                }
+            }
+            .task { await load() }
+            .task(id: role) { if role == "volunteer" { await make() } } // the address of the search: nothing is created for it
+            .overlay(alignment: .top) { Toast() }
+        }
+    }
+    private func load() async { if let id = model.caseId { open = (try? await model.server.get("/api/cases/\(id)/invites")) ?? [] } }
+    private func make() async {
+        guard let id = model.caseId else { return }
+        if role == "volunteer" { links[role] = model.server.url("/s/\(id)"); return }
+        let wanted = role
+        await model.attempt {
+            let m: Made = try model.server.decode(await model.server.post("/api/cases/\(id)/invites", ["role": wanted]))
+            if let c = m.code { links[wanted] = model.server.url("/join/\(c)") }
+        }
+        await load()
+    }
+    private func qr(_ text: String) -> UIImage? {
+        let f = CIFilter.qrCodeGenerator()
+        f.message = Data(text.utf8)
+        return f.outputImage.flatMap { CIContext().createCGImage($0, from: $0.extent) }.map { UIImage(cgImage: $0) }
+    }
+}
+
+struct LogPage: View {
+    @Environment(Model.self) private var model
+    private struct Entry: Decodable { let text, detail, name: String; let t: Double, target: String? }
+    @State private var rows: [Entry] = []
+    var body: some View {
+        Page(title: t("Log")) {
+            List(rows.indices, id: \.self) { i in
+                let r = rows[i]
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("**\(who(r.name))** \(t(r.text, ["detail": t(r.detail)]))\(r.target.map { ": \(who($0))" } ?? "")")
+                    Text(when(r.t)).font(.footnote).foregroundStyle(.secondary)
+                }
+            }.task { if let id = model.caseId { await model.attempt { rows = try await model.server.get("/api/cases/\(id)/log") } } }
+        }
+    }
+}

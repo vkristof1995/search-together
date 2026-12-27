@@ -28,15 +28,29 @@ public struct Pin: Decodable, Identifiable, Equatable, Sendable {
     public let id, type, status: String
     public let t: Double
     public let lat, lng: Double?, text, photo, author: String?
-    public let mine, waiting, hidden: Bool?
+    public let mine, waiting, hidden, staff, quiet: Bool?
 }
-public struct Resource: Decodable, Identifiable, Equatable, Sendable { public let id, kind, title, value: String }
+public struct Resource: Decodable, Identifiable, Equatable, Sendable { public let id, kind, title, value: String; public let staff: Bool? }
 /// An area or a task: something one can take, finish or give back.
 public struct Job: Decodable, Identifiable, Equatable, Sendable {
     public let id, status: String
     public let name, text, who: String?, polygon: [[Double]]?, mine: Bool
 }
-public struct Ground: Decodable, Identifiable, Equatable, Sendable { public let id, status: String; public let polygon: [[Double]] }
+public struct Ground: Decodable, Identifiable, Equatable, Sendable {
+    public let id, status: String, polygon: [[Double]]
+    public let note: String?, people: Int?, t: Double?
+}
+/// Somebody of the search as the organisers see them. `role` nil or missing: an ordinary volunteer.
+public struct Member: Decodable, Identifiable, Equatable, Sendable {
+    public let user_id, name: String
+    public let role, avatar, phone: String?
+    public let account: Int
+    public var id: String { user_id }
+}
+public struct Help: Decodable, Identifiable, Equatable, Sendable {
+    public let id, text, phone, status, name: String
+    public let lat, lng, t: Double, mine: Bool
+}
 public struct Message: Decodable, Identifiable, Equatable, Sendable {
     public let id, text: String
     public let t: Double, author, photo, role: String?, mine, staff: Bool
@@ -48,6 +62,8 @@ public struct Searcher: Decodable, Identifiable, Equatable, Sendable {
     public var lat, lng, meters, t: Double
     public let live: Bool
     public let name: String?
+    // The rest is for the organisers.
+    public let mode: Mode?, people: Int?, user_id, phone: String?, battery: Int?
 }
 
 /// One search as this person may see it, kept up to date by the event stream.
@@ -56,6 +72,9 @@ public struct Live: Sendable {
     public let can: Can
     public let role: String?, mine: [String]
     public private(set) var pins: [Pin], resources: [Resource], areas: [Job], tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
+    public private(set) var team: [Member], offers: [Help]
+    /// Runs this search: admin or moderator.
+    public var staff: Bool { role == "admin" || role == "moderator" }
     public private(set) var searchers: [Searcher] = []
     public private(set) var cells: [Cell: Int] = [:]
     /// Changes with every new square, so the picture of the ground is only redrawn when needed.
@@ -64,12 +83,14 @@ public struct Live: Sendable {
     struct Whole: Decodable {
         let `case`: Case, can: Can, role: String?, mine: [String]
         let pins: [Pin], resources: [Resource], areas, tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
+        let team: [Member]?, offers: [Help]?
     }
 
     public init(whole: Data, cells list: Data, searchers: Data) throws {
         let d = JSONDecoder(), w = try d.decode(Whole.self, from: whole)
         (info, can, role, mine) = (w.case, w.can, w.role, w.mine)
         (pins, resources, areas, tasks, grounds, messages, stats) = (w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats)
+        (team, offers) = (w.team ?? [], w.offers ?? [])
         self.searchers = try d.decode([Searcher].self, from: searchers)
         for c in try d.decode([[Double]].self, from: list) where c.count >= 3 { cells[Cell(Int(c[0]), Int(c[1]))] = Int(c[2]) }
     }
@@ -88,6 +109,8 @@ public struct Live: Sendable {
         case "areas": areas = try value()
         case "tasks": tasks = try value()
         case "grounds": grounds = try value()
+        case "team": team = try value()
+        case "offers": offers = try value()
         case "stats": stats = try value()
         case "searchers": searchers = try value()
         case "message":
