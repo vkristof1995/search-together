@@ -74,7 +74,7 @@ public final class HTTPServer: Server {
 
 public extension Server {
     func get<T: Decodable>(_ path: String, as type: T.Type = T.self) async throws -> T { try decode(await send("GET", path, nil)) }
-    @discardableResult func post(_ path: String, _ body: [String: Any] = [:], method: String = "POST") async throws -> Data {
+    @discardableResult func post(_ path: String, _ body: [String: any Sendable] = [:], method: String = "POST") async throws -> Data {
         try await send(method, path, JSONSerialization.data(withJSONObject: body))
     }
     func decode<T: Decodable>(_ data: Data) throws -> T {

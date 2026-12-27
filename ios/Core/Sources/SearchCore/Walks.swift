@@ -112,8 +112,8 @@ public actor WalkStore {
                     if points.isEmpty { break }
                     struct Answer: Decodable { let every: Double? }
                     let a: Answer = try server.decode(await server.post("/api/sessions/\(sid)/points", [
-                        "now": nowMs(), "battery": battery.map { $0 as Any } ?? NSNull(),
-                        "points": points.map { ["lat": $0.lat, "lng": $0.lng, "acc": $0.acc, "t": $0.t] },
+                        "now": nowMs(), "battery": battery.map { $0 as any Sendable } ?? NSNull(),
+                        "points": points.map { ["lat": $0.lat, "lng": $0.lng, "acc": $0.acc, "t": $0.t] as [String: Double] },
                     ]))
                     every = a.every ?? 0
                     try update(once) { $0.sent = end }

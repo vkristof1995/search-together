@@ -1,0 +1,285 @@
+import CoreLocation
+import SearchCore
+import SwiftUI
+
+@MainActor @Observable final class Model {
+    let server: HTTPServer
+    private let walks: WalkStore, outbox: Outbox
+    private let gps = GPS()
+
+    var me: Me?
+    var terms = ""
+    var list: [Summary] = []
+    var loaded = false
+    var live: Live?
+    var caseId: String?
+    /// Opened from the link of one search: the others stay out of the way, so nobody reports in the wrong place.
+    var solo = false
+    var online = true
+    var toast: String?
+    var asking: Ask?
+
+    // recording
+    private(set) var walk: Walk?
+    private(set) var meters = 0.0
+    private(set) var position: Fix?
+    private(set) var gap = 0
+    private(set) var waiting = 0
+    private(set) var unsent = 0
+    var gpsProblem: String?
+    private var recorder: Recorder?
+    private var lastUpload = 0.0
+    private var stream: Task<Void, Never>?
+
+    enum Ask: Identifiable { case join, terms; var id: Self { self } }
+    var joined: Bool { me?.id != nil }
+
+    init() {
+        let text = Bundle.main.object(forInfoDictionaryKey: "ServerURL") as? String ?? ""
+        server = HTTPServer(base: URL(string: text) ?? URL(string: "http://localhost:8480")!, userAgent: "SearchTogether (\(UIDevice.current.model))")
+        let dir = URL.applicationSupportDirectory
+        do {
+            walks = try WalkStore(dir: dir.appending(path: "walks"))
+            outbox = try Outbox(dir: dir.appending(path: "outbox"))
+        } catch { fatalError("No writable storage: \(error)") }
+        gps.problem = { [weak self] in self?.gpsProblem = $0 }
+        Task { // one consumer, so the points stay in order
+            for await p in gps.fixes { await self.take(p) }
+        }
+        Task {
+            await resumeWalk()
+            while true { await sync(); try? await Task.sleep(for: .seconds(8)) }
+        }
+    }
+
+    // MARK: server
+
+    func say(_ e: any Error) {
+        guard let e = e as? APIError else { toast = t("Server error"); return }
+        if e.code == 428 { asking = .terms; return }
+        if e.code == 401 { asking = .join; return }
+        toast = t(e.message, e.params.mapValues { t($0) })
+    }
+    /// Runs something the user asked for and shows what went wrong. Returns whether it worked.
+    @discardableResult func attempt(_ work: () async throws -> Void) async -> Bool {
+        do { try await work(); return true } catch { say(error); return false }
+    }
+
+    func refresh() async {
+        do {
+            let c: Config = try await server.get("/api/config")
+            terms = c.terms
+            me = try await server.get("/api/me")
+            list = try await server.get("/api/overview")
+            online = true
+        } catch { online = false }
+        loaded = true
+    }
+    func join(name: String, anonymous: Bool, phone: String) async -> Bool {
+        await attempt { me = try server.decode(await server.post("/api/me", ["name": anonymous ? "" : name, "anon": anonymous, "phone": phone, "terms": terms])) }
+    }
+    func acceptTerms() async -> Bool {
+        await attempt {
+            let c: Config = try await server.get("/api/config") // they may have changed while the app was open
+            terms = c.terms
+            me = try server.decode(await server.post("/api/me/terms", ["terms": terms]))
+        }
+    }
+    func account(_ path: String, _ body: [String: any Sendable]) async -> Bool {
+        let ok = await attempt { me = try server.decode(await server.post(path, body.merging(["terms": terms]) { a, _ in a })) }
+        if ok, let caseId { open(caseId) }
+        return ok
+    }
+    func deleteProfile(password: String) async -> Bool {
+        let ok = await attempt { try await server.post("/api/me", ["password": password], method: "DELETE") }
+        if ok { await refresh() }
+        return ok
+    }
+
+    // MARK: one search
+
+    func open(_ id: String) {
+        stream?.cancel()
+        if caseId != id { live = nil }
+        caseId = id
+        stream = Task { await follow(id) }
+    }
+    func leave() { stream?.cancel(); live = nil; caseId = nil; Task { await refresh() } }
+    func active(_ on: Bool) {
+        if !on { stream?.cancel(); return }
+        Task { await refresh() }
+        if let caseId { open(caseId) }
+    }
+    func opened(_ url: URL) {
+        let p = url.pathComponents.filter { $0 != "/" }, parts = url.scheme == "searchtogether" ? [url.host() ?? ""] + p : p
+        guard parts.count == 2 else { return }
+        if parts[0] == "s" { solo = true; open(parts[1]) }
+        if parts[0] == "join" { Task { await useLink(parts[1]) } }
+    }
+    private func useLink(_ code: String) async {
+        struct Used: Decodable { let case_id: String? }
+        await attempt {
+            let u: Used = try server.decode(await server.post("/api/links/\(code)"))
+            await refresh()
+            if let id = u.case_id { solo = true; open(id) }
+        }
+    }
+
+    private func load(_ id: String) async throws -> Live {
+        async let whole = server.send("GET", "/api/cases/\(id)", nil)
+        async let cells = server.send("GET", "/api/cases/\(id)/cells", nil)
+        async let people = server.send("GET", "/api/cases/\(id)/searchers", nil)
+        return try await Live(whole: whole, cells: cells, searchers: people)
+    }
+
+    /// Connects first and loads after the first ping. Events wait in the stream meanwhile, so nothing is missed.
+    private func follow(_ id: String) async {
+        while !Task.isCancelled {
+            var ready = false
+            do {
+                for try await (name, data) in server.events(id) {
+                    if Task.isCancelled { return }
+                    if !ready {
+                        var l = try await load(id)
+                        if Task.isCancelled { return }
+                        await recolor(&l)
+                        live = l; online = true; ready = true
+                    }
+                    if name == "reload" { break }
+                    if name == "alert" { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+                    try live?.apply(name, data)
+                }
+            } catch let e as APIError where e.code == 404 {
+                say(e); leave(); return
+            } catch { online = false }
+            if Task.isCancelled { return }
+            if live == nil, let l = try? await load(id) { live = l } // the stream may be blocked where the rest works
+            try? await Task.sleep(for: .seconds(Double.random(in: 2...6)))
+        }
+    }
+    /// The strip of the current walk may not have reached the server yet.
+    private func recolor(_ l: inout Live) async {
+        guard let walk, walk.caseId == l.info.id else { return }
+        l.cover(replay(walk.mode, await walks.points(of: walk)).cells)
+    }
+    private func replay(_ mode: Mode, _ points: [Fix]) -> (recorder: Recorder, cells: [Cell]) {
+        var r = Recorder(mode: mode), cells: [Cell] = []
+        for p in points { cells += r.take(p) ?? [] }
+        return (r, cells)
+    }
+
+    func change(_ kind: String, _ id: String, _ status: String) async {
+        guard let caseId else { return }
+        await attempt { try await server.post("/api/cases/\(caseId)/\(kind)/\(id)", ["status": status], method: "PATCH") }
+    }
+    /// Reports, messages and offers. They are on disk when this returns, with or without signal.
+    func send(_ kind: String, _ body: [String: any Sendable], photo: Data? = nil) async {
+        guard let caseId else { return }
+        do { try await outbox.add("/api/cases/\(caseId)/\(kind)", body, photo: photo) } catch { say(error); return }
+        await sync()
+        if unsent > 0 { toast = t("Saved. It will be sent when there is signal.") }
+    }
+
+    // MARK: recording
+
+    func start(_ mode: Mode, people: Int) async {
+        guard let caseId else { return }
+        if let p = await gps.authorize() { gpsProblem = p; return }
+        await attempt { walk = try await walks.start(caseId: caseId, mode: mode, people: people) }
+        guard walk != nil else { return }
+        (recorder, meters, gap, gpsProblem) = (Recorder(mode: mode), 0, 0, nil)
+        gps.start()
+        await sync()
+    }
+    func finish() async {
+        gps.stop()
+        try? await walks.finish()
+        (walk, recorder, position) = (nil, nil, nil)
+        await sync()
+        toast = waiting > 0 ? t("Thank you! Your track is on your phone and uploads once there is signal.") : t("Thank you to everyone who helped.")
+    }
+    /// The app was closed or the phone restarted during a walk: go on, and be honest about the gap.
+    private func resumeWalk() async {
+        guard let w = await walks.current else { return }
+        let points = await walks.points(of: w), last = points.last?.t ?? w.started
+        gap = Int((nowMs() - last) / 60_000)
+        if gap > 12 * 60 { try? await walks.finish(); return } // nobody walks on the next day without noticing
+        let r = replay(w.mode, points).recorder
+        (walk, recorder, meters) = (w, r, r.meters)
+        if caseId == nil { open(w.caseId) }
+        gps.start()
+    }
+    private func take(_ p: Fix) async {
+        guard walk != nil, var r = recorder else { return }
+        position = p
+        gpsProblem = nil
+        guard let cells = r.take(p) else { return }
+        do { try await walks.add(p) } catch { gpsProblem = t("Server error"); return } // not on disk, so it does not count
+        recorder = r
+        meters = r.meters
+        if walk?.caseId == caseId { live?.cover(cells) }
+        if nowMs() - lastUpload > 8000 { await sync() } // timers sleep in the background, new points do not
+    }
+    private func sync() async {
+        if await nowMs() - lastUpload >= walks.every - 2000 {
+            lastUpload = nowMs()
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            let level = UIDevice.current.batteryLevel
+            if case .rejected(let why) = await walks.upload(to: server, battery: level < 0 ? nil : Int(level * 100)) {
+                if await walks.current == nil, walk != nil { gps.stop(); (walk, recorder, position) = (nil, nil, nil) }
+                toast = t("Tracking stopped: {error}", ["error": t(why)])
+            }
+        }
+        for e in await outbox.flush(to: server) { toast = t("A saved report could not be sent: {error}", ["error": t(e)]) }
+        waiting = await walks.waiting()
+        unsent = await outbox.count
+    }
+}
+
+/// Location runs only between start and stop. "While using" is enough: started in the foreground, it goes on when the
+/// screen is locked, and the system shows the blue indicator.
+@MainActor final class GPS: NSObject, @preconcurrency CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private let out: AsyncStream<Fix>.Continuation
+    let fixes: AsyncStream<Fix>
+    var problem: (String) -> Void = { _ in }
+    private var decided: CheckedContinuation<Void, Never>?
+
+    override init() {
+        (fixes, out) = AsyncStream.makeStream()
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.activityType = .fitness
+        manager.pausesLocationUpdatesAutomatically = false
+    }
+    /// nil when everything is fine, otherwise what is wrong.
+    func authorize() async -> String? {
+        if manager.authorizationStatus == .notDetermined {
+            await withCheckedContinuation { decided = $0; manager.requestWhenInUseAuthorization() }
+        }
+        guard [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus) else { return t("Location access is blocked. Allow it in Settings.") }
+        return manager.accuracyAuthorization == .fullAccuracy ? nil : t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.")
+    }
+    func start() {
+        manager.allowsBackgroundLocationUpdates = true
+        manager.showsBackgroundLocationIndicator = true
+        manager.startUpdatingLocation()
+    }
+    func stop() { manager.stopUpdatingLocation(); manager.allowsBackgroundLocationUpdates = false }
+
+    func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
+        guard m.authorizationStatus != .notDetermined else { return }
+        decided?.resume()
+        decided = nil
+        if [.denied, .restricted].contains(m.authorizationStatus) { problem(t("Location access is blocked. Allow it in Settings.")) }
+    }
+    func locationManager(_ m: CLLocationManager, didUpdateLocations list: [CLLocation]) {
+        for l in list where l.horizontalAccuracy >= 0 {
+            out.yield(Fix(lat: l.coordinate.latitude, lng: l.coordinate.longitude, acc: l.horizontalAccuracy.rounded(), t: (l.timestamp.timeIntervalSince1970 * 1000).rounded()))
+        }
+    }
+    func locationManager(_ m: CLLocationManager, didFailWithError error: any Error) {
+        problem((error as? CLError)?.code == .denied ? t("Location access is blocked. Allow it in Settings.") : t("No GPS signal. Move out under the open sky."))
+    }
+}

@@ -11,6 +11,7 @@ notes/
 DerivedData/
 *.xcodeproj/
 ios/build/
+ios/App/Info.plist
 android/.gradle/
 android/.kotlin/
 android/**/build/
