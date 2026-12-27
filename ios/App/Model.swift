@@ -48,7 +48,7 @@ import SwiftUI
             walks = try WalkStore(dir: dir.appending(path: "walks"))
             outbox = try Outbox(dir: dir.appending(path: "outbox"))
         } catch { fatalError("No writable storage: \(error)") }
-        gps.problem = { [weak self] in self?.gpsProblem = $0 }
+        gps.problem = { [weak self] in if self?.walk != nil { self?.gpsProblem = $0 } }
         Task { // one consumer, so the points stay in order
             for await p in gps.fixes { await self.take(p) }
         }
@@ -201,7 +201,7 @@ import SwiftUI
                     try live?.apply(name, data)
                 }
             } catch let e as APIError where e.code == 404 {
-                if walk?.caseId == id { gps.stop(); try? await walks.finish(); (walk, recorder, position) = (nil, nil, nil) } // no search, nothing to record for
+                if walk?.caseId == id { try? await walks.finish(); stopped() } // no search, nothing to record for
                 say(e); leave(); return
             } catch { online = false }
             if Task.isCancelled { return }
@@ -249,12 +249,12 @@ import SwiftUI
         await sync()
     }
     func finish() async {
-        gps.stop()
         try? await walks.finish()
-        (walk, recorder, position) = (nil, nil, nil)
+        stopped()
         await sync()
         toast = waiting > 0 ? t("Thank you! Your track is on your phone and uploads once there is signal.") : t("Thank you to everyone who helped.")
     }
+    private func stopped() { gps.stop(); (walk, recorder, position, gpsProblem) = (nil, nil, nil, nil) }
     /// The app was closed or the phone restarted during a walk: go on, and be honest about the gap.
     private func resumeWalk() async {
         guard let w = await walks.current else { return }
@@ -283,7 +283,7 @@ import SwiftUI
             UIDevice.current.isBatteryMonitoringEnabled = true
             let level = UIDevice.current.batteryLevel
             if case .rejected(let why) = await walks.upload(to: server, battery: level < 0 ? nil : Int(level * 100)) {
-                if await walks.current == nil, walk != nil { gps.stop(); (walk, recorder, position) = (nil, nil, nil) }
+                if await walks.current == nil, walk != nil { stopped() }
                 toast = t("Tracking stopped: {error}", ["error": t(why)])
             }
         }

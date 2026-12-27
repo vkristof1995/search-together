@@ -75,10 +75,6 @@ struct Search: View {
             }.environment(model)
         }
         .sheet(item: Binding { wide ? nil : pin } set: { pin = $0 }) { p in ReportCard(id: p.id) { focus = .init(at: [$0]) }.environment(model).halfSheet() }
-        .confirmationDialog(t("Finish searching?"), isPresented: $finishing, titleVisibility: .visible) {
-            Button(t("Finish"), role: .destructive) { Task { await model.finish() } }
-            Button(t("Cancel"), role: .cancel) {}
-        } message: { Text(t("Your location disappears from the map, the covered strip stays.")) }
         .alert(t("New area"), isPresented: $naming) {
             TextField(t("Area name"), text: $text)
             Button(t("Save")) {
@@ -285,6 +281,10 @@ struct Search: View {
                 Spacer(minLength: 0)
                 Button { finishing = true } label: { Text(t("Finish")).font(.headline).fixedSize().padding(.horizontal, 8).padding(.vertical, 8) }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(.red)
+                    .confirmationDialog(t("Finish searching?"), isPresented: $finishing, titleVisibility: .visible) {
+                        Button(t("Finish"), role: .destructive) { Task { await model.finish() } }
+                        Button(t("Cancel"), role: .cancel) {}
+                    } message: { Text(t("Your location disappears from the map, the covered strip stays.")) }
             }
             if model.position == nil && model.gpsProblem == nil { Text(t("Looking for GPS signal…")).font(.footnote).foregroundStyle(.secondary) }
             else { Text(t("Your walk is recorded even when the screen is off.")).font(.footnote).foregroundStyle(.secondary) }

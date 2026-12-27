@@ -17,7 +17,7 @@ A web page can only record while it is open and the screen is on. An app records
 7. Links `/s/:id` and `/join/:code` open in the app
 8. English and Hungarian, light and dark, large text, screen readers
 
-Running a search (drawing areas, checking reports, team, settings, backup) stays in the control room on the web for now.
+Both apps can also run a search: drawing areas, checking reports, invitations and roles, settings, closing and backup. On tablets, unfolded phones and wide windows the panel, the map and the chat stand side by side. Printing paper maps stays on the web.
 
 ## Rules
 

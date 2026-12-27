@@ -194,7 +194,7 @@ private fun layers(s: Style, context: Context) {
     dot("pins", circleColor(switchCase(eq(get("urgent"), literal(true)), color(shade(R.color.red)), color(shade(R.color.violet)))), 8f)
     s.addLayer(SymbolLayer("seen", "seen").withProperties(
         iconImage("face"), iconAllowOverlap(true), textField(get("label")), textFont(arrayOf("Noto Sans Bold")), textSize(14f), textAnchor(Property.TEXT_ANCHOR_TOP),
-        textOffset(arrayOf(0f, 2f)), textHaloColor(Color.WHITE), textHaloWidth(2f), textAllowOverlap(true),
+        textOffset(arrayOf(0f, 2f)), textColor(shade(R.color.ink)), textHaloColor(shade(R.color.solid)), textHaloWidth(2f), textAllowOverlap(true),
     ))
     dot("me", circleColor(shade(R.color.go)), 9f)
 }
