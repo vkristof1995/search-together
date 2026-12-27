@@ -787,7 +787,7 @@ export default {
   "Drag somebody on the map to where they are needed, or onto an area.": "Húzz valakit a térképen oda, ahol szükség van rá, vagy egy területre.",
   "Resources": "Erőforrások",
   "Send somewhere": "Küldés valahová",
-  "Call off": "Lemondás",
+  "Call off": "Kérés visszavonása",
   "Asked. You will see the answer here.": "Megkértük. A válasz itt jelenik meg.",
   "Thank you! You will be asked when you are needed.": "Köszönjük! Szólunk, ha szükség van rád.",
   "Drag the map to where they should go.": "Húzd a térképet oda, ahová menjen.",
