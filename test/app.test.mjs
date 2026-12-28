@@ -168,6 +168,32 @@ test('an overwhelmed server only turns the points of a walk away; help, reports 
   assert.equal(yes.every, 90_000);
 });
 
+test('zones warn, close or point somewhere; only the team marks them, and nobody learns the place from them who may not', async (t) => {
+  const w = await world(t), vol = await w.person('Vera'), other = await w.person('Olga'), box = [[47.7, 18.95], [47.7, 18.96], [47.71, 18.96], [47.71, 18.95]];
+  const zones = async (c) => (await c.ok('GET', w.url)).zones, zone = { kind: 'danger', name: 'Old mine', note: 'open shafts', polygon: box };
+  await w.anna.ok('POST', `${w.url}/settings`, { ...SETTINGS, place: 1, ground: 2 });
+  assert.equal((await vol.call('POST', `${w.url}/zones`, zone)).status, 403);
+  assert.equal((await w.anna.call('POST', `${w.url}/zones`, { ...zone, kind: 'treasure' })).status, 400);
+  const live = w.anna.stream(w.cid);
+  const { id } = await w.anna.ok('POST', `${w.url}/zones`, zone);
+  assert.equal((await (await live).next('zones'))[0].name, 'Old mine');
+  const likely = (await w.anna.ok('POST', `${w.url}/zones`, { kind: 'likely', name: 'Last signal', polygon: [[47.7, 18.9], [47.7, 19], [47.76, 19], [47.76, 18.9]] })).id;
+  assert.equal((await zones(w.anna)).length, 2, 'bigger than an area to search is fine');
+  assert.deepEqual((await w.anna.ok('GET', w.url)).areas, [], 'they are not areas to search');
+  await w.anna.ok('PATCH', `${w.url}/zones/${id}`, { name: 'Old quarry' });
+  const [first] = await zones(w.anna);
+  assert.deepEqual([first.kind, first.name, first.note, first.polygon.length], ['danger', 'Old quarry', 'open shafts', 4]);
+  assert.equal((await zones(w.client())).length, 0, 'visitors see none');
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: other.me.id, role: 'trusted' });
+  assert.deepEqual((await zones(vol)).map((z) => z.kind), ['danger']);
+  assert.deepEqual((await zones(other)).map((z) => z.kind), ['danger', 'likely']);
+  await w.anna.ok('POST', `${w.url}/settings`, { ...SETTINGS, place: 2, ground: 2 });
+  assert.deepEqual(await zones(vol), [], 'a zone would tell the place');
+  await w.anna.ok('DELETE', `${w.url}/zones/${likely}`);
+  assert.equal((await w.anna.call('PATCH', `${w.url}/zones/${likely}`, { name: 'x' })).status, 404);
+  assert.equal((await zones(w.anna)).length, 1);
+});
+
 test('standing still adds no distance, however the points are uploaded', async (t) => {
   const w = await world(t), s = await w.start(w.anna);
   const before = (await w.anna.walk(s.id, HOME, 120)).meters;

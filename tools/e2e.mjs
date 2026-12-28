@@ -351,7 +351,7 @@ try {
     assert.equal(await phone.evaluate(async () => (await (await fetch('/api/me/notices')).json()).unread.messages), 0, 'reading it is enough');
     await desk.locator('[name=query]').fill('');
   });
-  const draw = async (page, pts) => { for (const [x, y] of pts) { await page.mouse.click(x, y); await page.waitForTimeout(400); } await act(page, 'place-ok').click(); };
+  const draw = async (page, pts) => { await act(page, 'shape', '[data-id="free"]').click(); for (const [x, y] of pts) { await page.mouse.click(x, y); await page.waitForTimeout(400); } await act(page, 'place-ok').click(); };
   await step('areas, and ground searched without the app', async () => {
     const before = await state();
     await tab(desk, 'areas');
@@ -375,6 +375,32 @@ try {
     await shot(desk, 'desktop-5-area-mine');
     await desk.locator('dialog [data-act=claim][data-v=open]').click();
     await desk.locator('dialog[open]').waitFor({ state: 'detached' });
+    // A rectangle is there at once; its corners are pulled, and it can be turned. Not everything on the map is searched.
+    const pull = async (page, handle, dx, dy) => { const b = await handle.boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx, y + dy, { steps: 6 }); await page.mouse.up(); };
+    const size = () => desk.locator('#placing p').innerText();
+    await act(desk, 'draw-area').click();
+    await desk.locator('.handle').nth(5).waitFor();
+    const first = await size(), corners = desk.locator('.handle:has(.corner)'), still = await corners.nth(0).boundingBox();
+    await pull(desk, corners.nth(2), 60, -50);
+    assert.notEqual(await size(), first);
+    const after0 = await corners.nth(0).boundingBox();
+    assert.ok(Math.hypot(after0.x - still.x, after0.y - still.y) < 2, 'the opposite corner stays');
+    const flat = await size();
+    await pull(desk, desk.locator('.handle:has(.small)'), 90, 40);
+    assert.equal(await size(), flat, 'turning does not change the size');
+    await shot(desk, 'desktop-5-rectangle');
+    await act(desk, 'shape', '[data-id="circle"]').click();
+    await pull(desk, desk.locator('.handle:has(.corner)'), -60, 0);
+    await shot(desk, 'desktop-5-circle');
+    await act(desk, 'place-ok').click();
+    await desk.locator('dialog .kinds label', { has: desk.locator('[value=danger]') }).click();
+    await desk.locator('dialog input[name=name]').fill('E2E mine');
+    await desk.locator('dialog [name=note]').fill('Open shafts');
+    await shot(desk, 'desktop-5-zone-form');
+    await submit(desk);
+    await desk.locator('#zones .row', { hasText: 'E2E mine' }).waitFor();
+    assert.equal((await state()).zones[0].polygon.length, 48);
+    await shot(desk, 'desktop-5-zone');
     await act(desk, 'add-ground').click();
     await draw(desk, [[820, 500], [960, 500], [960, 640], [820, 640]]);
     await desk.locator('dialog [name=note]').fill('E2E seniors');

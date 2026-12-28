@@ -43,7 +43,7 @@ export function collect(db, cid) {
   const rows = (table, order = 't') => db.all(`SELECT * FROM ${table} WHERE case_id=? ORDER BY ${order}`, cid).map(({ case_id, ...r }) => r);
   const d = {
     case: withFacts(db.get('SELECT * FROM cases WHERE id=?', cid)), roles: rows('roles', 'role'), reports: rows('pins'), messages: rows('messages'), private_messages: rows('direct'), offers: rows('offers'), needs: rows('needs'), requests: rows('orders'),
-    areas: rows('areas'), grounds: rows('grounds'), tasks: rows('tasks'), contacts: rows('resources'), log: rows('log', 'id'),
+    areas: rows('areas'), zones: rows('zones'), grounds: rows('grounds'), tasks: rows('tasks'), contacts: rows('resources'), log: rows('log', 'id'),
     tracks: rows('sessions', 'started').map((s) => ({ ...s, points: db.all('SELECT t,lat,lng,acc FROM points WHERE session_id=? ORDER BY t', s.id) })),
     covered_grid: GRID, covered_cells: db.all('SELECT x,y,passes,t FROM cells WHERE case_id=?', cid),
   };
@@ -71,6 +71,7 @@ ${table(t('Reports'), d.reports, [(r) => time(r.t), (r) => who(r.user_id), (r) =
 ${table(t('Tracks'), d.tracks, [(r) => `${time(r.started)} – ${time(r.ended)}`, (r) => who(r.user_id), (r) => r.mode, (r) => t('{n} people', { n: r.people }), (r) => `${Math.round(r.meters)} m`])}
 ${table(t('Searched without the app'), d.grounds, [(r) => time(r.t), (r) => who(r.user_id), (r) => r.note, (r) => t('{n} people', { n: r.people }), (r) => r.status])}
 ${table(t('Search an area'), d.areas, [(r) => time(r.t), (r) => r.name, claim])}
+${table(t('Marked on the map'), d.zones, [(r) => time(r.t), (r) => t({ danger: 'Danger', closed: 'No entry', likely: 'Probably here', base: 'Meeting point' }[r.kind]), (r) => r.name, (r) => r.note])}
 ${table(t('Tasks'), d.tasks, [(r) => time(r.t), (r) => r.text, claim])}
 ${table(t('Offers of help'), d.offers, [(r) => time(r.t), (r) => who(r.user_id), (r) => r.text, (r) => r.phone, place])}
 ${table(t('Needed by the team'), d.needs, [(r) => time(r.t), (r) => t(r.kind), (r) => r.text, (r) => r.status, place, (r) => d.requests.filter((o) => o.need_id === r.id).map((o) => `${who(o.user_id)}: ${o.status}`).join('\n')])}

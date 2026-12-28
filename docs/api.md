@@ -64,7 +64,7 @@ The terms themselves are the pages `/terms` and `/privacy`.
 | `POST /api/cases/:id/join` | Ask to be approved, in a protected search |
 | `GET /api/cases/:id/stream` | Live updates, see below |
 
-`GET /api/cases/:id` returns `case`, `role` (`admin`, `moderator`, `family`, `trusted`, `pending`, `blocked` or `null`), `can` (what this person may see: `details`, `place`, `health`, `people`, `ground`, `reports`, `chat`), `pins`, `areas`, `tasks`, `grounds`, `offers`, `resources`, `messages`, `team`, `stats`, `settings`, and `mine`: ids of my running walks. **Build the screen from `can`, never from guesses**: the server has already removed what must not be seen. With `case.vague` the place is only a rounded area; never draw it as an exact point. A closed search may have an empty name.
+`GET /api/cases/:id` returns `case`, `role` (`admin`, `moderator`, `family`, `trusted`, `pending`, `blocked` or `null`), `can` (what this person may see: `details`, `place`, `health`, `people`, `ground`, `reports`, `chat`), `pins`, `areas`, `tasks`, `grounds`, `zones`, `offers`, `resources`, `messages`, `team`, `stats`, `settings`, and `mine`: ids of my running walks. **Build the screen from `can`, never from guesses**: the server has already removed what must not be seen. With `case.vague` the place is only a rounded area; never draw it as an exact point. A closed search may have an empty name.
 
 `case.facts`: any other details about the person, `[{ label, value, photo, staff }]`, in the order to show them. `label` 1 to 100 characters, `value` up to 2000, `photo` from `POST /api/photos` or `null`; one of `value` and `photo` is needed; at most 50. `POST /api/cases` and `PATCH /api/cases/:id` take the whole list: left out, nothing changes; `[]` removes all. With `staff: true` only the team gets it. The list is empty for those who have not joined, and for those who may not see the exact place.
 
@@ -88,6 +88,8 @@ What counts as searched is in `public/geo.js`. Clients repeat it to colour the s
 | `offers` | `{ text, phone, lat, lng, ready?, late }`; one per person, a new one replaces it. `ready`: may be asked to go somewhere, see below |
 | `messages` | `{ text?, photo?, lat?, lng?, staff?, once, late }` |
 | `grounds` | `{ polygon, people, note, late }` |
+
+**Zones** are marked by the team for anything but searching: `zones: [{ id, kind, name, note, polygon, t }]`, `kind`: `danger`, `closed` (no entry), `likely` (they may be here), `base` (meeting point). `POST /api/cases/:id/zones` `{ kind, name, note?, polygon }` → `{ id }`, `PATCH …/zones/:id` with whatever changes, `DELETE …/zones/:id`; for the team only. A circle is sent as a polygon of 48 points. At most 100 km² (an area to search: 10 km²). They are visible to everybody who joined and has `can.place`, `likely` only with `can.ground` too. A new danger is told to those who are searching within 3 km. The phone itself warns whoever walks into `danger` or `closed`; the server is not told.
 
 `PATCH …/areas/:id` or `…/tasks/:id` with `{ status: "taken" | "done" | "open" }` takes, finishes or gives back a job. `PATCH …/pins/:id` `{ status: "done" }` settles my own SOS. `DELETE` works on my own pins, offers, messages and grounds.
 
@@ -152,7 +154,7 @@ Photos: `POST /api/photos` with the raw JPEG as body → `{ photo }`, shown at `
 
 | Event | |
 |---|---|
-| `case settings pins resources areas grounds tasks offers needs team stats` | The new value of that key, complete |
+| `case settings pins resources areas grounds zones tasks offers needs team stats` | The new value of that key, complete |
 | `searchers` | Complete list |
 | `moved` | `{ t, set, gone, origin, at }`: `set` are complete rows, `gone` is a list of `n`. `at` is flat, four numbers for each person: `n, dLat, dLng, meters`; position = (`origin` + d) / 100000 |
 | `offer-at` | `{ id, lat, lng, t }`: where somebody available is now. Team only |

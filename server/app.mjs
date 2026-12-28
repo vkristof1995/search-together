@@ -34,6 +34,7 @@ const CSP = `default-src 'self'; img-src 'self' data: blob: ${TILES}; style-src 
 export const PIN_TYPES = ['sighting', 'clue', 'danger', 'camera', 'building', 'meeting', 'other', 'sos', 'found'];
 const SAFETY = ['danger', 'meeting', 'sos']; // shown at once, without waiting for the team
 const RANK = { pending: 1, trusted: 2, family: 3, moderator: 4, admin: 5 };
+export const ZONES = ['danger', 'closed', 'likely', 'base'];
 const PIN_NAME = { sighting: 'Sighting', clue: 'Clue, object', danger: 'Danger', camera: 'Camera', building: 'Checked building', meeting: 'Meeting point', other: 'Other' };
 const ROLE_NAME = { admin: 'admin', moderator: 'moderator', family: 'close relative' };
 const LIVE_MS = 3 * 60_000; // until then someone counts as searching right now
@@ -159,6 +160,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       .map((r) => ({ ...r, staff: !!r.staff }))),
     areas: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT a.id,a.name,a.polygon,a.status,a.user_id,u.name AS who FROM areas a LEFT JOIN people u ON u.id=a.user_id WHERE a.case_id=? ORDER BY a.t', cid)
       .map((a) => ({ ...a, polygon: JSON.parse(a.polygon) })).map(claimView(user, can))),
+    // Every zone tells where the search is. Where somebody might be found is only for those who may see what was searched.
+    zones: (cid, user, staff, can) => (!user || !can.place ? [] : db.all('SELECT id,kind,name,note,polygon,t FROM zones WHERE case_id=? ORDER BY t', cid)
+      .filter((z) => can.ground || z.kind !== 'likely').map((z) => ({ ...z, polygon: JSON.parse(z.polygon) }))),
     grounds: (cid, user, staff, can) => (!can.ground ? [] : db.all("SELECT id,user_id,polygon,people,note,status,t FROM grounds WHERE case_id=? AND (status='verified' OR ? OR user_id=?) ORDER BY t DESC", cid, staff ? 1 : 0, user?.id ?? ''))
       .map(({ user_id, ...g }) => ({ ...g, polygon: JSON.parse(g.polygon), mine: user_id === user?.id })),
     tasks: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT k.id,k.text,k.status,k.user_id,u.name AS who FROM tasks k LEFT JOIN people u ON u.id=k.user_id WHERE k.case_id=? ORDER BY k.t', cid)
@@ -1264,11 +1268,11 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
 
   // areas and tasks: posted by the team, anyone can take them
-  const outline = (poly) => {
+  const outline = (poly, max = 10) => {
     need(Array.isArray(poly) && poly.length >= 3 && poly.length <= 100, 'At least 3 points are needed');
     const clean = poly.map((q) => { const o = position({ lat: q?.[0], lng: q?.[1] }); return [o.lat, o.lng]; });
     need(!crosses(clean), 'The lines cross each other. Draw it again.');
-    need(polygonKm2(clean) <= 10, 'The area is too large (max. 10 km²). Split it up so people can take parts of it.');
+    need(polygonKm2(clean) <= max, max === 10 ? 'The area is too large (max. 10 km²). Split it up so people can take parts of it.' : 'The area is too large (max. {max} km²).', 400, { max });
     return JSON.stringify(clean);
   };
   on('POST', '/api/cases/:cid/areas', { staff: true, open: true }, ({ c, user, body }) => {
@@ -1276,8 +1280,41 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.insert('areas', { id: id(), case_id: c.id, name, polygon, t: now() });
     log(c.id, user, 'new area: {detail}', name);
     changed(c.id, 'areas');
-    const at = JSON.parse(polygon), mid = (i) => at.reduce((n, q) => n + q[i], 0) / at.length;
-    notify.tell(c, { topic: 'tasks', text: 'New area to search: {name}', params: { name }, near: { lat: mid(0), lng: mid(1) }, but: user.id });
+    notify.tell(c, { topic: 'tasks', text: 'New area to search: {name}', params: { name }, near: middle(polygon), but: user.id });
+  });
+  // zones: marked by the team for anything but searching. Nobody takes them, and they do not count as searched.
+  const MAX_ZONE = 100; // km²; where a phone was last heard of can be wide
+  const middle = (polygon) => { const at = JSON.parse(polygon), mid = (i) => at.reduce((n, q) => n + q[i], 0) / at.length; return { lat: mid(0), lng: mid(1) }; };
+  const warn = (c, user, z) => notify.tell(c, { topic: 'safety', text: 'Danger near you. Look at the map.', near: middle(z.polygon), but: user.id, tag: `zone-${z.id}` });
+  const unwarn = (z) => db.run('DELETE FROM notices WHERE case_id=? AND tag=?', z.case_id, `zone-${z.id}`);
+  on('POST', '/api/cases/:cid/zones', { staff: true, open: true }, ({ c, user, body }) => {
+    const z = { id: id(), case_id: c.id, kind: oneOf(body.kind, ZONES, 'type'), name: text(body.name, 60, 'name', true), note: text(body.note, 200, 'description'), polygon: outline(body.polygon, MAX_ZONE), t: now() };
+    db.insert('zones', z);
+    log(c.id, user, 'marked on the map: {detail}', z.name);
+    changed(c.id, 'zones');
+    if (z.kind === 'danger') warn(c, user, z);
+    return { id: z.id };
+  });
+  const zoneOf = (c, xid) => { const z = db.get('SELECT * FROM zones WHERE id=? AND case_id=?', xid, c.id); need(z, 'It is already gone', 404); return z; };
+  // Only what is sent changes.
+  on('PATCH', '/api/cases/:cid/zones/:xid', { staff: true, open: true }, ({ c, p, user, body }) => {
+    const old = zoneOf(c, p.xid), z = { ...old };
+    if (body.kind !== undefined) z.kind = oneOf(body.kind, ZONES, 'type');
+    if (body.name !== undefined) z.name = text(body.name, 60, 'name', true);
+    if (body.note !== undefined) z.note = text(body.note, 200, 'description');
+    if (body.polygon !== undefined) z.polygon = outline(body.polygon, MAX_ZONE);
+    db.run('UPDATE zones SET kind=?, name=?, note=?, polygon=? WHERE id=?', z.kind, z.name, z.note, z.polygon, z.id);
+    log(c.id, user, 'changed on the map: {detail}', z.name);
+    changed(c.id, 'zones');
+    if (z.kind !== 'danger') unwarn(z);
+    else if (old.kind !== 'danger' || old.polygon !== z.polygon) warn(c, user, z);
+  });
+  on('DELETE', '/api/cases/:cid/zones/:xid', { staff: true }, ({ c, p, user }) => {
+    const z = zoneOf(c, p.xid);
+    db.run('DELETE FROM zones WHERE id=?', z.id);
+    unwarn(z);
+    log(c.id, user, 'removed from the map: {detail}', z.name);
+    changed(c.id, 'zones');
   });
   on('POST', '/api/cases/:cid/tasks', { staff: true, open: true }, ({ c, user, body }) => {
     const what = text(body.text, 200, 'task', true);

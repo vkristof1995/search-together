@@ -1,5 +1,5 @@
-import { t } from './i18n.js';
-import { $, PINS, ROOT, S, api, html, icon, isAdmin, isStaff, km, matches, old, route, toast, uploadPhoto, ultra, when, who, wide } from './core.js';
+import { lang, t } from './i18n.js';
+import { $, PINS, ROOT, S, ZONES, api, html, icon, isAdmin, isStaff, km, matches, old, route, toast, uploadPhoto, ultra, when, who, wide } from './core.js';
 import * as V from './views.js';
 import * as D from './dialogs.js';
 import * as M from './map.js';
@@ -70,7 +70,7 @@ function drawChat() {
     if (S.me && seen > (S.data.read[what] ?? 0)) { S.data.read[what] = seen; put('#tabs', V.tabs()); api('POST', `/api/cases/${S.caseId}/read`, { with: what, t: seen }).catch(() => {}); }
   }
 }
-const drawMap = () => { M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
+const drawMap = () => { M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawZones(showZone); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
 
 function showTab(view, open = true) {
   S.view = view; S.open = open;
@@ -80,6 +80,7 @@ function showTab(view, open = true) {
   else $('#view').scrollTop = 0;
 }
 const showPin = (id) => { const p = S.data.pins.find((x) => x.id === id); if (p) D.pin(p); };
+const showZone = (id) => { const z = !placing && S.data?.zones?.find((x) => x.id === id); if (z) D.zone(z); };
 const showArea = (id) => { const a = !placing && S.data?.areas.find((x) => x.id === id); if (a) D.area(a); };
 const showPerson = () => { if (!placing) showTab('people'); };
 function findOffers(query) {
@@ -201,6 +202,7 @@ function connect() {
   on('settings', (d) => { S.data.settings = d; });
   on('grounds', (d) => { S.data.grounds = d; M.drawGrounds(); draw(); });
   on('pins', (d) => { S.data.pins = d; M.drawPins(showPin); draw(); drawAlert(); });
+  on('zones', (d) => { S.data.zones = d; M.drawZones(showZone); draw(); });
   on('areas', (d) => { S.data.areas = d; M.drawAreas(showArea); draw(); });
   on('needs', (d) => {
     // Whoever is on the way has to hear that they can turn round, unless they said so themselves.
@@ -279,20 +281,27 @@ function place(text, from) {
 // It stands a little above the middle of the map, where the thumb does not cover it.
 const cross = () => { const r = $('#cross').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
 const crossPos = () => { const { x, y } = cross(); return M.atPixel(x, y); };
-async function outline(save) {
+// limit: km². what: what comes next, for the button.
+async function outline(save, limit) {
   S.open = false; draw();
-  const tool = M.drawArea((n) => put('#placing', html`<p>${n < 3 ? t('Tap the corners of the area on the map.') : t('{n} corners. Save when the outline is complete.', { n })}</p><div><button class="btn" data-act="place-no">${t('Cancel')}</button><button class="btn" data-act="area-undo" aria-label="${t('Undo')}">${icon('undo-2')}</button><button class="btn solid" data-act="place-ok" ${n < 3 ? html`disabled` : ''}>${t('Done')}</button></div>`));
+  let kind = 'rect';
+  const SHAPES = [['rect', t('Rectangle')], ['circle', t('Circle')], ['free', t('Draw')]];
+  const show = ({ pts, km2, w, h, r }) => {
+    const n = pts.length, big = km2 > limit, area = `${km2.toLocaleString(lang, { maximumFractionDigits: km2 < 0.1 ? 3 : km2 < 10 ? 2 : 0 })} km²`;
+    const size = big ? t('The area is too large (max. {max} km²).', { max: limit }) : kind === 'rect' ? `${km(w)} × ${km(h)} · ${area}` : kind === 'circle' ? `${t('Radius {km}', { km: km(r) })} · ${area}` : n < 3 ? t('Tap the corners of the area on the map.') : `${t('{n} corners', { n })} · ${area}`;
+    put('#placing', html`<div class="seg">${SHAPES.map(([id, label]) => html`<button data-act="shape" data-id="${id}" aria-pressed="${String(id === kind)}">${label}</button>`)}</div><p class="${big ? 'err' : ''}">${size}</p><div><button class="btn" data-act="place-no">${t('Cancel')}</button>${kind === 'free' ? html`<button class="btn" data-act="area-undo" aria-label="${t('Undo')}" ${n ? '' : html`disabled`}>${icon('undo-2')}</button>` : ''}<button class="btn solid" data-act="place-ok" ${n < 3 || big ? html`disabled` : ''}>${t('Done')}</button></div>`);
+  };
   document.body.classList.add('placing');
   $('#placing').hidden = false;
-  put('#placing', html`<p>${t('Tap the corners of the area on the map.')}</p><div><button class="btn" data-act="place-no">${t('Cancel')}</button></div>`);
+  const tool = M.drawArea(kind, show);
   let ok;
   do {
-    ok = await new Promise((done) => { placing = { done, undo: () => tool.undo() }; });
-    if (ok && !crosses(tool.pts)) break;
+    ok = await new Promise((done) => { placing = { done, undo: () => tool.undo(), shape: (id) => { kind = id; tool.begin(id); } }; });
+    if (ok && !crosses(tool.points())) break;
     if (ok) toast(t('The lines cross each other. Draw it again.'), true);
   } while (ok);
   placing = null; document.body.classList.remove('placing'); $('#placing').hidden = true;
-  try { if (ok) await save(tool.pts); } finally { tool.stop(); }
+  try { if (ok) await save(tool.points()); } finally { tool.stop(); }
   showTab('areas');
 }
 
@@ -498,8 +507,11 @@ const ACT = {
     if (a && p < 60 && await D.confirmBox(t('Was the rest searched too?'), t('Phones recorded only {n}% of this area. If others searched it without the app, mark it as searched.', { n: p }), t('Yes, mark it'))) await D.groundForm(a.polygon);
   } },
   async 'del-claim'(id, d) { if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/${d.kind}/${id}`); },
-  'draw-area': () => outline(D.areaForm),
-  async 'add-ground'() { if (await needMe(t('Tell us who is reporting it.'))) await outline((pts) => D.groundForm(pts)); },
+  'draw-area': () => outline(D.areaForm, D.MAX_ZONE), shape: (id) => placing?.shape?.(id),
+  'zone-goto'(id) { const z = S.data.zones.find((x) => x.id === id); D.closeDialog(); S.open = false; draw(); M.fit(z.polygon, 17); },
+  'zone-edit'(id) { D.zoneForm(S.data.zones.find((x) => x.id === id)); },
+  async 'zone-del'(id) { D.closeDialog(); if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/zones/${id}`); },
+  async 'add-ground'() { if (await needMe(t('Tell us who is reporting it.'))) await outline((pts) => D.groundForm(pts), D.MAX_AREA); },
   'ground-ok': (id) => api('PATCH', `${url()}/grounds/${id}`, {}),
   async 'ground-del'(id) { if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/grounds/${id}`); },
   'ground-goto'(id) { const g = S.data.grounds.find((x) => x.id === id); S.open = false; draw(); M.fit(g.polygon, 17); },
@@ -608,9 +620,23 @@ for (const q of [wide, ultra]) q.addEventListener('change', draw);
 
 // ---- feedback from tracking ----
 let centered = false, drawn = 0;
+// Told by this phone alone, once each time somebody walks in.
+const inside = new Set();
+function warnZone() {
+  if (!track.pos || track.on?.caseId !== S.caseId) { inside.clear(); return; }
+  for (const z of S.data?.zones ?? []) {
+    if (z.kind !== 'danger' && z.kind !== 'closed') continue;
+    if (!inPolygon(track.pos.lat, track.pos.lng, z.polygon)) { inside.delete(z.id); continue; }
+    if (inside.has(z.id)) continue;
+    inside.add(z.id);
+    navigator.vibrate?.([300, 100, 300]);
+    toast(`${ZONES[z.kind].label}: ${z.name}${z.note ? `. ${z.note}` : ''}`, true);
+  }
+}
 track.change = () => {
   drawMain(); layoutSheet();
   if (track.on) M.showMe(track.pos);
+  warnZone();
   const walk = track.on?.caseId === S.caseId, points = walk ? track.path.reduce((n, p) => n + p.length, 0) : 0;
   if (points !== drawn) { drawn = points; M.drawPath(walk ? track.path : []); }
   if (track.pos && walk) {

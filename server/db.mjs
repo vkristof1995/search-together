@@ -56,6 +56,9 @@ CREATE INDEX IF NOT EXISTS pins_case ON pins(case_id);
 CREATE TABLE IF NOT EXISTS areas(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, name TEXT NOT NULL, polygon TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open', user_id TEXT REFERENCES users(id), t INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS zones( -- marked on the map for anything but searching: kind is in ZONES (app.mjs)
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, kind TEXT NOT NULL, name TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  polygon TEXT NOT NULL, t INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS tasks(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, text TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open', user_id TEXT REFERENCES users(id), t INTEGER NOT NULL);

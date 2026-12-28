@@ -10,8 +10,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
-- **Mark an area exactly: web part.** Done in both apps (rectangle that can be turned, circle, corners one by one); the web gets the same.
-- **Zones: the same circle and rectangle for other purposes.** After placing one, the team says what it is. They are a list of their own (`zones`), so that older apps do not take them for areas to search.
+- **Zones: the same circle and rectangle for other purposes** (*server and web are done; the apps are missing*). After placing one, the team says what it is. They are a list of their own (`zones`), so that older apps do not take them for areas to search.
   - First: *danger* (cliff, mine, hunting, flood; the phone warns whoever walks in), *no entry* (private ground, police at work, a dog or drone team that must not be disturbed; warns too), *probably here* (last phone signal, where they might be; helps to decide where to look first), *meeting point* (parking, food, first aid; the team sees who has arrived).
   - Later: call the volunteers inside a circle, no signal here, a time from when to when a zone counts, and for disasters flood, fire, evacuation and places to work, together with the map layers of the team.
 - **The team decides which map layers people see.** For every layer of a search one of four: *shown at first*, *hidden at first* (everybody may change both for themselves), *always shown* (nobody can hide it, for example a danger), *only the team* (the server does not send it to anybody else). A change by the team reaches everybody who has not chosen otherwise, and one tap goes back to what the team recommends. For searchers, searched ground and reports, "only the team" is the same setting as in "Who sees what", not a second one. Holds for zones and later for uploaded layers too.

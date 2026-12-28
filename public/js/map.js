@@ -1,10 +1,10 @@
 import { AttributionControl, LngLatBounds, Map as GlMap, Marker, setWorkerUrl } from '../vendor/maplibre/maplibre-gl.mjs';
-import { GRID, cellCenter, polygonCells, toCell } from '../geo.js';
+import { CORNERS, GRID, cellCenter, circle, distance, offset, polygonCells, polygonKm2, rectangle, shifted, toCell, turned } from '../geo.js';
 import { t } from './i18n.js';
 import COLORS from './colors.js';
 import { mapStyle } from './style.js';
 import { isMine } from './track.js';
-import { $, PINS, ROOT, S, face, helpIcon, html, icon, isStaff, matches, wide, who, areaState } from './core.js';
+import { $, PINS, ROOT, S, ZONES, face, helpIcon, html, icon, isStaff, matches, wide, who, areaState } from './core.js';
 
 setWorkerUrl(`${ROOT}vendor/maplibre/maplibre-gl-worker.mjs`);
 const night = matchMedia('(prefers-color-scheme: dark)');
@@ -20,7 +20,7 @@ export const setSatellite = (on) => { satellite = on; localStorage.setItem('sate
 night.addEventListener('change', () => map.setStyle(style(), { diff: false }));
 
 // ---- our own layers, added again whenever the base style changes ----
-const shapes = { rings: [], grounds: [], areas: [], draft: [], crowd: [], orders: [], path: [] };
+const shapes = { rings: [], grounds: [], zones: [], areas: [], draft: [], crowd: [], orders: [], path: [] };
 const collection = (features) => ({ type: 'FeatureCollection', features });
 let ready = false;
 map.on('style.load', () => {
@@ -31,6 +31,9 @@ map.on('style.load', () => {
   // Searched without the app: the same color as measured coverage, but flat and dashed, because it is somebody's word.
   map.addLayer({ id: 'ground-fill', type: 'fill', source: 'grounds', filter: ['==', ['get', 'status'], 'verified'], paint: { 'fill-color': COLORS.ground[0], 'fill-opacity': 0.32 } }, 'overlay-anchor');
   map.addLayer({ id: 'ground-line', type: 'line', source: 'grounds', paint: { 'line-color': dark ? '#ffb340' : '#c25e00', 'line-width': 2, 'line-dasharray': [2, 2] } }, 'overlay-anchor');
+  const tone = ['match', ['get', 'kind'], ...Object.entries(ZONES).flatMap(([k, z]) => [k, z.tone === 'ink' ? (dark ? '#ffffff' : '#1d1d1f') : COLORS[z.tone][dark ? 1 : 0]]), '#8e8e93'];
+  map.addLayer({ id: 'zone-fill', type: 'fill', source: 'zones', paint: { 'fill-color': tone, 'fill-opacity': ['match', ['get', 'kind'], ['danger', 'closed'], 0.2, 0.1] } }, 'overlay-anchor');
+  map.addLayer({ id: 'zone-line', type: 'line', source: 'zones', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': tone, 'line-width': 2.5, 'line-dasharray': [3, 1.5] }, layout: { 'line-join': 'round' } }, 'overlay-anchor');
   map.addLayer({ id: 'area-fill', type: 'fill', source: 'areas', paint: { 'fill-color': color, 'fill-opacity': ['case', ['get', 'mine'], 0.16, 0.07] } }, 'overlay-anchor');
   map.addLayer({ id: 'area-line', type: 'line', source: 'areas', paint: { 'line-color': color, 'line-width': ['case', ['get', 'mine'], 3, 1.5], 'line-opacity': ['case', ['get', 'mine'], 1, 0.6] }, layout: { 'line-join': 'round' } }, 'overlay-anchor');
   map.addLayer({ id: 'ring', type: 'line', source: 'rings', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': dark ? '#ffffff' : '#1d1d1f', 'line-width': 1.5, 'line-opacity': 0.5, 'line-dasharray': [3, 3] } }, 'overlay-anchor');
@@ -41,6 +44,7 @@ map.on('style.load', () => {
     id: 'area-l', type: 'symbol', source: 'areas', layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-max-width': 9 },
     paint: { 'text-color': color, 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 },
   });
+  map.addLayer({ id: 'zone-l', type: 'symbol', source: 'zones', filter: ['==', ['geometry-type'], 'Point'], layout: { 'text-anchor': 'bottom', 'text-offset': [0, -0.4], 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-max-width': 9 }, paint: { 'text-color': tone, 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 } });
   // Who is on the way where; dashed until they have accepted.
   const way = dark ? '#5eb0ff' : COLORS.go[0];
   map.addLayer({ id: 'path', type: 'line', source: 'path', paint: { 'line-color': way, 'line-width': 2 }, layout: { 'line-join': 'round', 'line-cap': 'round' } });
@@ -272,20 +276,79 @@ export async function saveMapAround({ lat, lng }, km = 5) {
   }
 }
 
-// ---- drawing an area ----
-export function drawArea(onChange) {
-  const pts = [];
-  const redraw = () => {
-    clear('corners');
-    setShape('draft', pts.length > 1 ? [polygon(pts)] : []);
-    for (const p of pts) groups.corners.push(mark(p[0], p[1], html`<i class="corner"></i>`));
-    onChange(pts.length);
+// ---- marking an area ----
+// A rectangle or a circle is there at once and is pulled into place by its handles; or the corners are tapped one by one.
+// The apps do the same: android/core/src/main/kotlin/core/Outline.kt
+const LEAST = 20; // metres
+export function drawArea(kind, onChange) {
+  const box = map.getContainer().getBoundingClientRect(), p = pad(), mid = map.unproject([(p.left + box.width - p.right) / 2, (p.top + box.height - p.bottom) / 2]);
+  const scale = () => (2 * Math.PI * 6371008.8 * Math.cos((at.lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom()); // metres in a pixel
+  let at = { lat: mid.lat, lng: mid.lng }, angle = 0, pts = [], held = null;
+  const size = Math.max(40, Math.min(2500, scale() * Math.min(box.width - p.left - p.right, box.height - p.top - p.bottom) * 0.5));
+  let w = size, h = size * 0.7, r = size / 2;
+  const handles = new Map();
+  const handle = (id, content, title, onDrag) => {
+    const m = mark(at.lat, at.lng, content, { title, z: id === 'mid' ? 11 : 12 });
+    m.getElement().classList.add('handle');
+    m.setDraggable(true);
+    m.on('dragstart', () => { held = id; });
+    m.on('drag', () => { onDrag(m.getLngLat()); redraw(); });
+    m.on('dragend', () => { held = null; redraw(); });
+    handles.set(id, m); groups.corners.push(m);
   };
-  const add = (e) => { pts.push([e.lngLat.lat, e.lngLat.lng]); redraw(); };
-  map.on('click', add);
+  const put = (id, x, y) => { if (held !== id) { const q = shifted(at, turned({ x, y }, angle)); handles.get(id).setLngLat([q.lng, q.lat]); } };
+  const redraw = () => {
+    if (kind === 'free') {
+      clear('corners');
+      for (const q of pts) groups.corners.push(mark(q[0], q[1], html`<i class="corner"></i>`));
+    } else {
+      put('mid', 0, 0);
+      if (kind === 'circle') { pts = circle(at, r); put('edge', r, 0); } else {
+        pts = rectangle(at, w, h, angle);
+        CORNERS.forEach(([i, j], n) => put(`c${n}`, (i * w) / 2, (j * h) / 2));
+        put('turn', 0, h / 2 + 44 * scale());
+      }
+    }
+    setShape('draft', pts.length > 1 ? [polygon(pts)] : []);
+    onChange({ pts, km2: pts.length > 2 ? polygonKm2(pts) : 0, w, h, r });
+  };
+  const begin = (next) => {
+    // A rectangle and a circle become each other where they are. Corners always start from nothing.
+    if (kind === 'circle') w = 2 * r; else r = w / 2;
+    if (next !== kind) h = w * 0.7;
+    kind = next; clear('corners'); handles.clear(); angle = 0; pts = [];
+    if (kind !== 'free') handle('mid', html`<i class="grip">${icon('move')}</i>`, t('Move'), (q) => { at = { lat: q.lat, lng: q.lng }; });
+    if (kind === 'circle') handle('edge', html`<i class="corner"></i>`, t('Size'), (q) => { r = Math.max(LEAST / 2, distance(at, q)); });
+    if (kind === 'rect') {
+      // The opposite corner stays where it is.
+      CORNERS.forEach(([i, j], n) => handle(`c${n}`, html`<i class="corner"></i>`, t('Size'), (q) => {
+        const still = shifted(at, turned({ x: (-i * w) / 2, y: (-j * h) / 2 }, angle)), d = turned(offset(still, q), -angle);
+        w = Math.max(LEAST, d.x * i); h = Math.max(LEAST, d.y * j);
+        at = shifted(still, turned({ x: (i * w) / 2, y: (j * h) / 2 }, angle));
+      }));
+      handle('turn', html`<i class="grip small">${icon('rotate-cw')}</i>`, t('Turn'), (q) => { const d = offset(at, q); angle = Math.atan2(d.y, d.x) - Math.PI / 2; const straight = Math.round(angle / (Math.PI / 2)) * (Math.PI / 2); if (Math.abs(angle - straight) < Math.PI / 60) angle = straight; });
+    }
+    redraw();
+  };
+  const add = (e) => { if (kind === 'free') { pts.push([e.lngLat.lat, e.lngLat.lng]); redraw(); } };
+  const zoomed = () => { if (kind === 'rect') redraw(); }; // the handle for turning stays at the same distance on the screen
+  map.on('click', add); map.on('zoom', zoomed);
   map.doubleClickZoom.disable();
+  begin(kind);
   return {
-    pts, undo() { pts.pop(); redraw(); },
-    stop() { map.off('click', add); map.doubleClickZoom.enable(); clear('corners'); setShape('draft', []); },
+    begin, points: () => pts, undo() { pts.pop(); redraw(); },
+    stop() { map.off('click', add); map.off('zoom', zoomed); map.doubleClickZoom.enable(); clear('corners'); setShape('draft', []); },
   };
 }
+
+// ---- zones ----
+let zonePick = () => {};
+export function drawZones(onPick) {
+  zonePick = onPick;
+  setShape('zones', (S.data?.zones ?? []).flatMap((z) => {
+    // The name stands above it, where no marker covers it.
+    const top = Math.max(...z.polygon.map((p) => p[0])), mid = z.polygon.filter((p) => top - p[0] < 1e-7).reduce((n, p, i, all) => n + p[1] / all.length, 0);
+    return [polygon(z.polygon, { id: z.id, kind: z.kind }), { type: 'Feature', properties: { kind: z.kind, label: `${ZONES[z.kind].label}: ${z.name}` }, geometry: { type: 'Point', coordinates: [mid, top] } }];
+  }));
+}
+map.on('click', 'zone-fill', (e) => { if (!map.queryRenderedFeatures(e.point, { layers: ['order-goal', 'crowd', 'area-fill'] }).length) zonePick(e.features[0].properties.id); });

@@ -110,6 +110,13 @@ export const PINS = {
   sos: { label: t('I’m in trouble'), long: t('Needs help'), icon: 'siren', tone: 'red' },
   found: { label: t('I found them'), long: t('Found?'), icon: 'heart', tone: 'green' },
 };
+// Marked by the team for anything but searching.
+export const ZONES = {
+  danger: { label: t('Danger'), hint: t('Phones warn whoever walks in.'), icon: 'triangle-alert', tone: 'red' },
+  closed: { label: t('No entry'), hint: t('Private ground, police at work. Phones warn here too.'), icon: 'ban', tone: 'violet' },
+  likely: { label: t('Probably here'), hint: t('Last phone signal, or where they might have gone.'), icon: 'search', tone: 'asked' },
+  base: { label: t('Meeting point'), hint: t('Parking, food, first aid.'), icon: 'flag', tone: 'teal' },
+};
 // Offers of help are free text. These are only examples to tap when writing one, and shortcuts when searching among them.
 export const HELP = KINDS.map((k) => ({ ...k, id: k.label, label: t(k.label), words: wordsOf(k, t) }));
 export const kindOf = (id) => HELP.find((h) => h.id === id);

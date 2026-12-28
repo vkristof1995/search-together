@@ -1,7 +1,7 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
-import { MODES } from '../geo.js';
+import { MODES, polygonKm2 } from '../geo.js';
 import { lang, setLang, t } from './i18n.js';
-import { $, MODE_ICON, PINS, ROOT, S, ago, api, areaState, face, HELP, html, icon, isAdmin, isStaff, km, maxKmh, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
+import { $, MODE_ICON, PINS, ROOT, S, ZONES, ago, api, areaState, face, HELP, html, icon, isAdmin, isStaff, km, maxKmh, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { distance } from '../geo.js';
 import { inbox as box, inboxView } from './inbox.js';
 import { areaCard, bubbles, contactCard, caseTitle, goLabel, manage as tools, needCard, takeCard, offerCard, pinCard } from './views.js';
@@ -458,7 +458,15 @@ export const resourceForm = () => dialog(t('New contact'), html`
 export const noticeForm = () => dialog(t('Announcement'), html`<p>${S.data.settings?.place ? t('Only those who may see the exact place see it, and get it as a notification too.') : html`${t('Everyone sees it highlighted at the top of the details.')} ${t('Everyone who takes part gets it as a notification too.')}`}</p>${field('notice', t('Text'), { value: S.data.case.notice, max: 500, rows: 3, hint: t('Leave empty to remove it.') })}${submitBtn(t('Publish'))}`,
   (d) => api('PATCH', `/api/cases/${S.caseId}`, { notice: d.notice }));
 export const taskForm = () => dialog(t('New task'), html`${field('text', t('What needs doing?'), { req: true, ph: t('Posters to the train station') })}${submitBtn(t('Post it'))}`, (d) => api('POST', `/api/cases/${S.caseId}/tasks`, d));
-export const areaForm = (polygon) => dialog(t('New area'), html`${field('name', t('Area name'), { max: 60, req: true, ph: t('Creek, north side') })}${submitBtn(t('Save'))}`, (d) => api('POST', `/api/cases/${S.caseId}/areas`, { ...d, polygon }));
+// One question for everything that is marked on the map. An area to search is kept apart from the zones, because people take it.
+export const MAX_AREA = 10, MAX_ZONE = 100; // km², as on the server
+const kindPick = (now, search) => html`<div class="pick one kinds">${[...(search ? [['search', { label: t('Area to search'), hint: t('Volunteers can take it.'), icon: 'footprints', tone: 'blue' }]] : []), ...Object.entries(ZONES)].map(([id, z], i) => html`<label class="t-${z.tone}"><input type="radio" name="kind" value="${id}" ${(now ? id === now : !i) ? html`checked` : ''}><span>${icon(z.icon)}<b>${z.label}</b><small>${z.hint}</small></span></label>`)}</div>`;
+const noteField = (value = '') => html`<div class="zone-note">${field('note', t('Description'), { value, max: 200, rows: 2 })}</div>`;
+export const zone = (z) => dialog(z.name, html`<p class="hint">${ZONES[z.kind].label}${z.note ? '' : ` · ${ZONES[z.kind].hint}`}</p>${z.note ? html`<p>${z.note}</p>` : ''}
+  ${isStaff() ? html`<div class="duo"><button type="button" class="btn" data-act="zone-edit" data-id="${z.id}">${t('Edit')}</button><button type="button" class="btn" data-act="zone-del" data-id="${z.id}">${t('Delete')}</button></div>` : ''}`);
+export const zoneForm = (z) => dialog(t('Edit'), html`${kindPick(z.kind, false)}${field('name', t('Name'), { value: z.name, max: 60, req: true })}${noteField(z.note)}${submitBtn(t('Save'))}`, (d) => api('PATCH', `/api/cases/${S.caseId}/zones/${z.id}`, d));
+export const areaForm = (polygon) => dialog(t('What is this?'), html`${kindPick('', polygonKm2(polygon) <= MAX_AREA)}${field('name', t('Name'), { max: 60, req: true, ph: t('Creek, north side') })}${noteField()}${submitBtn(t('Save'))}`, ({ kind, note, name }) => (kind === 'search'
+  ? api('POST', `/api/cases/${S.caseId}/areas`, { name, polygon }) : api('POST', `/api/cases/${S.caseId}/zones`, { kind, name, note, polygon })));
 // Handheld GPS units, sports watches and dog collars save their track as a GPX file.
 const readGpx = async (file) => {
   const points = [];

@@ -1,7 +1,7 @@
 // What we show: the side sheet (header, main action, tabs, views) and the chat.
 import { cellMeters, polygonCoverage, GRID } from '../geo.js';
 import { lang, t } from './i18n.js';
-import { PINS, PIN_STATUS, S, HELP, ago, areaState, face, helpIcon, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, ultra, when, who } from './core.js';
+import { ZONES, PINS, PIN_STATUS, S, HELP, ago, areaState, face, helpIcon, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, ultra, when, who } from './core.js';
 import { isMine, track, waiting } from './track.js';
 import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
@@ -225,11 +225,12 @@ function needed() {
     ${list.map((n) => html`<div class="row"><button data-act="need-see" data-id="${n.id}"><span class="ic job ${jobTone[n.status]}">${icon(needIcon(n))}</span><span class="t two"><b>${n.text}</b><small>${n.mine?.status === 'accepted' ? t('On your way') : goingText(n)}</small></span></button>${busy ? '' : html`<button class="btn sm" data-act="need-take" data-id="${n.id}">${goLabel(n)}</button>`}</div>`)}</div>` : '';
 }
 function areas() {
-  const { areas: list, tasks, grounds, can } = S.data, staff = isStaff() && active();
+  const { areas: list, tasks, grounds, can, zones = [] } = S.data, staff = isStaff() && active();
   if (!can.ground) return empty('lock', t('Only for approved volunteers'), t('Ask to join, and the team will let you in.'));
   if (!list.length && !tasks.length && !grounds.length && !active()) return empty('list-checks', t('No tasks'), t('When the team posts one, you can take it on here.'));
   const add = (act, label) => staff && html`<div class="row"><button class="add" data-act="${act}">${label}</button></div>`;
-  return html`${needed()}${list.length || staff ? html`<h2>${t('Search an area')}</h2><div class="group">${list.map((a) => claimRow('areas', a))}${add('draw-area', t('Draw an area on the map'))}</div>` : ''}
+  return html`${needed()}${list.length || staff ? html`<h2>${t('Search an area')}</h2><div class="group">${list.map((a) => claimRow('areas', a))}${add('draw-area', t('Mark something on the map'))}</div>` : ''}
+    ${zones.length ? html`<h2>${t('Marked on the map')}</h2><div class="group" id="zones">${zones.map((z) => html`<div class="row t-${ZONES[z.kind].tone}"><button data-act="zone-goto" data-id="${z.id}"><span class="ic zone">${icon(ZONES[z.kind].icon)}</span><span class="t two"><b>${z.name}</b><small>${[ZONES[z.kind].label, z.note].filter(Boolean).join(' · ')}</small></span></button></div>`)}</div>` : ''}
     ${tasks.length || staff ? html`<h2>${t('Help in other ways')}</h2><div class="group">${tasks.map((k) => claimRow('tasks', k))}${add('add-task', t('Add a task'))}</div>` : ''}
     <h2>${t('Searched without the app')}</h2><div class="group">${grounds.map(groundRow)}${active() ? html`<div class="row"><button class="add" data-act="add-ground">${t('Mark searched ground')}</button></div>` : ''}</div>
     <p class="hint pad">${t('For neighbours, firefighters, or anyone who searched without a phone.')}</p>`;

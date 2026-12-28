@@ -88,6 +88,15 @@ export function polygonKm2(poly) {
   return (Math.abs(s) / 2) * ((rad * R) / 1000) ** 2;
 }
 
+// Metres east and north of a place, and back. Good enough for anything that fits on one map.
+export const offset = (from, { lat, lng }) => ({ x: (lng - from.lng) * rad * R * Math.cos(from.lat * rad), y: (lat - from.lat) * rad * R });
+export const shifted = (from, { x, y }) => ({ lat: from.lat + y / (rad * R), lng: from.lng + x / (rad * R * Math.cos(from.lat * rad)) });
+export const turned = ({ x, y }, angle) => ({ x: x * Math.cos(angle) - y * Math.sin(angle), y: x * Math.sin(angle) + y * Math.cos(angle) });
+// Outlines are stored as polygons. A circle is one with 48 corners.
+export const circle = (mid, radius) => Array.from({ length: 48 }, (_, i) => { const p = shifted(mid, turned({ x: radius, y: 0 }, (i * Math.PI) / 24)); return [p.lat, p.lng]; });
+export const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+export const rectangle = (mid, w, h, angle) => CORNERS.map(([i, j]) => { const p = shifted(mid, turned({ x: (i * w) / 2, y: (j * h) / 2 }, angle)); return [p.lat, p.lng]; });
+
 // Do two sides of the outline cross? Then its area means nothing.
 export function crosses(poly) {
   const n = poly.length, side = (a, b, c) => Math.sign((b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]));
