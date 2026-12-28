@@ -112,9 +112,9 @@ class Model(private val app: Application) {
     private var recorder: Recorder? = null
     /** Where they went on this walk, fast or slow. */
     var path by mutableStateOf(emptyList<List<Fix>>()); private set
-    /** Too fast to search: the limit in km/h. */
+    /** Too fast to search: how fast, in km/h. */
     var fast by mutableStateOf<Int?>(null); private set
-    private fun shown(r: Recorder?) { meters = r?.meters ?: meters; path = r?.path.orEmpty(); fast = r?.takeIf { it.fast }?.limit }
+    private fun shown(r: Recorder?) { meters = r?.meters ?: meters; path = r?.path.orEmpty(); fast = r?.takeIf { it.fast }?.speed }
     private var lastUpload = 0L
     private var stream: Job? = null
     /** Searches whose team may send this person somewhere, and so sees roughly where they are. Remembered, because it goes on until it is turned off. */

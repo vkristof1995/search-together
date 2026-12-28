@@ -250,7 +250,7 @@ struct TrackForm: View {
 struct ModePicker: View {
     @Binding var mode: Mode
     var body: some View {
-        Picker("", selection: $mode) { ForEach(Mode.allCases, id: \.self) { Label(t(modeNames[$0]!), systemImage: modeIcons[$0]!).tag($0) } }.pickerStyle(.inline).labelsHidden()
+        Picker("", selection: $mode) { ForEach(Mode.allCases, id: \.self) { m in HStack { Label(t(modeNames[m]!), systemImage: modeIcons[m]!); Spacer(); Text(t("up to {n} km/h", ["n": m.limit])).font(.subheadline).foregroundStyle(.secondary) }.tag(m) } }.pickerStyle(.inline).labelsHidden()
     }
 }
 let modeNames: [Mode: String] = [.foot: "On foot", .dog: "With a dog", .bike: "By bike", .car: "By car"]

@@ -11,7 +11,10 @@ data class Cell(val x: Int, val y: Int)
 /** radius: how far a searcher sees to each side (m); maxSpeed: faster than this is travelling, not searching (m/s) */
 @Suppress("EnumEntryName")
 @Serializable enum class Mode(val label: String, val radius: Double, val maxSpeed: Double) {
-    foot("On foot", 8.0, 4.0), dog("With a dog", 15.0, 5.0), bike("By bike", 6.0, 9.0), car("By car", 6.0, 14.0)
+    foot("On foot", 8.0, 4.0), dog("With a dog", 15.0, 5.0), bike("By bike", 6.0, 9.0), car("By car", 6.0, 14.0);
+
+    /** The same in km/h, for people. */
+    val limit get() = Math.round(maxSpeed * 3.6).toInt()
 }
 
 /** The same rules as `public/geo.js`; `test/vectors/geo.json` checks that they agree. */
@@ -98,7 +101,7 @@ class Recorder(val mode: Mode) {
     fun keep(p: Fix, cells: List<Cell>) {
         last?.let {
             if (cells.isNotEmpty()) meters += Geo.distance(it, p)
-            if (p.t > it.t) fast = Geo.distance(it, p) / (p.t - it.t) * 1000 > mode.maxSpeed && maxOf(it.acc, p.acc) <= 40
+            if (p.t > it.t) { val v = Geo.distance(it, p) / (p.t - it.t) * 1000; fast = v > mode.maxSpeed && maxOf(it.acc, p.acc) <= 40; speed = Math.round(v * 3.6).toInt() }
         }
         if (p.acc <= 100) { val end = path.lastOrNull()?.last(); path = if (end != null && p.t - end.t <= 120_000) path.dropLast(1).plusElement(path.last() + p) else path.plusElement(listOf(p)) }
         last = p
@@ -107,6 +110,6 @@ class Recorder(val mode: Mode) {
     var path = emptyList<List<Fix>>(); private set
     /** The last stretch was travelling, not searching. */
     var fast = false; private set
-    /** km/h */
-    val limit get() = Math.round(mode.maxSpeed * 3.6).toInt()
+    /** Of the last stretch, km/h. */
+    var speed = 0; private set
 }

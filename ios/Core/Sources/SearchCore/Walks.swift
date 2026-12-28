@@ -159,8 +159,8 @@ public struct Recorder: Sendable {
     public private(set) var path: [[Fix]] = []
     /// The last stretch was travelling, not searching.
     public private(set) var fast = false
-    /// km/h
-    public var limit: Int { Int((mode.maxSpeed * 3.6).rounded()) }
+    /// Of the last stretch, km/h.
+    public private(set) var speed = 0
     public init(mode: Mode) { self.mode = mode }
 
     /// nil: too close to the previous point to be worth keeping.
@@ -168,7 +168,11 @@ public struct Recorder: Sendable {
         if let last, p.t - last.t < 5000, Geo.distance(last, p) < 8 { return nil }
         let cells = Geo.searchedCells(last, p, mode)
         if !cells.isEmpty, let last { meters += Geo.distance(last, p) }
-        if let last, p.t > last.t { fast = Geo.distance(last, p) / (p.t - last.t) * 1000 > mode.maxSpeed && max(last.acc, p.acc) <= 40 }
+        if let last, p.t > last.t {
+            let v = Geo.distance(last, p) / (p.t - last.t) * 1000
+            fast = v > mode.maxSpeed && max(last.acc, p.acc) <= 40
+            speed = Int((v * 3.6).rounded())
+        }
         if p.acc <= 100 {
             if let end = path.last?.last, p.t - end.t <= 120_000 { path[path.count - 1].append(p) } else { path.append([p]) }
         }

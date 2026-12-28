@@ -17,6 +17,8 @@ public enum Mode: String, Codable, CaseIterable, Sendable {
     var radius: Double { switch self { case .foot: 8; case .dog: 15; case .bike, .car: 6 } }
     /// Faster than this is travelling, not searching (m/s).
     var maxSpeed: Double { switch self { case .foot: 4; case .dog: 5; case .bike: 9; case .car: 14 } }
+    /// The same in km/h, for people.
+    public var limit: Int { Int((maxSpeed * 3.6).rounded()) }
 }
 
 /// The same rules as `public/geo.js`; `test/vectors/geo.json` checks that they agree.

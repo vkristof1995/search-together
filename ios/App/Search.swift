@@ -472,8 +472,17 @@ struct Search: View {
         if let at = model.position {
             if nowMs() - at.t > 25_000 { Text(t("No GPS signal. Move out under the open sky.")).font(.footnote).foregroundStyle(.red) }
             else if at.acc > 40 { Text(t("Weak GPS (±{acc} m), this doesn’t count as searched", ["acc": Int(at.acc)])).font(.footnote).foregroundStyle(.red) }
-            else if let r = model.recorder, r.fast { Text(t("Faster than {n} km/h: your route is recorded, but the ground does not count as searched.", ["n": r.limit])).font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-            else { Text(t("Your walk is recorded even when the screen is off.")).font(.footnote).foregroundStyle(.secondary) }
+            else if let r = model.recorder, r.fast {
+                HStack(spacing: 12) {
+                    Image(systemName: "gauge.with.dots.needle.100percent").font(.title2).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t("Too fast: {n} km/h", ["n": r.speed])).font(.headline.monospacedDigit())
+                        Text(t("Above {n} km/h the ground does not count as searched.", ["n": r.mode.limit])).font(.subheadline)
+                    }.fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }.foregroundStyle(.black).padding(12).background(.orange, in: .rect(cornerRadius: 16)).accessibilityElement(children: .combine)
+            }
+            else { Text(t("Your walk is recorded even when the screen is off.") + " " + t("It counts as searched up to {n} km/h.", ["n": model.walk?.mode.limit ?? 0])).font(.footnote).foregroundStyle(.secondary) }
         } else { Text(t("Looking for GPS signal…")).font(.footnote).foregroundStyle(.secondary) }
     }
     private func action(_ icon: String, _ label: String, _ tint: Color?, _ to: Sheet) -> some View {
@@ -514,7 +523,7 @@ struct Start: View {
     var body: some View {
         Page(title: t("Start searching")) {
             Form {
-                Section { ModePicker(mode: $mode) }
+                Section { ModePicker(mode: $mode) } footer: { Text(t("If you go faster, only your route is recorded. The ground does not count as searched, because nobody sees enough at that speed.")) }
                 Section { Stepper(value: $people, in: 1...500) { LabeledContent(t("How many of you are there?"), value: "\(people)") } } footer: { Text(t("One phone is enough for a group.")) }
                 Section {} footer: { Text(t("Your position is recorded only while you are searching, also with the screen off. Others see on the map where you have looked.")) }
             }

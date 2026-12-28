@@ -518,8 +518,13 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     if (model.gpsProblem == null) if (at == null) Hint(t("Looking for GPS signal…"))
         else if (walk.started + seconds * 1000 - at.t > 25_000) Text(t("No GPS signal. Move out under the open sky."), color = MaterialTheme.colorScheme.error)
         else if (at.acc > 40) Text(t("Weak GPS (±{acc} m), this doesn’t count as searched", "acc" to at.acc.toInt()), color = MaterialTheme.colorScheme.error)
-        else if (model.fast != null) Text(t("Faster than {n} km/h: your route is recorded, but the ground does not count as searched.", "n" to model.fast), color = MaterialTheme.colorScheme.error)
-        else Hint(t("Your walk is recorded even when the screen is off."))
+        else if (model.fast != null) Surface(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), Color(0xFFFFB300), Color.Black) {
+            Row(Modifier.padding(12.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Icon(Icons.Default.Speed, null)
+                Column { Text(t("Too fast: {n} km/h", "n" to model.fast), style = MaterialTheme.typography.titleMedium); Text(t("Above {n} km/h the ground does not count as searched.", "n" to walk.mode.limit), style = MaterialTheme.typography.bodyMedium) }
+            }
+        }
+        else Hint(t("Your walk is recorded even when the screen is off.") + " " + t("It counts as searched up to {n} km/h.", "n" to walk.mode.limit))
     if (model.gap > 1) Text(t("Recording was interrupted for {n} min. That part is not on the map.", "n" to model.gap), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     if (asking) Confirm(t("Finish searching?"), t("Your location disappears from the map, the covered strip stays."), t("Finish"), close = { asking = false }) { model.launch { finish() } }
 }
@@ -528,7 +533,8 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     for (m in Mode.entries) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(m == mode, role = Role.RadioButton) { change(m) }, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         RadioButton(m == mode, null)
         Icon(when (m) { Mode.foot -> Icons.AutoMirrored.Filled.DirectionsWalk; Mode.dog -> Icons.Default.Pets; Mode.bike -> Icons.AutoMirrored.Filled.DirectionsBike; Mode.car -> Icons.Default.DirectionsCar }, null)
-        Text(t(m.label), style = MaterialTheme.typography.bodyLarge)
+        Text(t(m.label), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Hint(t("up to {n} km/h", "n" to m.limit))
     }
 }
 
@@ -549,6 +555,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), Arrangement.spacedBy(8.dp)) {
             Text(t("Start searching"), style = MaterialTheme.typography.headlineSmall)
             ModePicker(mode) { mode = it }
+            Hint(t("If you go faster, only your route is recorded. The ground does not count as searched, because nobody sees enough at that speed."))
             HorizontalDivider()
             Stepper(t("How many of you are there?"), t("One phone is enough for a group."), people) { people = it }
             Hint(t("Your position is recorded only while you are searching, also with the screen off. Others see on the map where you have looked."))
