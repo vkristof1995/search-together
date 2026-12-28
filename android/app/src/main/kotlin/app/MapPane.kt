@@ -279,9 +279,9 @@ private class Held(val id: String, val at: LatLng)
         val places = if (!helpers) emptyMap() else l.offers.associate { o -> o.id to (held?.takeIf { it.id == o.id }?.at ?: apart(o.lat to o.lng)) }
         val spots = if (!helpers) mutableListOf() else l.offers.filter { layers.shows(it.found) }.map { o -> point(places.getValue(o.id).latitude, places.getValue(o.id).longitude)
             .apply { addStringProperty("id", o.id); addStringProperty("job", o.job?.name.orEmpty()); addStringProperty("icon", o.job?.name ?: "CALL"); addBooleanProperty("movable", o.job != null && l.info.status == "active") } }.toMutableList()
-        val needs = if (picks) emptyList() else l.needs.filter { showJobs && it.status != "done" && (layers.shows(it.found) || !l.staff && it.mine?.status == "accepted") } // every searcher may take one on
-        set("goals", needs.map { n -> point(n.lat, n.lng).apply { addStringProperty("need", n.id); addBooleanProperty("taken", n.status == "taken"); addStringProperty("icon", "need ${if (kinds.any { it.first == n.kind }) n.kind else ""} ${n.status == "taken"}") } })
-        set("wanted", needs.mapNotNull { n -> n.polygon?.takeIf { it.size > 2 }?.let(::polygon)?.apply { addBooleanProperty("taken", n.status == "taken") } })
+        val needs = if (picks) emptyList() else l.needs.filter { showJobs && (it.status != "done" || layers.only != null) && (layers.shows(it.found) || !l.staff && it.mine?.status == "accepted") } // every searcher may take one on
+        set("goals", needs.map { n -> point(n.lat, n.lng).apply { addStringProperty("need", n.id); addBooleanProperty("taken", n.status != "open"); addStringProperty("icon", "need ${if (kinds.any { it.first == n.kind }) n.kind else ""} ${n.status != "open"}") } })
+        set("wanted", needs.mapNotNull { n -> n.polygon?.takeIf { it.size > 2 }?.let(::polygon)?.apply { addBooleanProperty("taken", n.status != "open") } })
         val ways = mutableListOf<Feature>()
         // With many people the lines to everybody who was only asked would cover the whole map.
         val asked = needs.sumOf { n -> n.people.count { it.status == "sent" } } <= 12
@@ -293,7 +293,7 @@ private class Held(val id: String, val at: LatLng)
         }
         set("offers", spots); set("ways", ways)
         set("people", l.searchers.filter { layers.shows(it.found) && (me == null || it.id !in l.mine) }.map { p -> point(p.lat, p.lng).apply { addBooleanProperty("live", p.live); addStringProperty("icon", if (p.live) "walk" else "lost") } })
-        val (sos, pins) = (l.pins.filter { layers.shows(it.found) && it.lat != null && it.lng != null && !it.hidden && it.status != "rejected" }).partition { it.type == "sos" && it.status in listOf("open", "verified") }
+        val (sos, pins) = (l.pins.filter { layers.shows(it.found) && it.lat != null && it.lng != null && (layers.only != null || !it.hidden && it.status != "rejected") }).partition { it.type == "sos" && it.status in listOf("open", "verified") }
         for ((id, all) in listOf("sos" to sos, "pins" to pins)) set(id, all.map { p -> point(p.lat!!, p.lng!!).apply { addStringProperty("id", p.id); addStringProperty("icon", "pin ${if (p.type in pinIcons) p.type else ""}") } })
         val c = l.info
         set("seen", if (picks) emptyList() else listOf(point(c.seen_lat, c.seen_lng).apply { addStringProperty("label", t(if (c.vague) "Somewhere around here" else "Last seen here")) }))
