@@ -20,7 +20,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
@@ -84,7 +91,7 @@ private class Held(val id: String, val at: LatLng)
  *  `onCenter`: the map picks a place, so it reports its center and leaves the photo out. `bottom`: pixels covered by the sheet. */
 @Composable fun MapPane(
     live: Live?, me: Fix?, modifier: Modifier = Modifier, photo: Bitmap? = null, satellite: Boolean = false, follow: Int = 0, showJobs: Boolean = false, bottom: Int = 0,
-    layers: Layers = Layers(), focus: Focus? = null, draft: Outline? = null, onGrab: (String, LatLng) -> Unit = { _, _ -> }, sight: Aim? = null, start: LatLng? = null, onTap: (LatLng) -> Unit = {}, onPin: (String) -> Unit = {},
+    layers: Layers = Layers(), focus: Focus? = null, draft: () -> Outline? = { null }, marking: Boolean = false, onGrab: (String, LatLng) -> Unit = { _, _ -> }, sight: Aim? = null, start: LatLng? = null, onTap: (LatLng) -> Unit = {}, onPin: (String) -> Unit = {},
     onCenter: ((LatLng) -> Unit)? = null,
     /** A crosshair in the middle, to choose a place on the big map. */ aim: Aim? = null, onHelp: (String) -> Unit = {},
     /** For the team: something needed, or somebody on the way there without an offer. */ onNeed: ((String) -> Unit)? = null,
@@ -97,7 +104,7 @@ private class Held(val id: String, val at: LatLng)
     val context = LocalContext.current
     val density = LocalDensity.current
     val picks = onCenter != null
-    val report by rememberUpdatedState(onCenter); val tap by rememberUpdatedState(onTap); val pin by rememberUpdatedState(onPin); val drawing by rememberUpdatedState(draft != null); val marked by rememberUpdatedState(draft); val grab by rememberUpdatedState(onGrab)
+    val report by rememberUpdatedState(onCenter); val tap by rememberUpdatedState(onTap); val pin by rememberUpdatedState(onPin); val drawing by rememberUpdatedState(marking); val marked by rememberUpdatedState(draft); val grab by rememberUpdatedState(onGrab)
     val helped by rememberUpdatedState(onHelp); val needed by rememberUpdatedState(onNeed); val chosen by rememberUpdatedState(onArea); val zoned by rememberUpdatedState(onZone); val drop by rememberUpdatedState(onDrop); val hold by rememberUpdatedState(onHold); val here = held
     val online = LocalModel.current.online
     LaunchedEffect(online) { if (online) Tiles.again() }
@@ -107,6 +114,7 @@ private class Held(val id: String, val at: LatLng)
     var rest by remember { mutableLongStateOf(0) } // until then the map stays where it is
     fun look(ms: Long) { val until = SystemClock.elapsedRealtime() + ms; if (abs(until - rest) > 500) rest = until }
     var part by remember { mutableStateOf<Part?>(null) }
+    var moves by remember { mutableIntStateOf(0) }
     val view = remember {
         MapLibre.getInstance(context); Tiles.start(context)
         val at = start ?: if (live != null) LatLng(live.info.seen_lat, live.info.seen_lng) else LatLng(me?.lat ?: 0.0, me?.lng ?: 0.0)
@@ -118,7 +126,7 @@ private class Held(val id: String, val at: LatLng)
             getMapAsync { m ->
                 map = m
                 m.addOnCameraIdleListener { part = partOf(m, density.density) }
-                m.addOnCameraMoveListener { m.cameraPosition.target?.let { report?.invoke(it) } }
+                m.addOnCameraMoveListener { moves++; m.cameraPosition.target?.let { report?.invoke(it) } }
                 m.addOnMapClickListener { at ->
                     val p = m.projection.toScreenLocation(at); val r = 16 * density.density
                     if (!drawing && m.queryRenderedFeatures(RectF(p.x - r, p.y - r, p.x + r, p.y + r), *crowds.map { "$it-crowd" }.toTypedArray()).isNotEmpty()) {
@@ -153,7 +161,7 @@ private class Held(val id: String, val at: LatLng)
                 var pulled: Pair<String, PointF>? = null // a handle, and how far beside its middle the finger is, so that nothing jumps
                 @Suppress("ClickableViewAccessibility") setOnTouchListener { _, e ->
                     if (!drawing && e.actionMasked == MotionEvent.ACTION_DOWN && e.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) { hold?.invoke(m.projection.fromScreenLocation(PointF(e.x, e.y))); return@setOnTouchListener true }
-                    if (e.actionMasked == MotionEvent.ACTION_DOWN) pulled = marked?.handles?.map { h -> m.projection.toScreenLocation(LatLng(h.lat, h.lng)).let { h.id to PointF(it.x - e.x, it.y - e.y) } }
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN) pulled = marked()?.handles?.map { h -> m.projection.toScreenLocation(LatLng(h.lat, h.lng)).let { h.id to PointF(it.x - e.x, it.y - e.y) } }
                         ?.minByOrNull { it.second.length() }?.takeIf { it.second.length() < 30 * density.density }?.also { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); parent?.requestDisallowInterceptTouchEvent(true) }
                     pulled?.let { (id, off) ->
                         if (e.actionMasked == MotionEvent.ACTION_MOVE) grab(id, m.projection.fromScreenLocation(PointF(e.x + off.x, e.y + off.y)))
@@ -194,6 +202,7 @@ private class Held(val id: String, val at: LatLng)
     }
     Box(modifier) {
         AndroidView({ view }, Modifier.fillMaxSize().semantics { contentDescription = t("Map") })
+        if (marking) map?.let { Marked(it, draft, colorResource(R.color.go)) { moves } }
         if (aim != null) Icon(Icons.Default.MyLocation, null, Modifier.align(Alignment.Center).padding(bottom = with(density) { bottom.toDp() }).size(48.dp), colorResource(R.color.go))
     }
     SideEffect { aim?.at = { map?.cameraPosition?.target } }
@@ -215,7 +224,7 @@ private class Held(val id: String, val at: LatLng)
         m.uiSettings.setAttributionMargins(edge, 0, 0, bottom + edge)
         m.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(m.cameraPosition).padding(0.0, 0.0, 0.0, bottom.toDouble()).build()))
     }
-    LaunchedEffect(map, draft != null) { map?.uiSettings?.apply { isDoubleTapGesturesEnabled = draft == null; isQuickZoomGesturesEnabled = draft == null } }
+    LaunchedEffect(map, marking) { map?.uiSettings?.apply { isDoubleTapGesturesEnabled = !marking; isQuickZoomGesturesEnabled = !marking } }
     var shown by remember { mutableStateOf(focus) }
     LaunchedEffect(map, focus) {
         val m = map ?: return@LaunchedEffect
@@ -247,12 +256,10 @@ private class Held(val id: String, val at: LatLng)
     LaunchedEffect(style, path) {
         style?.getSourceAs<GeoJsonSource>("walked")?.setGeoJson(FeatureCollection.fromFeatures(path.filter { it.size > 1 }.map { l -> Feature.fromGeometry(LineString.fromLngLats(l.map { Point.fromLngLat(it.lng, it.lat) })) }))
     }
-    LaunchedEffect(style, live, me, showJobs, layers, draft, held, here) {
+    LaunchedEffect(style, live, me, showJobs, layers, held) {
         val s = style ?: return@LaunchedEffect
         val l = live ?: return@LaunchedEffect
         fun set(id: String, list: List<Feature>) = s.getSourceAs<GeoJsonSource>(id)?.setGeoJson(FeatureCollection.fromFeatures(list))
-        fun point(lat: Double, lng: Double) = Feature.fromGeometry(Point.fromLngLat(lng, lat))
-        fun polygon(p: List<List<Double>>) = Feature.fromGeometry(Polygon.fromLngLats(listOf((p + p.take(1)).filter { it.size == 2 }.map { Point.fromLngLat(it[1], it[0]) })))
         // Nobody can confirm what they can't see. What is not confirmed yet has no colour inside.
         set("grounds", l.grounds.map { polygon(it.polygon).apply { addStringProperty("status", it.status) } })
         val zones = if (!layers.zones) emptyList() else l.zones.filter { z -> z.polygon.size > 2 && z.polygon.all { it.size == 2 } }
@@ -288,10 +295,9 @@ private class Held(val id: String, val at: LatLng)
         for ((id, all) in listOf("sos" to sos, "pins" to pins)) set(id, all.map { p -> point(p.lat!!, p.lng!!).apply { addStringProperty("id", p.id); addStringProperty("icon", "pin ${if (p.type in pinIcons) p.type else ""}") } })
         val c = l.info
         set("seen", if (picks) emptyList() else listOf(point(c.seen_lat, c.seen_lng).apply { addStringProperty("label", t(if (c.vague) "Somewhere around here" else "Last seen here")) }))
-        set("draft", draft?.polygon?.takeIf { it.size > 2 }?.let { listOf(polygon(it)) }.orEmpty())
-        set("corners", draft?.handles.orEmpty().map { h -> point(h.lat, h.lng).apply { if (h.id == "middle" || h.id == "turn") addStringProperty("icon", h.id) } } + listOfNotNull(here?.let { point(it.latitude, it.longitude).apply { addBooleanProperty("held", true) } }))
         set("me", listOfNotNull(me?.let { point(it.lat, it.lng) }))
     }
+    LaunchedEffect(style, here) { style?.getSourceAs<GeoJsonSource>("held")?.setGeoJson(FeatureCollection.fromFeatures(listOfNotNull(here?.let { point(it.latitude, it.longitude) }))) }
     LaunchedEffect(style, live?.cells, layers.heat, part) {
         val s = style ?: return@LaunchedEffect
         val at = part ?: map?.let { partOf(it, density.density) } ?: return@LaunchedEffect
@@ -302,6 +308,29 @@ private class Held(val id: String, val at: LatLng)
         if (heat != null) {
             s.addSource(ImageSource("heat", heat.first, heat.second))
             s.addLayerBelow(RasterLayer("heat", "heat").withProperties(rasterFadeDuration(0f)), "ground-line")
+        }
+    }
+}
+
+private fun point(lat: Double, lng: Double) = Feature.fromGeometry(Point.fromLngLat(lng, lat))
+private fun polygon(p: List<List<Double>>) = Feature.fromGeometry(Polygon.fromLngLats(listOf((p + p.take(1)).filter { it.size == 2 }.map { Point.fromLngLat(it[1], it[0]) })))
+
+/** The area being marked follows the finger, so it is drawn above the map, which has nothing to do meanwhile. */
+@Composable private fun Marked(map: MapLibreMap, draft: () -> Outline?, go: androidx.compose.ui.graphics.Color, moves: () -> Int) {
+    val icons = mapOf("middle" to painterResource(R.drawable.move), "turn" to painterResource(R.drawable.turn)); val white = androidx.compose.ui.graphics.Color.White
+    androidx.compose.foundation.Canvas(Modifier.fillMaxSize().clipToBounds()) {
+        moves()
+        val o = draft() ?: return@Canvas
+        fun at(lat: Double, lng: Double) = map.projection.toScreenLocation(LatLng(lat, lng)).let { Offset(it.x, it.y) }
+        val p = o.polygon
+        if (p.size > 2) {
+            val path = Path().apply { p.forEachIndexed { i, c -> at(c[0], c[1]).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }; close() }
+            drawPath(path, go, 0.2f); drawPath(path, go, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
+        }
+        for (h in o.handles) {
+            val c = at(h.lat, h.lng); val icon = icons[h.id]; val r = (if (icon == null) 10.dp else 16.dp).toPx()
+            drawCircle(white, r + 2.5.dp.toPx(), c); drawCircle(go, r, c)
+            if (icon != null) icon.intrinsicSize.let { size -> translate(c.x - size.width / 2, c.y - size.height / 2) { with(icon) { draw(size) } } }
         }
     }
 }
@@ -330,7 +359,7 @@ private const val NEAR = 12.8f
 private fun layers(s: Style, context: Context, grouped: Boolean) {
     fun grown(full: Expression, tiny: Float) = if (grouped) full else interpolate(linear(), zoom(), stop(NEAR - 0.5f, literal(tiny)), stop(NEAR, full))
     fun shade(id: Int) = context.getColor(id)
-    for (id in listOf("grounds", "zones", "areas", "zone-name", "area-name", "walked", "draft", "corners", "ways", "wanted", "sos", "seen", "me")) s.addSource(GeoJsonSource(id))
+    for (id in listOf("grounds", "zones", "areas", "zone-name", "area-name", "walked", "held", "ways", "wanted", "sos", "seen", "me")) s.addSource(GeoJsonSource(id))
     // For who likes it so, those close together are drawn as one with their number, until the map is near enough. A call for help never disappears in a crowd.
     for (id in crowds) s.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList()), GeoJsonOptions().withCluster(grouped).withClusterRadius(48).withClusterMaxZoom(13)))
     fun below(l: Layer) = if (s.getLayer("overlay-anchor") != null) s.addLayerBelow(l, "overlay-anchor") else s.addLayer(l)
@@ -363,8 +392,6 @@ private fun layers(s: Style, context: Context, grouped: Boolean) {
     val wanted = switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))
     s.addLayer(FillLayer("wanted", "wanted").withProperties(fillColor(wanted), fillOpacity(0.12f)))
     s.addLayer(LineLayer("wanted-line", "wanted").withProperties(lineColor(wanted), lineWidth(2f)))
-    s.addLayer(FillLayer("draft", "draft").withProperties(fillColor(shade(R.color.go)), fillOpacity(0.2f)))
-    s.addLayer(LineLayer("draft-line", "draft").withProperties(lineColor(shade(R.color.go)), lineWidth(2f)))
     s.addLayer(CircleLayer("offers", "offers").withProperties(
         circleColor(match(get("job"), color(shade(R.color.teal)), stop("FREE", color(shade(R.color.green))), stop("ASKED", color(shade(R.color.asked))), stop("MOVING", color(shade(R.color.blue))))),
         circleRadius(grown(switchCase(eq(get("movable"), literal(true)), literal(13f), literal(11f)), 3f)), circleStrokeColor(Color.WHITE), circleStrokeWidth(grown(literal(2.5f), 1f))).withFilter(not(has("point_count"))))
@@ -377,9 +404,7 @@ private fun layers(s: Style, context: Context, grouped: Boolean) {
     ))
     dot("me", circleColor(shade(R.color.go)), 9f)
     // What can be pulled is above everything else.
-    s.addLayer(CircleLayer("corners", "corners").withProperties(circleColor(switchCase(has("held"), color(shade(R.color.red)), color(shade(R.color.go)))), circleRadius(switchCase(has("icon"), literal(16f), literal(10f))), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
-    for ((name, id) in listOf("middle" to R.drawable.move, "turn" to R.drawable.turn)) context.getDrawable(id)?.let { s.addImage(name, it.toBitmap()) }
-    s.addLayer(SymbolLayer("corner-icon", "corners").withProperties(iconImage(get("icon")), iconAllowOverlap(true), iconIgnorePlacement(true)).withFilter(has("icon")))
+    s.addLayer(CircleLayer("held", "held").withProperties(circleColor(shade(R.color.red)), circleRadius(10f), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
 }
 
 private fun round(photo: Bitmap?, density: Float, red: Int): Bitmap {

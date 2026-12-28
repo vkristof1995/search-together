@@ -81,6 +81,8 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     var focus by mutableStateOf<Focus?>(null)
     /** The outline being marked: a new area, or with `walked` ground that was searched without the app. */
     var draft by draft
+    /** Only whether there is one: the outline itself changes with every move of the finger. */
+    val drawing by derivedStateOf { this.draft != null }
     var walked by walked
     var query by mutableStateOf("")
     /** The long lists that are shown whole. */
@@ -234,7 +236,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
         }
     }
     BackHandler(desk.pin != null) { desk.pin = null }
-    BackHandler(desk.draft != null) { desk.draft = null }
+    BackHandler(desk.drawing) { desk.draft = null }
     BackHandler(desk.aiming != null) { desk.aiming = null }
     if (desk.help != null) HelpCard(live, desk)
     if (desk.need != null) NeedCard(live, desk)
@@ -304,9 +306,9 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
 
 @Composable private fun Map(desk: Desk, modifier: Modifier, bottom: Int) {
     val model = LocalModel.current; val live = model.live ?: return
-    MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.draft != null || model.walk != null || live.staff, bottom, model.layers, desk.focus, desk.draft,
+    MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.drawing || model.walk != null || live.staff, bottom, model.layers, desk.focus, { desk.draft }, desk.drawing,
         onTap = { desk.draft = desk.draft?.plus(it.latitude, it.longitude) }, onGrab = { id, to -> desk.draft = desk.draft?.moved(id, to.latitude, to.longitude) }, sight = desk.sight, onPin = { desk.pin = it; desk.sheet(false) },
-        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, path = if (model.walk?.caseId == live.info.id) model.path else emptyList(), tracks = model.walk?.caseId == live.info.id && desk.draft == null && desk.aiming == null, onArea = if (desk.draft != null || desk.aiming != null) null else ({ desk.area = it }), onZone = if (desk.draft != null || desk.aiming != null) null else ({ desk.zone = it }), onHold = if (desk.draft != null || desk.aiming != null || live.info.status != "active") null else ({ desk.here = it }), held = desk.here, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
+        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, path = if (model.walk?.caseId == live.info.id) model.path else emptyList(), tracks = model.walk?.caseId == live.info.id && !desk.drawing && desk.aiming == null, onArea = if (desk.drawing || desk.aiming != null) null else ({ desk.area = it }), onZone = if (desk.drawing || desk.aiming != null) null else ({ desk.zone = it }), onHold = if (desk.drawing || desk.aiming != null || live.info.status != "active") null else ({ desk.here = it }), held = desk.here, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
 }
 
 /** One hand on a phone: the map fills the screen, the rest is in a sheet at the bottom. */
@@ -317,7 +319,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     val screen = LocalWindowInfo.current.containerSize.height
     LaunchedEffect(desk, screen) { desk.sheet = { away -> scope.launch { if (away) { list.scrollToItem(0); if (peek > screen * 0.4) state.bottomSheetState.hide() else state.bottomSheetState.partialExpand() } else state.bottomSheetState.expand() } } }
     BackHandler(state.bottomSheetState.currentValue == SheetValue.Expanded) { scope.launch { list.scrollToItem(0); state.bottomSheetState.partialExpand() } }
-    val drawing = desk.draft != null || desk.aiming != null; val model = LocalModel.current
+    val drawing = desk.drawing || desk.aiming != null; val model = LocalModel.current
     // Pushed down, only the name is left. The panel comes back when somebody needs an answer, or something is wrong.
     val away = state.bottomSheetState.targetValue == SheetValue.Hidden && !drawing
     LaunchedEffect(drawing, live.job?.mine?.status, model.unheard, model.gpsProblem) { if (!drawing && state.bottomSheetState.currentValue == SheetValue.Hidden) state.bottomSheetState.partialExpand() }

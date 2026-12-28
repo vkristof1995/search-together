@@ -3,6 +3,19 @@ import MapKit
 import SearchCore
 import SwiftUI
 
+/// The area being marked. It changes with every move of the finger, so only what shows it is told; the rest only learns that there is one.
+@MainActor @Observable final class Sketch {
+    var outline: Outline? { didSet { if kind != outline?.kind { kind = outline?.kind }; paint?() } }
+    private(set) var kind: Outline.Kind?
+    var on: Bool { kind != nil }
+    @ObservationIgnored var paint: (() -> Void)?
+}
+/// Draws its content on its own, so that what it reads does not redraw the whole page.
+struct Own<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
+}
+
 /// Apple's map with everything about a search on it.
 struct MapView: UIViewRepresentable {
     let live: Live?
@@ -18,7 +31,7 @@ struct MapView: UIViewRepresentable {
     var layers = Layers()
     var covered = UIEdgeInsets.zero // by the panel; the center of the map is the middle of the rest
     var focus: Focus? // a place or an outline to show, whenever it changes
-    var draft: Outline? // the area being marked
+    var sketch: Sketch? // the area being marked
     var onGrab: ((String, CLLocationCoordinate2D) -> Void)? // one of its handles was pulled there
     var sight: Aim?
     var onTap: ((CLLocationCoordinate2D) -> Void)?
@@ -73,6 +86,7 @@ struct MapView: UIViewRepresentable {
         let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.heldDown)), other = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.heldDown))
         other.buttonMaskRequired = .secondary; other.allowedTouchTypes = [UITouch.TouchType.indirectPointer.rawValue as NSNumber]
         (hold.delegate, other.delegate) = (context.coordinator, context.coordinator)
+        press.require(toFail: hold) // held inside a zone it is still a hold
         m.addGestureRecognizer(hold); m.addGestureRecognizer(other)
         let cross = context.coordinator.cross
         cross.image = UIImage(systemName: "scope", withConfiguration: UIImage.SymbolConfiguration(pointSize: 44, weight: .semibold))
@@ -96,7 +110,8 @@ struct MapView: UIViewRepresentable {
             else { let plain = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted); plain.showsTraffic = false; m.preferredConfiguration = plain }
         }
         if m.layoutMargins != covered { m.layoutMargins = covered }
-        c.drawing(draft != nil, m)
+        c.drawing(sketch?.on == true, m)
+        sketch?.paint = { [weak c, weak m] in if let c, let m { c.sketch(m) } }
         c.cross.isHidden = aim == nil
         let middle = { [weak m, covered] in m.map { CGPoint(x: (covered.left + $0.bounds.width - covered.right) / 2, y: (covered.top + $0.bounds.height - covered.bottom) / 2) } ?? .zero }
         c.cross.center = middle()
@@ -116,6 +131,7 @@ struct MapView: UIViewRepresentable {
         }
         c.focus = focus
         c.draw(m, dark: satellite || scheme == .dark)
+        c.sketch(m)
         c.track(m)
     }
     /// Seconds to look around before the map returns to where you are.
@@ -190,7 +206,7 @@ struct MapView: UIViewRepresentable {
         }
         /// The handle under the finger, and how far beside its middle the finger is, so that nothing jumps.
         private func handle(_ p: CGPoint, _ m: MKMapView) -> (id: String, off: CGPoint)? {
-            let all = (view?.draft?.handles ?? []).map { h in let q = m.convert(CLLocationCoordinate2D(latitude: h.lat, longitude: h.lng), toPointTo: m); return (id: h.id, off: CGPoint(x: q.x - p.x, y: q.y - p.y)) }
+            let all = (view?.sketch?.outline?.handles ?? []).map { h in let q = m.convert(CLLocationCoordinate2D(latitude: h.lat, longitude: h.lng), toPointTo: m); return (id: h.id, off: CGPoint(x: q.x - p.x, y: q.y - p.y)) }
             return all.min { hypot($0.off.x, $0.off.y) < hypot($1.off.x, $1.off.y) }.flatMap { hypot($0.off.x, $0.off.y) < 30 ? $0 : nil }
         }
         @objc func grabbed(_ g: UILongPressGestureRecognizer) {
@@ -253,7 +269,7 @@ struct MapView: UIViewRepresentable {
             for s in spots.values { (m.view(for: s) as? SpotView)?.stand(far, grouped) }
         }
         func mapView(_ m: MKMapView, regionWillChangeAnimated animated: Bool) { if view?.tracks == true, touched(m) { look(for: MapView.pause, m) } }
-        func mapViewDidChangeVisibleRegion(_ m: MKMapView) { names(m);
+        func mapViewDidChangeVisibleRegion(_ m: MKMapView) { names(m); trace(m);
             view?.center?.wrappedValue = m.centerCoordinate
             if view?.tracks == true, touched(m) { look(for: MapView.pause, m) }
         }
@@ -374,12 +390,7 @@ struct MapView: UIViewRepresentable {
                     }
                 }
             }
-            outline("draft", corners(v.draft?.polygon ?? []), rank: 4, fill: UIColor(resource: .go).withAlphaComponent(0.2), line: UIColor(resource: .go), width: 2)
             if let h = v.held { points.append(Spot("held", .corner, h, Look(color: .systemRed, name: t("On map"), icon: "mappin"))) }
-            for h in v.draft?.handles ?? [] {
-                points.append(Spot("corner \(h.id)", .corner, at(h.lat, h.lng), Look(color: UIColor(resource: .go), name: h.id == "middle" ? t("Move") : h.id == "turn" ? t("Turn") : t("Size"),
-                                   icon: h.id == "middle" ? "arrow.up.and.down.and.arrow.left.and.right" : h.id == "turn" ? "arrow.clockwise" : nil)))
-            }
             for s in l.searchers where on.people && !(v.me != nil && l.mine.contains(s.id)) { spot("person \(s.id)", .person, at(s.lat, s.lng), s.live ? UIColor(resource: .live) : UIColor(resource: .gone), name: t("Searchers"), icon: s.live ? "figure.walk" : "wifi.slash") }
             for p in l.pins where on.pins && p.hidden != true && p.status != "rejected" {
                 if let lat = p.lat, let lng = p.lng { spot(p.id, .pin, at(lat, lng), p.type == "sos" && ["open", "verified"].contains(p.status) ? UIColor(resource: .red) : UIColor(resource: .violet), name: t(PinLook.names[p.type] ?? "Other"), icon: PinLook.icons[p.type] ?? "info") }
@@ -408,6 +419,32 @@ struct MapView: UIViewRepresentable {
                 heat = Heat(on.heat ? l.cells : [:])
                 if let heat { add(heat, 0, m) }
             }
+        }
+        private let ink = CAShapeLayer()
+        private var grips: [String: Spot] = [:]
+        /// The area being marked follows the finger, so it is drawn alone: nothing else on the map is touched.
+        func sketch(_ m: MKMapView) {
+            let all = view?.sketch?.outline?.handles ?? []
+            let gone = grips.filter { g in !all.contains { $0.id == g.key } }
+            if !gone.isEmpty { m.removeAnnotations(Array(gone.values)); for id in gone.keys { grips[id] = nil } }
+            for h in all {
+                let at = CLLocationCoordinate2D(latitude: h.lat, longitude: h.lng)
+                if let old = grips[h.id] { if old.coordinate.latitude != h.lat || old.coordinate.longitude != h.lng { old.coordinate = at }; continue }
+                let s = Spot("corner \(h.id)", .corner, at, Look(color: UIColor(resource: .go), name: h.id == "middle" ? t("Move") : h.id == "turn" ? t("Turn") : t("Size"),
+                                                                 icon: h.id == "middle" ? "arrow.up.and.down.and.arrow.left.and.right" : h.id == "turn" ? "arrow.clockwise" : nil))
+                grips[h.id] = s; m.addAnnotation(s)
+            }
+            trace(m)
+        }
+        private func trace(_ m: MKMapView) {
+            let p = view?.sketch?.outline?.polygon ?? []
+            guard p.count > 2 else { if ink.path != nil { ink.path = nil }; return }
+            if ink.superlayer == nil { ink.lineWidth = 2; ink.lineJoin = .round; m.layer.addSublayer(ink) }
+            let go = UIColor(resource: .go).resolvedColor(with: m.traitCollection), path = CGMutablePath()
+            path.addLines(between: p.map { m.convert(CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]), toPointTo: m) }); path.closeSubpath()
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            (ink.path, ink.strokeColor, ink.fillColor) = (path, go.cgColor, go.withAlphaComponent(0.2).cgColor)
+            CATransaction.commit()
         }
         private func add(_ o: any MKOverlay, _ rank: Int, _ m: MKMapView) {
             let there = m.overlays(in: .aboveRoads)

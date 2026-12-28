@@ -29,7 +29,8 @@ struct Search: View {
     @State private var chat = false
     @State private var focus: MapView.Focus?
     @State private var pin: Pin?
-    @State private var draft: Outline?
+    @State private var sketch = Sketch()
+    private var draft: Outline? { get { sketch.outline } nonmutating set { sketch.outline = newValue } }
     @State private var sight = MapView.Aim()
     @State private var help: Help?
     @State private var need: Shown?
@@ -251,7 +252,7 @@ struct Search: View {
         Button(action: tap) { Image(systemName: icon).font(.title3.weight(.semibold)).foregroundStyle(ink).frame(width: 50, height: 50).background(color, in: .circle) }.buttonStyle(.plain).accessibilityLabel(t(name))
     }
     /// The map is waiting for a place, so the panel only holds the buttons for that.
-    private var busy: Bool { draft != nil || aiming != nil }
+    private var busy: Bool { sketch.on || aiming != nil }
     private var detent: Binding<PresentationDetent> {
         Binding {
             if !busy, stop == .small { return .height(small) }
@@ -261,7 +262,7 @@ struct Search: View {
     }
     private func stack(_ live: Live) -> some View {
         VStack(spacing: 0) {
-            Group { if let draft { drawing(draft) } else if let aiming { targeting(aiming, live) } else { panel(live) } }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 10)
+            Group { if sketch.on { Own { if let o = sketch.outline { drawing(o) } } } else if let aiming { targeting(aiming, live) } else { panel(live) } }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 10)
                 .fixedSize(horizontal: false, vertical: true).onGeometryChange(for: Double.self) { $0.size.height } action: { if !short { low = $0 } }
             if !busy {
                 VStack(spacing: 0) {
@@ -288,16 +289,16 @@ struct Search: View {
     private var roomy: Bool { size.width >= 1000 }
 
     private func map(_ live: Live) -> some View {
-        MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, grouped: model.grouped, follow: follow, tracks: model.walk?.caseId == live.info.id && draft == nil && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || draft != nil || live.staff, layers: model.layers,
+        MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, grouped: model.grouped, follow: follow, tracks: model.walk?.caseId == live.info.id && !sketch.on && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || sketch.on || live.staff, layers: model.layers,
                 covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .small && !busy ? small : stop == .low || busy || !half ? low : size.height / 2, right: 0),
-                focus: focus, draft: draft, onGrab: { draft?.move($0, lat: $1.latitude, lng: $1.longitude) }, sight: sight, onTap: draft?.kind != .free ? nil : { draft?.add(lat: $0.latitude, lng: $0.longitude) }, onPin: { id in pin = live.pins.first { $0.id == id } },
-                aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: draft != nil || aiming != nil ? nil : { area = Shown(id: $0) }, onZone: draft != nil || aiming != nil ? nil : { zone = Shown(id: $0) }, onHold: draft != nil || aiming != nil || live.info.status != "active" ? nil : { here = Place(at: $0) }, held: here?.at, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
+                focus: focus, sketch: sketch, onGrab: { draft?.move($0, lat: $1.latitude, lng: $1.longitude) }, sight: sight, onTap: sketch.kind != .free ? nil : { draft?.add(lat: $0.latitude, lng: $0.longitude) }, onPin: { id in pin = live.pins.first { $0.id == id } },
+                aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: busy ? nil : { area = Shown(id: $0) }, onZone: busy ? nil : { zone = Shown(id: $0) }, onHold: busy || live.info.status != "active" ? nil : { here = Place(at: $0) }, held: here?.at, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
             .ignoresSafeArea()
             .ignoresSafeArea(.keyboard)
             .accessibilityLabel(t("Map"))
             .task(id: live.info.photo) { await loadPhoto(live.info.photo) }
             .overlay(alignment: .bottom) {
-                if wide, let draft { drawing(draft).padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10).padding(.leading, side + 20).padding(.bottom, 10) }
+                if wide, sketch.on { Own { if let o = sketch.outline { drawing(o) } }.padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10).padding(.leading, side + 20).padding(.bottom, 10) }
             }
             .overlay(alignment: .bottom) {
                 if wide, let aiming { targeting(aiming, live).padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10).padding(.leading, side + 20).padding(.bottom, 10) }
