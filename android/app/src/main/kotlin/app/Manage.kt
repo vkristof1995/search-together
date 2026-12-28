@@ -175,7 +175,7 @@ fun JsonObjectBuilder.outline(corners: List<LatLng>) { putJsonArray("polygon") {
     fun end(how: String) { busy = true; model.launch { if (act("POST", "status") { put("status", if (how == "alive") "found" else "closed"); put("backup", backup); if (how != "closed") put("outcome", how) }) close(); busy = false } }
     chosen?.let { s ->
         if (s == "dead") Confirm(t("Has the family been told in person?"), t("Everyone else only learns that the search has ended. Only the team sees the reason."), t("Yes, close the search"), danger = true, close = { chosen = null }) { end(s) }
-        else Confirm(t("Close the search?"), t("Everyone will see: {what}", "what" to t(if (s == "alive") "Found" else "Closed")) + " " + t("It ends for everyone at once, and everybody who helped is told."), t("Close the search"), danger = true, close = { chosen = null }) { end(s) }
+        else Confirm(t("Close the search?"), t("Everyone will see: {what}", "what" to t(if (s == "alive") "Found" else "Closed")) + ". " + t("It ends for everyone at once, and everybody who helped is told."), t("Close the search"), danger = true, close = { chosen = null }) { end(s) }
     }
     Page(t("Close the search"), close) { padding ->
         Form(padding) {

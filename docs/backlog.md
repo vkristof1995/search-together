@@ -43,6 +43,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- Found alive or not: only the team learns it, closing asks first whether the family knows, and after good news everybody who helped sees what they did together
 - During a walk the map goes along with you, and returns by itself 15 seconds after you looked elsewhere (apps; the web is asked for)
 - Your whole route is drawn during a walk. Above the speed limit of the way you search the app says that the ground does not count as searched (apps)
 - 22 map scenarios and the map fixes they led to, by László Szelenczey (pull request 2); the ones iOS needed are there too

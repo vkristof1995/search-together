@@ -403,6 +403,12 @@ class Model(private val app: Application) {
         return r to cells
     }
 
+    /** The search has ended, and with it the walk. What is still on the phone goes up later. */
+    private suspend fun over(id: String) {
+        if (walk?.caseId != id || live?.info?.let { it.id == id && it.status != "active" } != true) return
+        withContext(Dispatchers.IO) { walks.finish() }
+        stopped()
+    }
     /** Connects first and loads after the first ping. Events wait in the stream meanwhile, so nothing is missed. */
     private suspend fun follow(id: String) {
         var tries = 0
@@ -410,7 +416,7 @@ class Model(private val app: Application) {
             var ready = false
             try {
                 server.events(id).collect { (name, data) ->
-                    if (!ready) { live = load(id); online = true; ready = true; tries = 0; savedAt = null; followDuty() }
+                    if (!ready) { live = load(id); online = true; ready = true; tries = 0; savedAt = null; followDuty(); over(id) }
                     heard = System.currentTimeMillis()
                     if (name == "reload" || !withContext(Dispatchers.IO) { shelf.note(id, name, data) }) throw IOException("reload")
                     if (name == "alert") alerts++
@@ -419,6 +425,7 @@ class Model(private val app: Application) {
                     // Whoever is on the way has to hear that they can turn round, unless they said so themselves.
                     if (name == "needs" && going?.status == "accepted" && !going.checking && going.id != ended && live?.needs.orEmpty().none { it.mine?.id == going.id && it.mine?.status == "accepted" }) toast = t("The team called it off. You are not needed there any more.")
                     if (name == "offers" || name == "needs" || name == "case") followDuty()
+                    if (name == "case") over(id)
                     if (name == "direct" || name == "read") launch { readNotices() }
                     if (name == "notice") launch { delay(Random.nextLong(3000)); readNotices() } // everybody gets it in the same moment
                 }

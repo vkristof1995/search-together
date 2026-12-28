@@ -394,6 +394,7 @@ import SwiftUI
                         await recolor(&l)
                         live = l; online = true; ready = true; tries = 0; savedAt = nil
                         await followDuty()
+                        await over(id)
                     }
                     heard = nowMs()
                     if name == "reload" || !shelf.note(id, name, data) { break }
@@ -405,6 +406,7 @@ import SwiftUI
                         toast = t("The team called it off. You are not needed there any more.")
                     }
                     if ["offers", "needs", "case"].contains(name) { await followDuty() }
+                    if name == "case" { await over(id) }
                     if ["direct", "read"].contains(name) { Task { await readNotices() } }
                     if name == "notice" { Task { try? await Task.sleep(for: .seconds(.random(in: 0...3))); await readNotices() } } // everybody gets it in the same moment
                 }
@@ -418,6 +420,12 @@ import SwiftUI
             try? await Task.sleep(for: .seconds(Double.random(in: 2...min(30, 6 * pow(2, tries)))))
             tries = min(tries + 1, 3)
         }
+    }
+    /// The search has ended, and with it the walk. What is still on the phone goes up later.
+    private func over(_ id: String) async {
+        guard walk?.caseId == id, let live, live.info.id == id, live.info.status != "active" else { return }
+        try? await walks.finish()
+        stopped()
     }
     /// The strip of the current walk may not have reached the server yet.
     private func recolor(_ l: inout Live) async {

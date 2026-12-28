@@ -282,7 +282,7 @@ struct CloseForm: View {
                     Button(t("Cancel"), role: .cancel) {}
                 } message: { end in
                     Text(end == .dead ? t("Everyone else only learns that the search has ended. Only the team sees the reason.")
-                         : t("Everyone will see: {what}", ["what": end == .alive ? t("Found") : t("Closed")]) + " " + t("It ends for everyone at once, and everybody who helped is told."))
+                         : t("Everyone will see: {what}", ["what": end == .alive ? t("Found") : t("Closed")]) + ". " + t("It ends for everyone at once, and everybody who helped is told."))
                 }
         }
     }
