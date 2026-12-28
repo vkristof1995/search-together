@@ -287,7 +287,7 @@ private fun layers(s: Style, context: Context) {
     s.addLayer(label("ring-label", "rings", "label", 13f).withFilter(has("label")))
     fun dot(id: String, fill: PropertyValue<*>, radius: Float) =
         s.addLayer(CircleLayer(id, id).withProperties(fill, circleRadius(radius), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
-    s.addLayer(LineLayer("walked", "walked").withProperties(lineColor(shade(R.color.blue)), lineWidth(3f), lineCap("round"), lineJoin("round")))
+    s.addLayer(LineLayer("walked", "walked").withProperties(lineColor(shade(R.color.blue)), lineWidth(2f), lineCap("round"), lineJoin("round")))
     s.addLayer(LineLayer("way-asked", "ways").withProperties(lineColor(shade(R.color.asked)), lineWidth(3f), lineDasharray(arrayOf(1.5f, 1.5f))).withFilter(eq(get("asked"), literal(true))))
     s.addLayer(LineLayer("way", "ways").withProperties(lineColor(shade(R.color.blue)), lineWidth(4f)).withFilter(eq(get("asked"), literal(false))))
     s.addLayer(CircleLayer("goals", "goals").withProperties(circleColor(Color.WHITE), circleRadius(8f), circleStrokeColor(switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))), circleStrokeWidth(5f)))

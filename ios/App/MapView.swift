@@ -213,7 +213,7 @@ struct MapView: UIViewRepresentable {
             if let w = o as? Way {
                 let r = MKPolylineRenderer(polyline: w)
                 r.strokeColor = UIColor(resource: w.dashed ? .asked : .blue)
-                r.lineWidth = w.dashed || w.own ? 3 : 4
+                r.lineWidth = w.dashed ? 3 : w.own ? 2 : 4 // thin, so that a strip one square wide shows on both sides
                 r.lineJoin = .round; r.lineCap = w.dashed ? .butt : .round
                 if w.dashed { r.lineDashPattern = [4, 7] }
                 return r
@@ -489,7 +489,7 @@ private final class HeatRenderer: MKOverlayRenderer {
         big.interpolationQuality = .high
         big.draw(small, in: all)
         guard let steps = big.makeImage() else { return }
-        let picture = up < 3 ? steps : Self.soft.createCGImage(CIImage(cgImage: steps).applyingGaussianBlur(sigma: Double(up) * 0.4), from: all) ?? steps
+        let picture = up < 3 ? steps : Self.soft.createCGImage(CIImage(cgImage: steps).applyingGaussianBlur(sigma: Double(up) * 0.3), from: all) ?? steps
         let r = rect(for: MKMapRect(x: Double(gx) * side, y: Double(gy) * side, width: Double(w) * side, height: Double(h) * side))
         c.clip(to: rect(for: part))
         c.interpolationQuality = .high

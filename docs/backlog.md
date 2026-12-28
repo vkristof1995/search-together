@@ -46,6 +46,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- The strip of searched ground shows beside the blue line, also where it is one square wide (apps; the web line follows).
 - Three clear names in the apps: SOS, asking for something, offering something; the Hungarian texts everywhere (the English ones on the web follow).
 - Areas on the map say what they are and how they stand, and open with a tap in the apps (the web follows).
 - Battery saver during a walk (both apps): a switch, and by itself at 20% or when the phone saves power. The position is measured every 4 to 10 seconds and sent about once a minute; the searched strip stays whole. *How much longer a real phone lasts was not measured yet.*
