@@ -7,7 +7,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 ## In progress
 
 - **A much better page for whatever is tapped on the map,** with more data: a request, a report, a task, a zone, an offer of help, a searcher. Who, when, how far, what has happened to it, who is on it, photo, a small map, what is nearby, route there, share. The same order on every kind and platform.
-- **Always-there filter buttons that are the legend too, on big screens** (web, iPad, Android tablets): a column of icon buttons at the edge of the map, one for each kind of thing, in its colour when it shows and grey when it does not. Names and numbers stand beside them and can be hidden. The panel with every detail stays behind the layers button.
+- **Always-there filter buttons that are the legend too, on big screens** (web, iPad, Android tablets): a row of icon buttons at the bottom of the map, one for each kind of thing, in its colour when it shows and grey when it does not. Names and numbers stand under them and can be hidden. The panel with every detail stays behind the layers button.
 - **Photos and videos with a report:** several of them in one report, from the camera or the gallery, on iOS, Android and the web. Today a report takes one photo. Uploads must survive weak signal, places and other hidden data are removed from the files, and the server limits size and length.
 - **No checkboxes in the apps,** also not on tablets: switches. Checkboxes are for the web.
 - **Filter by a place.** A rectangle, a circle or a drawn outline on the map: only what is inside is shown, for example every searcher in it. Together with the other filters.

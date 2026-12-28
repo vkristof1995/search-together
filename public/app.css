@@ -148,11 +148,11 @@ form:has([name=mode][value=login]:checked) .reg, form:has([name=mode][value=regi
 .terms { align-items: flex-start; } .terms span { font-size: 0.9375rem; } .terms a { color: var(--blue); } .legal { padding: 4px 0 20px; }
 .total { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; font-weight: 600; } .total .i { color: var(--green); }
 
-/* ---- the legend at the edge of the map, every sign a button ---- */
-#signs { position: fixed; z-index: 16; top: 72px; left: var(--l); max-height: calc(100dvh - 130px); overflow-y: auto; scrollbar-width: none; padding: 5px; border-radius: 22px; display: grid; } #signs[hidden] { display: none; }
-#signs button { display: flex; align-items: center; gap: 10px; min-height: 36px; min-width: 36px; padding: 3px 4px; border-radius: 18px; text-align: left; font-size: .875rem; font-weight: 500; } #signs.named button { padding-right: 12px; } #signs button:hover { background: var(--fill); } #signs span { flex: 1; } #signs small { color: var(--mut); font-variant-numeric: tabular-nums; }
+/* ---- the legend under the map, every sign a button ---- */
+#signs { position: fixed; z-index: 16; bottom: 16px; left: calc(var(--l) + 36px); right: calc(var(--r) + 12px); width: fit-content; margin: 0 auto; padding: 5px; border-radius: 24px; display: flex; flex-wrap: wrap; justify-content: center; } #signs[hidden] { display: none; }
+#signs button { display: grid; justify-items: center; align-content: start; gap: 2px; min-height: 38px; min-width: 38px; padding: 5px; border-radius: 18px; text-align: center; font-size: .75rem; line-height: 1.2; } #signs.named button { width: 76px; padding: 6px 2px; } #signs button:hover { background: var(--fill); } #signs small { color: var(--mut); font-variant-numeric: tabular-nums; }
 #signs [aria-pressed=false] { color: var(--mut); } #signs [aria-pressed=false] .sg { filter: grayscale(1); opacity: .35; } #signs [aria-pressed=false] span { text-decoration: line-through; }
-#signs .names { color: var(--mut); justify-content: center; } #signs.named .names { padding-left: 10px; justify-content: space-between; } #signs .names .i { width: 16px; height: 16px; } #signs.named .names .i { rotate: 180deg; }
+#signs .names { color: var(--mut); align-content: center; } #signs.named .names { width: 38px; } #signs .names .i { width: 18px; height: 18px; rotate: -90deg; } #signs.named .names .i { rotate: 90deg; }
 .sg { flex: none; width: 28px; height: 28px; } .sg.pin { width: 28px; height: 28px; border-width: 2px; box-shadow: none; animation: none; cursor: inherit; } .sg.pin .i { width: 14px; height: 14px; } .sg.people { background: var(--live); } .sg.pin.goal { border-radius: 9px; } .sg.pin.offer { width: 28px; height: 28px; }
 .sg.heat { border-radius: 9px; background: linear-gradient(90deg, #ff9f0a, #f54214); } .sg.box { border: 2px solid light-dark(#1d1d1f, #fff); background: light-dark(rgb(0 0 0 / .07), rgb(255 255 255 / .1)); border-radius: 4px; width: 22px; height: 22px; margin: 3px; } .sg.box.zone { border: 2px dashed var(--blue); }
 

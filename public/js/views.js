@@ -34,10 +34,10 @@ export function signs() {
     ['areas', '', html`<i class="sg box"></i>`, t('Tasks'), count(d.areas)], ['zones', '', html`<i class="sg box zone"></i>`, t('Zones'), count(d.zones ?? [])],
     ['needs', '', html`<i class="sg pin goal asked">${icon('map-pin')}</i>`, t('Requests'), count(d.needs.filter((n) => n.status !== 'done'))], ...(isStaff() ? [['offers', '', html`<i class="sg pin offer free">${icon('user-round')}</i>`, t('Offers of help'), count(d.offers)]] : []),
   ].filter(([k, , , , n]) => (n !== 0 || !S.layers[k] || k === 'pins') && (given(k) !== 'team' || isStaff()));
-  return html`<button class="names" data-act="legend" aria-expanded="${String(S.legend)}" title="${t('Legend')}" aria-label="${t('Legend')}">${S.legend ? html`<b>${t('Legend')}</b>` : ''}${icon('chevron-right')}</button>${all.map(([k, part, look, label, n]) => {
+  return html`${all.map(([k, part, look, label, n]) => {
     const fixed = given(k) === 'must' || part === 'pins.sos'; // nothing hides a call for help
     return html`<button data-act="sign" data-id="${k}" data-part="${part}" aria-pressed="${String(fixed || signOn(k, part))}" ${fixed ? html`disabled` : ''} title="${label}" aria-label="${label}">${look}${S.legend ? html`<span>${label}</span>${n ? html`<small>${n}</small>` : ''}` : ''}</button>`;
-  })}`;
+  })}<button class="names" data-act="legend" aria-expanded="${String(S.legend)}" title="${t('Legend')}" aria-label="${t('Legend')}">${icon('chevron-right')}</button>`;
 }
 
 // ---- header and the one main action ----
