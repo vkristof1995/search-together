@@ -246,10 +246,10 @@ private class Held(val id: String, val at: LatLng)
         val places = if (!helpers) emptyMap() else l.offers.associate { o -> o.id to (held?.takeIf { it.id == o.id }?.at ?: apart(o.lat to o.lng)) }
         val spots = if (!helpers) mutableListOf() else l.offers.map { o -> point(places.getValue(o.id).latitude, places.getValue(o.id).longitude)
             .apply { addStringProperty("id", o.id); addStringProperty("job", o.job?.name.orEmpty()); addBooleanProperty("movable", o.job != null && l.info.status == "active") } }.toMutableList()
-        val needs = if (picks) emptyList() else l.needs.filter { it.status != "done" && (helpers || !l.staff || it.mine != null) } // every searcher may take one on
+        val needs = if (picks) emptyList() else l.needs.filter { showJobs && it.status != "done" && (layers.needs || !l.staff && it.mine?.status == "accepted") } // every searcher may take one on
         set("goals", needs.map { n -> point(n.lat, n.lng).apply { addStringProperty("need", n.id); addBooleanProperty("taken", n.status == "taken") } })
         val ways = mutableListOf<Feature>()
-        if (helpers) for (n in needs) for (p in n.people) {
+        if (l.staff) for (n in needs) for (p in n.people) {
             val going = p.status == "accepted"
             if (!going && p.status != "sent") continue
             val from = places[p.offer] ?: l.place(p)?.takeIf { going }?.let { at -> apart(at).also { spots += point(it.latitude, it.longitude).apply { addStringProperty("need", n.id); addStringProperty("job", "MOVING"); addBooleanProperty("movable", false) } } } ?: continue

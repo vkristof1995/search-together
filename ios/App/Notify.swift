@@ -138,15 +138,14 @@ struct Notifications: View {
         Form {
             Obstacle()
             Section { Toggle(t("Notifications on this device"), isOn: $on).disabled(!model.canPush || busy) }
-            Section { Picker(t("Tell me when somebody goes missing near me"), selection: $km) {
+            Section { Picker(t("Tell me when somebody is missing or help is needed near me"), selection: $km) {
                 Text(t("Off")).tag(0)
                 ForEach([10, 25, 50, 100], id: \.self) { Text(t("Within {km} km", ["km": $0])).tag($0) }
             }.pickerStyle(.inline).disabled(busy || !model.pushOn && km == 0) } footer: { Text(t("Your place is stored rounded to about 5 km.")) }
         }
         .navigationTitle(t("Notifications"))
         .task {
-            struct Answer: Decodable { struct Near: Decodable { let km: Int }; let nearby: Near? }
-            await model.attempt { let a: Answer = try await model.server.get("/api/me/push"); km = a.nearby?.km ?? 0; saved = km }
+            await model.attempt { let a: Around = try await model.server.get("/api/me/push"); km = a.nearby?.km ?? 0; saved = km }
             on = model.pushOn
         }
         .onChange(of: on) { _, now in if now != model.pushOn { Task { busy = true; _ = await model.turnPush(now); on = model.pushOn; busy = false } } }
@@ -154,14 +153,33 @@ struct Notifications: View {
     }
     @State private var saved = 0
     private func save(_ now: Int) async {
-        let ok = await model.attempt {
-            if now == 0 { try await model.server.post("/api/me/nearby", ["km": NSNull()]) }
+        if await model.near(now) { saved = now } else { km = saved }
+    }
+}
+private struct Around: Decodable { struct Near: Decodable { let km: Int }; let nearby: Near? }
+
+extension Model {
+    /// Where this person wants to hear of missing people and of needed help. 0: nowhere.
+    @discardableResult func near(_ km: Int) async -> Bool {
+        await attempt {
+            if km == 0 { try await server.post("/api/me/nearby", ["km": NSNull()]) }
             else {
                 guard let p = await Place().now() else { throw APIError(code: 0, message: "Location access is blocked. Allow it in Settings.") }
-                try await model.server.post("/api/me/nearby", ["km": now, "lat": p.latitude, "lng": p.longitude])
+                try await server.post("/api/me/nearby", ["km": km, "lat": p.latitude, "lng": p.longitude])
             }
+            UserDefaults.standard.set(nowMs(), forKey: "nearAt")
         }
-        if ok { saved = now } else { km = saved }
+    }
+    /// Asked once per profile, on the start screen. Whoever said yes is looked up again once a day, because people move.
+    func checkNear() async {
+        guard pushOn, let id = me?.id, nowMs() - UserDefaults.standard.double(forKey: "nearAt") > 86_400_000, let a: Around = try? await server.get("/api/me/push") else { return }
+        if let km = a.nearby?.km {
+            guard [.authorizedAlways, .authorizedWhenInUse].contains(CLLocationManager().authorizationStatus), let p = await Place().now() else { return }
+            if (try? await server.post("/api/me/nearby", ["km": km, "lat": p.latitude, "lng": p.longitude])) != nil { UserDefaults.standard.set(nowMs(), forKey: "nearAt") }
+        } else if !UserDefaults.standard.bool(forKey: "nearAsked \(id)"), caseId == nil, asking == nil, offer == nil, !starting {
+            UserDefaults.standard.set(true, forKey: "nearAsked \(id)")
+            askingNear = true
+        }
     }
 }
 

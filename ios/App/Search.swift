@@ -73,10 +73,36 @@ struct Search: View {
         model.wish = nil
         switch wish {
         case .talk(let with): talk = Shown(id: with)
-        case .pin(let id):
-            guard let p = live.pins.first(where: { $0.id == id }) else { return }
-            if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
+        case .about(let x): point(x, live)
+        }
+    }
+    /// Shows it on the map and opens it. What is gone, or has no place, leads to the list it belongs to.
+    private func point(_ x: About, _ live: Live) {
+        func at(_ lat: Double, _ lng: Double) { show([.init(latitude: lat, longitude: lng)]) }
+        func list(_ s: Section_) { pin = nil; section = s; if !wide { stop = .middle } }
+        switch x.kind {
+        case "pin":
+            guard let p = live.pins.first(where: { $0.id == x.id }) else { return list(.reports) }
+            if let lat = p.lat, let lng = p.lng { at(lat, lng) }
             pin = p
+        case "need", "order":
+            guard let n = live.needs.first(where: { $0.id == x.id || x.id != nil && $0.mine?.id == x.id }) else { return list(live.staff ? .people : .details) }
+            at(n.lat, n.lng)
+            if live.staff { need = Shown(id: n.id) } else { stop = .low } // the panel asks, or tells the way
+        case "offer":
+            guard let o = live.offers.first(where: { $0.id == x.id }) else { return list(.people) }
+            at(o.lat, o.lng); help = o
+        case "area":
+            guard let a = live.areas.first(where: { $0.id == x.id }) else { return list(.jobs) }
+            if let p = a.polygon, p.count > 2 { show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }
+            area = Shown(id: a.id)
+        case "walk":
+            guard let s = live.searchers.first(where: { $0.id == x.id }) else { return list(.people) }
+            at(s.lat, s.lng); stop = .low
+        case "team_chat": sheet = .center
+        case "task", "ground": list(.jobs)
+        case "join": list(.people)
+        default: list(.details)
         }
     }
     private var staff: Bool { model.live?.staff == true }
@@ -427,6 +453,7 @@ struct Search: View {
                 Button { aiming = Aiming(who: nil) } label: { Label(t("Ask for something"), systemImage: "person.wave.2").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
                     .buttonStyle(.bordered).buttonBorderShape(.capsule)
             }
+            if live.staff, live.info.status == "active", model.walk == nil, !live.offers.isEmpty { helpers(live) }
             // Somebody in trouble, or beside the missing person, must not have to answer a request first.
             if live.info.status == "active" {
                 HStack(alignment: .top) {
@@ -438,6 +465,29 @@ struct Search: View {
             }
             if !model.online { offline }
             else if model.waiting + model.unsent > 0, model.walk == nil { Text(t("Waiting to be sent: {n}", ["n": model.waiting + model.unsent])).font(.footnote).foregroundStyle(.secondary) }
+        }
+    }
+    /// Who could be sent somewhere, right on the first screen. Those who are free come first.
+    private func helpers(_ live: Live) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { pin = nil; section = .people; if !wide { stop = .middle } } label: {
+                HStack { Text("\(t("Who offered help")) · \(live.offers.count)").font(.subheadline.weight(.semibold)); Spacer(); Text(t("All")).font(.subheadline); Image(systemName: "chevron.right").font(.footnote).accessibilityHidden(true) }.contentShape(.rect)
+            }.buttonStyle(.plain)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(live.helpers.prefix(12)) { o in
+                        Button { help = o } label: {
+                            HStack(spacing: 8) {
+                                Circle().fill(o.job?.color ?? Color(.gone)).frame(width: 10, height: 10).accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(who(o.name)).font(.subheadline.weight(.medium))
+                                    Text(o.job == nil || o.job == .free ? o.text : doing(o)).font(.caption).foregroundStyle(.secondary)
+                                }.lineLimit(1).frame(maxWidth: 170, alignment: .leading)
+                            }.padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 44).background(.quaternary, in: .rect(cornerRadius: 16))
+                        }.buttonStyle(.plain).accessibilityHint(t("Send somewhere"))
+                    }
+                }
+            }.scrollClipDisabled()
         }
     }
     private func big(_ text: String, _ icon: String, _ tint: Color, _ go: @escaping () -> Void) -> some View {

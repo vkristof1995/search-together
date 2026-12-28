@@ -271,6 +271,7 @@ fun JsonObjectBuilder.outline(corners: List<List<Double>>) { putJsonArray("polyg
             Toggle(t("Areas"), l.jobs) { model.show(l.copy(jobs = it)) }
             Toggle(t("Distance circles"), l.rings) { model.show(l.copy(rings = it)) }
             if (live.staff) Toggle(t("Offers of help"), l.offers) { model.show(l.copy(offers = it)) }
+            Toggle(t("Requests and who goes where"), l.needs, if (live.staff) t("The places where help is needed, and the lines to those who were asked or are on the way.") else null) { model.show(l.copy(needs = it)) }
         }
     }
 }

@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import androidx.compose.foundation.horizontalScroll
 import core.*
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +94,21 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     fun look(vararg at: LatLng) { focus = Focus(at.toList()); sheet(true) }
     fun look(outline: List<List<Double>>) = look(*outline.filter { it.size == 2 }.map { LatLng(it[0], it[1]) }.toTypedArray())
     fun show(p: Pin) { pin = p.id; if (p.lat != null && p.lng != null) focus = Focus(listOf(LatLng(p.lat!!, p.lng!!))) }
+    /** Shows it on the map and opens it. What is gone, or has no place, leads to the list it belongs to. */
+    fun point(x: About, live: Live) {
+        fun list(to: Tab) { pin = null; tab = to; sheet(false) }
+        when (x.kind) {
+            "pin" -> live.pins.firstOrNull { it.id == x.id }?.let { show(it); sheet(false) } ?: list(Tab.REPORTS)
+            "need", "order" -> live.needs.firstOrNull { it.id == x.id || x.id != null && it.mine?.id == x.id }?.let { look(LatLng(it.lat, it.lng)); if (live.staff) need = it.id } ?: list(if (live.staff) Tab.PEOPLE else Tab.DETAILS)
+            "offer" -> live.offers.firstOrNull { it.id == x.id }?.let { look(LatLng(it.lat, it.lng)); help = it.id } ?: list(Tab.PEOPLE)
+            "area" -> live.areas.firstOrNull { it.id == x.id }?.let { a -> a.polygon?.takeIf { it.size > 2 }?.let(::look); area = a.id } ?: list(Tab.JOBS)
+            "walk" -> live.searchers.firstOrNull { it.id == x.id }?.let { look(LatLng(it.lat, it.lng)) } ?: list(Tab.PEOPLE)
+            "team_chat" -> page = "center"
+            "task", "ground" -> list(Tab.JOBS)
+            "join" -> list(Tab.PEOPLE)
+            else -> list(Tab.DETAILS)
+        }
+    }
     fun draw(before: Boolean) { if (!model.joined) { model.asking = Model.Ask.JOIN; return }; walked = before; shape(Outline.Kind.BOX); sheet(true) }
     /** What can be seen of the map. A new outline is there at once, in its middle. */
     val sight = Aim()
@@ -212,7 +228,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     LaunchedEffect(model.wish) {
         val wish = model.wish ?: return@LaunchedEffect
         desk.page = null; desk.help = null; desk.need = null; desk.area = null; desk.talk = null; model.wish = null
-        when (wish) { is Model.Wish.Talk -> desk.talk = wish.with; is Model.Wish.Report -> live.pins.firstOrNull { it.id == wish.id }?.let { desk.show(it); desk.sheet(false) } }
+        when (wish) { is Model.Wish.Talk -> desk.talk = wish.with; is Model.Wish.Open -> desk.point(wish.about, live) }
     }
     // Once by itself, later from the panel.
     LaunchedEffect(live.info.id, live.info.thanks) { if (live.info.thanks) { delay(1000); if (desk.page == null && model.wish == null && model.firstTime("thanks ${live.info.id}")) desk.page = "thanks" } }
@@ -469,6 +485,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         if (live.staff && active && asked == null && walk == null) FilledTonalButton({ desk.sheet(true); desk.aiming = Aiming(null) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
             Icon(Icons.Default.PersonPinCircle, null); Spacer(Modifier.width(8.dp)); Text(t("Ask for something"), style = MaterialTheme.typography.titleMedium)
         }
+        if (live.staff && active && walk == null && live.offers.isNotEmpty()) Helpers(live, desk)
         // Somebody in trouble, or beside the missing person, must not have to answer a request first.
         if (active) Row(Modifier.fillMaxWidth()) {
             val c = MaterialTheme.colorScheme
@@ -483,6 +500,24 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             else -> null
         }
         if (note != null) Hint(note)
+    }
+}
+/** Who could be sent somewhere, right on the first screen. Those who are free come first. */
+@Composable private fun Helpers(live: Live, desk: Desk) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button) { desk.pin = null; desk.tab = Tab.PEOPLE; desk.sheet(false) }, verticalAlignment = Alignment.CenterVertically) {
+        Text(t("Who offered help") + " · " + live.offers.size, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        Text(t("All"), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+        for (o in live.helpers.take(12)) Surface({ desk.help = o.id }, Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Icon(Icons.Default.Circle, null, Modifier.size(12.dp), shade(o.job))
+                Column(Modifier.widthIn(max = 180.dp)) {
+                    Text(who(o.name), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                    Text(if (o.job == null || o.job == Help.Job.FREE) o.text else doing(o), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
     }
 }
 /** Stays until it is sent: nobody may believe that help is on the way when it is not. */

@@ -436,7 +436,17 @@ struct Backups: View {
     }
 }
 
-struct Layers: Codable, Equatable { var heat = true, recent = false, people = true, pins = true, jobs = true, rings = false, offers = true }
+struct Layers: Codable, Equatable {
+    var heat = true, recent = false, people = true, pins = true, jobs = true, rings = false, offers = true, needs = true
+    init() {}
+    /// What was saved before a layer existed must stay readable.
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func get(_ k: CodingKeys, _ usual: Bool) throws -> Bool { try c.decodeIfPresent(Bool.self, forKey: k) ?? usual }
+        (heat, recent, people, pins) = (try get(.heat, true), try get(.recent, false), try get(.people, true), try get(.pins, true))
+        (jobs, rings, offers, needs) = (try get(.jobs, true), try get(.rings, false), try get(.offers, true), try get(.needs, true))
+    }
+}
 
 struct LayerForm: View {
     @Environment(Model.self) private var model
@@ -453,6 +463,7 @@ struct LayerForm: View {
                 Toggle(t("Areas"), isOn: $model.layers.jobs)
                 Toggle(t("Distance circles"), isOn: $model.layers.rings)
                 if model.live?.staff == true { Toggle(t("Offers of help"), isOn: $model.layers.offers) }
+                Section { Toggle(t("Requests and who goes where"), isOn: $model.layers.needs) } footer: { if model.live?.staff == true { Text(t("The places where help is needed, and the lines to those who were asked or are on the way.")) } }
             }
         }.halfSheet()
     }

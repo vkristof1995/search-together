@@ -143,8 +143,8 @@ import okhttp3.Request
     Item({ Text(title, color = c) }, Modifier.clickable(role = Role.Button, onClick = onClick), supportingContent = hint?.ifEmpty { null }?.let { { Text(it) } }, leadingContent = { Icon(icon, null, tint = if (danger) c else LocalContentColor.current) })
 }
 
-@Composable fun Confirm(title: String, text: String?, button: String, danger: Boolean = false, close: () -> Unit, act: () -> Unit) = AlertDialog(close, title = { Text(title) }, text = text?.let { { Text(it) } },
-    confirmButton = { TextButton({ close(); act() }) { Text(button, color = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified) } }, dismissButton = { TextButton(close) { Text(t("Cancel")) } })
+@Composable fun Confirm(title: String, text: String?, button: String, danger: Boolean = false, close: () -> Unit, no: String = t("Cancel"), act: () -> Unit) = AlertDialog(close, title = { Text(title) }, text = text?.let { { Text(it) } },
+    confirmButton = { TextButton({ close(); act() }) { Text(button, color = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified) } }, dismissButton = { TextButton(close) { Text(no) } })
 /** Asks for one short text. */
 @Composable fun Prompt(title: String, label: String, start: String, button: String, lines: Int = 1, empty: Boolean = false, hint: String? = null, close: () -> Unit, done: (String) -> Unit) {
     var text by remember { mutableStateOf(start) }

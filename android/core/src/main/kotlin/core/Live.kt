@@ -90,7 +90,14 @@ fun roughly(x: Double) = Math.round(x * 100) / 100.0
 @Serializable data class Talk(val case: String, val case_name: String? = null, val with: String, val name: String = "", val avatar: String? = null, val team: Boolean = false, val text: String, val t: Double, val unread: Int = 0)
 /** Something that was, or would have been, a notification. `status`: how it stands with a request, as in [Need.Mine], or `gone`. */
 @Serializable data class Notice(val id: String, val case: String? = null, val case_name: String? = null, val topic: String, val title: String = "", val text: String, val t: Double, val read: Boolean = false, val urgent: Boolean = false,
-    val order: String? = null, val status: String? = null, val pin: String? = null, /** So many are going already. */ val others: Int = 0)
+    val order: String? = null, val status: String? = null, val pin: String? = null, /** So many are going already. */ val others: Int = 0, val about: About? = null) {
+    /** What it opens. An older server does not say it, then the topic at least leads to the right list. */
+    val target get() = about ?: pin?.let { About("pin", it) } ?: order?.let { About("order", it) } ?: About(when (topic) { "team" -> "join"; "tasks", "progress" -> "task"; "reports" -> "pin"; else -> "notice" })
+}
+/** What a notification is about: need, offer, pin, area, task, zone, ground, walk, join, team_chat, notice; order is my own request. */
+@Serializable data class About(val kind: String, val id: String? = null) {
+    companion object { /** As in a link: "need.abc". */ fun of(text: String) = text.split('.', limit = 2).takeIf { it[0].isNotEmpty() }?.let { About(it[0], it.getOrNull(1)) } }
+}
 /** What GET /api/me/notices answers. */
 @Serializable data class Notices(val notices: List<Notice> = emptyList(), val unread: Unread = Unread(), val talks: List<Talk> = emptyList()) {
     @Serializable data class Unread(val notices: Int = 0, val messages: Int = 0) { val all get() = notices + messages }
@@ -129,6 +136,8 @@ data class Live(
     val duty get() = if (info.status == "active") offers.firstOrNull { it.mine && it.ready } else null
     /** Runs this search: admin or moderator. */
     val staff get() = role == "admin" || role == "moderator"
+    /** Who offered help: free to be sent first, then who may only be called, who is busy, and who was called already. */
+    val helpers get() = offers.sortedWith(compareBy<Help> { when { it.job == Help.Job.FREE -> 0; it.job != null -> 2; it.status == "contacted" -> 3; else -> 1 } }.thenByDescending { it.t })
 
     @Serializable private data class Whole(
         val case: Case, val can: Can, val role: String? = null, val mine: List<String>, val pins: List<Pin>, val resources: List<Resource>, val areas: List<Job>,

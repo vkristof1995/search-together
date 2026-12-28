@@ -316,9 +316,9 @@ struct MapView: UIViewRepresentable {
                     places[o.id] = p
                     spot("offer \(o.id)", .offer, p, o.job.map { UIColor($0.color) } ?? UIColor(resource: .teal), name: who(o.name), movable: o.job != nil && l.info.status == "active")
                 }
-                for n in l.needs where n.status != "done" && (helpers || !l.staff || n.mine != nil) { // every searcher may take one on
+                for n in l.needs where v.showJobs && n.status != "done" && (on.needs || !l.staff && n.mine?.status == "accepted") { // every searcher may take one on
                     spot("goal \(n.id)", .goal, at(n.lat, n.lng), UIColor(resource: n.status == "taken" ? .go : .asked), name: n.text, need: v.onNeed == nil ? nil : n.id)
-                    guard helpers else { continue }
+                    guard l.staff else { continue }
                     for p in n.people ?? [] where p.status == "sent" || p.status == "accepted" {
                         let going = p.status == "accepted"
                         var from = p.offer.flatMap { places[$0] }

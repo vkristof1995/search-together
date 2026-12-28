@@ -1094,5 +1094,14 @@ export default {
   "Turn": "Forgatás",
   "Size": "Méret",
   "Pull the corners, turn it with the arrow, move it by the middle.": "Húzd a sarkait, a nyíllal forgathatod, a közepénél mozgathatod.",
-  "Pull the edge, move it by the middle.": "Húzd a szélét, a közepénél mozgathatod."
+  "Pull the edge, move it by the middle.": "Húzd a szélét, a közepénél mozgathatod.",
+  "Tell you when help is needed near you?": "Szóljunk, ha a közeledben segítség kell?",
+  "Yes, within {km} km": "Igen, {km} km-en belül",
+  "Not now": "Most nem",
+  "You can change it in your profile.": "A profilodban bármikor átállíthatod.",
+  "Tell me when somebody is missing or help is needed near me": "Szóljatok, ha a közelemben eltűnt valaki, vagy segítség kell",
+  "Requests and who goes where": "Kérések, és hogy ki hova megy",
+  "The places where help is needed, and the lines to those who were asked or are on the way.": "Ahol segítség kell, és a vonalak azokhoz, akiket megkértetek, vagy már úton vannak.",
+  "All": "Mind",
+  "They did not ask to be sent by the app. Call or write to them.": "Nem kérte, hogy az appból küldjétek valahová. Hívd fel, vagy írj neki."
 };

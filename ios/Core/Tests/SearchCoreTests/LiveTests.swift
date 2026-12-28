@@ -123,3 +123,15 @@ private final class Refusing: Server, @unchecked Sendable {
         #expect(HTTPServer(base: URL(string: base)!, userAgent: "t").url("/api/me").absoluteString == whole)
     }
 }
+
+@Test func aboutNotices() throws {
+    func target(_ more: String, _ topic: String = "team") throws -> About { try JSONDecoder().decode(Notice.self, from: Data(#"{"id":"n","topic":"\#(topic)","title":"","text":"","t":1\#(more)}"#.utf8)).target }
+    #expect(try target(#","about":{"kind":"need","id":"a"},"pin":"p""#) == About(kind: "need", id: "a"))
+    #expect(try target(#","pin":"p""#) == About(kind: "pin", id: "p"))
+    #expect(try target(#","order":"o""#) == About(kind: "order", id: "o"))
+    #expect(try target("") == About(kind: "join", id: nil))
+    #expect(try target("", "new one") == About(kind: "notice", id: nil))
+    #expect(About("need.a.b") == About(kind: "need", id: "a.b"))
+    #expect(About("notice") == About(kind: "notice", id: nil))
+    #expect(About("") == nil)
+}

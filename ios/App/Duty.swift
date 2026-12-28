@@ -222,6 +222,7 @@ struct HelpCard: View {
                                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                         }
                     }
+                    if o.job == nil { Section { Text(t("They did not ask to be sent by the app. Call or write to them.")).foregroundStyle(.secondary) } }
                     Section {
                         if o.with != nil, o.with != model.me?.id { Button(t("Message in the app"), systemImage: "bubble.left.and.bubble.right") { writing = true } }
                         if let u = open(o.phone) { Link(destination: u) { Label(t("Call"), systemImage: "phone") } }

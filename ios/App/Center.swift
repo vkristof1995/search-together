@@ -87,7 +87,7 @@ struct Center: View {
     private func open(_ n: Notice) {
         guard let id = n.case else { return }
         dismiss()
-        if model.caseId == id || model.visit(id) { model.wish = n.pin.map { .pin($0) } }
+        if model.caseId == id || model.visit(id) { model.wish = .about(n.target) }
     }
 
     /// The open search with all its rooms, then the private conversations of the others.

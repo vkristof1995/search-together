@@ -98,7 +98,7 @@ import SwiftUI
     private(set) var talks: [Talk] = []
     private(set) var unread = Notices.Unread()
     /// What to open once the search is there: a conversation or a report, from a notification or from the centre.
-    enum Wish: Equatable { case talk(String), pin(String) }
+    enum Wish: Equatable { case talk(String), about(About) }
     var wish: Wish?
     /// The conversation on the screen. What arrives in it needs no banner.
     var talking: String?
@@ -169,7 +169,7 @@ import SwiftUI
             if joined, me?.terms == false, asking == nil, walk == nil { asking = .terms } // nothing would be accepted from them until then
             canPush = c.push?.ios == true
             await readNotices()
-            Task { await askPush(); await renewPush() }
+            Task { await askPush(); await renewPush(); await checkNear() }
             return true
         } catch { if last { (online, trouble) = (false, (error as? APIError).map { $0.params["why"] ?? t($0.message, $0.params) }) }; return false }
     }
@@ -326,8 +326,9 @@ import SwiftUI
         let p = url.pathComponents.filter { $0 != "/" }, parts = url.scheme == "searchtogether" ? [url.host() ?? ""] + p : p
         guard parts.count == 2 else { return }
         if parts[0] == "s" {
-            let with = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "with" }?.value
-            if visit(parts[1]) { wish = with.map { .talk($0) } }
+            let asked = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            func of(_ name: String) -> String? { asked?.first { $0.name == name }?.value }
+            if visit(parts[1]) { wish = of("with").map { .talk($0) } ?? of("about").flatMap { About($0) }.map { .about($0) } }
         }
         if parts[0] == "join" { Task { await useLink(parts[1]) } }
     }
@@ -340,6 +341,8 @@ import SwiftUI
     /// A link that needs a yes, because it changes who this person is or what they may do.
     struct Offer { let code, title, text, button: String; var account = false }
     var offer: Offer?
+    /// Asks once whether to tell when help is needed around here.
+    var askingNear = false
     private func useLink(_ code: String) async {
         struct Link: Decodable { let kind: String, role, case_name: String? }
         invitation = nil

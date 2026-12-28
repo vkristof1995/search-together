@@ -159,7 +159,7 @@ class Model(private val app: Application) {
     var talks by mutableStateOf(emptyList<Talk>()); private set
     var unread by mutableStateOf(Notices.Unread()); private set
     /** What to open once the search is there: a conversation or a report. */
-    sealed interface Wish { data class Talk(val with: String) : Wish; data class Report(val id: String) : Wish }
+    sealed interface Wish { data class Talk(val with: String) : Wish; data class Open(val about: About) : Wish }
     var wish by mutableStateOf<Wish?>(null)
     /** The conversation on the screen. What arrives in it needs no notification. */
     var talking: String? = null
@@ -270,6 +270,8 @@ class Model(private val app: Application) {
         if (news != null) toast = news.second
         readNotices()
     }
+    /** When the place around which somebody wants to hear of things was last sent, and whether this profile was asked for it. */
+    var nearAt get() = saved.getLong("nearAt", 0); set(t) = saved.edit().putLong("nearAt", t).apply()
     suspend fun turnPush(on: Boolean): Boolean {
         if (!on) {
             if (!attempt { server.post("/api/me/push", "DELETE") }) return false
@@ -350,7 +352,7 @@ class Model(private val app: Application) {
     fun opened(link: Uri) {
         val parts = (if (link.scheme == "searchtogether") listOfNotNull(link.host) else emptyList()) + link.pathSegments
         if (parts.size != 2) return
-        if (parts[0] == "s") { if (visit(parts[1])) wish = link.getQueryParameter("with")?.let { Wish.Talk(it) } }
+        if (parts[0] == "s") { if (visit(parts[1])) wish = link.getQueryParameter("with")?.let { Wish.Talk(it) } ?: link.getQueryParameter("about")?.let(About::of)?.let { Wish.Open(it) } }
         if (parts[0] == "join") launch { useLink(parts[1]) }
     }
     /** Accepts the address of a search or an invitation, as it was copied from a message. */
@@ -688,4 +690,4 @@ class Model(private val app: Application) {
 }
 
 /** What the map shows. Remembered on this phone. */
-@Serializable data class Layers(val heat: Boolean = true, val recent: Boolean = false, val people: Boolean = true, val pins: Boolean = true, val jobs: Boolean = true, val rings: Boolean = false, val offers: Boolean = true)
+@Serializable data class Layers(val heat: Boolean = true, val recent: Boolean = false, val people: Boolean = true, val pins: Boolean = true, val jobs: Boolean = true, val rings: Boolean = false, val offers: Boolean = true, val needs: Boolean = true)

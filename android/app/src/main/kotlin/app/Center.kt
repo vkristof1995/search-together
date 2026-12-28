@@ -71,7 +71,7 @@ private val said = mapOf("sent" to "waiting for an answer", "accepted" to "on th
                         items(model.notices, { it.id }) { n -> Note(n, n.id in new) {
                             val id = n.case ?: return@Note
                             close()
-                            if (model.caseId == id || model.visit(id)) model.wish = n.pin?.let { Model.Wish.Report(it) }
+                            if (model.caseId == id || model.visit(id)) model.wish = Model.Wish.Open(n.target)
                         } }
                         if (model.notices.isEmpty()) item { Empty("Nothing here yet") }
                     } else {

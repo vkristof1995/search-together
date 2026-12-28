@@ -37,6 +37,7 @@ import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import core.ApiError
 import core.Google
 import core.post
 import kotlin.coroutines.resume
@@ -154,6 +155,29 @@ private fun hint(id: String, role: String?) = when (id) {
         if (Push.allowed(context)) model.pushAllowed() else if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 }
+/** Asked once per profile, on the start screen. Whoever said yes is looked up again once a day, because people move. */
+@Composable fun AskForNear() {
+    val model = LocalModel.current; val context = LocalContext.current; var asking by remember { mutableStateOf(false) }
+    val may = { context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED }
+    suspend fun send(km: Int): Boolean {
+        val place = here(context) ?: return false
+        model.server.post("/api/me/nearby") { put("km", km); put("lat", place.latitude); put("lng", place.longitude) }
+        model.nearAt = System.currentTimeMillis()
+        return true
+    }
+    fun save() = model.launch { attempt { if (!send(10)) toast = t("Location access is blocked. Allow it in Settings.") } }
+    val ask = rememberLauncherForActivityResult(RequestPermission()) { save() }
+    val id = model.me?.id
+    LaunchedEffect(id, model.pushOn, model.caseId == null, model.loaded) {
+        if (id == null || !model.pushOn || !model.loaded || System.currentTimeMillis() - model.nearAt < 86_400_000) return@LaunchedEffect
+        val mine = try { model.get<Mine>("/api/me/push") } catch (_: ApiError) { return@LaunchedEffect }
+        if (mine.nearby != null) { if (may()) try { send(mine.nearby.km) } catch (_: ApiError) {} }
+        else if (model.caseId == null && model.asking == null && model.offer == null && model.firstTime("nearAsked $id")) asking = true
+    }
+    if (asking) Confirm(t("Tell you when help is needed near you?"), t("Your place is stored rounded to about 5 km.") + " " + t("You can change it in your profile."), t("Yes, within {km} km", "km" to 10), close = { asking = false }, no = t("Not now")) {
+        if (may()) save() else ask.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+    }
+}
 @Composable private fun Obstacle() {
     val model = LocalModel.current; val context = LocalContext.current
     if (!model.canPush) Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Icon(Icons.Default.NotificationsOff, null); Text(t("This server can’t send notifications to the app yet.")) }
@@ -196,7 +220,7 @@ private fun hint(id: String, role: String?) = when (id) {
         busy = true
         val place = if (now > 0) here(context) else null
         if (now > 0 && place == null) model.toast = t("Location access is blocked. Allow it in Settings.")
-        else if (model.attempt { model.server.post("/api/me/nearby") { if (place == null) put("km", JsonNull) else { put("km", now); put("lat", place.latitude); put("lng", place.longitude) } } }) km = now
+        else if (model.attempt { model.server.post("/api/me/nearby") { if (place == null) put("km", JsonNull) else { put("km", now); put("lat", place.latitude); put("lng", place.longitude) } } }) { km = now; model.nearAt = System.currentTimeMillis() }
         busy = false
     }
     val ask = rememberLauncherForActivityResult(RequestPermission()) { save(wanted) }
@@ -204,7 +228,7 @@ private fun hint(id: String, role: String?) = when (id) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(16.dp), Arrangement.spacedBy(8.dp)) {
             Obstacle()
             if (model.canPush) Toggle(t("Notifications on this device"), model.pushOn) { on -> if (!busy) { busy = true; if (on) turnOn() else scope.launch { model.turnPush(false); busy = false } } }
-            Text(t("Tell me when somebody goes missing near me"), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
+            Text(t("Tell me when somebody is missing or help is needed near me"), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
             Hint(t("Your place is stored rounded to about 5 km."))
             val ready = !busy && (model.pushOn || km > 0)
             for (n in listOf(0, 10, 25, 50, 100)) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(km == n, ready, Role.RadioButton) {

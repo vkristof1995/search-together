@@ -39,6 +39,10 @@ struct Asks: ViewModifier {
                 Button(o.button) { model.accept(o) }
                 Button(t("Cancel"), role: .cancel) {}
             } message: { Text($0.text) }
+            .alert(t("Tell you when help is needed near you?"), isPresented: Binding { on && model.askingNear } set: { if !$0 { model.askingNear = false } }) {
+                Button(t("Yes, within {km} km", ["km": 10])) { Task { await model.near(10) } }
+                Button(t("Not now"), role: .cancel) {}
+            } message: { Text(t("Your place is stored rounded to about 5 km.") + " " + t("You can change it in your profile.")) }
     }
 }
 

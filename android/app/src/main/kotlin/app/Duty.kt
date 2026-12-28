@@ -41,10 +41,10 @@ fun iconOf(kind: String) = kinds.firstOrNull { it.first == kind }?.second ?: Ico
 
 const val AVAILABLE = "You get a request each time, and you decide. Until you turn it off, the team sees roughly where you are, and exactly only while you are on the way. You can still search on your own."
 
-@Composable private fun shade(job: Help.Job?) = colorResource(when (job) { Help.Job.FREE -> R.color.green; Help.Job.ASKED -> R.color.asked; Help.Job.MOVING -> R.color.blue; null -> R.color.gone })
+@Composable fun shade(job: Help.Job?) = colorResource(when (job) { Help.Job.FREE -> R.color.green; Help.Job.ASKED -> R.color.asked; Help.Job.MOVING -> R.color.blue; null -> R.color.gone })
 
 /** What somebody available is doing, in words. */
-private fun doing(o: Help): String {
+fun doing(o: Help): String {
     val at = o.at_t; val g = o.order
     val seen = if (at != null && System.currentTimeMillis() - at > 5 * 60_000) " · " + t("last seen {when}", "when" to time(at)) else ""
     return when (g?.status) {
@@ -199,6 +199,7 @@ private fun away(live: Live, o: Help) = Geo.distance(live.info.seen_lat, live.in
                 if (job != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Circle, null, Modifier.size(12.dp), shade(job)); Text(doing(o)) }
                 if (job == Help.Job.ASKED || job == Help.Job.MOVING) g?.need_id?.let { need -> Big(t("Show the request")) { close(); desk.need = need } }
                 else if (job != null && live.info.status == "active") Big(t("Send somewhere")) { close(); desk.look(LatLng(o.lat, o.lng)); desk.aiming = Aiming(o) }
+                else if (job == null) Hint(t("They did not ask to be sent by the app. Call or write to them."))
             }
             Spacer(Modifier.height(8.dp))
             o.with?.takeIf { it != model.me?.id }?.let { with -> Go(t("Message in the app"), Icons.Default.Forum) { model.wish = Model.Wish.Talk(with) } }

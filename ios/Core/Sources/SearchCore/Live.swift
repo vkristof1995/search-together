@@ -142,6 +142,25 @@ public struct Notice: Decodable, Identifiable, Equatable, Sendable {
     public let t: Double, read, urgent: Bool?, order, status, pin: String?
     /// So many are going already.
     public let others: Int?
+    public let about: About?
+    /// What it opens. An older server does not say it, then the topic at least leads to the right list.
+    public var target: About {
+        if let about { return about }
+        if let pin { return About(kind: "pin", id: pin) }
+        if let order { return About(kind: "order", id: order) }
+        return About(kind: ["team": "join", "tasks": "task", "progress": "task", "reports": "pin"][topic] ?? "notice", id: nil)
+    }
+}
+/// What a notification is about: need, offer, pin, area, task, zone, ground, walk, join, team_chat, notice; order is my own request.
+public struct About: Decodable, Equatable, Sendable {
+    public let kind: String, id: String?
+    public init(kind: String, id: String?) { (self.kind, self.id) = (kind, id) }
+    /// As in a link: "need.abc".
+    public init?(_ text: String) {
+        let p = text.split(separator: ".", maxSplits: 1).map(String.init)
+        guard let kind = p.first else { return nil }
+        self.init(kind: kind, id: p.count > 1 ? p[1] : nil)
+    }
 }
 /// What GET /api/me/notices answers.
 public struct Notices: Decodable, Equatable, Sendable {
@@ -193,6 +212,11 @@ public struct Live: Sendable {
     public var duty: Help? { info.status == "active" ? offers.first { $0.mine && $0.ready == true } : nil }
     /// Runs this search: admin or moderator.
     public var staff: Bool { role == "admin" || role == "moderator" }
+    /// Who offered help: free to be sent first, then who may only be called, who is busy, and who was called already.
+    public var helpers: [Help] {
+        func rank(_ o: Help) -> Int { o.job == .free ? 0 : o.job != nil ? 2 : o.status == "contacted" ? 3 : 1 }
+        return offers.sorted { (rank($0), -$0.t) < (rank($1), -$1.t) }
+    }
     public private(set) var searchers: [Searcher] = []
     public private(set) var cells: [Cell: Int] = [:]
     /// When each square was last walked, in milliseconds.

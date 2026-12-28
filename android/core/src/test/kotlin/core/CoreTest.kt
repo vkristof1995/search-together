@@ -348,4 +348,16 @@ class CoreTest {
         assertEquals(100026L to "aB_9-x", receipt(("P".repeat(100004) + "search-together:aB_9-x").byteInputStream()))
         assertEquals(null, receipt("PK".byteInputStream()).second)
     }
+
+    @Test fun aboutNotices() {
+        fun target(more: String, topic: String = "team") = decode<Notice>("""{"id":"n","topic":"$topic","title":"","text":"","t":1$more}""").target
+        assertEquals(About("need", "a"), target(""","about":{"kind":"need","id":"a"},"pin":"p""""))
+        assertEquals(About("pin", "p"), target(""","pin":"p""""))
+        assertEquals(About("order", "o"), target(""","order":"o""""))
+        assertEquals(About("join"), target(""))
+        assertEquals(About("notice"), target("", "new one"))
+        assertEquals(About("need", "a.b"), About.of("need.a.b"))
+        assertEquals(About("notice"), About.of("notice"))
+        assertEquals(null, About.of(""))
+    }
 }
