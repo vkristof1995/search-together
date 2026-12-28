@@ -677,6 +677,7 @@ export default {
   "I have an invitation": "Meghívót kaptam",
   "Copy the link you received, then paste it here.": "Másold ki a kapott linket, majd illeszd be ide.",
   "I have the app: open it there": "Megvan az app: ott nyitom meg",
+  "This has not been sent yet, so nobody knows about it. Call 112!": "Ezt még nem sikerült elküldeni, senki sem tud róla. Hívd a 112-t!",
   "This is not an invitation link.": "Ez nem meghívó link.",
   "Create an account first, then the invitation is used by itself.": "Előbb hozz létre fiókot, utána a meghívó magától érvénybe lép.",
   "Mark it on the map": "Bejelölöm a térképen",

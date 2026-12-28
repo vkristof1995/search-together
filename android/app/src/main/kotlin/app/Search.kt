@@ -108,6 +108,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     val walk = model.walk
     // Restarted without signal: the walk goes on and can be finished.
     if (live == null && walk != null) return Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp).widthIn(max = 560.dp), Arrangement.spacedBy(16.dp)) {
+        if (model.unheard) Unheard()
         model.gpsProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Recording(walk)
         if (!model.online) Hint(t("No signal, your phone is recording"))
@@ -363,6 +364,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
                 Text(if (active) t("{n} searching now", "n" to live.stats.live) else t("Closed"), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        if (model.unheard) Unheard()
         model.gpsProblem?.let {
             Card(colors = CardDefaults.cardColors(MaterialTheme.colorScheme.errorContainer)) {
                 Column(Modifier.padding(12.dp)) {
@@ -391,6 +393,13 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             else -> null
         }
         if (note != null) Hint(note)
+    }
+}
+/** Stays until it is sent: nobody may believe that help is on the way when it is not. */
+@Composable private fun Unheard() = Card(Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, colors = CardDefaults.cardColors(MaterialTheme.colorScheme.errorContainer)) {
+    Column(Modifier.padding(12.dp), Arrangement.spacedBy(12.dp)) {
+        Text(t("This has not been sent yet, so nobody knows about it. Call 112!"), style = MaterialTheme.typography.titleMedium)
+        Emergency()
     }
 }
 @Composable private fun RowScope.Action(icon: ImageVector, label: String, back: Color, front: Color, onClick: () -> Unit) =

@@ -7,7 +7,7 @@ import { flush, gpsProblem, locate, resume, start, stop, track, waiting } from '
 import { drawCard } from './card.js';
 import { duty, followDuty, myOffer } from './duty.js';
 import { inPolygon } from '../geo.js';
-import { flushOutbox, outbox, send } from './outbox.js';
+import { flushOutbox, outbox, send, vital } from './outbox.js';
 
 // ---- rendering ----
 const put = (sel, content) => {
@@ -202,6 +202,11 @@ addEventListener('offline', () => setOnline(false));
 // Emergency bar at the top until someone settles it.
 const muted = new Set();
 function drawAlert() {
+  if (outbox.unheard) {
+    $('#alert').hidden = false; $('#alert').className = 'sos';
+    put('#alert', html`${icon('siren')}<b>${t('This has not been sent yet, so nobody knows about it. Call 112!')}</b><a class="btn sm" href="tel:112">${t('Call 112')}</a>`);
+    return;
+  }
   const p = S.data?.pins.find((x) => (x.type === 'sos' || x.type === 'found') && x.status === 'open' && !muted.has(x.id) && Date.now() - x.t < 12 * 3600_000);
   $('#alert').hidden = !p;
   if (!p) return;
@@ -260,7 +265,10 @@ const busy = () => { if (!track.on && !waiting()) return false; toast(t('Finish 
 const leave = async () => { await caches.delete('data-1').catch(() => {}); location.href = S.solo && S.caseId ? `${ROOT}s/${S.caseId}` : ROOT; };
 const afterMe = () => { put('#composer', ''); if (S.caseId) reconnect(); draw(); loadOverview(); };
 const here = async () => { if (track.pos) return track.pos; if (gpsProblem() === 'insecure') { D.insecure(); return null; } return locate(); };
-const sendPin = async (body, file) => toast(await send(`/api/cases/${S.caseId}/pins`, body, file) ? t('Sent, thank you') : t('No signal. Saved, and it will be sent automatically.'));
+const sendPin = async (body, file) => {
+  if (await send(`/api/cases/${S.caseId}/pins`, body, file)) toast(t('Sent, thank you'));
+  else if (!vital(body)) toast(t('No signal. Saved, and it will be sent automatically.')); // otherwise the bar at the top says it, and stays
+};
 const url = () => `/api/cases/${S.caseId}`;
 
 const ACT = {
@@ -485,7 +493,7 @@ duty.moved = () => M.showMe(duty.pos);
 track.cells = (cells, at) => { if (track.on?.caseId === S.caseId) M.addCells(cells.filter(([x, y]) => !S.cells.has(x * 2 ** 21 + y)).map(([x, y]) => [x, y, 1, at])); };
 track.taken = () => { M.showMe(null); draw(); toast(t('Tracking continues in your other tab.')); };
 track.dropped = (msg) => { M.showMe(null); draw(); toast(t('Tracking stopped: {error}', { error: msg }), true); };
-outbox.change = () => draw();
+outbox.change = () => { draw(); drawAlert(); };
 outbox.failed = (msg) => toast(t('A saved report could not be sent: {error}', { error: msg }), true);
 
 // ---- startup ----

@@ -50,6 +50,8 @@ class Model(private val app: Application) {
     val server = HttpServer(BuildConfig.SERVER, "SearchTogether (Android ${Build.VERSION.RELEASE}; ${Build.MODEL.filter { it.code in 32..126 }})", Cookies(app, BuildConfig.SERVER.toHttpUrl()))
     private val walks = WalkStore(File(app.filesDir, "walks"))
     private val outbox = Outbox(File(app.filesDir, "outbox"))
+    /** Calls for help and finds. They must not wait behind a long walk or a big photo on a weak signal. */
+    private val urgent = Outbox(File(app.filesDir, "urgent"))
 
     var me by mutableStateOf<Me?>(null); private set
     private var terms = ""
@@ -83,6 +85,8 @@ class Model(private val app: Application) {
     var gap by mutableIntStateOf(0); private set
     var waiting by mutableIntStateOf(0); private set
     var unsent by mutableIntStateOf(0); private set
+    /** A call for help, or a find, that nobody has received yet. */
+    var unheard by mutableStateOf(false); private set
     var gpsProblem by mutableStateOf<String?>(null)
     private var recorder: Recorder? = null
     private var lastUpload = 0L
@@ -110,6 +114,7 @@ class Model(private val app: Application) {
         scope.launch {
             resumeWalk()
             scope.launch { for (p in fixes) take(p) } // one consumer, so the points stay in order
+            scope.launch { while (true) { call(); delay(5000) } }
             while (true) { sync(); tellTeam(); if (!online && caseId == null && visible) refresh(); delay(8000) }
         }
     }
@@ -306,7 +311,13 @@ class Model(private val app: Application) {
     /** Reports, messages and offers. They are on disk when this returns, with or without signal. */
     suspend fun send(kind: String, photo: ByteArray? = null, body: JsonObjectBuilder.() -> Unit) {
         val id = caseId ?: return
-        if (!attempt { withContext(Dispatchers.IO) { outbox.add("/api/cases/$id/$kind", buildJsonObject(body), photo) } }) return
+        val what = buildJsonObject(body); val now = kind == "pins" && what["type"]?.jsonPrimitive?.content in listOf("sos", "found")
+        if (!attempt { withContext(Dispatchers.IO) { (if (now) urgent else outbox).add("/api/cases/$id/$kind", what, photo) } }) return
+        if (now) {
+            launch { if (call()) toast = t("Sent, thank you") }
+            launch { delay(1500); unheard = withContext(Dispatchers.IO) { urgent.count } > 0 } // says so while it is still trying
+            return
+        }
         launch { 
             sync(); if (unsent == 0) return@launch
             val now = runCatching { get<Me>("/api/me") }.getOrNull()
@@ -404,6 +415,13 @@ class Model(private val app: Application) {
                 try { pace = decode<Every>(server.post("/api/cases/$id/here") { put("lat", p.lat); put("lng", p.lng) }).every }
                 catch (e: ApiError) { if (!e.temporary) { keepDuty(duty - id); toast = t(e.message, e.params) } }
         } finally { telling = false }
+    }
+    /** Sends what is urgent. Returns whether all of it has arrived. */
+    private suspend fun call(): Boolean {
+        val refused = withContext(Dispatchers.IO) { urgent.flush(server) }
+        for (e in refused) toast = t("A saved report could not be sent: {error}", "error" to t(e))
+        unheard = withContext(Dispatchers.IO) { urgent.count } > 0
+        return !unheard && refused.isEmpty()
     }
     private suspend fun sync() {
         if (System.currentTimeMillis() - lastUpload >= walks.every - 2000) {

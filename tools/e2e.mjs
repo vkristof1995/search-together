@@ -84,6 +84,22 @@ try {
     assert.ok(await phone.locator('.mk .person.live').count() >= 5);
     await shot(phone, 'phone-5-searching');
   });
+  await step('a call for help without signal: says that nobody knows yet, until it has arrived', async () => {
+    const bar = phone.locator('#alert.sos a[href="tel:112"]'), calls = async () => (await state()).pins.filter((p) => p.type === 'sos' && p.text === 'e2e').length;
+    await phone.context().setOffline(true);
+    await act(phone, 'sos').click();
+    await phone.locator('dialog [name=text]').fill('e2e');
+    await press(phone);
+    await bar.waitFor();
+    await phone.waitForTimeout(4000);
+    assert.ok(await bar.isVisible(), 'it does not go away by itself');
+    await shot(phone, 'phone-6b-not-sent');
+    await phone.context().setOffline(false);
+    await bar.waitFor({ state: 'detached' });
+    assert.equal(await calls(), 1);
+    const { id } = (await state()).pins.find((p) => p.text === 'e2e');
+    await admin.call('DELETE', `${caseUrl}/pins/${id}`);
+  });
   await step('no signal: keeps recording, survives reload, syncs later with original times', async () => {
     const before = (await state()).pins.length;
     await phone.evaluate(() => navigator.serviceWorker.ready);
