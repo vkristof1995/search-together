@@ -1,4 +1,4 @@
-# FIND: finding somebody for what the team needs
+# FIND: finding somebody, private messages, the bell
 
 Everybody is a volunteer: the team asks, the person decides, every time.
 
@@ -18,3 +18,7 @@ Everybody is a volunteer: the team asks, the person decides, every time.
 | FIND-12 | Somebody is banned while on the way | The request goes from their screen, their place is no longer told, and somebody else is looked for | both |
 | FIND-13 | A request is answered in the notification | It counts without opening the app; if it could not be sent, the person learns that | both |
 | FIND-14 | Whoever is recording a walk opens a message or a notification of another search | The walk stays on the screen, and the app says whom they are searching for | app |
+| FIND-15 | A helper writes to the team, and somebody of the team answers | Only that helper and the team see it, whatever the rules for the chat are; the helper sees the name and "Team" | both |
+| FIND-16 | Something important happened while the app was closed | The bell shows a number; the list says what, when, in which search; a request can be answered there | both |
+| FIND-17 | It was read on one device | It is read on the other one too | both |
+| FIND-18 | Somebody lost the right to see something, or was banned | It is gone from their list as well | both |

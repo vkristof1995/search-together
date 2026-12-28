@@ -105,7 +105,7 @@ try {
     await phone.reload(); // the page is loaded again without signal: it still knows whose call it is
     await bar.waitFor();
     await phone.context().setOffline(false);
-    await bar.waitFor({ state: 'detached' });
+    await bar.waitFor({ state: 'hidden' });
     assert.equal(await calls(), 1);
     const { id } = (await state()).pins.find((p) => p.text === 'e2e');
     await admin.call('DELETE', `${caseUrl}/pins/${id}`);
