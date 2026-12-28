@@ -6,7 +6,7 @@
 | WALK-02 | Before the phone asks for location | It has been said why the location is needed | app |
 | WALK-03 | Location is refused | Says what is missing and how to turn it on; ground is not shown as covered | both |
 | WALK-04 | Only the approximate location is allowed | Says that covered ground can't be recorded this way | app |
-| WALK-05 | Ten minutes of walking at walking pace | A strip along the way is coloured, about 30 m wide; the team sees the same strip within seconds | both |
+| WALK-05 | Ten minutes of walking at walking pace | A strip along the way is coloured, about 16 m wide; the team sees the same strip within seconds | both |
 | WALK-06 | Somebody drives with "On foot" on | The ground they drive through is not coloured | both |
 | WALK-07 | GPS is bad (accuracy worse than 40 m) | Nothing is coloured, and it says that the signal is weak | both |
 | WALK-08 | Standing still for ten minutes | The same squares do not count as searched again and again | both |

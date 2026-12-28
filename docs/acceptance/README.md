@@ -15,6 +15,7 @@ What people do and what they must see, in plain words, one file per topic. They 
 | [09-ending](09-ending.md) | END | Closing, backup, deleting, restoring |
 | [10-look-and-access](10-look-and-access.md) | LOOK | Languages, dark mode, large text, small and wide screens |
 | [11-finding-somebody](11-finding-somebody.md) | FIND | Asking the nearest volunteers to go somewhere, private messages, notifications |
+| [12-map](12-map.md) | MAP | What the map shows, and where |
 | [runs/](runs/) | – | One record for each run: what passed, failed or could not be checked |
 
 **Where:** `web`, `app` (Android and iOS alike), or `both`.
