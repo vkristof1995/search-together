@@ -39,6 +39,23 @@ private func live() throws -> Live {
     #expect(roughly(47.49812) == 47.5 && roughly(-19.0449) == -19.04)
 }
 
+@Test func countsWhatIsUnreadInEveryConversation() throws {
+    var l = try live()
+    #expect(l.talks.isEmpty && l.can.direct == nil && !l.news(staff: false))
+    try l.apply("message", Data(#"{"id":"m","text":"hi","t":4,"author":"B","photo":null,"role":null,"mine":false,"staff":false,"lat":null,"lng":null}"#.utf8))
+    #expect(l.news(staff: false) && !l.news(staff: true))
+    for m in [#"{"id":"a","with":"w","name":"C","avatar":null,"mine":false,"team":true,"author":"X","text":"a","t":5}"#, #"{"id":"b","with":"w","name":"C","avatar":null,"mine":true,"team":false,"author":"X","text":"b","t":6}"#, #"{"id":"c","with":"w","name":"C","avatar":null,"mine":false,"team":true,"author":"X","text":"c","t":7}"#] { try l.apply("direct", Data(m.utf8)) }
+    // A helper counts what the team wrote, and never what they wrote themselves.
+    #expect(l.talks.count == 1 && l.talks[0].text == "c" && l.talks[0].unread == 2)
+    try l.apply("read", Data(#"{"with":"w","t":7}"#.utf8))
+    try l.apply("read", Data(#"{"with":"w","t":5}"#.utf8))
+    #expect(l.talks[0].unread == 0)
+    try l.apply("undirect", Data(#"{"id":"c"}"#.utf8))
+    #expect(l.talks[0].t == 6)
+    let n = try JSONDecoder().decode(Notices.self, from: Data(#"{"notices":[{"id":"n","case":"c","case_name":"A","topic":"mine","title":"A","text":"mill","t":3,"read":false,"urgent":true,"order":"o","status":"sent"}],"unread":{"notices":1,"messages":2}}"#.utf8))
+    #expect(n.unread.all == 3 && n.notices[0].status == "sent" && n.notices[0].pin == nil && n.talks == nil)
+}
+
 @Test func readsRecordedTracksAndBackups() {
     let gpx = #"<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="47.5" lon="19.1"><time>2026-12-01T10:00:00Z</time></trkpt><trkpt lat="47.6" lon="19.2"><time>2026-12-01T10:00:01Z</time></trkpt><trkpt lat="47.7" lon="19.3"><time>2026-12-01T10:00:05.500Z</time></trkpt><trkpt lat="1" lon="1"/></trkseg></trk></gpx>"#
     let p = Gpx.points(Data(gpx.utf8))

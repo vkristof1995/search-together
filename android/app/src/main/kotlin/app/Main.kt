@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); link(intent) }
     /** From a link, or from a notification that was tapped. */
-    private fun link(i: Intent) { (i.data ?: i.getStringExtra("url")?.takeIf { it.startsWith("/") }?.let(Uri::parse))?.let(model::opened) }
+    private fun link(i: Intent) { (i.data ?: i.getStringExtra("url")?.takeIf { it.startsWith("/") }?.let(Uri::parse)?.let { u -> i.getStringExtra("with")?.let { u.buildUpon().appendQueryParameter("with", it).build() } ?: u })?.let(model::opened) }
     override fun onStart() { super.onStart(); model.active(true) }
     override fun onStop() { if (!isChangingConfigurations) model.active(false); super.onStop() }
 
@@ -76,7 +76,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
     val close = { page = null }; val answered = { model.asking = null }
     Box(Modifier.fillMaxSize()) {
         if (model.caseId == null) Home { page = it } else Search()
-        when (page) { "profile" -> Profile(close); "new" -> CaseForm(null, close) }
+        when (page) { "profile" -> Profile(close); "center" -> Center(close); "new" -> CaseForm(null, close) }
         when (model.asking) {
             Model.Ask.JOIN -> Join(answered)
             Model.Ask.TERMS -> Terms(answered)
@@ -96,7 +96,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val whole: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {
-        LargeTopAppBar({ Text(t("Search Together")) }, actions = { IconButton({ open("profile") }) { Icon(Icons.Outlined.AccountCircle, t("Profile")) } }, scrollBehavior = scroll)
+        LargeTopAppBar({ Text(t("Search Together")) }, actions = { IconButton({ if (model.joined) open("center") else model.asking = Model.Ask.JOIN }) { Bell() }; IconButton({ open("profile") }) { Icon(Icons.Outlined.AccountCircle, t("Profile")) } }, scrollBehavior = scroll)
     }, floatingActionButton = {
         ExtendedFloatingActionButton({ Text(t("Someone is missing")) }, { Icon(Icons.Default.Add, t("Someone is missing")) }, { if (model.me?.email != null || model.me?.admin == true) open("new") else model.asking = Model.Ask.REGISTER })
     }) { padding ->

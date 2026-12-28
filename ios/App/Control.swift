@@ -11,16 +11,26 @@ enum Section_: String, CaseIterable, Identifiable {
 }
 
 func open(_ phone: String, _ scheme: String = "tel") -> URL? { URL(string: "\(scheme):\(phone.filter { $0.isNumber || $0 == "+" })") }
-/// A text message or a call: two buttons at the end of a person's row.
+/// Two buttons at the end of a person's row: a message, in the app or as SMS, and a call.
 struct Reach: View {
+    @Environment(Model.self) private var model
     let phone: String?
+    var with: String?, name = ""
+    @State private var writing = false
     var body: some View {
-        if let phone, phone.contains(where: \.isNumber), let sms = open(phone, "sms"), let call = open(phone) {
-            HStack(spacing: 8) {
-                Link(destination: sms) { Image(systemName: "message") }.accessibilityLabel(t("Text message"))
-                Link(destination: call) { Image(systemName: "phone") }.accessibilityLabel(t("Call"))
-            }.buttonStyle(.bordered)
-        }
+        let phone = phone.flatMap { $0.contains(where: \.isNumber) ? $0 : nil }, sms = phone.flatMap { open($0, "sms") }
+        HStack(spacing: 8) {
+            if with != nil {
+                if let sms {
+                    Menu {
+                        Button(t("Message in the app"), systemImage: "bubble.left.and.bubble.right") { writing = true }
+                        Link(destination: sms) { Label(t("Text message"), systemImage: "message") }
+                    } label: { Image(systemName: "message") }.accessibilityLabel(t("Message"))
+                } else { Button { writing = true } label: { Image(systemName: "message") }.accessibilityLabel(t("Message")) }
+            } else if let sms { Link(destination: sms) { Image(systemName: "message") }.accessibilityLabel(t("Text message")) }
+            if let phone, let call = open(phone) { Link(destination: call) { Image(systemName: "phone") }.accessibilityLabel(t("Call")) }
+        }.buttonStyle(.bordered)
+            .sheet(isPresented: $writing) { if let with { TalkPage(with: with, name: name).environment(model) } }
     }
 }
 let roleNames = ["admin": "Admin", "moderator": "Moderator", "family": "Close relative", "trusted": "Approved volunteer", "pending": "Asking to join", "blocked": "Banned"]
@@ -288,7 +298,7 @@ struct PeopleRows: View {
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }.contentShape(.rect)
                     }.buttonStyle(.plain)
-                    Reach(phone: o.phone)
+                    Reach(phone: o.phone, with: o.with, name: o.name)
                 }
             }
         } header: { Text("\(t("Who offered help")) · \(live.offers.count)") } footer: { if ready { Text(t("Drag somebody on the map to where they are needed, or onto an area.")) } }

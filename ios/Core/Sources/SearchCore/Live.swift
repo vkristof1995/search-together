@@ -36,7 +36,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let protected = Settings(place: 2, health: 3, people: 3, ground: 2, reports: 2, chat: 2, review: true, hide_closed: true)
 }
 /// What this person may see. The server has already removed the rest.
-public struct Can: Decodable, Equatable, Sendable { public let details, place, health, people, ground, reports, chat: Bool }
+public struct Can: Decodable, Equatable, Sendable { public let details, place, health, people, ground, reports, chat: Bool, direct: Bool? }
 public struct Pin: Decodable, Identifiable, Equatable, Sendable {
     public let id, type, status: String
     public let t: Double
@@ -66,6 +66,8 @@ public struct Help: Decodable, Identifiable, Equatable, Sendable {
     public let t: Double, mine: Bool, ready: Bool?, order: Order?
     /// Where they offered to help, and how far from there they go; without `km` anywhere.
     public let base_lat, base_lng: Double?, km: Int?
+    /// The private conversation with them. Only the team gets it.
+    public let with: String?
     /// Where the team asked them to go. They decide every time.
     public struct Order: Decodable, Identifiable, Equatable, Sendable {
         public let id, text, status: String, lat, lng, t: Double, need_id: String?
@@ -84,7 +86,7 @@ public struct Need: Decodable, Identifiable, Equatable, Sendable {
     public struct Mine: Decodable, Equatable, Sendable { public let id, status: String, checking: Bool, others: Int }
     public struct Person: Decodable, Identifiable, Equatable, Sendable {
         public let id, status, name: String, changed_t: Double, until: Double?, checking: Bool
-        public let avatar, phone, offer: String?
+        public let avatar, phone, offer, with: String?
         public var lat, lng, at_t: Double?
     }
     public func people(_ status: String) -> [Person] { (people ?? []).filter { $0.status == status } }
@@ -96,6 +98,31 @@ public func roughly(_ x: Double) -> Double { (x * 100).rounded() / 100 }
 public struct Message: Decodable, Identifiable, Equatable, Sendable {
     public let id, text: String
     public let t: Double, author, photo, role: String?, mine, staff: Bool, lat, lng: Double?
+}
+/// A private message between the team and one helper. `with` is the conversation, `name` and `avatar` are the helper's, whoever wrote it.
+public struct Direct: Decodable, Identifiable, Equatable, Sendable {
+    public let id, with, name, text: String
+    public let avatar, author: String?, mine, team: Bool, t: Double
+}
+/// A private conversation, with its newest message.
+public struct Talk: Decodable, Identifiable, Equatable, Sendable {
+    public let `case`: String, case_name: String?, with, name, text: String
+    public let avatar: String?, team: Bool, t: Double, unread: Int
+    public var id: String { `case` + with }
+}
+/// Something that was, or would have been, a notification. `status`: how it stands with a request, as in `Need.Mine`, or `gone`.
+public struct Notice: Decodable, Identifiable, Equatable, Sendable {
+    public let id: String, `case`, case_name: String?, topic, title, text: String
+    public let t: Double, read, urgent: Bool?, order, status, pin: String?
+}
+/// What GET /api/me/notices answers.
+public struct Notices: Decodable, Equatable, Sendable {
+    public struct Unread: Decodable, Equatable, Sendable {
+        public var notices, messages: Int
+        public init(notices: Int = 0, messages: Int = 0) { (self.notices, self.messages) = (notices, messages) }
+        public var all: Int { notices + messages }
+    }
+    public let notices: [Notice], unread: Unread, talks: [Talk]?
 }
 public struct Stats: Decodable, Equatable, Sendable { public let live, helpers, cells: Int; public let meters: Double }
 public struct Searcher: Decodable, Identifiable, Equatable, Sendable {
@@ -115,6 +142,16 @@ public struct Live: Sendable {
     public let role: String?, mine: [String]
     public private(set) var pins: [Pin], resources: [Resource], areas: [Job], tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
     public private(set) var team: [Member], offers: [Help], needs: [Need], settings: Settings?
+    public private(set) var direct: [Direct], read: [String: Double]
+    /// The private conversations, the newest first. The team has one with every helper, a helper only their own.
+    public var talks: [Talk] {
+        Dictionary(grouping: direct, by: \.with).map { with, list in
+            let last = list.max { $0.t < $1.t }!
+            return Talk(case: info.id, case_name: info.name, with: with, name: last.name, text: last.text, avatar: last.avatar, team: last.team, t: last.t, unread: list.count { !$0.mine && $0.team != staff && $0.t > read[with] ?? 0 })
+        }.sorted { $0.t > $1.t }
+    }
+    /// Whether somebody else has written in the common chat, or in the team's, since I looked there.
+    public func news(staff: Bool) -> Bool { messages.contains { $0.staff == staff && !$0.mine && $0.t > read[staff ? "staff" : "chat"] ?? 0 } }
     /// What I was asked to do: the one I said yes to, otherwise the newest. It does not take an offer to be asked.
     public var job: Need? { info.status != "active" ? nil : needs.first { $0.mine?.status == "accepted" } ?? needs.first { $0.mine != nil } }
     /// Where somebody who was asked is, if the team knows it.
@@ -137,14 +174,14 @@ public struct Live: Sendable {
     struct Whole: Decodable {
         let `case`: Case, can: Can, role: String?, mine: [String]
         let pins: [Pin], resources: [Resource], areas, tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
-        let team: [Member]?, offers: [Help]?, needs: [Need]?, settings: Settings?
+        let team: [Member]?, offers: [Help]?, needs: [Need]?, settings: Settings?, direct: [Direct]?, read: [String: Double]?
     }
 
     public init(whole: Data, cells list: Data, searchers: Data) throws {
         let d = JSONDecoder(), w = try d.decode(Whole.self, from: whole)
         (info, can, role, mine) = (w.case, w.can, w.role, w.mine)
         (pins, resources, areas, tasks, grounds, messages, stats) = (w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats)
-        (team, offers, needs, settings) = (w.team ?? [], w.offers ?? [], w.needs ?? [], w.settings)
+        (team, offers, needs, settings, direct, read) = (w.team ?? [], w.offers ?? [], w.needs ?? [], w.settings, w.direct ?? [], w.read ?? [:])
         self.searchers = try d.decode([Searcher].self, from: searchers)
         for c in try d.decode([[Double]].self, from: list) where c.count >= 3 {
             let at = Cell(Int(c[0]), Int(c[1]))
@@ -156,6 +193,7 @@ public struct Live: Sendable {
     private struct Moved: Decodable { let t: Double, set: [Searcher], gone: [Int], origin: [Double]?, at: [Double] }
     private struct Squares: Decodable { let c: [Int] }
     private struct Gone: Decodable { let id: String }
+    private struct Seen: Decodable { let with: String, t: Double }
     private struct At: Decodable { let id: String, lat, lng, t: Double }
 
     /// Events of an unknown kind are ignored: a newer server may send more.
@@ -189,6 +227,15 @@ public struct Live: Sendable {
         case "unmessage":
             let g: Gone = try value()
             messages.removeAll { $0.id == g.id }
+        case "direct":
+            let m: Direct = try value()
+            if !direct.contains(where: { $0.id == m.id }) { direct.append(m) }
+        case "undirect":
+            let g: Gone = try value()
+            direct.removeAll { $0.id == g.id }
+        case "read":
+            let s: Seen = try value()
+            seen(s.with, s.t)
         case "moved":
             let m: Moved = try value()
             searchers.removeAll { s in m.gone.contains(s.n) || m.set.contains { $0.n == s.n } }
@@ -210,6 +257,9 @@ public struct Live: Sendable {
         default: break
         }
     }
+
+    /// Read on this device or on another one. It never goes backwards.
+    public mutating func seen(_ with: String, _ t: Double) { read[with] = max(t, read[with] ?? 0) }
 
     /// Ground covered by this phone shows at once, even without signal.
     public mutating func cover(_ list: [Cell]) {

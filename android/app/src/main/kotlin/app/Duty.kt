@@ -176,7 +176,7 @@ fun LazyListScope.resources(live: Live, desk: Desk) {
     items(live.offers.filter { it.text.contains(desk.query.trim(), true) }.sortedWith(compareBy<Help> { if (it.job != null) 0 else if (it.status == "contacted") 2 else 1 }.thenBy { away(live, it) }), { "offer" + it.id }) { o ->
         Item({ Text(o.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.help = o.id },
             supportingContent = { Text(who(o.name) + " · " + if (o.job != null) doing(o) else km(away(live, o)) + if (o.status == "contacted") " · " + t("contacted") else "") },
-            leadingContent = { Icon(Icons.Default.Circle, null, Modifier.size(14.dp), shade(o.job)) }, trailingContent = { Call(o.phone) })
+            leadingContent = { Icon(Icons.Default.Circle, null, Modifier.size(14.dp), shade(o.job)) }, trailingContent = { Call(o.phone, o.with) })
     }
 }
 private fun away(live: Live, o: Help) = Geo.distance(live.info.seen_lat, live.info.seen_lng, o.lat, o.lng)
@@ -198,6 +198,7 @@ private fun away(live: Live, o: Help) = Geo.distance(live.info.seen_lat, live.in
                 else if (job != null && live.info.status == "active") Big(t("Send somewhere")) { close(); desk.look(LatLng(o.lat, o.lng)); desk.aiming = Aiming(o) }
             }
             Spacer(Modifier.height(8.dp))
+            o.with?.let { with -> Go(t("Message in the app"), Icons.Default.Forum) { model.wish = Model.Wish.Talk(with) } }
             Go(t("Call"), Icons.Default.Call) { go(dial(o.phone)) }
             Go(t("Text message"), Icons.AutoMirrored.Filled.Message) { go(texting(o.phone)) }
             Go(t("On map"), Icons.Default.Map) { close(); desk.look(LatLng(o.lat, o.lng)) }
@@ -226,7 +227,7 @@ private val said = mapOf("sent" to "waiting for an answer", "accepted" to "on th
             }
             Spacer(Modifier.height(8.dp))
             for (p in n.people) Item({ Text(who(p.name)) }, supportingContent = { Text(t(said[p.status].orEmpty()) + if (p.status == "sent") "" else " · " + time(p.changed_t)) },
-                leadingContent = { Face(p.avatar, 40.dp) }, trailingContent = { Call(live.offers.firstOrNull { it.id == p.offer }?.phone ?: p.phone) })
+                leadingContent = { Face(p.avatar, 40.dp) }, trailingContent = { Call(live.offers.firstOrNull { it.id == p.offer }?.phone ?: p.phone, p.with) })
             Go(t("On map"), Icons.Default.Map) { close(); desk.look(LatLng(n.lat, n.lng)) }
             Go(t(if (n.status == "done") "Delete" else "Call off"), if (n.status == "done") Icons.Default.Delete else Icons.Default.Cancel, danger = true) { act("DELETE", "") }
         }

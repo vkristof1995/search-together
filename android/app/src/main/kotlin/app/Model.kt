@@ -103,6 +103,16 @@ class Model(private val app: Application) {
     val care get() = if (walk != null || walks.current != null) Care.WALK else if (way.isNotEmpty() || (measuring && ready.isNotEmpty())) Care.WAY else if (ready.isEmpty()) null else Care.WAIT
     private var running: Care? = null
     private var visible = false
+    /** The notification centre. `unread` is also the number on the bell. */
+    var notices by mutableStateOf(emptyList<Notice>()); private set
+    var talks by mutableStateOf(emptyList<Talk>()); private set
+    var unread by mutableStateOf(Notices.Unread()); private set
+    /** What to open once the search is there: a conversation or a report. */
+    sealed interface Wish { data class Talk(val with: String) : Wish; data class Report(val id: String) : Wish }
+    var wish by mutableStateOf<Wish?>(null)
+    /** The conversation on the screen. What arrives in it needs no notification. */
+    var talking: String? = null
+    fun reading(with: String?) = visible && with != null && talking == with
     /** Alarms this person has put away. */
     var muted by mutableStateOf(emptySet<String>())
     /** What Ctrl and a letter does on the screen that is open. Returns whether it did something. */
@@ -146,9 +156,39 @@ class Model(private val app: Application) {
             if (joined && me?.terms == false && asking == null && walk == null) asking = Ask.TERMS // nothing would be accepted from them until then
             canPush = c.push?.android?.let { g -> runCatching { Push.prepare(app, g); saved.edit().putString("google", json.encodeToString(g)).apply() }.isSuccess } == true
             if (pushOn && canPush && me?.id != null) launch { if (pushedFor != me?.id || !stillOn()) renewPush() } // every new sign-in, registering too, ends the subscription of the old one
+            readNotices()
             true
         } catch (_: ApiError) { false }
         loaded = true
+    }
+    /** Whether this has not been shown on this phone yet. */
+    fun firstTime(what: String) = !saved.getBoolean(what, false).also { if (!it) saved.edit().putBoolean(what, true).apply() }
+    suspend fun readNotices() {
+        val n = if (!joined) Notices() else try { get<Notices>("/api/me/notices?lang=$language") } catch (_: ApiError) { return } // an older server has none
+        notices = n.notices; talks = n.talks; unread = n.unread
+    }
+    /** They stay marked as new on the screen until the list is opened again. */
+    suspend fun sawNotices() {
+        val t = notices.maxOfOrNull { it.t } ?: return
+        if (unread.notices == 0) return
+        unread = unread.copy(notices = 0)
+        try { server.post("/api/me/notices/read") { put("until", t) } } catch (_: ApiError) {}
+    }
+    /** `with`: a private conversation, or `chat` or `staff`. */
+    suspend fun saw(with: String, until: Double) {
+        val id = caseId ?: return
+        if (!joined || until <= (live?.read?.get(with) ?: 0.0)) return
+        live = live?.seen(with, until)
+        try { server.post("/api/cases/$id/read") { put("with", with); put("t", until) } } catch (_: ApiError) { return }
+        readNotices()
+    }
+    /** A private message, with or without signal. A helper always writes to the team. */
+    suspend fun write(text: String, with: String?, case: String? = null) = send("direct", case = case) { put("text", text); if (with != null) put("with", with) }
+    /** An answer to a request in the centre. */
+    suspend fun reply(n: Notice, status: String) {
+        val news = answer(n.case ?: return, n.order ?: return, status)
+        if (news != null) toast = news.second
+        readNotices()
     }
     suspend fun turnPush(on: Boolean): Boolean {
         if (!on) {
@@ -168,7 +208,7 @@ class Model(private val app: Application) {
     private suspend fun stillOn() = try { get<Subscribed>("/api/me/push").on } catch (_: ApiError) { true }
     suspend fun renewPush() { if (pushOn) try { Push.address()?.let { signUp(it) } } catch (_: ApiError) {} }
     private suspend fun signUp(address: String) {
-        server.post("/api/me/push") { put("kind", "android"); put("address", address); put("lang", language); put("actions", true) }
+        server.post("/api/me/push") { put("kind", "android"); put("address", address); put("lang", language); put("actions", true); put("reply", true) }
         pushedFor = me?.id; setPush(true)
     }
     private fun setPush(on: Boolean) { pushOn = on; saved.edit().putBoolean("push", on).apply() }
@@ -208,7 +248,7 @@ class Model(private val app: Application) {
         caseId = id
         stream = scope.launch { follow(id) }
     }
-    fun leave() { stream?.cancel(); live = null; caseId = null; launch { refresh() } }
+    fun leave() { stream?.cancel(); live = null; caseId = null; wish = null; launch { refresh() } }
     fun active(on: Boolean) {
         visible = on
         if (!on) { stream?.cancel(); return }
@@ -219,7 +259,7 @@ class Model(private val app: Application) {
     fun opened(link: Uri) {
         val parts = (if (link.scheme == "searchtogether") listOfNotNull(link.host) else emptyList()) + link.pathSegments
         if (parts.size != 2) return
-        if (parts[0] == "s") { open(parts[1]) }
+        if (parts[0] == "s") { wish = link.getQueryParameter("with")?.let { Wish.Talk(it) }; open(parts[1]) }
         if (parts[0] == "join") launch { useLink(parts[1]) }
     }
     /** Accepts the address of a search or an invitation, as it was copied from a message. */
@@ -291,6 +331,7 @@ class Model(private val app: Application) {
                     if (name == "alert") alerts++
                     live = live?.apply(name, data)
                     if (name == "offers" || name == "needs" || name == "case") followDuty()
+                    if (name == "notice" || name == "direct" || name == "read") launch { readNotices() }
                 }
             } catch (e: CancellationException) { throw e }
             // a search that is gone takes its walk with it
@@ -312,8 +353,8 @@ class Model(private val app: Application) {
         attempt { server.post("/api/cases/$case/$kind/$id", "PATCH") { put("status", status) } }
     }
     /** Reports, messages and offers. They are on disk when this returns, with or without signal. */
-    suspend fun send(kind: String, photo: ByteArray? = null, body: JsonObjectBuilder.() -> Unit) {
-        val id = caseId ?: return
+    suspend fun send(kind: String, photo: ByteArray? = null, case: String? = null, body: JsonObjectBuilder.() -> Unit) {
+        val id = case ?: caseId ?: return
         if (!attempt { withContext(Dispatchers.IO) { outbox.add("/api/cases/$id/$kind", buildJsonObject(body), photo) } }) return
         launch { 
             sync(); if (unsent == 0) return@launch

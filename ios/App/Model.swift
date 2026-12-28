@@ -54,6 +54,15 @@ import SwiftUI
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(layers), forKey: "layers") }
     }
     var mail = false
+    /// The notification centre. `unread` is also the number on the bell.
+    private(set) var notices: [Notice] = []
+    private(set) var talks: [Talk] = []
+    private(set) var unread = Notices.Unread()
+    /// What to open once the search is there: a conversation or a report, from a notification or from the centre.
+    enum Wish: Equatable { case talk(String), pin(String) }
+    var wish: Wish?
+    /// The conversation on the screen. What arrives in it needs no banner.
+    var talking: String?
     /// Alarms this person has put away.
     var muted: Set<String> = []
     var joined: Bool { me?.id != nil }
@@ -68,6 +77,8 @@ import SwiftUI
         } catch { fatalError("No writable storage: \(error)") }
         gps.problem = { [weak self] text, blocked in if let self, walk != nil || (blocked && !duty.isEmpty) { gpsProblem = text } }
         Push.answer = { [weak self] in await self?.answer(case: $0, order: $1, $2) }
+        Push.reply = { [weak self] in await self?.write($2, to: $1, in: $0) }
+        Push.quiet = { [weak self] with in self?.visible == true && self?.talking == with }
         Task { // one consumer, so the points stay in order
             for await p in gps.fixes { await self.take(p) }
         }
@@ -99,9 +110,38 @@ import SwiftUI
             (online, trouble) = (true, nil)
             if joined, me?.terms == false, asking == nil, walk == nil { asking = .terms } // nothing would be accepted from them until then
             canPush = c.push?.ios == true
+            await readNotices()
             Task { await askPush(); await renewPush() }
         } catch { (online, trouble) = (false, (error as? APIError).map { $0.params["why"] ?? t($0.message, $0.params) }) }
         loaded = true
+    }
+    func readNotices() async {
+        guard joined else { (notices, talks, unread) = ([], [], .init()); return }
+        guard let n: Notices = try? await server.get("/api/me/notices?lang=\(Texts.hungarian ? "hu" : "en")") else { return } // an older server has none
+        (notices, talks, unread) = (n.notices, n.talks ?? [], n.unread)
+    }
+    /// They stay marked as new on the screen until the list is opened again.
+    func sawNotices() async {
+        guard unread.notices > 0, let t = notices.map(\.t).max() else { return }
+        unread.notices = 0
+        _ = try? await server.post("/api/me/notices/read", ["until": t])
+    }
+    /// `with`: a private conversation, or `chat` or `staff`.
+    func saw(_ with: String, until t: Double) async {
+        guard let id = caseId, joined, t > live?.read[with] ?? 0 else { return }
+        live?.seen(with, t)
+        _ = try? await server.post("/api/cases/\(id)/read", ["with": with, "t": t])
+        await readNotices()
+    }
+    /// A private message. It is on disk when this returns, with or without signal. A helper always writes to the team.
+    func write(_ text: String, to with: String?, in id: String? = nil) async {
+        await send("direct", with.map { ["text": text, "with": $0] } ?? ["text": text], in: id)
+    }
+    /// An answer to a request in the centre.
+    func reply(_ n: Notice, _ status: String) async {
+        guard let id = n.case, let order = n.order else { return }
+        if let news = await answer(case: id, order: order, status) { toast = news.text }
+        await readNotices()
     }
     /// Asked once, right after the first start. Who says yes is signed up as soon as there is a profile.
     private func askPush() async {
@@ -179,7 +219,7 @@ import SwiftUI
         caseId = id
         stream = Task { await follow(id) }
     }
-    func leave() { stream?.cancel(); live = nil; caseId = nil; Task { await refresh() } }
+    func leave() { stream?.cancel(); live = nil; caseId = nil; wish = nil; Task { await refresh() } }
     func active(_ on: Bool) {
         visible = on
         if !on { stream?.cancel(); return }
@@ -190,7 +230,10 @@ import SwiftUI
     func opened(_ url: URL) {
         let p = url.pathComponents.filter { $0 != "/" }, parts = url.scheme == "searchtogether" ? [url.host() ?? ""] + p : p
         guard parts.count == 2 else { return }
-        if parts[0] == "s" { open(parts[1]) }
+        if parts[0] == "s" {
+            wish = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "with" }?.value.map { .talk($0) }
+            open(parts[1])
+        }
         if parts[0] == "join" { Task { await useLink(parts[1]) } }
     }
     /// A link that needs a yes, because it changes who this person is or what they may do.
@@ -261,6 +304,7 @@ import SwiftUI
                     if name == "alert" { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
                     try live?.apply(name, data)
                     if ["offers", "needs", "case"].contains(name) { await followDuty() }
+                    if ["notice", "direct", "read"].contains(name) { Task { await readNotices() } }
                 }
             } catch let e as APIError where e.code == 404 {
                 if walk?.caseId == id { try? await walks.finish(); stopped() } // no search, nothing to record for
@@ -292,9 +336,9 @@ import SwiftUI
         await attempt { try await server.post("/api/cases/\(caseId)/\(kind)/\(id)", ["status": status], method: "PATCH") }
     }
     /// Reports, messages and offers. They are on disk when this returns, with or without signal.
-    func send(_ kind: String, _ body: [String: any Sendable], photo: Data? = nil) async {
-        guard let caseId else { return }
-        do { try await outbox.add("/api/cases/\(caseId)/\(kind)", body, photo: photo) } catch { say(error); return }
+    func send(_ kind: String, _ body: [String: any Sendable], photo: Data? = nil, in other: String? = nil) async {
+        guard let id = other ?? caseId else { return }
+        do { try await outbox.add("/api/cases/\(id)/\(kind)", body, photo: photo) } catch { say(error); return }
         await sync()
         guard unsent > 0 else { return }
         if let now: Me = try? await server.get("/api/me"), now.id != nil, now.terms == false { me = now; asking = .terms }

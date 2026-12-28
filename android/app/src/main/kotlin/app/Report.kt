@@ -21,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -105,8 +104,8 @@ private val reports = listOf(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun ChatView(live: Live, modifier: Modifier, look: (LatLng) -> Unit) {
-    val model = LocalModel.current; var text by rememberSaveable { mutableStateOf("") }; var team by rememberSaveable { mutableStateOf(false) }
+@Composable fun ChatView(live: Live, modifier: Modifier, start: Boolean = false, look: (LatLng) -> Unit) {
+    val model = LocalModel.current; var team by rememberSaveable { mutableStateOf(start) }
     if (!live.can.chat) return Box(modifier.fillMaxSize(), Alignment.Center) { Text(t("The team has to approve you first")) }
     val staff = team && live.staff; val messages = live.messages.filter { it.staff == staff }
     Column(modifier.fillMaxSize()) {
@@ -116,6 +115,7 @@ private val reports = listOf(
         }
         val list = rememberLazyListState()
         LaunchedEffect(messages.size, staff) { list.animateScrollToItem(0) }
+        LaunchedEffect(messages.lastOrNull()?.id) { messages.lastOrNull()?.let { model.saw(if (it.staff) "staff" else "chat", it.t) } }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), list, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
             items(messages.asReversed(), { it.id }) { Bubble(it, live, look) }
             if (messages.isEmpty()) item { Text(t(if (staff) "Only the team can see this" else "No messages yet"), Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center) }
@@ -132,8 +132,7 @@ private val reports = listOf(
                     model.place?.let { p -> DropdownMenuItem({ Text(t("Send my location")) }, { menu = false; model.launch { send("messages") { put("lat", p.lat); put("lng", p.lng); if (staff) put("staff", true) } } }, leadingIcon = { Icon(Icons.Default.LocationOn, null) }) }
                 }
             }
-            OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(t("Message")) }, maxLines = 5, shape = RoundedCornerShape(28.dp))
-            FilledIconButton({ val x = text; text = ""; model.launch { send("messages") { put("text", x); if (staff) put("staff", true) } } }, Modifier.size(48.dp), enabled = text.isNotBlank()) { Icon(Icons.AutoMirrored.Filled.Send, t("Send")) }
+            Say { x -> model.launch { send("messages") { put("text", x); if (staff) put("staff", true) } } }
         }
     }
 }

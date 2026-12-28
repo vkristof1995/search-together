@@ -30,6 +30,7 @@ struct Search: View {
     @State private var help: Help?
     @State private var need: Shown?
     private struct Shown: Identifiable { let id: String }
+    @State private var talk: Shown?
     @State private var aiming: Aiming? // the crosshair is on the map, to show where this person should go, or without one where help is needed
     private struct Aiming { let who: Help? }
     @State private var aim = MapView.Aim()
@@ -40,13 +41,59 @@ struct Search: View {
     @State private var text = ""
     @State private var halfOpen = false
 
-    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, log, edit, privacy, contact, track, close, backups, layers, ground, follow; var id: Self { self } }
+    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, log, edit, privacy, contact, track, close, backups, layers, ground, center, guide; var id: Self { self } }
 
     var body: some View {
         pages(page, !narrow)
             .sheet(isPresented: Binding { narrow } set: { _ in }) { if let live = model.live { bottom(live).environment(model) } }
             .onChange(of: narrow, initial: true) { model.panel = narrow }
+            .task(id: model.live == nil ? nil : model.wish) { await grant() }
+            .task(id: "\(model.live?.role ?? "") \(quiet)") { await welcome() }
             .onDisappear { model.panel = false }
+    }
+    /// Opens what a notification or the centre was about, once nothing else is in the way.
+    private func grant() async {
+        guard let wish = model.wish, let live = model.live else { return }
+        (sheet, help, need, order, talk) = (nil, nil, nil, nil, nil)
+        try? await Task.sleep(for: .seconds(0.6)) // the panel, or what was open, is still moving
+        guard !Task.isCancelled else { return }
+        model.wish = nil
+        switch wish {
+        case .talk(let with): talk = Shown(id: with)
+        case .pin(let id):
+            guard let p = live.pins.first(where: { $0.id == id }) else { return }
+            if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
+            pin = p
+        }
+    }
+    private var staff: Bool { model.live?.staff == true }
+    /// Nothing is open or being asked.
+    private var quiet: Bool { model.live?.info.status == "active" && model.walk == nil && model.wish == nil && model.asking == nil && model.offer == nil && sheet == nil && talk == nil && pin == nil }
+    /// The guide opens by itself once, and once more for who becomes part of the team.
+    private func welcome() async {
+        let key = staff ? "guideTeam" : "guide"
+        guard quiet, !UserDefaults.standard.bool(forKey: key) else { return }
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled, quiet else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        sheet = .guide
+    }
+    /// Opens what a line of the guide is about.
+    private func lead(_ what: Guide.Try) {
+        sheet = nil
+        Task {
+            try? await Task.sleep(for: .seconds(0.6)) // the guide is still closing
+            switch what {
+            case .reports: section = .reports; if !wide { stop = .middle }
+            case .people: section = .people; if !wide { stop = .middle }
+            case .area: walkedBefore = false; draft = []
+            case .call: aiming = Aiming(who: nil)
+            case .notice: text = model.live?.info.notice ?? ""; noticing = true
+            case .messages: sheet = .center
+            case .layers: sheet = .layers
+            case .privacy: sheet = .privacy
+            }
+        }
     }
     private var narrow: Bool { size != .zero && !wide && model.live != nil }
 
@@ -84,7 +131,8 @@ struct Search: View {
                 case .invite: Invite().halfSheet()
                 case .log: LogPage()
                 case .edit: CaseForm(old: model.live?.info)
-                case .follow: Follow().halfSheet()
+                case .center: Center()
+                case .guide: Guide(team: staff, both: staff, start: staff ? { lead($0) } : nil, admin: model.live?.role == "admin")
                 case .privacy: Privacy()
                 case .contact: ContactForm()
                 case .track: TrackForm()
@@ -98,6 +146,7 @@ struct Search: View {
         .sheet(item: Binding { on && !wide ? pin : nil } set: { pin = $0 }) { p in ReportCard(id: p.id) { show([$0]) }.environment(model).halfSheet() }
         .sheet(item: Binding { on ? help : nil } set: { help = $0 }) { o in HelpCard(id: o.id, goTo: { show([$0]) }, send: { o in show([.init(latitude: o.lat, longitude: o.lng)]); aiming = Aiming(who: o) }, show: { need = Shown(id: $0) }).environment(model).halfSheet() }
         .sheet(item: Binding { on ? need : nil } set: { need = $0 }) { n in NeedCard(id: n.id) { show([$0]) }.environment(model).halfSheet() }
+        .sheet(item: Binding { on ? talk : nil } set: { talk = $0 }) { TalkPage(with: $0.id, name: "").environment(model) }
         .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { NeedForm(to: $0).environment(model).presentationDetents([.medium, .large]) }
         .alert(t("New area"), isPresented: Binding { on && naming } set: { naming = $0 }) {
             TextField(t("Area name"), text: $text)
@@ -184,7 +233,7 @@ struct Search: View {
                 Button(satellite ? t("Map") : t("Satellite"), systemImage: satellite ? "map" : "globe.europe.africa") { satellite.toggle() }.keyboardShortcut("k")
                 Button(t("Map layers"), systemImage: "square.3.layers.3d") { sheet = .layers }
             }
-            Button(t("Notifications"), systemImage: model.pushOn ? "bell.fill" : "bell") { if model.joined { sheet = .follow } else { model.asking = .join } }
+            Bell { sheet = .center }
             if model.position != nil { Button(t("On map"), systemImage: "location") { follow += 1 }.keyboardShortcut("l") }
             if roomy { Button(t("Chat"), systemImage: chat ? "bubble.right.fill" : "bubble.right") { chat.toggle() }.keyboardShortcut("j") }
             if let live = model.live, live.staff {
@@ -199,6 +248,7 @@ struct Search: View {
                         if live.role == "admin" { Button(t("Who sees what"), systemImage: "eye") { sheet = .privacy } }
                     }
                     Section {
+                        Button(t("How it works"), systemImage: "questionmark.circle") { sheet = .guide }
                         Button(t("Log"), systemImage: "clock.arrow.circlepath") { sheet = .log }
                         if live.info.status == "active" { Button(t("Add a recorded track"), systemImage: "point.topleft.down.to.point.bottomright.curvepath") { sheet = .track } }
                     }
@@ -599,11 +649,12 @@ struct DetailRows: View {
 struct ChatView: View {
     @Environment(Model.self) private var model
     @State private var text = ""
-    @State private var team = false
+    @State private var team: Bool
     @State private var picking = false
     @State private var picked: PhotosPickerItem?
     @State private var camera = false
-    var goTo: (CLLocationCoordinate2D) -> Void = { _ in }
+    let goTo: (CLLocationCoordinate2D) -> Void
+    init(team: Bool = false, goTo: @escaping (CLLocationCoordinate2D) -> Void) { (_team, self.goTo) = (State(initialValue: team), goTo) }
     private func say(_ body: [String: any Sendable], photo: Data? = nil) {
         var body = body
         if team && model.live?.staff == true { body["staff"] = true }
@@ -632,6 +683,7 @@ struct ChatView: View {
                 }.padding()
             }
             .defaultScrollAnchor(.bottom)
+            .task(id: list.last?.id) { if let m = list.last { await model.saw(m.staff ? "staff" : "chat", until: m.t) } }
             .overlay { if list.isEmpty { Text(team ? t("Only the team can see this") : t("No messages yet")).foregroundStyle(.secondary) } }
             .safeAreaInset(edge: .top) {
                 if live.staff { Picker("", selection: $team) { Text(t("Everyone")).tag(false); Text(t("Team")).tag(true) }.pickerStyle(.segmented).labelsHidden().padding(10).background(.bar) }

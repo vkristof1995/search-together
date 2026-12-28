@@ -218,12 +218,18 @@ fun dial(number: String) = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", numbe
 fun web(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
 fun shared(text: String): Intent = Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null)
 fun texting(number: String) = Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null))
-/** A text message or a call: two buttons at the end of a person's row. */
-@Composable fun Call(number: String?) {
-    val go = starter()
-    if (!number.isNullOrBlank()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        FilledTonalIconButton({ go(texting(number)) }) { Icon(Icons.AutoMirrored.Filled.Message, t("Text message")) }
-        FilledTonalIconButton({ go(dial(number)) }) { Icon(Icons.Default.Call, t("Call")) }
+/** Two buttons at the end of a person's row: a message, in the app or as SMS, and a call. */
+@Composable fun Call(number: String?, with: String? = null) {
+    val go = starter(); val model = LocalModel.current; val phone = number?.ifBlank { null }; var menu by remember { mutableStateOf(false) }
+    if (phone != null || with != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box {
+            FilledTonalIconButton({ if (phone != null && with != null) menu = true else if (with != null) model.wish = Model.Wish.Talk(with) else go(texting(phone!!)) }) { Icon(Icons.AutoMirrored.Filled.Message, t(if (with == null) "Text message" else "Message")) }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem({ Text(t("Message in the app")) }, { menu = false; model.wish = Model.Wish.Talk(with!!) }, leadingIcon = { Icon(Icons.Default.Forum, null) })
+                DropdownMenuItem({ Text(t("Text message")) }, { menu = false; go(texting(phone!!)) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Message, null) })
+            }
+        }
+        if (phone != null) FilledTonalIconButton({ go(dial(phone)) }) { Icon(Icons.Default.Call, t("Call")) }
     }
 }
 

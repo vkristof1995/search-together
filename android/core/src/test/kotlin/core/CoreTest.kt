@@ -156,6 +156,19 @@ class CoreTest {
         assertEquals(47.5 to -19.04, roughly(47.49812) to roughly(-19.0449))
     }
 
+    @Test fun countsWhatIsUnreadInEveryConversation() {
+        val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true,"direct":true},"role":"admin","mine":[],"pins":[],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0},"direct":[{"id":"a","with":"w","name":"C","avatar":null,"mine":false,"team":false,"author":"X","text":"a","t":5}],"read":{"w":5}}"""
+        val l = Live.load(whole, "[]", "[]")
+        // The team counts what the helper wrote after I last looked.
+        assertTrue(l.can.direct && l.talks.single().unread == 0)
+        val m = l.apply("direct", """{"id":"b","with":"w","name":"C","avatar":null,"mine":true,"team":true,"author":"X","text":"b","t":6}""").apply("direct", """{"id":"c","with":"w","name":"C","avatar":null,"mine":false,"team":false,"author":"X","text":"c","t":7}""")
+        assertTrue(m.talks.single().text == "c" && m.talks.single().unread == 1)
+        assertEquals(0, m.apply("read", """{"with":"w","t":7}""").apply("read", """{"with":"w","t":5}""").talks.single().unread)
+        assertEquals(6.0, m.apply("undirect", """{"id":"c"}""").talks.single().t, 0.0)
+        val n = decode<Notices>("""{"notices":[{"id":"n","case":"c","case_name":"A","topic":"mine","title":"A","text":"mill","t":3,"read":false,"urgent":true,"order":"o","status":"sent"}],"unread":{"notices":1,"messages":2}}""")
+        assertTrue(n.unread.all == 3 && n.notices[0].status == "sent" && n.notices[0].pin == null && n.talks.isEmpty())
+    }
+
     @Test fun readsRecordedTracksAndBackups() {
         val file = """<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="47.5" lon="19.1"><time>2026-12-01T10:00:00Z</time></trkpt><trkpt lat="47.6" lon="19.2"><time>2026-12-01T10:00:01Z</time></trkpt><trkpt lat="47.7" lon="19.3"><time>2026-12-01T10:00:05.500Z</time></trkpt><trkpt lat="1" lon="1"/></trkseg></trk></gpx>"""
         val p = gpx(file.byteInputStream())

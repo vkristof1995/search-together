@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import androidx.core.location.LocationManagerCompat
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -60,6 +61,7 @@ object Push {
     fun channels(context: Context) {
         val m = context.getSystemService(NotificationManager::class.java)
         m.createNotificationChannel(NotificationChannel("urgent", t("Calls for help, dangers, meeting points"), NotificationManager.IMPORTANCE_HIGH))
+        m.createNotificationChannel(NotificationChannel("messages", t("Messages"), NotificationManager.IMPORTANCE_HIGH))
         m.createNotificationChannel(NotificationChannel("news", t("Notifications"), NotificationManager.IMPORTANCE_DEFAULT))
     }
     /** The address of this phone at Google, or null without Google Play services or connection. */
@@ -69,7 +71,7 @@ object Push {
     fun show(context: Context, tag: String, title: String?, text: String?, url: String, channel: String, more: NotificationCompat.Builder.() -> Unit = {}) {
         val open = PendingIntent.getActivity(context, tag.hashCode(), Intent(context, MainActivity::class.java).putExtra("url", url), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val note = NotificationCompat.Builder(context, channel).setSmallIcon(R.drawable.note).setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setPriority(if (channel == "urgent") NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT).setContentIntent(open).setAutoCancel(true).apply(more).build()
+            .setPriority(if (channel != "news") NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT).setContentIntent(open).setAutoCancel(true).apply(more).build()
         context.getSystemService(NotificationManager::class.java).notify(tag, 0, note)
     }
     fun forget() { runCatching { FirebaseMessaging.getInstance().deleteToken() } }
@@ -78,11 +80,14 @@ object Push {
 
 class Messages : FirebaseMessagingService() {
     override fun onNewToken(token: String) { (application as App).model.launch { renewPush() } }
-    /** Ordinary ones come here only while the app is open: otherwise the system shows them by itself. A request always does, because of its buttons. */
+    /** Ordinary ones come here only while the app is open: otherwise the system shows them by itself. Requests and private messages always do, because of what is under them. */
     override fun onMessageReceived(m: RemoteMessage) {
-        val n = m.notification; val d = m.data; val url = d["url"].orEmpty(); val order = d["order"]; val case = d["case"]
+        val n = m.notification; val d = m.data; val order = d["order"]; val case = d["case"]; val with = d["with"]
+        val url = d["url"].orEmpty().let { if (with == null) it else Uri.parse(it).buildUpon().appendQueryParameter("with", with).build().toString() }
+        if ((application as App).model.reading(with)) return
         if (n != null) return Push.show(this, n.tag ?: url, n.title, n.body, url, n.channelId ?: "news")
         val tag = d["tag"] ?: url
+        if (d["category"] == "reply" && with != null && case != null) return Push.show(this, tag, d["title"], d["body"], url, "messages") { addAction(field(this@Messages, tag, d["title"], url, case, with)) }
         Push.show(this, tag, d["title"], d["body"], url, "urgent") {
             if (order != null && case != null) for (status in d["category"].orEmpty().split('-')) addAction(0, t(answers[d["category"]]?.get(status) ?: continue), PendingIntent.getBroadcast(this@Messages, 0,
                 Intent(this@Messages, Reply::class.java).setAction("$order $status").addFlags(Intent.FLAG_RECEIVER_FOREGROUND).putExtra("case", case).putExtra("order", order).putExtra("status", status).putExtra("tag", tag).putExtra("url", url),
@@ -93,10 +98,23 @@ class Messages : FirebaseMessagingService() {
 
 /** The buttons under a request, by the name that comes with the message: docs/api.md. */
 private val answers: Map<String, Map<String, String>> = mapOf("accepted-declined" to mapOf("accepted" to "I’m going", "declined" to "I can’t"), "also-declined" to mapOf("also" to "I’m going too", "declined" to "I can’t"), "accepted-done" to mapOf("accepted" to "Still on it", "done" to "Done"))
-/** An answer to a request, given in the notification without opening the app. */
+/** The field under a private message. */
+private fun field(context: Context, tag: String, title: String?, url: String, case: String, with: String) = NotificationCompat.Action.Builder(0, t("Reply"), PendingIntent.getBroadcast(context, 0,
+    Intent(context, Reply::class.java).setAction("write $case $with").addFlags(Intent.FLAG_RECEIVER_FOREGROUND).putExtra("case", case).putExtra("with", with).putExtra("tag", tag).putExtra("title", title).putExtra("url", url),
+    PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).addRemoteInput(RemoteInput.Builder("text").setLabel(t("Message")).build()).setAllowGeneratedReplies(true).build() // mutable: the system puts the text in
+/** An answer to a request, or to a message, given in the notification without opening the app. */
 class Reply : BroadcastReceiver() {
     override fun onReceive(context: Context, i: Intent) {
         val x = i.extras ?: return; val tag = x.getString("tag").orEmpty(); val end = goAsync()
+        x.getString("with")?.let { with ->
+            val text = RemoteInput.getResultsFromIntent(i)?.getCharSequence("text")?.toString()?.trim().orEmpty(); val case = x.getString("case")!!; val url = x.getString("url").orEmpty(); val title = x.getString("title")
+            (context.applicationContext as App).model.launch {
+                if (text.isNotEmpty()) withTimeoutOrNull(9000) { write(text, with, case) } // on disk first, so it goes out later when there is no signal
+                Push.show(context, tag, title, text, url, "messages") { setOnlyAlertOnce(true); if (text.isNotEmpty()) setSubText(t("You")); addAction(field(context, tag, title, url, case, with)) } // the system waits for this
+                end.finish()
+            }
+            return
+        }
         context.getSystemService(NotificationManager::class.java).cancel(tag, 0)
         (context.applicationContext as App).model.launch {
             val answer = async { answer(x.getString("case")!!, x.getString("order")!!, x.getString("status")!!)?.let { (title, text) -> Push.show(context, tag, title, text, x.getString("url").orEmpty(), "urgent") } }

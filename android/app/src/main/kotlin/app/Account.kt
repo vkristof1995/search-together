@@ -92,6 +92,7 @@ import kotlinx.serialization.json.put
         "link" -> return DeviceLink(back)
         "operators" -> return Operators(back)
         "notifications" -> return Notifications(back)
+        "guide" -> return Guide(false, back)
     }
     Page(t("Profile"), close) { padding ->
         Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(16.dp, 8.dp, 16.dp, 24.dp), Arrangement.spacedBy(14.dp)) {
@@ -118,6 +119,7 @@ import kotlinx.serialization.json.put
                     if (model.use(text)) close() else model.toast = t("This is not an invitation link.")
                 }
                 if (model.joined) Go(t("Notifications"), Icons.Default.Notifications) { page = "notifications" }
+                Go(t("How it works"), Icons.AutoMirrored.Filled.Help) { page = "guide" }
                 if (me?.admin == true) Go(t("Operators"), Icons.Default.AdminPanelSettings) { page = "operators" }
                 if (model.joined && me?.admin != true) Go(t("Operator key"), Icons.Default.Key) { page = "key" }
             }

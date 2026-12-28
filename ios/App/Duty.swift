@@ -181,7 +181,7 @@ struct NeedCard: View {
                                     Text(t(Self.said[p.status] ?? "") + (p.status == "sent" ? "" : " · \(when(p.changed_t))")).font(.footnote).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
-                                Reach(phone: live.offers.first { $0.id == p.offer }?.phone ?? p.phone)
+                                Reach(phone: live.offers.first { $0.id == p.offer }?.phone ?? p.phone, with: p.with, name: p.name)
                             }
                         } }
                     }
@@ -202,6 +202,7 @@ struct HelpCard: View {
     @Environment(Model.self) private var model
     @Environment(\.dismiss) private var dismiss
     let id: String, goTo: (CLLocationCoordinate2D) -> Void, send: (Help) -> Void, show: (String) -> Void
+    @State private var writing = false
     var body: some View {
         let o = model.live?.offers.first { $0.id == id }
         Page(title: who(o?.name)) {
@@ -221,6 +222,7 @@ struct HelpCard: View {
                         }
                     }
                     Section {
+                        if o.with != nil { Button(t("Message in the app"), systemImage: "bubble.left.and.bubble.right") { writing = true } }
                         if let u = open(o.phone) { Link(destination: u) { Label(t("Call"), systemImage: "phone") } }
                         if let u = open(o.phone, "sms") { Link(destination: u) { Label(t("Text message"), systemImage: "message") } }
                         Button(t("On map"), systemImage: "map") { dismiss(); goTo(.init(latitude: o.lat, longitude: o.lng)) }
@@ -228,7 +230,7 @@ struct HelpCard: View {
                     }
                 }
             } else { ContentUnavailableView(t("It is already gone"), systemImage: "person.slash") }
-        }
+        }.sheet(isPresented: $writing) { if let o, let with = o.with { TalkPage(with: with, name: o.name).environment(model) } }
     }
 }
 
