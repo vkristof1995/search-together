@@ -17,6 +17,8 @@ Levels: everyone · joined volunteers · **approved** volunteers · the team.
 | Team checks reports first | no | yes | yes |
 | Hide everything once closed | yes | yes | yes |
 
+Announcements, links and notes of the team go to those who may see the exact place, because they can give it away. Public phone numbers are always shown.
+
 Each line can be changed on its own. The operator can choose the preset for new searches with `PRIVACY=open|balanced|protected`.
 
 - **Close relatives** see what approved volunteers see, and always the exact place and the health details, also after the search is closed. Only admins can give this role. Relatives do not see phone numbers or what is meant for the team, and news of somebody found reaches them through the team, not the app.

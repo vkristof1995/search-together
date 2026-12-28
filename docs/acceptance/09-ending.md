@@ -15,4 +15,6 @@
 | END-11 | An admin closes the search while people are out | The form says how many, before anything is pressed | both |
 | END-12 | A volunteer reports "I found them" | Only the team is told; the search goes on until an admin or a moderator closes it | both |
 | END-13 | A moderator closes the search | It is over, and a backup is always saved; the backup, reopening and deleting are only there for admins | both |
+| END-15 | Closing is chosen in the form | It asks once more, and says what everybody will see | both |
+| END-16 | A search ends without a reason given | The page does not suggest that somebody was found | both |
 | END-14 | A volunteer or a close relative looks for a way to close the search | There is none | both |

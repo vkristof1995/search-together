@@ -1,5 +1,5 @@
 import { t } from './i18n.js';
-import { $, PINS, ROOT, S, api, html, icon, isStaff, km, matches, old, route, toast, uploadPhoto, ultra, when, who, wide } from './core.js';
+import { $, PINS, ROOT, S, api, html, icon, isAdmin, isStaff, km, matches, old, route, toast, uploadPhoto, ultra, when, who, wide } from './core.js';
 import * as V from './views.js';
 import * as D from './dialogs.js';
 import * as M from './map.js';
@@ -497,7 +497,7 @@ const ACT = {
   async 'del-resource'(id) { if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/resources/${id}`); },
   'edit-case': () => D.caseForm(S.data.case),
   async 'close-case'() {
-    if (S.data.case.status === 'active') { if ((await D.closeForm())?.backup) await ACT.backups(); }
+    if (S.data.case.status === 'active') { if ((await D.closeForm())?.backup && isAdmin()) await ACT.backups(); }
     else if (await D.confirmBox(t('Reopen the search?'), t('People can search and report again.'), t('Reopen'))) await api('POST', `${url()}/status`, { status: 'active' });
   },
   async backups() {

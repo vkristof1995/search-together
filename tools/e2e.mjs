@@ -537,6 +537,7 @@ try {
     await desk.locator('dialog [name=backup]').waitFor();
     await shot(desk, 'desktop-13-close');
     await desk.locator('dialog [value=found]').click();
+    await desk.locator('dialog .btn.red').click(); // it asks once more
     const [file] = await Promise.all([desk.waitForEvent('download'), desk.locator('dialog a[download]').click()]);
     const saved = path.join(dataDir, 'saved.zip');
     await file.saveAs(saved);
