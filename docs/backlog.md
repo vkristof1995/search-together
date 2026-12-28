@@ -10,6 +10,10 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
+- **Everything that was loaded once is there without signal.** Profile, list, searches with map data, chat, reports, notices, weather and photos open from the phone, with the time of the copy. The map around an opened search is kept where the map allows it (Android, web; Apple's map only keeps what was looked at). Deleted at sign-out, when a search is gone, and after 30 days.
+- **Found alive, or not.** Whoever reports "I found them" can say alive, not alive, or not sure; only the team learns it, and no notification ever tells it.
+  - *Alive*: everybody who helped gets a notification, and the app shows a thank-you with numbers: how far they walked, how far everybody walked together, hours, helpers, area, and who walked how much. Anonymous helpers stay anonymous.
+  - *Not alive*: the team is asked first whether the family has been told in person. Everybody else only learns, in the same neutral words as for "closed without a reason", that the search has ended. No numbers, no celebration, not in the public counter. Only the team sees the outcome.
 - **Remove wrongly "searched" ground**, for example of somebody who drove through by car. Nobody can do it now, not even by banning them.
 2. **Moderation against noise.** The point gets lost when everybody writes and reports. The team can mute one person (chat and reports separately, for a time), delete all they wrote, slow the chat down or let only the team write, pin messages, limit reports per person, merge and bulk-handle similar reports. Calls for help and "found" always get through to the team.
 3. **Apply as moderator** when offering help. One tap of the team accepts it, without a link. The team can take rights away too. Moderators may accept too; an admin can only be changed by an admin.
