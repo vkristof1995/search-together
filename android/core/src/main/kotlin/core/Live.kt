@@ -269,3 +269,14 @@ private val marks = Regex("\\p{M}")
 
 /** Somebody who may be dangerous is being looked for, and this person is a volunteer: they stay at home. */
 val Live.held get() = info.hold && !staff
+
+/** The area or task this person has taken, unless they were asked to go somewhere. */
+val Live.own: Pair<String, Job>? get() = if (info.status != "active" || job != null) null
+    else areas.firstOrNull { it.mine && it.status == "taken" }?.let { "areas" to it } ?: tasks.firstOrNull { it.mine && it.status == "taken" }?.let { "tasks" to it }
+/** What this person has said yes to, if anything. */
+val Live.taken: String? get() = job?.let { if (it.mine?.status == "accepted") it.found.key else null } ?: own?.second?.found?.key
+/** Whoever has taken something on sees that, themselves, what is dangerous and where the base is. Everything else can wait. */
+val Live.focus: Set<String>? get() = taken?.let { taken ->
+    setOf(taken) + mine.map { "people $it" } + pins.filter { (it.type == "danger" || it.type == "meeting") && it.status != "rejected" && it.status != "done" && !it.hidden }.map { it.found.key } +
+        zones.filter { it.kind != "likely" }.map { it.found.key }
+}

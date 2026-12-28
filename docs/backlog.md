@@ -23,7 +23,7 @@ How to check a screen: count the taps from opening the app; can it be used with 
 **Before all of them, asked for on 28 December 2026:**
 
 - **People who are not at home with technology have to be able to use it.** Too many features make it too complicated, and then nobody uses it. So: every new thing has to earn its place, what few people need goes one level deeper or away, and nothing is added to a first screen without taking something off it.
-- **Whoever has taken on a task sees only that task.** Where to go, how to get there, "I am here", "Done", report, SOS, and what is really important (danger, "found", called off, a message to them). Everything else, on the map too, is out of the way until it is done, with one way to see it all.
+- **Whoever has taken on a task sees only that task.** Built on iOS, Android and the web (see Done). Left: notifications that can wait are held back until the task is done.
 
 1. ~~The crash on iPhone~~ done
 2. ~~The automatic walk through the main paths, so that no build goes out with a dead button~~ done, the rest is in part 1
@@ -209,6 +209,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- Whoever has taken something on sees only that (29 December 2026): the task, the way there, done, report, chat, SOS, and on the map themselves, the goal, dangers and the meeting point; "Show everything" brings the rest back. At a big screen the team keeps everything. Nobody is told any more that they themselves need help.
 - The crash on iPhone when a page opens (28 December 2026): reproduced by typing in Find and tapping what was found. The new page opened while the old one was closing with its keyboard. Now a page is always gone before the next one comes.
 - `tools/walk.mjs`: plays through ten main paths in the real app on iPhone and Android, and looks on the server whether everything arrived (28 December 2026).
 - Whoever has to join first gets what they asked for right after it, without a second tap (28 December 2026).

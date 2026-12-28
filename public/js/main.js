@@ -9,7 +9,7 @@ import { duty, followDuty, myJob } from './duty.js';
 import { GRID, crosses, inPolygon } from '../geo.js';
 import { dismiss, flushOutbox, forget, outbox, recount, send, vital } from './outbox.js';
 import { inbox, loadInbox } from './inbox.js';
-import { choose, forgetChoice, setLayers, showAll, sign } from './layers.js';
+import { choose, focus, forgetChoice, setLayers, showAll, sign } from './layers.js';
 
 // ---- rendering ----
 const put = (sel, content) => {
@@ -34,7 +34,7 @@ function draw() {
   $('#rail').hidden = !hasChat() || !ultra.matches || !S.rail;
   $('#side').hidden = has && wide.matches && !S.side;
   $('#fold').hidden = !has || !wide.matches; put('#fold', html`<button class="circle glass" data-act="side" aria-expanded="${String(S.side)}" aria-label="${S.side ? t('Hide') : t('Details')}" title="${S.side ? t('Hide') : t('Details')}">${icon(S.side ? 'panel-left-close' : 'panel-left-open')}</button>`);
-  $('#signs').hidden = !has || !wide.matches;
+  $('#signs').hidden = !has || !wide.matches || !!focus();
   if (!$('#signs').hidden) { put('#signs', V.signs()); $('#signs').classList.toggle('named', S.legend); }
   $('#filters').hidden = !has || !wide.matches || !S.filters;
   if (!$('#filters').hidden) put('#filters', html`<header><h2>${t('Map layers')}</h2><button class="mini" data-act="filters-off" aria-label="${t('Hide')}">${icon('x')}</button></header><div class="body">${D.filters(true)}</div>`);
@@ -44,7 +44,7 @@ function draw() {
     const opened = !!$('#view details[open]');
     // Typing in the search box must survive a live update.
     const q = document.activeElement?.name === 'query' ? document.activeElement.selectionStart : null;
-    put('#view', V.VIEWS[S.view]());
+    put('#view', focus() ? V.whom() : V.VIEWS[S.view]());
     if (q !== null) { const box = $('[name=query]'); box?.focus(); box?.setSelectionRange(q, q); }
     if (opened && $('#view details')) $('#view details').open = true;
   }
@@ -289,7 +289,7 @@ addEventListener('offline', () => setOnline(false));
 // Emergency bar at the top until someone settles it.
 const muted = new Set();
 function drawAlert() {
-  const all = S.data?.pins.filter((x) => (x.status === 'open' ? x.type === 'sos' || x.type === 'found' : x.type === 'sos' && x.status === 'verified') && !muted.has(x.id) && Date.now() - x.t < 12 * 3600_000) ?? [], p = all.find((x) => x.type === 'sos') ?? all[0]; // whoever needs help comes first
+  const all = S.data?.pins.filter((x) => (x.status === 'open' ? x.type === 'sos' || x.type === 'found' : x.type === 'sos' && x.status === 'verified') && !x.mine && !muted.has(x.id) && Date.now() - x.t < 12 * 3600_000) ?? [], p = all.find((x) => x.type === 'sos') ?? all[0]; // whoever needs help comes first
   // One's own that nobody has received; but one that will not go out by itself must not hide somebody else's.
   if (outbox.unheard && !(outbox.stuck && p?.type === 'sos')) {
     $('#alert').hidden = false; $('#alert').className = 'sos';

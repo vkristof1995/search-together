@@ -6,7 +6,7 @@ import { isMine, track, waiting } from './track.js';
 import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
 import { bell } from './inbox.js';
-import { given, inArea, less, listed, partOn, signOn } from './layers.js';
+import { focus, given, inArea, less, listed, ownTask, partOn, signOn } from './layers.js';
 import { distance } from '../geo.js';
 
 const btn = (act, label, { ic, cls = '', id = '' } = {}) => html`<button class="btn ${cls}" data-act="${act}" data-id="${id}">${ic && icon(ic)}<span>${label}</span></button>`;
@@ -72,7 +72,12 @@ const elsewhere = () => html`<div class="notice"><p>${t('You are still searching
 export function main() {
   if (!S.data) return track.on ? elsewhere() : '';
   // One question at a time: with a request on the screen, the usual two buttons would only compete with it.
-  return html`${onDuty()}${active() && myJob() && !track.on ? '' : mainAction()}`;
+  const own = ownTask();
+  if (!focus()) return html`${onDuty()}${own ? html`<div class="notice">${claimRow(own.kind, own.x)}</div>` : ''}${active() && myJob() && !track.on ? '' : mainAction()}`;
+  // One task, and nothing beside it but what may be needed on the way.
+  const go = own && S.data.can.ground && !track.on && !S.data.case.hold ? btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' }) : '';
+  return html`${dangerNote(S.data.case)}${own ? html`<div class="notice">${claimRow(own.kind, own.x)}</div>${go}` : onDuty()}${track.on ? mainAction() : own ? html`<div class="duo">${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>` : ''}
+    <div class="links">${!hasChat() || ultra.matches ? '' : S.view === 'chat' ? html`<button class="lnk" data-act="tab" data-id="info">${t('Go back')}</button>` : html`<button class="lnk" data-act="tab" data-id="chat">${t('Chat')}</button>`}<button class="lnk" data-act="show-all">${t('Show everything')}</button></div>`;
 }
 function mainAction() {
   if (track.on?.caseId === S.caseId) return tracking();
@@ -107,7 +112,7 @@ export const unread = () => {
 const requests = () => (isStaff() ? S.data.team.filter((m) => m.role === 'pending') : []);
 const newOffers = () => (isStaff() ? S.data.offers.filter((o) => o.status === 'open').length : 0);
 const TABS = [['info', t('Details')], ['pins', t('Reports')], ['areas', t('Tasks')], ['people', t('Helpers')], ['chat', t('Chat')]];
-export const tabs = () => (S.data ? TABS.filter(([id]) => (id !== 'chat' || (!ultra.matches && hasChat())) && (id !== 'people' || (isStaff() && ultra.matches))).map(([id, label]) => {
+export const tabs = () => (S.data && !focus() ? TABS.filter(([id]) => (id !== 'chat' || (!ultra.matches && hasChat())) && (id !== 'people' || (isStaff() && ultra.matches))).map(([id, label]) => {
   const on = S.view === id || (id === 'info' && S.view === 'people' && !(isStaff() && ultra.matches));
   return html`<button role="tab" aria-selected="${String(on)}" data-act="tab" data-id="${id}">${label}${(id === 'chat' && unread()) || (id === 'people' && (newOffers() || requests().length)) || (id === 'pins' && isStaff() && S.data.pins.some((p) => p.status === 'open' && p.type !== 'danger' && p.type !== 'meeting')) || (id === 'areas' && isStaff() && S.data.grounds.some((g) => g.status === 'open')) ? html`<i></i>` : ''}</button>`;
 }) : '');
@@ -137,11 +142,16 @@ const resource = (r) => {
 
 const offerTitle = () => (isStaff() && newOffers() ? t('{n} new offers of help', { n: newOffers() }) : S.data.offers.some((o) => o.mine) ? t('Your offer of help') : t('Offer other help'));
 // Looks like a field over the map, opens the search over everything. Those who only search get it when there is much to find.
-export const finder = () => { const d = S.data; return isStaff() || d.pins.length + d.needs.length + d.areas.length > 8 ? html`<button class="finder" data-act="find">${icon('search')}<span>${t('Find a person, request, report…')}</span></button>` : ''; };
+export const finder = () => { const d = S.data; if (focus()) return ''; return isStaff() || d.pins.length + d.needs.length + d.areas.length > 8 ? html`<button class="finder" data-act="find">${icon('search')}<span>${t('Find a person, request, report…')}</span></button>` : ''; };
 const traitName = (id) => (id.startsWith('own:') ? id.slice(4) : t(S.config?.traits?.find((x) => x.id === id)?.label ?? id));
 const dangerNote = (c) => (c.danger && active() ? html`<div class="notice bad"><b>${icon('triangle-alert')} ${t('This person may be dangerous.')}</b><p>${c.hold ? t('Nobody should go out to search now. If you see them, keep away, and tell the team from where.') : t('Do not approach. Call 112.')}</p>
   ${c.risk ? html`<div class="chips red">${c.risk.is.map((x) => html`<span class="tag">${traitName(x)}</span>`)}</div><small>${t('Who says so')}: ${t(S.config?.sources?.find((x) => x.id === c.risk.by)?.label ?? '')}</small>` : ''}<a class="btn stop" href="tel:112">${icon('phone')}<span>112</span></a></div>` : '');
 const tellNote = (c) => (c.tell?.length && active() ? html`<div class="fact"><small>${t('What to look out for')}</small><ul class="tell">${c.tell.map((x) => html`<li>${t(x)}</li>`)}</ul></div>` : '');
+// All that somebody on their way has to know about the missing person: how to recognise them, and what to do.
+export function whom() {
+  const c = S.data.case, fact = (label, v) => v && html`<div class="fact"><small>${label}</small><p>${v}</p></div>`;
+  return html`${c.photo ? html`<button class="photo" data-act="photo" data-id="${c.photo}"><img src="photos/${c.photo}" alt="${t('Photo of {name}', { name: c.name })}"></button>` : ''}<div class="group">${fact(t('Clothing'), c.clothing)}${tellNote(c)}${fact(t('Description'), c.description)}</div>`;
+}
 function info() {
   const { case: c, stats, resources } = S.data, staff = isStaff(), w = S.weather;
   const km2 = ((S.data.can.ground ? S.cells.size + [...S.manual].filter((k) => !S.cells.has(k)).length : stats.cells) * cellMeters(c.seen_lat) ** 2) / 1e6;

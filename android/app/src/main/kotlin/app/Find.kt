@@ -96,7 +96,7 @@ private fun icon(x: Found) = x.tags.firstOrNull().orEmpty().substringAfter('.', 
 
 /** Looks like a field over the map, and opens the search over everything. Those who only search get it when there is much to find. */
 @Composable fun Finder(live: Live, desk: Desk) {
-    if (!LocalModel.current.joined || desk.drawing || desk.aiming != null || !live.staff && live.pins.size + live.needs.size + live.areas.size + live.tasks.size <= 8) return
+    if (!LocalModel.current.joined || LocalModel.current.focus != null || desk.drawing || desk.aiming != null || !live.staff && live.pins.size + live.needs.size + live.areas.size + live.tasks.size <= 8) return
     Surface({ desk.open("find") }, Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(min = 48.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp) {
     Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Icon(Icons.Default.Search, null); Text(t("Find a person, request, report…"), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }

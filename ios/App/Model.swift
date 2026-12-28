@@ -99,14 +99,18 @@ import SwiftUI
     private var chosen = UserDefaults.standard.dictionary(forKey: "chosenLayers") as? [String: [String: Bool]] ?? [:] {
         didSet { UserDefaults.standard.set(chosen, forKey: "chosenLayers") }
     }
-    var layers: Layers { Layers(team: live?.info.layers ?? [:], own: chosen[caseId ?? ""] ?? [:], only: only, area: area, opened: opened) }
+    var layers: Layers { Layers(team: live?.info.layers ?? [:], own: chosen[caseId ?? ""] ?? [:], only: only ?? (area == nil ? focus : nil), area: area, opened: opened) }
+    /// Somebody at a big screen coordinates, so the team is only spared on a phone.
+    var focus: Set<String>? { guard let live, live.taken != whole, !live.staff || panel else { return nil }; return live.focus }
+    /// The task for which somebody wants to see everything all the same.
+    var whole: String?
     /// Only these are on the map, until this person wants the rest back.
     var only: Set<String>?
     /// Only what is in this outline is on the map and in the lists.
     var area: [[Double]]?
     /// What was opened last stays on the map, whatever the filter says.
     var opened: String?
-    func showAll() { (only, area) = (nil, nil); chosen[caseId ?? ""] = Dictionary(Layers.all.map { ($0.0, true) }, uniquingKeysWith: { a, _ in a }) }
+    func showAll() { if focus != nil { (whole, only, area) = (live?.taken, nil, nil); return }; (only, area) = (nil, nil); chosen[caseId ?? ""] = Dictionary(Layers.all.map { ($0.0, true) }, uniquingKeysWith: { a, _ in a }) }
     func show(_ layer: String, _ on: Bool) { only = nil; chosen[caseId ?? "", default: [:]][layer] = on }
     /// The zones this phone stands in, so that each warns once when it is entered.
     private var within: Set<String> = []

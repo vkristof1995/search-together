@@ -421,3 +421,18 @@ extension Live {
     /// Somebody who may be dangerous is being looked for, and this person is a volunteer: they stay at home.
     public var held: Bool { info.hold == true && !staff }
 }
+extension Live {
+    /// The area or task this person has taken, unless they were asked to go somewhere.
+    public var own: (kind: String, job: Job)? {
+        guard info.status == "active", job == nil else { return nil }
+        return areas.first { $0.mine && $0.status == "taken" }.map { ("areas", $0) } ?? tasks.first { $0.mine && $0.status == "taken" }.map { ("tasks", $0) }
+    }
+    /// What this person has said yes to, if anything.
+    public var taken: String? { if let n = job { n.mine?.status == "accepted" ? n.found.key : nil } else { own?.job.found.key } }
+    /// Whoever has taken something on sees that, themselves, what is dangerous and where the base is. Everything else can wait.
+    public var focus: Set<String>? {
+        guard let taken else { return nil }
+        let pins = pins.filter { ($0.type == "danger" || $0.type == "meeting") && $0.status != "rejected" && $0.status != "done" && $0.hidden != true }.map(\.found.key)
+        return Set([taken] + mine.map { "people \($0)" } + pins + zones.filter { $0.kind != "likely" }.map(\.found.key))
+    }
+}

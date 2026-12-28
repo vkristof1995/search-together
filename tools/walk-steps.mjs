@@ -1,5 +1,5 @@
 /** The main paths, the same on every platform. Names are the English texts of the apps. */
-export default async function ({ ui, step, until, state, admin, cid, home, sleep, assert }) {
+export default async function ({ ui, step, until, state, admin, cid, home, sleep, kind }) {
   const pin = async (text) => (await state()).pins.find((p) => p.text === text);
   const me = async () => (await admin.call('GET', `/api/cases/${cid}/searchers`)).find((s) => s.name === 'Walker' || s.user?.name === 'Walker');
   await ui.place(home);
@@ -40,8 +40,14 @@ export default async function ({ ui, step, until, state, admin, cid, home, sleep
     }
   });
   await step('goes where somebody is needed', async () => {
+    if (kind === 'ios') await ui.tap('Helen Smith').catch(() => {}); // the list is below the edge of a phone
     await ui.tap('Tasks'); await ui.tap('I’m going', 20); await ui.see('If you go, the team sees where you are until you are done.'); await ui.tap('I’m going');
     await until('the answer', async () => JSON.stringify((await state()).needs).includes('Walker'));
+    await ui.gone('Tasks'); await ui.see('Directions'); await ui.see('SOS'); // only this is left, and what may be needed on the way
+  });
+  await step('sees everything again when they want to', async () => { await ui.tap('Show everything'); await ui.see('Tasks'); await ui.see('Directions'); });
+  await step('has done it', async () => {
+    await ui.tap('Done'); await ui.gone('Directions'); await until('that it is done', async () => !(await state()).needs.some((n) => n.people?.some((p) => p.name === 'Walker' && p.status === 'accepted')));
   });
   await step('comes back from the home screen', async () => { await ui.home(); await sleep(1500); await ui.front(); await ui.see('Finish'); });
   await step('finishes the walk', async () => {

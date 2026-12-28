@@ -80,14 +80,19 @@ class Model(private val app: Application) {
     private val saved = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
     /** What this person chose to see, search by search. The rest is up to the team, then to the app. */
     private var chosen by mutableStateOf(saved.getString("chosenLayers", null)?.let { runCatching { json.decodeFromString<Map<String, Map<String, Boolean>>>(it) }.getOrNull() }.orEmpty())
-    val layers get() = Layers(live?.info?.layers.orEmpty(), chosen[caseId].orEmpty(), only, area, opened)
+    val layers get() = Layers(live?.info?.layers.orEmpty(), chosen[caseId].orEmpty(), only ?: focus.takeIf { area == null }, area, opened)
+    /** Somebody at a big screen coordinates, so the team is only spared on a phone. */
+    val focus get() = live?.takeIf { it.taken != whole && (!it.staff || !broad) }?.focus
+    /** The task for which somebody wants to see everything all the same. */
+    var whole by mutableStateOf<String?>(null)
+    var broad by mutableStateOf(false)
     /** Only these are on the map, until this person wants the rest back. */
     var only by mutableStateOf<Set<String>?>(null)
     /** Only what is in this outline is on the map and in the lists. */
     var area by mutableStateOf<List<List<Double>>?>(null)
     /** What was opened last stays on the map, whatever the filter says. */
     var opened by mutableStateOf<String?>(null)
-    fun showAll() { val id = caseId ?: return; only = null; area = null; chosen = chosen + (id to Layers.all.associate { it.first to true }); saved.edit().putString("chosenLayers", json.encodeToString(chosen)).apply() }
+    fun showAll() { val id = caseId ?: return; if (focus != null) { whole = live?.taken; only = null; area = null; return }; only = null; area = null; chosen = chosen + (id to Layers.all.associate { it.first to true }); saved.edit().putString("chosenLayers", json.encodeToString(chosen)).apply() }
     fun show(layer: String, on: Boolean) { val id = caseId ?: return; only = null; chosen = chosen + (id to chosen[id].orEmpty() + (layer to on)); saved.edit().putString("chosenLayers", json.encodeToString(chosen)).apply() }
     /** The zones this phone stands in, so that each warns once when it is entered. */
     private var within = emptySet<String>()

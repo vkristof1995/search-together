@@ -144,6 +144,13 @@ struct Search: View {
                 if !Task.isCancelled { (settled, calm) = (narrow, true) }
             }
             .onChange(of: top?.id) { turn() }
+            // Taken on: the panel shows the task, and the map the way from here to there.
+            .onChange(of: model.live?.taken) { _, now in
+                guard now != nil, model.focus != nil, let live = model.live else { return }
+                pin = nil; stop = .low
+                let me = model.position.map { [CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng)] } ?? []
+                Task { try? await Task.sleep(for: .seconds(0.7)); focus = .init(at: me + (live.job.map { [.init(latitude: $0.lat, longitude: $0.lng)] } ?? live.own?.job.polygon?.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) } ?? [])) } // the panel has its new height by then
+            }
             .onChange(of: !calm || top != nil, initial: true) { _, now in model.covered = now }
             // A question can't open while something else lies over the map. A card makes room for it, a form with something typed in stays.
             .onChange(of: model.asking?.id) { _, now in if now != nil, card { top = nil } }
@@ -352,7 +359,7 @@ struct Search: View {
                 .fixedSize(horizontal: false, vertical: true).onGeometryChange(for: Double.self) { $0.size.height } action: { if !short { low = $0 } }
             if !busy {
                 VStack(spacing: 0) {
-                    picker.padding(.horizontal, 20).padding(.vertical, 8)
+                    if model.focus == nil { picker.padding(.horizontal, 20).padding(.vertical, 8) }
                     List { rows(live) }.scrollContentBackground(.hidden)
                 }.opacity(raised ? 1 : 0).animation(.easeOut(duration: 0.15), value: raised).accessibilityHidden(!raised)
             }
@@ -382,7 +389,7 @@ struct Search: View {
     private var beside: Double { airy && filters ? Filters.width + 10 : 0 }
 
     private func map(_ live: Live) -> some View {
-        MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, grouped: model.grouped, follow: follow, tracks: model.walk?.caseId == live.info.id && !sketch.on && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || sketch.on || live.staff || model.only != nil, layers: model.layers,
+        MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, grouped: model.grouped, follow: follow, tracks: model.walk?.caseId == live.info.id && !sketch.on && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || sketch.on || live.staff || model.only != nil || model.focus != nil, layers: model.layers,
                 covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: legend ? 64 : 0, right: beside) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .small && !busy ? small : stop == .low || busy || !half ? low : size.height / 2, right: 0),
                 focus: focus, sketch: sketch, onGrab: { draft?.move($0, lat: $1.latitude, lng: $1.longitude) }, sight: sight, onTap: sketch.kind != .free ? nil : { draft?.add(lat: $0.latitude, lng: $0.longitude) }, onPin: { id in pin = live.pins.first { $0.id == id } },
                 aim: aiming == nil ? nil : aim, onHelp: { id in if let o = live.offers.first(where: { $0.id == id }) { open(.help(o)) } }, onNeed: !live.staff ? nil : { open(.need($0)) }, onArea: busy ? nil : { open(.area($0)) }, onZone: busy ? nil : { open(.zone($0)) }, onHold: busy || live.info.status != "active" ? nil : { open(.here(Place(at: $0))) }, held: held, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
@@ -441,7 +448,7 @@ struct Search: View {
     @ViewBuilder private func over(_ close: @escaping () -> Void) -> some View { if let live = model.live { alarm(live, close).padding(.horizontal, 12).padding(.bottom, 8) } }
     /// Somebody needs help, or somebody was found: nobody may miss it, whatever else is open.
     @ViewBuilder private func alarm(_ live: Live, _ close: (() -> Void)? = nil) -> some View {
-        let all = live.pins.filter { ($0.status == "open" && ($0.type == "sos" || $0.type == "found") || $0.status == "verified" && $0.type == "sos") && !model.muted.contains($0.id) && nowMs() - $0.t < 12 * 3_600_000 }
+        let all = live.pins.filter { ($0.status == "open" && ($0.type == "sos" || $0.type == "found") || $0.status == "verified" && $0.type == "sos") && $0.mine != true && !model.muted.contains($0.id) && nowMs() - $0.t < 12 * 3_600_000 }
         if let p = all.first(where: { $0.type == "sos" }) ?? all.first { // whoever needs help comes first
             HStack(spacing: 10) {
                 Image(systemName: PinLook.icons[p.type]!).font(.title3).accessibilityHidden(true)
@@ -503,7 +510,8 @@ struct Search: View {
 
     private var tabs: [Section_] { model.live?.staff == true ? Section_.allCases : [.details, .jobs] }
     private var picker: some View { Picker("", selection: $section) { ForEach(tabs) { Text($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden() }
-    @ViewBuilder private func rows(_ all: Live) -> some View {
+    @ViewBuilder private func rows(_ all: Live) -> some View { if model.focus != nil { WhoRows(info: all.info) } else { everything(all) } }
+    @ViewBuilder private func everything(_ all: Live) -> some View {
         let live = all.seen(model.layers), tab = tabs.contains(section) ? section : .details
         let less = tab == .jobs ? all.areas.count + all.tasks.count + all.zones.count + all.needs.count - live.areas.count - live.tasks.count - live.zones.count - live.needs.count
             : tab == .people ? all.searchers.count + all.offers.count - live.searchers.count - live.offers.count : tab == .reports || !all.staff ? all.pins.count - live.pins.count : 0
@@ -542,9 +550,9 @@ struct Search: View {
                     Text(t(PinLook.names[pin.type] ?? "Other")).font(.headline)
                     Spacer()
                 }.padding(.horizontal, 14)
-            } else if tall { picker.padding(.horizontal, 14) }
+            } else if tall, model.focus == nil { picker.padding(.horizontal, 14) }
             List {
-                if !tall, pin == nil { Section { panel(live).buttonStyle(.borderless); picker }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4)).listRowSeparator(.hidden) }
+                if !tall, pin == nil { Section { panel(live).buttonStyle(.borderless); if model.focus == nil { picker } }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4)).listRowSeparator(.hidden) }
                 if let pin { ReportDetail(id: pin.id, goTo: { focus = .init(at: [$0]) }, close: { self.pin = nil }) } else { rows(live) }
             }
                 .listStyle(.insetGrouped).scrollContentBackground(.hidden).contentMargins(.horizontal, 14, for: .scrollContent).contentMargins(.top, 12, for: .scrollContent)
@@ -587,11 +595,16 @@ struct Search: View {
             gpsWarning
             DangerCard(live: live, short: true)
             DutyCard(live: live, goTo: { show([$0]) }, search: { sheet = .start })
-            if live.staff, live.info.status == "active", model.walk == nil { waiting(live) }
+            if let own = live.own {
+                JobRow(live: live, kind: own.kind, j: own.job, share: own.job.polygon.map { Int((Geo.coverage($0) { live.cells[$0] != nil } * 100).rounded()) } ?? 0, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, start: { sheet = .start })
+                    .padding(.horizontal, 14).padding(.vertical, 8).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 22))
+            }
+            let focus = model.focus != nil
+            if live.staff, live.info.status == "active", model.walk == nil, !focus { waiting(live) }
             // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
             let asked = model.walk == nil ? live.job?.mine?.status : nil
             if let walk = model.walk { recording(walk) }
-            else if live.held {} // what to do is on the red card
+            else if live.held || focus {} // what to do is on the card
             else if live.info.status == "active", asked == nil, live.can.ground, live.duty == nil {
                 // One thing stands out. Whoever is available already needs only this.
                 big(t("Search"), "figure.walk", .accentColor) { joined(.start) }
@@ -602,7 +615,7 @@ struct Search: View {
                     Text(live.role == "pending" ? t("Waiting for approval") : live.can.ground ? t("Start searching") : t("Ask to join")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(live.role == "pending")
             }
-            if live.staff, live.info.status == "active", asked == nil, model.walk == nil {
+            if live.staff, live.info.status == "active", asked == nil, model.walk == nil, !focus {
                 ViewThatFits(in: .horizontal) { // side by side, unless the text is large
                     HStack { staffButtons(live) }
                     VStack { staffButtons(live) }
@@ -616,11 +629,12 @@ struct Search: View {
                     action("light.beacon.max", t("SOS"), .red, .sos)
                 }
             }
+            if focus { Button(t("Show everything")) { model.showAll() }.font(.subheadline).buttonStyle(.borderless).frame(minHeight: 32) }
             if !model.online { offline }
             else if model.waiting + model.unsent > 0, model.walk == nil { Text(t("Waiting to be sent: {n}", ["n": model.waiting + model.unsent])).font(.footnote).foregroundStyle(.secondary) }
     }
     /// Those who only search get the field when there is much to find. It gives way while something is drawn or placed.
-    private func findable(_ live: Live) -> Bool { model.joined && !sketch.on && aiming == nil && (live.staff || live.pins.count + live.needs.count + live.areas.count + live.tasks.count > 8) }
+    private func findable(_ live: Live) -> Bool { model.joined && !sketch.on && aiming == nil && model.focus == nil && (live.staff || live.pins.count + live.needs.count + live.areas.count + live.tasks.count > 8) }
     /// Looks like a field in the navigation bar, and opens the search over everything. A phone has room for one word.
     private var finder: some View {
         Button { sheet = .find } label: {
@@ -931,6 +945,18 @@ struct Camera: UIViewControllerRepresentable {
     }
 }
 
+/// All that somebody on their way has to know about the missing person: how to recognise them, and what to do.
+struct WhoRows: View {
+    let info: Case
+    var body: some View {
+        Section { HStack { Spacer(); Face(photo: info.photo, size: 150); Spacer() }.listRowBackground(Color.clear) }
+        Section {
+            if !info.clothing.isEmpty { VStack(alignment: .leading, spacing: 2) { Text(t("Clothing")).font(.footnote).foregroundStyle(.secondary); Text(info.clothing) } }
+            if let tell = info.tell, !tell.isEmpty { TellList(tell: tell) }
+            if !info.description.isEmpty { Text(info.description) }
+        }
+    }
+}
 struct DetailRows: View {
     @Environment(Model.self) private var model
     let live: Live

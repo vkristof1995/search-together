@@ -43,7 +43,7 @@ final class Walk: XCTestCase {
             if let b = ["Close", "Done", "Cancel"].lazy.compactMap({ self.look($0) }).first(where: { $0.elementType == .button }) { b.tap(); break }
             let w = app.windows.firstMatch; w.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.12)).press(forDuration: 0.05, thenDragTo: w.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.95)))
         case "home": XCUIDevice.shared.press(.home)
-        case "front": app.activate()
+        case "front": app.activate(); _ = app.wait(for: .runningForeground, timeout: 8)
         case "screen": return app.debugDescription
         case "shot": try app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: text))
         default: throw Trouble(text: "unknown step \(s.do)")
@@ -60,7 +60,7 @@ final class Walk: XCTestCase {
     @MainActor private func look(_ text: String, fields: Bool = false) -> XCUIElement? {
         let same = NSPredicate(format: fields ? "label == %@ OR placeholderValue == %@" : "label == %@ OR label BEGINSWITH %@", text, fields ? text : text + ",")
         let kinds: [XCUIElementQuery] = fields ? [app.textFields, app.textViews, app.searchFields, app.secureTextFields]
-            : [app.buttons, app.switches, app.staticTexts, app.otherElements]
+            : [app.buttons, app.switches, app.links, app.staticTexts, app.otherElements]
         for k in kinds { let all = k.matching(same); let n = all.count; for i in 0..<n where all.element(boundBy: i).isHittable { return all.element(boundBy: i) } }
         return nil
     }

@@ -274,7 +274,7 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
         }
     }
 }
-@Composable private fun JobRow(live: Live, kind: String, j: Job, share: Int?, desk: Desk, start: (() -> Unit)? = null) {
+@Composable fun JobRow(live: Live, kind: String, j: Job, share: Int?, desk: Desk, start: (() -> Unit)? = null) {
     val model = LocalModel.current; var asking by remember { mutableStateOf(false) }; var partly by remember { mutableStateOf(false) }; var marking by remember { mutableStateOf(false) }
     fun set(status: String) { model.launch { change(kind, j.id, status) }; if (status == "done" && share != null && share < 60) partly = true }
     if (partly) Confirm(t("Was the rest searched too?"), t("Phones recorded only {n}% of this area. If others searched it without the app, mark it as searched.", "n" to (share ?: 0)), t("Yes, mark it"), close = { partly = false }) { marking = true }
