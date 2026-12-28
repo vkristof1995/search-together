@@ -196,11 +196,12 @@ try {
     const pin = await desk.locator('.pin.offer.free').boundingBox(), x = pin.x + 20, y = pin.y + 20;
     await desk.mouse.move(x, y); await desk.mouse.down();
     await desk.mouse.move(x + 60, y + 40, { steps: 4 }); await desk.mouse.move(x + 150, y + 90, { steps: 6 }); await desk.mouse.up();
-    await desk.locator('dialog [name=text]').fill('E2E mill');
+    await desk.locator('dialog [name=text]').fill('Nézd át a régi malmot');
     await shot(desk, 'desktop-4-send');
     await submit(desk);
     await desk.locator('.pin.offer.asked').waitFor();
-    await phone.locator('#main .notice', { hasText: 'E2E mill' }).waitFor();
+    await phone.locator('#main .notice', { hasText: 'Nézd át a régi malmot' }).waitFor();
+    assert.equal(await phone.locator('#main .btn').count(), 2, 'a request asks one thing: yes or no');
     await shot(phone, 'phone-10-asked');
     await act(phone, 'order-go').click();
     await desk.locator('.pin.offer.moving').waitFor();
@@ -209,6 +210,7 @@ try {
     assert.notDeepEqual([before.order.lat, before.order.lng], [before.lat, before.lng]);
     for (let i = 1; i < 10 && (await mine()).lng === before.lng; i++) { await phone.context().setGeolocation({ latitude: home.lat + 0.004, longitude: home.lng + 0.004 + i / 1e5, accuracy: 6 }); await phone.waitForTimeout(2500); }
     assert.notEqual((await mine()).lng, before.lng, 'the team follows them live');
+    assert.equal(await phone.locator('#main .btn').count(), 2);
     await shot(phone, 'phone-10-on-the-way');
     await desk.locator('[name=query]').fill('');
     await shot(desk, 'desktop-4-board');

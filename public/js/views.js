@@ -33,14 +33,16 @@ export function head() {
 function onDuty() {
   const o = active() && S.data.offers.find((x) => x.mine && x.ready), g = o?.order, small = (act, ic, label) => html`<button class="mini" data-act="${act}" data-id="${g?.id}" aria-label="${label}">${icon(ic)}</button>`;
   if (!o) return '';
-  if (g?.status === 'sent') return html`<div class="notice"><small>${t('The team needs you')} · ${km(distance(o, g))}</small><p class="big">${g.text}</p><div class="duo">${btn('order-go', t('I’m going'), { cls: 'go', id: g.id })}${btn('order-no', t('I can’t'), { id: g.id })}</div><button class="lnk" data-act="order-map">${t('On map')}</button></div>`;
-  if (g?.status === 'accepted') return html`<div class="notice"><small>${t('On your way')} · ${km(distance(o, g))}</small><p class="big">${g.text}</p><div class="duo"><a class="btn go" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${g.lat},${g.lng}">${t('Directions')}</a>${btn('order-done', t('Done'), { id: g.id })}</div>
-    <div class="links"><button class="lnk" data-act="order-map">${t('On map')}</button><button class="lnk" data-act="order-back" data-id="${g.id}">${t('I can’t go after all')}</button></div></div>`;
+  if (g?.status === 'sent') return html`<div class="notice"><div class="spread"><small>${t('The team needs you')} · ${km(distance(o, g))}</small><button class="lnk" data-act="order-map">${t('On map')}</button></div><p class="big">${g.text}</p><div class="duo">${btn('order-go', t('I’m going'), { cls: 'go', id: g.id })}${btn('order-no', t('I can’t'), { id: g.id })}</div></div>`;
+  if (g?.status === 'accepted') return html`<div class="notice"><div class="spread"><small>${t('On your way')} · ${km(distance(o, g))}</small><button class="lnk" data-act="order-map">${t('On map')}</button></div><p class="big">${g.text}</p><div class="duo"><a class="btn go" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${g.lat},${g.lng}">${t('Directions')}</a>${btn('order-done', t('Done'), { id: g.id })}</div>
+    <div class="links">${!track.on && S.data.can.ground ? html`<button class="lnk" data-act="start">${t('Search')}</button>` : ''}<button class="lnk" data-act="order-back" data-id="${g.id}">${t('I can’t go after all')}</button></div></div>`;
   return html`<div class="row duty"><div class="cell"><i class="on"></i><span class="t"><b>${t('You are available')}</b><small>${t('The team sees where you are while this page is open.')}</small></span></div><button class="btn sm" data-act="available-off">${t('Turn off')}</button></div>`;
 }
 export function main() {
   if (!S.data) return '';
-  return html`${onDuty()}${mainAction()}`;
+  // One question at a time: with a request on the screen, the usual two buttons would only compete with it.
+  const asked = active() && ['sent', 'accepted'].includes(S.data.offers.find((x) => x.mine && x.ready)?.order?.status);
+  return html`${onDuty()}${asked && !track.on ? '' : mainAction()}`;
 }
 function mainAction() {
   if (track.on) return tracking();
