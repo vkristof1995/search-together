@@ -29,7 +29,7 @@ How to check a screen: count the taps from opening the app; can it be used with 
 7. The filter on a phone, and filters ready-made with one tap (3)
 8. Notifications by weight (4)
 9. Take things out of every screen, and the small panel of the team on a phone (5)
-10. The map without signal in both apps (1)
+10. The map without signal on iPhone (1)
 11. Photos and videos with a report (2)
 12. The first screen of a searcher (4)
 
@@ -56,7 +56,7 @@ Then the other P1 items from the top.
 - P2 · **Daily backup to another place, and an alert when the server is down.** From the roadmap.
 - P2 · **Field test:** 5 to 10 people, an hour in a wood, old phones too. From the roadmap. Nothing shows more.
 - P3 · **Fixed limits that a build must keep** (*idea*): start of the app, opening the crowd test, frames while the map moves, size of the app. Measured before each release.
-- P1 · **The map without signal in both apps** (*idea*, found in the code). The web saves 5 km of map around the search on the phone (`saveMapAround`), the apps save nothing in advance, so in a wood without signal the background can be empty. Android: MapLibre can keep a region. iOS: Apple Maps has no way for an app to do this, so at least pictures of the map around the search, taken while there is signal, or the paths and names drawn by us. Say on the start page "map saved" or "not yet". First try it on a phone in flight mode.
+- P1 · **The map without signal on iPhone** (*idea*, found in the code). The web and Android save 5 km of map around the search, iOS nothing: Apple Maps has no way for an app to do this, so in a wood without signal the background can be empty. At least pictures of the map around the search, taken while there is signal, or the paths and names drawn by us. Say on the start page "map saved" or "not yet". First try all three in flight mode.
 - P2 · **Not everybody hears the push** (*idea*). In studies of volunteer alerts 17 to 47% answered, and in one of them 32% never got the message. So: count who really got it, ask the next ones by themselves after a short time (to be checked how long it is today), and show the team "asked 8, got it 5, coming 2".
 - P2 · **Ask few people first, then more** (*idea*): calling everybody each time wears them out. Rings by distance, no more than a few calls a day for one person except SOS, and "not today" with one tap.
 - P2 · **Old apps keep working** (*idea*): a test that runs the previous version of both apps against the new server, and a kind message when an app is too old.
@@ -209,6 +209,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- Android: opened again from a link or a notification, the app could lose its connection for good and load for ever, because the old window stopped after the new one had started (28 December 2026).
 - What one has to know about the missing person, as chips (28 December 2026): condition and behaviour for the team, only instructions for searchers; danger to others, set by an admin with the source, warns everybody, calls back who is out and stops new walks and calls for volunteers. Server, web, iOS, Android, poster, backup.
 - **Filter by a place:** a rectangle, a circle or a drawn outline; the map and every list show only what is inside.
 - **Every filter works on the lists too,** with a line that says how much is hidden and one tap to show everything.

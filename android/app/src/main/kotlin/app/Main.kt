@@ -52,8 +52,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); link(intent) }
     /** From a link, or from a notification that was tapped. */
     private fun link(i: Intent) { (i.data ?: i.getStringExtra("url")?.takeIf { it.startsWith("/") }?.let(Uri::parse)?.let { u -> i.getStringExtra("with")?.let { u.buildUpon().appendQueryParameter("with", it).build() } ?: u })?.let(model::opened) }
-    override fun onStart() { super.onStart(); model.active(true) }
-    override fun onStop() { if (!isChangingConfigurations) model.active(false); super.onStop() }
+    // A link or a notification can put a new window in place of the old one, and the old one stops after the new one has started.
+    override fun onStart() { super.onStart(); shown++; model.active(true) }
+    override fun onStop() { if (--shown == 0 && !isChangingConfigurations) model.active(false); super.onStop() }
+    private companion object { var shown = 0 }
 
     /** Ctrl and a letter, for a tablet with a keyboard. */
     override fun onKeyShortcut(code: Int, event: KeyEvent): Boolean = (event.isCtrlPressed && model.keys(code)) || super.onKeyShortcut(code, event)
