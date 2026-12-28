@@ -18,7 +18,7 @@ Every item is measured by these, in this order:
 
 How to check a screen: count the taps from opening the app; can it be used with the thumb of one hand; does a new user know what to press without reading; what happens without signal; what happens with 300 of them (the crowd test); large text, VoiceOver and TalkBack.
 
-## Start here: the first ten
+## Start here: the first eleven
 
 1. The crash on iPhone (part 1)
 2. The automatic walk through the main paths, so that no build goes out with a dead button (1)
@@ -28,8 +28,9 @@ How to check a screen: count the taps from opening the app; can it be used with 
 6. The filter on a phone, and filters ready-made with one tap (3)
 7. Notifications by weight (4)
 8. Take things out of every screen, and the small panel of the team on a phone (5)
-9. Photos and videos with a report (2)
-10. The first screen of a searcher (4)
+9. The map without signal in both apps (1)
+10. Photos and videos with a report (2)
+11. The first screen of a searcher (4)
 
 Then the other P1 items from the top.
 
@@ -54,6 +55,12 @@ Then the other P1 items from the top.
 - P2 · **Daily backup to another place, and an alert when the server is down.** From the roadmap.
 - P2 · **Field test:** 5 to 10 people, an hour in a wood, old phones too. From the roadmap. Nothing shows more.
 - P3 · **Fixed limits that a build must keep** (*idea*): start of the app, opening the crowd test, frames while the map moves, size of the app. Measured before each release.
+- P1 · **The map without signal in both apps** (*idea*, found in the code). The web saves 5 km of map around the search on the phone (`saveMapAround`), the apps save nothing in advance, so in a wood without signal the background can be empty. Android: MapLibre can keep a region. iOS: Apple Maps has no way for an app to do this, so at least pictures of the map around the search, taken while there is signal, or the paths and names drawn by us. Say on the start page "map saved" or "not yet". First try it on a phone in flight mode.
+- P2 · **Not everybody hears the push** (*idea*). In studies of volunteer alerts 17 to 47% answered, and in one of them 32% never got the message. So: count who really got it, ask the next ones by themselves after a short time (to be checked how long it is today), and show the team "asked 8, got it 5, coming 2".
+- P2 · **Ask few people first, then more** (*idea*): calling everybody each time wears them out. Rings by distance, no more than a few calls a day for one person except SOS, and "not today" with one tap.
+- P2 · **Old apps keep working** (*idea*): a test that runs the previous version of both apps against the new server, and a kind message when an app is too old.
+- P2 · **A trial of the bad day** (*idea*): 300 phones, SOS, a full disk, a restart of the server in the middle of it, restoring the backup, all at once on the test server. Written down step by step, with how long it took.
+- P3 · **Radio without a network** (*idea*): small LoRa radios (Meshtastic) carry positions and short messages where no phone works, first SOS, then positions. Mountain and cave rescue try them. Only a bridge: one phone with a radio passes on what it hears. Rescue teams have to ask for it first.
 
 ## 2. The main things, quicker and easier
 
@@ -86,6 +93,13 @@ Then the other P1 items from the top.
 - P2 · **Quick starts of the phone** (*idea*): a widget and shortcuts for "Start searching" and "SOS", the Action button and Siri on iOS, a tile in the quick settings on Android.
 - P3 · **On the wrist** (*idea*): Apple Watch and Wear OS with the walk, the next task and SOS.
 - P3 · **More languages** (*idea*): first English and the neighbours of Hungary; the reports and the chat can be translated on the phone.
+- P2 · **Gloves, rain, sun** (*idea*): the main buttons of a walk at least 56 to 60 points high, nothing important only by swiping, and a high-contrast look for bright sun. SOS and Finish far from each other.
+- P2 · **For the night** (*idea*): a dark red look during a walk that spares the eyes, the torch with one tap, and the screen dims by itself in the pocket.
+- P2 · **A task runs out** (*idea*): whoever takes one and does not start in 30 minutes is asked, and then it is free again. Otherwise a taken area that nobody searches looks like it is being done. Other volunteer platforms limit it too.
+- P2 · **Is it here already?** (*idea*): before a new request or report is sent, the app shows similar ones nearby: "Is it this one?" One tap adds to it instead of making a second.
+- P2 · **Meeting point with everything** (*idea*): where, when, parking, who receives people, what to bring; arrival with one tap or a QR code there, so that people without the app are counted too.
+- P2 · **Undo everywhere** (*idea*): after deleting, rejecting, closing and sending a call, a few seconds of "Undo" instead of a question before it. The question stays only where it cannot be undone.
+- P3 · **In the car** (*idea*): opening the task in the navigation the person uses, and only that. No page of our own for the car.
 
 ## 3. Filtering and finding
 
@@ -103,6 +117,10 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 - P2 · **Offers by what they can do and how soon** (*idea*): dog, drone, four-wheel drive, boat, first aid, languages; free now or from when; how far away. "Tea" also finds food.
 - P2 · **Bad spelling and missing accents still find it** (*idea*): "kovacs" finds "Kovács"; to be checked in all three.
 - P3 · **Time slider** (*idea*, also in the roadmap): how the search went, hour by hour, for the handover to the next shift.
+- P2 · **Questions in one's own words** (*idea*): "dog within 5 km free now" or "reports with a red jacket since noon" becomes a filter that can be seen and changed. By simple rules on the phone first, without sending anything anywhere.
+- P2 · **Filter by who has to act** (*idea*): me, my group, anybody in the team, nobody. A report or a request can be given to one member of the team, who gets it in "Mine".
+- P2 · **A filter is a link** (*idea*): what I see now, sent to another member of the team, opens the same for them.
+- P3 · **The list beside the map moves with it** (*idea*): a switch "only what is on the screen", for whoever looks through the map piece by piece.
 
 ## 4. What matters now, to whom
 
@@ -121,6 +139,15 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 - P2 · **What have I missed** (*idea*): whoever comes back after hours reads three to five lines on what is new since then.
 - P2 · **The same sighting from many people** is offered for merging by itself, by time and place (*idea*). Merging by hand exists.
 - P3 · **A digest for the family** (*idea*): twice a day in calm words what was done. No rumours, nothing unchecked, and it can be switched off.
+- P1 · **How urgent is it** (*idea*): a few questions when a search is started (age, health, medicine, weather, clothes, how long, alone or not) give "at once", "soon" or "look into it first", with what follows from it. Rescue services in New Zealand and the USA use such a form. It is advice to call 112 at once, never a reason not to.
+- P2 · **How sure is it** (*idea*): a sighting gets two marks from the team, how reliable the person is and how likely it is (time, direction, photo). On the map a sure one looks different from a rumour, and the way from one sighting to the next is drawn with the time.
+- P2 · **The quick places first** (*idea*): when a search starts, the app offers as first tasks the paths, waters, sheds, bus stops and favourite places around the last place (from the map data), and people to watch at the points where somebody would come out. Professionals begin like this, not with whole areas.
+- P2 · **Calling out, and being quiet** (*idea*): the team can start "everybody call the name, then two minutes of silence" at one time for all who are outside, with a countdown and a vibration.
+- P2 · **The person can answer** (*idea*): with a phone that is on, the missing person gets a text with a link: "Are you all right? Touch here", which sends only their place, only to the team. Texts cost money and need a provider; to be talked over with the police.
+- P2 · **Against rumours and bad words** (*idea*): "What we know" is one page kept by the team, with the time of the last change; guesses about the family or about a culprit can be reported with one tap and disappear until the team has looked.
+- P2 · **Against fraud** (*idea*): a warning beside the phone number that nobody has to pay for information, the number of the family not in public but behind a form, and shared links whose text cannot be changed into something else later.
+- P2 · **After it was hard** (*idea*): whoever found somebody dead, and whoever was near, gets a quiet message with where to turn and one person of the team who asks a few days later. Not finding anybody is hard too. The numbers of helplines for each country from the settings.
+- P3 · **What we learned** (*idea*): two weeks after a search three questions to everybody who took part, and the answers together for the team.
 
 ## 5. Simpler
 
@@ -136,6 +163,10 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 - P2 · **Empty pages say what to do** (*idea*), with one button, instead of "nothing here yet".
 - P2 · **Watch five strangers use it** (*idea*): tell them only "somebody is missing, help", and count where they stop. An elderly person and somebody on a cheap Android phone among them.
 - P3 · **Numbers without spying** (*idea*): how many started a search after opening the link, how many reports were given up half way; counted on the server only, without persons.
+- P1 · **One screen for one thing at the start** (*idea*): from the shared link to walking in under a minute, without an account, measured on a phone that has never seen it. Every question that can wait comes later.
+- P2 · **The first screen fits the role** (*idea*): family, searcher, member of the team, and somebody who only looks each see their own start, and nobody sees switches that do nothing for them.
+- P2 · **Short texts** (*idea*): no explanation longer than two lines; every text on the main paths read aloud once. If it sounds strange, rewrite it.
+- P2 · **A family that can’t do this now** (*idea*): one button "somebody else should run it" gives the search to a person they trust, and the family only sees the summary.
 
 ## 6. Bigger things, after the above
 
@@ -156,6 +187,10 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 - P2 · **Work with the police and the rescue teams** (*idea*): a read-only link for the officer in charge that ends by itself, the areas in the formats their tools read (GPX exists; GeoJSON and KML too), and a printed map with a grid for those without the app.
 - P2 · **Sharing that brings the right people** (*idea*): the poster and the post say what is needed now ("dogs and people on foot, until dark, meet here"), and change by themselves to "found, thank you" so that old posts stop calling people out.
 - P2 · **Privacy after the search** (*idea*): photo, name and health data leave the public page at once when it is closed, and the family can ask for everything to be deleted with one button.
+- P2 · **Take everything back once somebody is found** (*idea*): the team gets a list of where the link and the poster were shared, with a ready text "found, please delete this", and the person who was missing can ask with one link for their data to be deleted. Being lost is not a crime, and the name should not be found for years because of it.
+- P2 · **A second step at sign-in for the team and the super admin** (*idea*): passkeys. An account of the team sees phone numbers and places of hundreds of people.
+- P2 · **Who has looked at what** (*idea*): opening health data, phone numbers and the exact place is written into the log, and the team can see it.
+- P2 · **Agreements with those who do this already** (*idea*): Hungarian Red Cross, rescue dog and mountain rescue teams, police, the 116 000 line. Show it to them early and ask for one real exercise together; the field test can be this.
 - P3 · **Sightings without the app** (*idea*, also in the roadmap): by SMS or by phone, typed in by the team in one short form.
 - P3 · **Drone and camera pictures** (*idea*): many pictures at once, laid on the map by their place, looked through by volunteers at home; two people have to see each one. Any automatic hint only as a hint.
 - P3 · **A helper that writes the summary** (*idea*): from reports and chat, for the handover, with links to where each sentence comes from. Only if the operator switches it on, and never a decision.
