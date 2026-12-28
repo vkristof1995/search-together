@@ -13,6 +13,8 @@ data class Cell(val x: Int, val y: Int)
 @Serializable enum class Mode(val label: String, val radius: Double, val maxSpeed: Double) {
     foot("On foot", 8.0, 4.0), dog("With a dog", 15.0, 5.0), bike("By bike", 6.0, 9.0), car("By car", 6.0, 14.0);
 
+    /** Seconds between two positions when the battery has to last. Short enough that the strip stays whole. */
+    val pause get() = when (this) { foot, dog -> 10; bike -> 6; car -> 4 }
     /** The same in km/h, for people. */
     val limit get() = Math.round(maxSpeed * 3.6).toInt()
 }

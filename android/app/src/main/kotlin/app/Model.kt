@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.PowerManager
 import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -116,6 +117,19 @@ class Model(private val app: Application) {
     var fast by mutableStateOf<Int?>(null); private set
     private fun shown(r: Recorder?) { meters = r?.meters ?: meters; path = r?.path.orEmpty(); fast = r?.takeIf { it.fast }?.speed }
     private var lastUpload = 0L
+    /** The battery has to last: during a walk the position is measured, drawn and sent less often. */
+    var saving by mutableStateOf(false); private set
+    /** What the person has chosen for this walk. null: the phone decides, when it runs low or saves power itself. */
+    private var choice: Boolean?
+        get() = if (saved.contains("saving")) saved.getBoolean("saving", false) else null
+        set(on) = saved.edit().apply { if (on == null) remove("saving") else putBoolean("saving", on) }.apply()
+    fun save(on: Boolean) { choice = on; power() }
+    private fun power() {
+        val b = app.getSystemService(BatteryManager::class.java)
+        val low = app.getSystemService(PowerManager::class.java).isPowerSaveMode || (!b.isCharging && b.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) in 1..20)
+        val now = walk != null && (choice ?: low)
+        if (now != saving) { saving = now; Walking.now?.listen() }
+    }
     private var stream: Job? = null
     /** Searches whose team may send this person somewhere, and so sees roughly where they are. Remembered, because it goes on until it is turned off. */
     var ready by mutableStateOf(saved.getStringSet("duty", null).orEmpty().toSet()); private set
@@ -165,7 +179,7 @@ class Model(private val app: Application) {
             resumeWalk()
             scope.launch { for (p in fixes) take(p) } // one consumer, so the points stay in order
             scope.launch { while (true) { call(); delay(5000) } }
-            while (true) { sync(); tellTeam(); if (visible && (!fresh || (!online && caseId == null))) refresh(); delay(8000) }
+            while (true) { power(); sync(); tellTeam(); if (visible && (!fresh || (!online && caseId == null))) refresh(); delay(8000) }
         }
     }
 
@@ -487,7 +501,7 @@ class Model(private val app: Application) {
         sync()
         toast = if (waiting > 0) t("Thank you! Your track is on your phone and uploads once there is signal.") else t("Thank you! You searched {n} meters.", "n" to n)
     }
-    private fun stopped() { walk = null; recorder = null; shown(null); gpsProblem = null; runGps() }
+    private fun stopped() { choice = null; saving = false; walk = null; recorder = null; shown(null); gpsProblem = null; runGps() }
 
     /** Android allows this only while the app is on screen, or right after a button in a notification. */
     private fun startService() = try { app.startForegroundService(Intent(app, Walking::class.java)); true } catch (_: IllegalStateException) { if (visible) gpsProblem = t("Location access is blocked. Allow it in Settings."); false }
@@ -507,6 +521,9 @@ class Model(private val app: Application) {
     }
     private suspend fun take(p: Fix) {
         if (walk == null && duty.isEmpty()) return
+        power()
+        val w = walk; val last = position
+        if (saving && w != null && last != null && p.t - last.t < w.mode.pause * 1000 - 500 && (last.acc <= 40 || p.acc > 40)) return
         position = p
         gpsProblem = if (has(Manifest.permission.ACCESS_FINE_LOCATION)) null else t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.")
         launch { tellTeam() }
@@ -632,8 +649,9 @@ class Model(private val app: Application) {
         keep(way = if (order == null) way - id else way + (id to order))
     }
     private suspend fun sync() {
-        if (System.currentTimeMillis() - lastUpload >= walks.every - 2000) {
+        if (System.currentTimeMillis() - lastUpload >= maxOf(walks.every - 2000, if (saving) 58_000L else 0L)) {
             lastUpload = System.currentTimeMillis()
+            if (saving) Walking.now?.stay(10_000)
             val battery = app.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).takeIf { it in 0..100 }
             val result = withContext(Dispatchers.IO) { walks.upload(server, battery, who) }
             if (result is WalkStore.Outcome.SignedOut) try { me = get("/api/me"); remember() } catch (_: ApiError) {} // from another device

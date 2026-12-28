@@ -264,6 +264,14 @@ class CoreTest {
         assertTrue(n.unread.all == 3 && n.notices[0].status == "sent" && n.notices[0].pin == null && n.talks.isEmpty())
     }
 
+    @Test fun savingBatteryKeepsTheStripWhole() {
+        for (mode in Mode.entries) {
+            val r = Recorder(mode); val step = mode.maxSpeed * 0.95 * mode.pause / 111_195 // degrees north
+            for (i in 0 until 20) { val p = Fix(47.5 + i * step, 19.0, 10.0, i * mode.pause * 1000L); val cells = r.look(p)!!; assertEquals(i == 0, cells.isEmpty()); r.keep(p, cells) }
+            assertEquals(1, r.path.size)
+        }
+    }
+
     @Test fun aFastStretchIsOnTheRouteButNotSearched() {
         val r = Recorder(Mode.car)
         fun take(lat: Double, t: Double) = Fix(lat, 19.0, 5.0, t.toLong()).let { p -> r.look(p)?.let { r.keep(p, it) } }

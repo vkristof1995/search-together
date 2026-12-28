@@ -75,6 +75,17 @@ import SwiftUI
     private var measuring = false
     private var telling = false
     private var lastUpload = 0.0
+    /// The battery has to last: during a walk the position is measured, drawn and sent less often.
+    private(set) var saving = false
+    /// What the person has chosen for this walk. nil: the phone decides, when it runs low or saves power itself.
+    private var choice = UserDefaults.standard.object(forKey: "saving") as? Bool { didSet { UserDefaults.standard.set(choice, forKey: "saving") } }
+    func save(_ on: Bool) { choice = on; power() }
+    private func power() {
+        let d = UIDevice.current; d.isBatteryMonitoringEnabled = true
+        let low = ProcessInfo.processInfo.isLowPowerModeEnabled || (d.batteryState == .unplugged && d.batteryLevel >= 0 && d.batteryLevel <= 0.2)
+        let now = walk != nil && (choice ?? low)
+        if now != saving { saving = now; runGPS(again: true) }
+    }
     private var stream: Task<Void, Never>?
 
     enum Ask: Identifiable { case join, terms, register, start, signIn, reset(String); var id: String { "\(self)" } }
@@ -124,7 +135,7 @@ import SwiftUI
         Task { while true { await call(); try? await Task.sleep(for: .seconds(5)) } }
         Task {
             await resumeWalk()
-            while true { await sync(); await tellTeam(); if visible, !fresh || (!online && caseId == nil) { await refresh() }; try? await Task.sleep(for: .seconds(8)) }
+            while true { power(); await sync(); await tellTeam(); if visible, !fresh || (!online && caseId == nil) { await refresh() }; try? await Task.sleep(for: .seconds(8)) }
         }
     }
 
@@ -486,7 +497,7 @@ import SwiftUI
         await sync()
         toast = waiting > 0 ? t("Thank you! Your track is on your phone and uploads once there is signal.") : t("Thank you! You searched {n} meters.", ["n": n])
     }
-    private func stopped() { (walk, recorder, gpsProblem) = (nil, nil, nil); runGPS() }
+    private func stopped() { (walk, recorder, gpsProblem, choice, saving) = (nil, nil, nil, nil, false); runGPS(again: true) }
     /// The app was closed or the phone restarted during a walk: go on, and be honest about the gap.
     private func resumeWalk() async {
         defer { runGPS() }
@@ -500,6 +511,8 @@ import SwiftUI
     }
     private func take(_ p: Fix) async {
         guard walk != nil || !duty.isEmpty || measuring else { return }
+        power()
+        if saving, let walk, let last = position, p.t - last.t < walk.mode.pause * 1000 - 500, last.acc <= 40 || p.acc > 40 { return }
         position = p
         gpsProblem = walk != nil && gps.rough ? t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.") : nil
         Task { await tellTeam() }
@@ -554,7 +567,7 @@ import SwiftUI
     private func runGPS(again: Bool = false) {
         let need: GPS.Care? = walk != nil ? .walk : !way.isEmpty || measuring ? .way : ready.isEmpty ? nil : .wait
         guard again || need != gps.care else { return }
-        gps.run(need, driving: walk?.mode == .car || walk?.mode == .bike)
+        gps.run(need, driving: walk?.mode == .car || walk?.mode == .bike, saving: saving)
         if need == nil { (position, gpsProblem, told) = (nil, nil, [:]) }
     }
     /// Close enough to stand in a report or a message. Whoever only waits is known just roughly.
@@ -631,7 +644,7 @@ import SwiftUI
     func dismiss() async { await urgent.dismiss(who); await listen() }
     func forget() async { await walks.forget(who); await outbox.forget(who); left = false }
     private func sync() async {
-        if await nowMs() - lastUpload >= walks.every - 2000 {
+        if await nowMs() - lastUpload >= max(walks.every - 2000, saving ? 58_000 : 0) {
             lastUpload = nowMs()
             UIDevice.current.isBatteryMonitoringEnabled = true
             let level = UIDevice.current.batteryLevel
@@ -683,10 +696,10 @@ import SwiftUI
         guard [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus) else { return t("Location access is blocked. Allow it in Settings.") }
         return !rough ? nil : t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.")
     }
-    func run(_ care: Care?, driving: Bool = false) {
+    func run(_ care: Care?, driving: Bool = false, saving: Bool = false) {
         self.care = care
         guard let care else { manager.stopUpdatingLocation(); manager.allowsBackgroundLocationUpdates = false; return }
-        manager.desiredAccuracy = switch care { case .walk: kCLLocationAccuracyBest; case .way: kCLLocationAccuracyNearestTenMeters; case .wait: kCLLocationAccuracyKilometer }
+        manager.desiredAccuracy = switch care { case .walk: saving ? kCLLocationAccuracyNearestTenMeters : kCLLocationAccuracyBest; case .way: kCLLocationAccuracyNearestTenMeters; case .wait: kCLLocationAccuracyKilometer }
         manager.allowsBackgroundLocationUpdates = true
         manager.activityType = driving ? .automotiveNavigation : .fitness
         manager.showsBackgroundLocationIndicator = true

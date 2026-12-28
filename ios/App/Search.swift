@@ -464,13 +464,19 @@ struct Search: View {
                     } message: { Text(t("Your location disappears from the map, the covered strip stays.")) }
             }
             if model.gpsProblem == nil { TimelineView(.periodic(from: .now, by: 5)) { _ in signal } }
+            Toggle(isOn: Binding { model.saving } set: { model.save($0) }) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(t("Save battery"), systemImage: "battery.25percent").font(.subheadline)
+                    if model.saving { Text(t("The position is measured and sent less often. It helps most to turn the screen off: recording goes on.")).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                }
+            }
             if model.gap > 1 { Text(t("Recording was interrupted for {n} min. That part is not on the map.", ["n": model.gap])).font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         }
     }
     /// Nobody may believe that ground was searched when nothing was recorded.
     @ViewBuilder private var signal: some View {
         if let at = model.position {
-            if nowMs() - at.t > 25_000 { Text(t("No GPS signal. Move out under the open sky.")).font(.footnote).foregroundStyle(.red) }
+            if nowMs() - at.t > (model.saving ? 45_000 : 25_000) { Text(t("No GPS signal. Move out under the open sky.")).font(.footnote).foregroundStyle(.red) }
             else if at.acc > 40 { Text(t("Weak GPS (±{acc} m), this doesn’t count as searched", ["acc": Int(at.acc)])).font(.footnote).foregroundStyle(.red) }
             else if let r = model.recorder, r.fast {
                 HStack(spacing: 12) {

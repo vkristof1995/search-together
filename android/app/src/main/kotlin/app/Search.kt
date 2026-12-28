@@ -516,7 +516,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     val at = model.position
     // Nobody may believe that ground was searched when nothing was recorded.
     if (model.gpsProblem == null) if (at == null) Hint(t("Looking for GPS signal…"))
-        else if (walk.started + seconds * 1000 - at.t > 25_000) Text(t("No GPS signal. Move out under the open sky."), color = MaterialTheme.colorScheme.error)
+        else if (walk.started + seconds * 1000 - at.t > if (model.saving) 45_000 else 25_000) Text(t("No GPS signal. Move out under the open sky."), color = MaterialTheme.colorScheme.error)
         else if (at.acc > 40) Text(t("Weak GPS (±{acc} m), this doesn’t count as searched", "acc" to at.acc.toInt()), color = MaterialTheme.colorScheme.error)
         else if (model.fast != null) Surface(Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), Color(0xFFFFB300), Color.Black) {
             Row(Modifier.padding(12.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -525,6 +525,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             }
         }
         else Hint(t("Your walk is recorded even when the screen is off.") + " " + t("It counts as searched up to {n} km/h.", "n" to walk.mode.limit))
+    Toggle(t("Save battery"), model.saving, if (model.saving) t("The position is measured and sent less often. It helps most to turn the screen off: recording goes on.") else null) { model.save(it) }
     if (model.gap > 1) Text(t("Recording was interrupted for {n} min. That part is not on the map.", "n" to model.gap), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     if (asking) Confirm(t("Finish searching?"), t("Your location disappears from the map, the covered strip stays."), t("Finish"), close = { asking = false }) { model.launch { finish() } }
 }

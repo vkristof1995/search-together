@@ -40,27 +40,43 @@ class Walking : Service(), LocationListener {
         if (Build.VERSION.SDK_INT >= 31) note.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(1, note.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(1, note.build())
-            gps.removeUpdates(this)
-            val exact = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED; val every = when (care) { Model.Care.WAIT -> 290_000L; Model.Care.WAY -> 5000L; else -> 1000L }
-            if (walk || exact || Build.VERSION.SDK_INT >= 31) gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, every, 0f, this, Looper.getMainLooper())
-            if (!walk && LocationManager.NETWORK_PROVIDER in gps.allProviders) gps.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, maxOf(every, 60_000), 0f, this, Looper.getMainLooper()) // for somebody indoors
+            follow()
         } catch (_: SecurityException) { // the permission was taken away, or the system restarted us in the background
             model.gpsProblem = t("Location access is blocked. Allow it in Settings."); model.serviceEnded()
             stopSelf()
             return START_NOT_STICKY
         }
         if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) onProviderDisabled(LocationManager.GPS_PROVIDER)
-        awake?.release()
-        awake = if (walk) lock().apply { acquire() } else null
+        hold()
         return START_STICKY
     }
+    @SuppressLint("MissingPermission")
+    private fun follow() {
+        val care = model.care; val walk = care == Model.Care.WALK || care == null
+        gps.removeUpdates(this)
+        val exact = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED; val every = when (care) { Model.Care.WAIT -> 290_000L; Model.Care.WAY -> 5000L; else -> if (model.saving) (model.walk?.mode?.pause ?: 10) * 1000L else 1000L }
+        if (walk || exact || Build.VERSION.SDK_INT >= 31) gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, every, 0f, this, Looper.getMainLooper())
+        if (!walk && LocationManager.NETWORK_PROVIDER in gps.allProviders) gps.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, maxOf(every, 60_000), 0f, this, Looper.getMainLooper()) // for somebody indoors
+    }
+    /** Between two positions the phone may sleep when it saves battery. The system wakes it for the next one. */
+    @SuppressLint("WakelockTimeout") // released in onDestroy
+    private fun hold() {
+        awake?.release()
+        awake = if ((model.care ?: Model.Care.WALK) == Model.Care.WALK && !model.saving) lock().apply { acquire() } else null
+    }
+    /** Keeps the phone awake for a moment. */
+    fun stay(ms: Long) = lock().acquire(ms)
+    /** The battery began or no longer has to last. */
+    fun listen() { try { follow(); hold() } catch (_: SecurityException) {} }
+    companion object { var now: Walking? = null; private set }
+    override fun onCreate() { super.onCreate(); now = this }
     private fun lock() = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "searchtogether:walk")
-    override fun onDestroy() { gps.removeUpdates(this); awake?.release(); awake = null; super.onDestroy() }
+    override fun onDestroy() { now = null; gps.removeUpdates(this); awake?.release(); awake = null; super.onDestroy() }
 
     private var exact = 0L
     override fun onLocationChanged(l: Location) {
         if (l.provider == LocationManager.GPS_PROVIDER) exact = l.time else if (l.time - exact < 3 * 60_000) return // the network only guesses
-        if (awake == null) lock().acquire(10_000) // long enough to send it
+        if (awake == null) stay(if (model.saving) 1500 else 10_000) // long enough to keep it, or to send it
         if (l.hasAccuracy()) model.fixes.trySend(Fix(l.latitude, l.longitude, l.accuracy.roundToInt().toDouble(), l.time))
     }
     override fun onProviderDisabled(provider: String) { if (provider == LocationManager.GPS_PROVIDER && (model.care != Model.Care.WAIT || !LocationManagerCompat.isLocationEnabled(gps))) model.gpsProblem = t("Location is off on this phone. Turn it on in Settings.") }

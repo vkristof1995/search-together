@@ -292,6 +292,8 @@
   "By car": "Autóval",
   "up to {n} km/h": "{n} km/h-ig",
   "If you go faster, only your route is recorded. The ground does not count as searched, because nobody sees enough at that speed.": "Ha gyorsabban mész, csak az utadat rögzíti. A terület nem számít átnézettnek, mert olyan tempónál nem látni eleget.",
+  "Save battery": "Akkukímélő mód",
+  "The position is measured and sent less often. It helps most to turn the screen off: recording goes on.": "Ritkábban méri és küldi a helyzeted. A legtöbbet az segít, ha kikapcsolod a képernyőt: a rögzítés megy tovább.",
   "Too fast: {n} km/h": "Túl gyors: {n} km/h",
   "Above {n} km/h the ground does not count as searched.": "{n} km/h felett a terület nem számít átnézettnek.",
   "It counts as searched up to {n} km/h.": "{n} km/h-ig számít átnézettnek.",

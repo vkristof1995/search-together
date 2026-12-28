@@ -64,6 +64,15 @@ private func fix(_ i: Int) -> Fix { Fix(lat: 47.5 + Double(i) * 1e-4, lng: 19, a
     #expect(await store.current == nil)
 }
 
+@Test func savingBatteryKeepsTheStripWhole() {
+    for mode in Mode.allCases {
+        var r = Recorder(mode: mode)
+        let step = mode.maxSpeed * 0.95 * mode.pause / 111_195 // degrees north
+        for i in 0..<20 { #expect(r.take(Fix(lat: 47.5 + Double(i) * step, lng: 19, acc: 10, t: Double(i) * mode.pause * 1000))?.isEmpty == (i == 0)) }
+        #expect(r.path.count == 1)
+    }
+}
+
 @Test func thinsPoints() {
     var r = Recorder(mode: .foot)
     #expect(r.take(Fix(lat: 47.5, lng: 19, acc: 5, t: 0)) == [])

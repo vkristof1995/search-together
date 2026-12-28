@@ -10,6 +10,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
+- **Own details on a person**: any number of name and value pairs, each with an optional photo, for example a licence plate with a picture of the car. What they are about is not limited. Each can be kept to the team. Never on the public card or for somebody who has not signed in. *Server and web are asked for; the apps are being written.*
 - **Found alive, or not: the apps.** *Server and web are done; the same screens are missing in iOS and Android.* Whoever reports "I found them" can say alive, not alive, or not sure; only the team learns it, and no notification ever tells it.
   - *Alive*: everybody who helped gets a notification, and the app shows a thank-you with numbers: how far they walked, how far everybody walked together, hours, helpers, area, and who walked how much. Anonymous helpers stay anonymous.
   - *Not alive*: the team is asked first whether the family has been told in person. Everybody else only learns, in the same neutral words as for "closed without a reason", that the search has ended. No numbers, no celebration, not in the public counter. Only the team sees the outcome.
@@ -43,6 +44,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- Battery saver during a walk (both apps): a switch, and by itself at 20% or when the phone saves power. The position is measured every 4 to 10 seconds and sent about once a minute; the searched strip stays whole. *How much longer a real phone lasts was not measured yet.*
 - Found alive or not: only the team learns it, closing asks first whether the family knows, and after good news everybody who helped sees what they did together
 - During a walk the map goes along with you, and returns by itself 15 seconds after you looked elsewhere (both apps and the web)
 - Your whole route is drawn during a walk. Above the speed limit of the way you search the app says that the ground does not count as searched (both apps and the web)
