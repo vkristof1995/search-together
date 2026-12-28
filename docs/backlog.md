@@ -1,52 +1,98 @@
 # Backlog
 
-What was asked for and is not finished. Whoever finishes something moves it to **Done** with the commit. Order = order of work. Everything goes into iOS, Android and, where it makes sense, the web.
+What was asked for and is not finished. **Order = order of work: take the first open item.** Whoever finishes something moves it to **Done**. New wishes are written here at once; what is running is finished first.
 
 **All platforms stay in step, always.** A fix or a feature is finished when both apps have it, and the web if it has that screen, in the same change. If somebody can only build one of them, the pull request says what the others still need and it goes to the top of this list. `npm test` compares the texts of the two apps and fails when only one of them got something new.
 
-## In progress
+## What counts most
 
-- **Crash on iPhone** when a page opens (TestFlight report, 2026-12-28): UIKit fails while it puts a sheet on the screen (`addKeyboardLayoutGuideIfNeeded`). Not reproduced by quick switching of pages and searches; a notification opened from the list of searches now waits for its sheet to close. Needed: what was tapped.
-- **A much better page for whatever is tapped on the map,** with more data: a request, a report, a task, a zone, an offer of help, a searcher. Who, when, how far, what has happened to it, who is on it, photo, a small map, what is nearby, route there, share. The same order on every kind and platform.
-- **Anybody can ask for something, not only the team,** and anybody can take it (server, web, both apps). No approval. At most 2 open requests for one person, gone after 6 hours. Only people nearby get a push; everybody else sees it among the tasks. What the team asks for comes first, the others say "a searcher asks". The team can take one over or delete it, and can turn the whole thing off in a search. Whoever asked sees no phone number and no exact place of those who come; they write to each other in the app. SOS stays a thing of its own.
-- **Photos and videos with a report:** several of them in one report, from the camera or the gallery, on iOS, Android and the web. Today a report takes one photo. Uploads must survive weak signal, places and other hidden data are removed from the files, and the server limits size and length.
-- **No checkboxes in the apps,** also not on tablets: switches. Checkboxes are for the web.
-- **Filter by a place.** A rectangle, a circle or a drawn outline on the map: only what is inside is shown, for example every searcher in it. Together with the other filters.
-- **Every filter works on the lists too,** not only on the map: searchers, reports, tasks, requests, offers. The list says that it is filtered, with one tap to show everything. Waiting calls for help are never hidden.
+Every item is measured by these, in this order:
+
+1. **It works.** No crash, no lost report, no dead button, also with weak signal, a full search and an old phone.
+2. **The most important things are the easiest and quickest:** start to search, report something, call for help, answer a request; for the team: see what waits, decide it, send somebody. Every minute counts, and people use this cold, tired and with one hand.
+3. **Everybody sees what matters to them now, and nothing else.** A searcher: where to go, what to look for, what is dangerous. The team: what needs a decision, who needs help, where nobody has searched.
+4. **Finding and filtering is quick,** with 300 people and 700 things on the map too.
+5. **Simpler with every change.** One way to do one thing, one word for one thing. Before adding a button, look for one to remove.
+
+How to check a screen: count the taps from opening the app; can it be used with the thumb of one hand; does a new user know what to press without reading; what happens without signal; what happens with 300 of them (the crowd test); large text, VoiceOver and TalkBack.
+
+## 1. Reliability
+
+- **Crash on iPhone when a page opens** (TestFlight report of 2026-12-28, iOS 27.2.1, 36 seconds after the start, after a tap). UIKit fails while it puts a sheet on the screen: `UIWindow addKeyboardLayoutGuideIfNeeded` → `UIKeyboardLayoutGuide constrainToReference` → `NSLayoutConstraint _setActive`. **Not reproduced and not proven fixed.**
+   - Tried without a crash: about 250 quick switches of pages and searches by links on iPhone and iPad simulators; a notification opened from the list of searches; random taps with a UI test.
+   - Changed as a precaution: a notification opened from the list of searches waits until its sheet is gone (`Center.swift`).
+   - Next: ask what was tapped; try the camera, which only a real phone has (`Camera` is shown in a `.sheet` from the report and full screen from the chat), another keyboard than Apple's, a tap on a push notification while a page is open, and coming back from the background.
+   - `App.swift` swaps `Home` and `Search` as the root view, and `Search.swift` hangs about ten `.sheet` modifiers on one view. One enum for everything that can be open (one sheet at a time) would make two pages opening at once impossible, and is simpler too.
+- **Know about crashes without being told.** Look at the TestFlight reports after every test build. Crash reports in the apps are built in but switched off, see "Crash reports" below.
+- **An automatic walk through the main paths before every test build,** on iPhone, iPad, Android phone and tablet: open a search, start, report with a photo, SOS and cancel it, answer a request, filter, find, chat, close every page. It fails on a crash or a dead button. Today this is done by hand, and only partly. `tools/e2e.mjs` does it for the web; its map filter step has to follow the new layout (the filter panel is folded at first, the legend row is new).
+- **Seen in code or tests only, not yet by eye:** the line "Join to see the searchers and reports" on all three; an opened marker that the filter hides, by tapping in the apps; "delete all they wrote"; the mute form and the rules page on iPhone; the list scroll fix on Android.
 - **The red bar of a call for help covers the newest message** in the chat on Android.
-- **Searched ground hardly shows on a green forest** in the light map: walked once it is a pale green on pale green. Another colour or an outline, on all platforms alike.
-- **Nobody needs approval to search or help.** That is so with the default settings already; only a protected search asks. "Asking to join" must not show up anywhere else, also not from before the settings were changed.
-- **Approval is for moderators.** Whoever offers help can apply as a moderator; one tap of the team accepts it. With a short description of what a moderator does. Server first, then the web and both apps.
-- **Side panels can be folded away.** On the web both the chat and the panel on the left; the choice is remembered. Then the panel on the left in the apps on tablets too (the chat can be hidden there already).
-- **Announcements in plain sight.** They were only in the menu behind the gear. Now a button beside "New task" on the first screen of the team, in both apps; the web comes next.
-- **Markers are not grouped at first.** That is the default everywhere; the apps forget an older choice once.
-- **Moderation in the apps:** muting, deleting all somebody wrote, rules of the chat and the reports, a pinned message, several reports at once, merging similar ones.
+- **Web in Safari:** the page used much processor and graphics power. The endless animation on every live searcher is gone; to be measured in Safari with the crowd test. Whether the service worker registers in Safari is not checked either.
+- **A call for help is expensive in a very big search.** Telling everybody takes the server 0.3 to 0.5 ms for each person, all at once, so with 3000 people everything else waits for a second or more. Check the rights of the whole group together, or do it in small parts.
+- **On real phones:** a long recording with the screen off, also by car; Xiaomi, Huawei, Samsung and other makers that stop apps in the background; answering a request from a notification; drawing an area with hundreds of markers (it stuttered, both apps have a fix that nobody has confirmed yet); a foldable.
+
+## 2. The main things, quicker and easier
+
+- **Walk through the five main paths on every platform and shorten them** (proposal for the targets: start to search in 1 tap from the open search, SOS in 2 taps with a chance to take it back, a report in 3 taps without typing, an answer to a request in 1 tap also from the notification, a found person in 2 taps). Write the number of taps before and after into the pull request.
+- **A much better page for whatever is tapped on the map,** with more data: a request, a report, a task, a zone, an offer of help, a searcher. The same order for every kind and on every platform:
+   1. what it is, its state, how old it is, who it is from
+   2. how far it is from me, a small map, "Take me there"
+   3. the one or two things that can be done now, as big buttons (confirm, take it, send somebody, write, call)
+   4. photos and videos, the text, the own data fields
+   5. who is on it or was asked, and what each of them answered
+   6. what has happened to it, by whom and when (the server has to keep this: today only the log has it, without the id of the report)
+   7. what is nearby: searchers, reports, tasks, searched ground
+   8. share, edit, delete
+- **Photos and videos with a report:** several of them in one report, from the camera or the gallery, on iOS, Android and the web. Today a report takes one photo (`/api/photos`: JPG, PNG or WebP up to 6 MB, one `photo` for each report). Uploads must survive weak signal: the report goes first, the files follow by themselves. Places and other hidden data are removed from the files, and the server limits size and length.
 - **One request for several things.** At "What is needed there?" more than one chip can be chosen (dog and drone and transport), each with how many people. It is sent as one request.
    - One person may only be able to do one of them, another person another. The dispatcher puts the people together: for each thing the nearest who offer it, nobody asked twice at once, and it goes on asking for what is still missing. The card shows for each thing how many are found.
    - Whoever is asked sees what they are asked for, and what else is needed there.
    - **Own kinds:** the team can type a new kind. Once added, it is a chip from then on wherever these chips are: requests, offers of help, search and map filter.
    - Server first, then the web and both apps.
-- **Filter the map with checkboxes that are always in sight on a big screen**: on the web and on tablets the kinds and their states stand beside the map as checkboxes, without opening the layers menu first. It can be folded away, and the phone remembers that. On a narrow screen the menu stays. *On tablets in both apps; the web comes next.*
-- **Drawing an area stutters when there are hundreds of markers**: dragging the slider of a circle or rectangle, its corners, or the whole area. It has to follow the finger. Both apps have it; the web draws only the outline anyway, to be tried on a phone.
-1. **Guide**: a very short introduction for searchers at first use, and a hands-on one for the team that opens each function. Both can be opened again. The team's one is also the description of what a moderator does. *In both apps; the web comes later.*
+- **Anybody can ask for something, not only the team,** and anybody can take it (server, web, both apps). No approval. At most 2 open requests for one person, gone after 6 hours. Only people nearby get a push; everybody else sees it among the tasks. What the team asks for comes first, the others say "a searcher asks". The team can take one over or delete it, and can turn the whole thing off in a search. Whoever asked sees no phone number and no exact place of those who come; they write to each other in the app. SOS stays a thing of its own.
+- **Nobody needs approval to search or help.** That is so with the default settings already; only a protected search asks. "Asking to join" must not show up anywhere else, also not from before the settings were changed.
+- **Apply as a moderator** when offering help, with a short description of what a moderator does. This is the only thing that needs approval: one tap of the team accepts it, without a link. The team can take rights away too. Moderators may accept too; an admin can only be changed by an admin. Server first.
 
-## Next
+## 3. Filtering and finding
 
-- **Zones, later**: call the volunteers inside a circle, no signal here, a time from when to when a zone counts, and for disasters flood, fire, evacuation and places to work, together with the map layers of the team.
-- **New promo video: on hold** until the apps have been tidied up, because much will still change. The old one shows neither the apps nor what is new. Screen recordings of the iOS app and of the control centre on the web, cut together; recorded only after the three items above, so that it is not out of date at once.
-- **A call for help is expensive in a very big search.** Telling everybody takes the server 0.3 to 0.5 ms for each person, all at once, so with 3000 people everything else waits for a second or more. Check the rights of the whole group together, or do it in small parts.
-2. **Moderation against noise.** The point gets lost when everybody writes and reports. The team can mute one person (chat and reports separately, for a time), delete all they wrote, slow the chat down or let only the team write, pin messages, limit reports per person, merge and bulk-handle similar reports. Calls for help and "found" always get through to the team. *On the server and the web; the apps come next (`docs/api.md`, "Against noise").*
-3. **Apply as moderator** when offering help. One tap of the team accepts it, without a link. The team can take rights away too. Moderators may accept too; an admin can only be changed by an admin.
-4. **Super admin** (today: operator). Must never need a developer: search and ban people on the whole site, sign them out, delete profiles and content, reset passwords, manage every search, complaints, announcements for everybody, settings, backups, server state, and a log of all this that cannot be edited.
-5. **Map layers from the team**: upload (GeoJSON, KML, GPX) or draw, for example where the flood is. Admins choose the colour, who sees it, and whether it always shows, can be hidden, or is off at first.
-6. **Crash reports through Firebase**, with consent under the GDPR. No usage analytics.
+There already, on all three: filter by kind and state, by a drawn area (rectangle, circle, outline), the lists follow the filter and say how much it hides, a search over everything, the legend that is a filter too on big screens, an opened marker shows even if the filter hides it.
+
+- **The filter on a phone** has no quick way yet: the legend is only on big screens. Proposal: a row of the same signs that slides sideways under the search field, and folds away.
+- **Ready-made filters, one tap** (proposal). For the team: "Waits for a decision", "Nobody took it yet", "No signal for 30 minutes", "New in the last hour". For searchers: "Near me", "Mine", "Only what is dangerous".
+- **Filter by time:** the last hour, today, since I last looked (proposal).
+- **Search and filter are one thing.** What is typed in the search field narrows the map and the lists too, together with the kinds and the area; one button clears all of it (proposal).
+- **Own filters can be saved** with a name by the team, and shared with the other members of the team (proposal).
+- **Searched ground hardly shows on a green forest** in the light map: walked once it is a pale green on pale green. Another colour or an outline, on all platforms alike.
+
+## 4. What matters now, to whom
+
+- **The first screen of a searcher** answers four questions without scrolling: who are we looking for (photo, clothes, last seen), where should I go, what is new from the team, is there danger nearby (proposal; today the details page lists everything one after the other).
+- **The first screen of the team** is one list of what needs a decision, the most urgent first, and each line can be decided there: calls for help, "found", reports to check, requests nobody took, searchers without signal. Today these are four counters that open lists.
+- **Notifications by weight.** With 150 searchers the list fills with "no signal for half an hour, are they all right?", one line for each person. Put the same kind together ("6 people have not sent a signal"), show what is urgent first, and let what is settled disappear.
+- **Where nobody has searched yet** is shown to the team by itself, with a suggestion for the next area (proposal).
+- **Moderation against noise, what is left:** both apps have muting, deleting all somebody wrote, the rules of the chat and the reports, a pinned message, several reports at once and merging similar ones; to be checked on all of them against `docs/api.md`, "Against noise". Calls for help and "found" always get through to the team.
+
+## 5. Simpler
+
+- **Go through every screen and take things out.** For each button: who presses it, how often, is there another way to the same thing. Keep one way. Write the list of what was removed here.
+- **One word for one thing,** in the texts of all platforms (`shared/texts/hu.json`): task, request, report, offer, announcement, SOS. "Help" was used for too many of them.
+- **The panel of the team on a phone covers more than half of the map** when it opens. Proposal: the four counters become one row of chips.
+- **The code too:** `Search.swift`, `Search.kt` and `views.js` have grown large. Cut them along the screens while working on them, not in one big change.
+- **Guide:** a very short introduction for searchers and a hands-on one for the team is in both apps; the web has none yet. If a screen needs explaining, first make the screen simpler.
+
+## 6. Bigger things, after the above
+
+- **Super admin** (today: operator). Must never need a developer: search and ban people on the whole site, sign them out, delete profiles and content, reset passwords, manage every search, complaints, announcements for everybody, settings, backups, server state, and a log of all this that cannot be edited.
+- **Map layers from the team:** upload (GeoJSON, KML, GPX) or draw, for example where the flood is. Admins choose the colour, who sees it, and whether it always shows, can be hidden, or is off at first.
+- **Zones, later:** call the volunteers inside a circle, no signal here, a time from when to when a zone counts, and for disasters flood, fire, evacuation and places to work, together with the map layers of the team.
+- **Crash reports through Firebase**, with consent under the GDPR. No usage analytics.
    - Nothing is sent, and no Firebase identifier is made, before the person says yes. Not ticked in advance, and it can be changed later in the profile.
    - It was asked whether crash reports can be compulsory. Consent that is forced is not valid, and Crashlytics stores an identifier on the phone, so the plan is to ask for it too. Apple and Google Play collect crashes by the choice made in the phone's own settings, which needs nothing from us.
    - Never in them: names, places, texts, anything about the missing person.
    - The privacy notice and the store forms have to say the same. A lawyer should read it before a public release.
    - Must stay optional for whoever runs their own server.
    - *Built into both apps, but switched off in every build until the privacy notice tells about it (`TELEMETRY` build settings).*
-7. **Links that open the app** (iOS universal links, Android app links). A shared search, an invitation, a password reset or a notification opens the right page in the app if it is installed, otherwise the web page, as today.
+- **Links that open the app** (iOS universal links, Android app links). A shared search, an invitation, a password reset or a notification opens the right page in the app if it is installed, otherwise the web page, as today.
    - Server: `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json`, with the app ids from settings, so that every operator can use their own build.
    - Apps: the address of the server as an associated domain and a verified intent filter, both from the build setting. The paths `/s/…` and `/join/…` are understood already.
    - Needs the final public domain on the normal https port: Apple fetches the file from there, so it can't be tried on the private test address.
@@ -59,10 +105,16 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 - Sign in with Apple and Google. Needs the server side first.
 - Google Maps on Android. Needs billing on the Google project.
 - Reporting and blocking people, which the stores require (part of moderation and super admin).
-- To try on real phones: long recording with the screen off, answering a request from a notification, foldables.
+- **New promo video: on hold** until the apps have been tidied up, because much will still change. The old one shows neither the apps nor what is new. Screen recordings of the iOS app and of the control centre on the web, cut together; recorded only after parts 1 to 5, so that it is not out of date at once.
 
 ## Done
 
+- **Filter by a place:** a rectangle, a circle or a drawn outline; the map and every list show only what is inside.
+- **Every filter works on the lists too,** with a line that says how much is hidden and one tap to show everything.
+- **Switches instead of checkboxes in the apps;** checkboxes only on the web, always in sight there on a big screen, and foldable.
+- **Side panels can be folded away** on the web and on tablets; the choice is remembered.
+- **Announcement button** on the first screen of the team, on all three.
+- **Markers are not grouped at first,** everywhere.
 - **Always-there filter buttons that are the legend too, on big screens** (web, iPad, Android tablets): a row of icon buttons at the bottom of the map, one for each kind of thing, in its colour when it shows and grey when it does not. Names and numbers stand under them and can be hidden. The panel with every detail stays behind the layers button.
 - **The search field stands over the map, at the top, in the navigation bar on iOS,** not in the side panel; on phones too (web, both apps). So: panel on the left, chat on the right, search above, legend below.
 - **Say why the map is empty for who has not joined.** A visitor reads "110 searching now" but gets no searchers, reports or requests from the server, so the map looks broken. Say on the page and on the map that they show after joining or signing in, with a button for it. The web first, then both apps the same way.
