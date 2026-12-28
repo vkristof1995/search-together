@@ -40,12 +40,12 @@ export class Zip {
 export function collect(db, cid) {
   const rows = (table, order = 't') => db.all(`SELECT * FROM ${table} WHERE case_id=? ORDER BY ${order}`, cid).map(({ case_id, ...r }) => r);
   const d = {
-    case: db.get('SELECT * FROM cases WHERE id=?', cid), roles: rows('roles', 'role'), reports: rows('pins'), messages: rows('messages'), offers: rows('offers'), needs: rows('needs'), requests: rows('orders'),
+    case: db.get('SELECT * FROM cases WHERE id=?', cid), roles: rows('roles', 'role'), reports: rows('pins'), messages: rows('messages'), private_messages: rows('direct'), offers: rows('offers'), needs: rows('needs'), requests: rows('orders'),
     areas: rows('areas'), grounds: rows('grounds'), tasks: rows('tasks'), contacts: rows('resources'), log: rows('log', 'id'),
     tracks: rows('sessions', 'started').map((s) => ({ ...s, points: db.all('SELECT t,lat,lng,acc FROM points WHERE session_id=? ORDER BY t', s.id) })),
     covered_cells: db.all('SELECT x,y,passes,t FROM cells WHERE case_id=?', cid),
   };
-  const ids = new Set([...d.roles, ...d.reports, ...d.messages, ...d.offers, ...d.needs, ...d.requests, ...d.areas, ...d.grounds, ...d.tasks, ...d.log, ...d.tracks].flatMap((r) => [r.user_id, r.target_id]).filter(Boolean));
+  const ids = new Set([...d.roles, ...d.reports, ...d.messages, ...d.private_messages, ...d.offers, ...d.needs, ...d.requests, ...d.areas, ...d.grounds, ...d.tasks, ...d.log, ...d.tracks].flatMap((r) => [r.user_id, r.target_id, r.with_id]).filter(Boolean));
   d.people = [...ids].map((u) => db.get('SELECT id,name,phone FROM people WHERE id=?', u)).filter(Boolean);
   return d;
 }
@@ -72,6 +72,7 @@ ${table(t('Offers of help'), d.offers, [(r) => time(r.t), (r) => who(r.user_id),
 ${table(t('Needed by the team'), d.needs, [(r) => time(r.t), (r) => t(r.kind), (r) => r.text, (r) => r.status, place, (r) => d.requests.filter((o) => o.need_id === r.id).map((o) => `${who(o.user_id)}: ${o.status}`).join('\n')])}
 ${table(t('Contacts'), d.contacts, [(r) => r.title, (r) => r.value])}
 ${table(t('Chat'), d.messages, [(r) => time(r.t), (r) => who(r.user_id), (r) => (r.staff ? `(${t('Team')}) ` : '') + r.text, place, (r) => pic(r.photo)])}
+${table(t('Private messages'), d.private_messages, [(r) => time(r.t), (r) => (r.team ? `${who(r.user_id)} (${t('Team')}) → ${who(r.with_id)}` : who(r.user_id)), (r) => r.text])}
 ${table(t('Log'), d.log, [(r) => time(r.t), (r) => who(r.user_id), (r) => t(r.text, { detail: r.detail }), (r) => who(r.target_id)])}
 </html>`;
 }

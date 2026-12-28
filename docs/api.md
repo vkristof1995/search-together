@@ -128,6 +128,17 @@ A request can be answered from the notification, without opening the app: `PATCH
 - iOS: `aps.category`, with `case` and `order` beside `url`. The app registers the three categories. None of the buttons needs to open the app.
 - Android: only a notification made by the app can have buttons. An app that can do it says `actions: true` in `POST /api/me/push`, and then gets such a request as data only: `{ url, title, body, tag, case, order, category }`. Everything else still arrives as before.
 
+## Private messages, read times, notification centre
+
+The whole team is on one side, one helper on the other. Nobody else ever sees it, and it is deleted when the search ends.
+
+- `GET /api/cases/:id`: `direct: [{ id, with, name, avatar, mine, team, author, text, t }]`, oldest first. `with`: the conversation, which is the helper; `team`: written by the team. The team gets all of them, a helper their own. `can.direct`: I may write to the team, because I offered help, was asked, or was written to; it does not depend on `can.chat`. For the team, `with` is also on every offer and every `needs[].people` entry.
+- `POST /api/cases/:id/direct` `{ with?, text, once, late }` → `{ id }`; a helper needs no `with`. `DELETE …/direct/:id`: my own, the team any. Events `direct` (one message) and `undirect` `{ id }`.
+- Its notification has `case`, `with` and the category `reply`. Android gets it as data only after `reply: true` in `POST /api/me/push`.
+- `read: { chat, staff, <with>: t }` in `GET /api/cases/:id`: up to when I have read what. `POST /api/cases/:id/read` `{ with, t }`; it never goes back. Event `read` `{ with, t }` on my other devices.
+- `GET /api/me/notices?lang=hu` → `{ notices: [{ id, case, case_name, topic, title, text, t, read, urgent, order?, status?, pin? }], talks: [{ case, case_name, with, name, avatar, team, text, t, unread }], unread: { notices, messages } }`. The last 100 of the last 30 days, also without a device for notifications, following the same topics and rights. `status` of a request: `sent` (can be answered), `accepted`, `declined`, `missed`, `done` or `gone`. `unread.messages` counts private messages only.
+- `POST /api/me/notices/read` `{ until }`. Event `notice` `{}`: something changed, fetch the list again after a random 0 to 3 seconds, because many phones get it in the same moment.
+
 Photos: `POST /api/photos` with the raw JPEG as body → `{ photo }`, shown at `/photos/:photo`. **Before uploading, shrink to 1600 px, re-encode, and remove the metadata**, which can contain the place.
 
 ## Live updates

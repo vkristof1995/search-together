@@ -87,6 +87,21 @@ CREATE TABLE IF NOT EXISTS messages(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
   staff INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, photo TEXT, lat REAL, lng REAL, t INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS messages_case ON messages(case_id, t);
+-- Between the team and one helper (with_id). team: written by the team's side. Nobody else ever sees these.
+CREATE TABLE IF NOT EXISTS direct(
+  id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, with_id TEXT NOT NULL REFERENCES users(id),
+  user_id TEXT NOT NULL REFERENCES users(id), team INTEGER NOT NULL, text TEXT NOT NULL, t INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS direct_case ON direct(case_id, with_id, t);
+CREATE INDEX IF NOT EXISTS direct_with ON direct(with_id);
+-- Up to when somebody has read what. what: chat, staff, or the helper a private conversation is with.
+CREATE TABLE IF NOT EXISTS reads(
+  user_id TEXT NOT NULL REFERENCES users(id), case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, what TEXT NOT NULL, t INTEGER NOT NULL, PRIMARY KEY(user_id, case_id, what));
+-- What somebody was notified of, also without a device for it. The text is put together when it is read, in the reader's language.
+CREATE TABLE IF NOT EXISTS notices(
+  id INTEGER PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  topic TEXT NOT NULL, tag TEXT, text TEXT NOT NULL, params TEXT NOT NULL, urgent INTEGER NOT NULL, order_id TEXT, t INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS notices_user ON notices(user_id, id);
+CREATE INDEX IF NOT EXISTS notices_tag ON notices(case_id, tag, user_id);
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
   target_id TEXT REFERENCES users(id), text TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', t INTEGER NOT NULL);

@@ -43,7 +43,7 @@ function webSender(jwk, contact) {
 }
 
 // The answers offered under a notification: the apps register them by this name.
-const categoryOf = (m) => m.choices.map((x) => x.status).join('-');
+const categoryOf = (m) => (m.with ? 'reply' : m.choices.map((x) => x.status).join('-'));
 
 function appleSender({ key, keyId, team, topic }) {
   const links = new Map();
@@ -68,7 +68,7 @@ function appleSender({ key, keyId, team, topic }) {
       r.setTimeout(TIMEOUT, () => r.destroy(new Error('Apple did not answer')));
       r.on('response', (h) => { status = h[':status']; }).on('data', (d) => { body += d; }).on('error', no);
       r.on('end', () => (status === 200 ? ok(true) : status === 410 || /BadDeviceToken|DeviceTokenNotForTopic/.test(body) ? ok(false) : no(new Error(`Apple ${status} ${body.slice(0, 100)}`))));
-      r.end(JSON.stringify({ aps: { alert: { title: m.title, body: m.body }, sound: 'default', 'thread-id': m.case ?? 'site', ...(m.order ? { category: categoryOf(m) } : {}) }, url: m.url, ...(m.order ? { case: m.case, order: m.order } : {}) }));
+      r.end(JSON.stringify({ aps: { alert: { title: m.title, body: m.body }, sound: 'default', 'thread-id': m.case ?? 'site', ...(m.order || m.with ? { category: categoryOf(m) } : {}) }, url: m.url, ...(m.order || m.with ? { case: m.case, order: m.order, with: m.with } : {}) }));
     });
   } };
 }
@@ -88,8 +88,8 @@ function googleSender({ account, app }) {
   };
   return { info: app, async send({ address, keys }, m) {
     // Android only shows buttons on notifications that the app makes itself, so an app that can do that gets the bare facts.
-    const own = m.order && JSON.parse(keys).actions, android = { priority: m.urgent ? 'HIGH' : 'NORMAL', ttl: m.urgent ? '3600s' : '86400s' };
-    const how = own ? { data: { url: m.url, title: m.title, body: m.body, tag: m.tag, case: m.case, order: m.order, category: categoryOf(m) }, android }
+    const can = JSON.parse(keys), own = (m.order && can.actions) || (m.with && can.reply), android = { priority: m.urgent ? 'HIGH' : 'NORMAL', ttl: m.urgent ? '3600s' : '86400s' };
+    const how = own ? { data: { url: m.url, title: m.title, body: m.body, tag: m.tag, case: m.case, ...(m.order ? { order: m.order } : { with: m.with }), category: categoryOf(m) }, android }
       : { notification: { title: m.title, body: m.body }, data: { url: m.url }, android: { ...android, notification: { channel_id: m.urgent ? 'urgent' : 'news', tag: m.tag } } };
     const r = await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
       method: 'POST', signal: AbortSignal.timeout(TIMEOUT), headers: { Authorization: `Bearer ${await access()}`, 'Content-Type': 'application/json' },

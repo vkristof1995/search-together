@@ -159,11 +159,11 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       .map(claimView(user, can))),
     // Offers contain contact details: the team sees all of them, everyone else only their own.
     offers: (cid, user, staff) => (user ? db.all(`SELECT o.*, u.name, u.avatar FROM offers o JOIN people u ON u.id=o.user_id WHERE o.case_id=:c ${staff ? '' : 'AND o.user_id=:u'} ORDER BY o.t DESC`, staff ? { c: cid } : { c: cid, u: user.id })
-      .map(({ case_id, user_id, ...o }) => ({ ...o, ready: !!o.ready, mine: user_id === user.id, order: orderOf(cid, user_id, user_id === user.id) })) : []),
+      .map(({ case_id, user_id, ...o }) => ({ ...o, ...(staff ? { with: user_id } : {}), ready: !!o.ready, mine: user_id === user.id, order: orderOf(cid, user_id, user_id === user.id) })) : []),
     // The team sees everything about its needs, everybody else only what they were asked to do.
     needs: (cid, user, staff) => (!user ? [] : db.all(`SELECT * FROM needs WHERE case_id=:c ${staff ? '' : 'AND id IN (SELECT need_id FROM orders WHERE case_id=:c AND user_id=:u)'} ORDER BY t DESC`, staff ? { c: cid } : { c: cid, u: user.id }).map(({ case_id, user_id, told, ...n }) => ({
       ...n, mine: askedOf(n, db.get('SELECT * FROM orders WHERE need_id=? AND user_id=?', n.id, user.id)),
-      ...(staff ? { people: db.all(`SELECT o.id, o.status, o.t, o.changed_t, o.until, o.checking, o.lat, o.lng, o.at_t, u.name, u.avatar, u.phone, f.id AS offer
+      ...(staff ? { people: db.all(`SELECT o.id, o.user_id AS "with", o.status, o.t, o.changed_t, o.until, o.checking, o.lat, o.lng, o.at_t, u.name, u.avatar, u.phone, f.id AS offer
         FROM orders o JOIN people u ON u.id=o.user_id LEFT JOIN offers f ON f.case_id=o.case_id AND f.user_id=o.user_id AND f.ready=1 WHERE o.need_id=? ORDER BY o.changed_t DESC`, n.id).map((o) => ({ ...o, checking: !!o.checking })) } : {}),
     })).filter((n) => staff || n.mine)),
     team: (cid, user, staff) => (staff
@@ -195,7 +195,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   const push = (s, event, data) => write(s, frame(event, data));
   const canSee = (c, user, role) => access(c, levelOf(user, role), privacy, role === 'family');
-  const notify = createNotifier({ db, pusher, now, canSee, roleOf });
+  // The reader fetches the list again; it is not sent, because it is put together for each person.
+  const arrived = (users) => { const to = new Set(users); for (const s of streams) if (to.has(s.userId)) push(s, 'notice', {}); };
+  const notify = createNotifier({ db, pusher, now, canSee, roleOf, arrived });
   // Who is behind a connection is remembered until somebody's profile, rights or a search changes.
   const audience = (s) => {
     if (s.epoch !== db.epoch()) {
@@ -440,9 +442,27 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     res.setHeader('Content-Disposition', 'attachment; filename="my-data.json"');
     const { pass, ...profile } = db.get('SELECT * FROM users WHERE id=?', user.id), mine = (table) => db.all(`SELECT * FROM ${table} WHERE user_id=?`, user.id);
     return {
-      profile, devices: db.all('SELECT device, last_t FROM tokens WHERE user_id=?', user.id), roles: mine('roles'), reports: mine('pins'), messages: mine('messages'), offers: mine('offers'), requests: mine('orders'), needs: mine('needs'), grounds: mine('grounds'), notifications: mine('follows'), nearby: mine('nearby'),
+      profile, devices: db.all('SELECT device, last_t FROM tokens WHERE user_id=?', user.id), roles: mine('roles'), reports: mine('pins'), messages: mine('messages'), private_messages: db.all('SELECT * FROM direct WHERE with_id=? OR user_id=?', user.id, user.id), notices: mine('notices'), read: mine('reads'), offers: mine('offers'), requests: mine('orders'), needs: mine('needs'), grounds: mine('grounds'), notifications: mine('follows'), nearby: mine('nearby'),
       searches: mine('sessions').map((s) => ({ ...s, points: db.all('SELECT t, lat, lng, acc FROM points WHERE session_id=? ORDER BY t', s.id) })),
     };
+  });
+  // The notification centre.
+  // Every private conversation somebody has part in, newest first, for the place where no search is open. The team's are seen from the team's side.
+  const allTalks = (user) => {
+    const rows = db.all(`SELECT d.case_id, d.with_id, MAX(d.t) t, d.team, d.text, SUM(d.t>COALESCE(r.t,0) AND d.team=(d.with_id=:u)) unread, c.name AS case_name, w.name, w.avatar
+      FROM direct d JOIN cases c ON c.id=d.case_id AND c.status='active' AND c.deleted_t IS NULL JOIN people w ON w.id=d.with_id LEFT JOIN roles x ON x.case_id=d.case_id AND x.user_id=:u
+      LEFT JOIN reads r ON r.user_id=:u AND r.case_id=d.case_id AND r.what=d.with_id
+      WHERE COALESCE(x.role,'')<>'blocked' AND (d.with_id=:u OR :admin OR x.role IN ('admin','moderator')) GROUP BY d.case_id, d.with_id ORDER BY MAX(d.t) DESC`, { u: user.id, admin: user.admin ? 1 : 0 });
+    return rows.map(({ case_id, with_id, team, ...m }) => ({ case: case_id, with: with_id, ...m, team: !!team }));
+  };
+  on('GET', '/api/me/notices', { user: true }, ({ user, req }) => {
+    const asked = new URL(req.url, 'http://x').searchParams.get('lang'), hu = asked ? asked === 'hu' : /^\s*hu\b/i.test(req.headers['accept-language'] ?? '');
+    const list = notify.notices(user, translator(hu ? 'hu' : 'en')), talks = allTalks(user);
+    return { notices: list, talks, unread: { notices: list.filter((n) => !n.read).length, messages: talks.reduce((n, x) => n + x.unread, 0) } };
+  });
+  on('POST', '/api/me/notices/read', { user: true }, ({ user, body }) => {
+    need(Number.isFinite(body.until), 'Invalid value: {field}', 400, { field: 'until' });
+    if (db.run('UPDATE notices SET read=1 WHERE user_id=? AND read=0 AND t<=?', user.id, body.until).changes) arrived([user.id]);
   });
   // notifications
   on('POST', '/api/me/push', { user: true }, ({ user, token, body }) => {
@@ -456,7 +476,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       keys = { p256dh: body.p256dh, auth: body.auth };
     } else {
       need(typeof body.address === 'string' && (kind === 'ios' ? /^[0-9a-f]{64,200}$/ : /^[\w:-]{50,400}$/).test(body.address), 'Invalid value: {field}', 400, { field: 'address' });
-      keys = kind === 'ios' ? { sandbox: body.sandbox === true } : { actions: body.actions === true };
+      keys = kind === 'ios' ? { sandbox: body.sandbox === true } : { actions: body.actions === true, reply: body.reply === true };
     }
     db.run('DELETE FROM pushes WHERE token=?', token); // one address for each device
     db.run('INSERT OR REPLACE INTO pushes(address,kind,keys,lang,user_id,token,t) VALUES(?,?,?,?,?,?,?)', body.address, kind, JSON.stringify(keys), lang, user.id, token, now());
@@ -566,7 +586,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.tx(() => {
       db.run('DELETE FROM points WHERE session_id IN (SELECT id FROM sessions WHERE user_id=?)', user.id);
       db.run('UPDATE sessions SET ended=COALESCE(ended,?), lat=NULL, lng=NULL WHERE user_id=?', now(), user.id);
-      for (const table of ['cell_users', 'roles', 'orders', 'offers', 'links', 'follows', 'nearby']) db.run(`DELETE FROM ${table} WHERE user_id=?`, user.id);
+      for (const table of ['cell_users', 'roles', 'orders', 'offers', 'links', 'follows', 'nearby', 'notices', 'reads']) db.run(`DELETE FROM ${table} WHERE user_id=?`, user.id);
+      db.run('DELETE FROM direct WHERE with_id=?', user.id);
       db.run("UPDATE users SET name='', anon=1, avatar=NULL, phone='', admin=0, email=NULL, pass=NULL, verified=0 WHERE id=?", user.id);
     });
     dropPhoto(user.avatar);
@@ -687,8 +708,48 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const can = canSee(c, null, null);
     return { case: views.case(c.id, null, false, can), resources: views.resources(c.id, null, false, can) };
   });
+  // Private conversations: the whole team on one side, one helper on the other.
+  const talkView = ({ nr, with_id, user_id, case_id, team, ...m }, user) => ({ ...m, with: with_id, team: !!team, mine: user_id === user.id });
+  const TALK = 'SELECT d.rowid AS nr, d.*, w.name, w.avatar, u.name AS author FROM direct d JOIN people w ON w.id=d.with_id JOIN people u ON u.id=d.user_id';
+  const talks = (c, user, staff) => (!user ? [] : db.all(`SELECT * FROM (${TALK} WHERE d.case_id=:c ${staff ? '' : 'AND d.with_id=:u'} ORDER BY d.t DESC, d.rowid DESC LIMIT 1000) ORDER BY t, nr`, staff ? { c: c.id } : { c: c.id, u: user.id }).map((m) => talkView(m, user)));
+  const known = (c, userId) => ['offers', 'orders', 'direct'].some((t) => db.get(`SELECT 1 FROM ${t} WHERE case_id=? AND ${t === 'direct' ? 'with_id' : 'user_id'}=?`, c.id, userId));
+  // Whoever offered help, was asked for it or was written to may write to the team, whatever the rules for the chat are.
+  const mayWrite = (c, user, staff) => !!user && c.status === 'active' && (staff || known(c, user.id));
+  const markRead = (c, user, what, t) => {
+    db.run('INSERT INTO reads VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET t=MAX(t, excluded.t)', user.id, c.id, what, Math.min(now(), t));
+    for (const s of watching(c.id)) if (s.userId === user.id) push(s, 'read', { with: what, t: Math.min(now(), t) });
+  };
+  on('POST', '/api/cases/:cid/direct', { user: true, open: true }, ({ c, user, staff, body }) => {
+    const to = staff ? String(body.with ?? '') : user.id;
+    if (staff) need(to !== user.id && roleOf({ id: to }, c.id) !== 'blocked' && (known(c, to) || db.get('SELECT 1 FROM sessions WHERE case_id=? AND user_id=?', c.id, to)), 'It is already gone', 404);
+    else need(mayWrite(c, user, staff), 'You are not allowed to do this', 403);
+    const key = idOf(user, body.once);
+    if (db.get('SELECT 1 FROM direct WHERE id=?', key)) return { id: key };
+    limit(`msg:${user.id}`, 30, 60_000);
+    const m = { id: key, case_id: c.id, with_id: to, user_id: user.id, team: staff ? 1 : 0, text: text(body.text, 2000, 'message', true), t: now() - lateness(body.late) };
+    db.insert('direct', m);
+    const row = db.get(`${TALK} WHERE d.id=?`, key);
+    eachStream(c.id, (s, u, st) => { if (st || u?.id === to) push(s, 'direct', talkView(row, u)); });
+    markRead(c, user, to, m.t);
+    const how = { with: to, tag: `direct-${to}`, params: { name: shown(user), text: m.text } };
+    if (staff) notify.ask(c, to, { ...how, text: 'The team – {name}: {text}' }); else notify.tell(c, { ...how, topic: 'team', text: '{name} to the team: {text}', but: user.id });
+    return { id: key };
+  });
+  on('DELETE', '/api/cases/:cid/direct/:xid', { user: true }, ({ c, p, user, staff }) => {
+    const m = db.get('SELECT * FROM direct WHERE id=? AND case_id=?', p.xid, c.id);
+    need(m && (staff || m.with_id === user.id), 'It is already gone', 404);
+    need(staff || m.user_id === user.id, 'You are not allowed to do this', 403);
+    db.run('DELETE FROM direct WHERE id=?', m.id);
+    eachStream(c.id, (s, u, st) => { if (st || u?.id === m.with_id) push(s, 'undirect', { id: m.id }); });
+  });
+  // what: chat, staff, or a private conversation. Known on all devices of the same person.
+  on('POST', '/api/cases/:cid/read', { user: true }, ({ c, user, staff, body }) => {
+    const what = String(body.with ?? '');
+    need(Number.isFinite(body.t) && (['chat', 'staff', user.id].includes(what) || (staff && db.get('SELECT 1 FROM direct WHERE case_id=? AND with_id=?', c.id, what))), 'Invalid value: {field}', 400, { field: 'with' });
+    markRead(c, user, what, body.t);
+  });
   on('GET', '/api/cases/:cid', {}, ({ c, user, role, staff, can }) => {
-    const out = { role, can, messages: [], mine: user ? db.all('SELECT id FROM sessions WHERE case_id=? AND user_id=? AND ended IS NULL', c.id, user.id).map((s) => s.id) : [] };
+    const out = { role, can: { ...can, direct: mayWrite(c, user, staff) }, messages: [], direct: talks(c, user, staff), read: user ? Object.fromEntries(db.all('SELECT what, t FROM reads WHERE user_id=? AND case_id=?', user.id, c.id).map((r) => [r.what, r.t])) : {}, mine: user ? db.all('SELECT id FROM sessions WHERE case_id=? AND user_id=? AND ended IS NULL', c.id, user.id).map((s) => s.id) : [] };
     for (const k of Object.keys(views)) out[k] = views[k](c.id, user, staff, can);
     if (can.chat) {
       const roles = roleMap(c.id);
@@ -820,7 +881,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         stopSessions(c.id);
         db.run('DELETE FROM points WHERE session_id IN (SELECT id FROM sessions WHERE case_id=?)', c.id);
         db.run('DELETE FROM cell_users WHERE case_id=?', c.id);
-        for (const table of ['needs', 'offers']) db.run(`DELETE FROM ${table} WHERE case_id=?`, c.id);
+        for (const table of ['needs', 'offers', 'direct']) db.run(`DELETE FROM ${table} WHERE case_id=?`, c.id);
         db.run('UPDATE sessions SET lat=NULL, lng=NULL WHERE case_id=?', c.id);
         db.run("UPDATE pins SET status='done' WHERE case_id=? AND type IN ('sos','found')", c.id);
       }
@@ -901,6 +962,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const tidy = async () => {
     for (const c of db.all('SELECT * FROM cases WHERE deleted_t<?', now() - KEEP_DELETED)) await purge(c);
     db.run("UPDATE cases SET deleted_t=? WHERE status<>'active' AND closed_t<? AND deleted_t IS NULL", now(), now() - KEEP_CLOSED);
+    db.run('DELETE FROM notices WHERE t<?', now() - 30 * DAY);
     for (const { photo } of db.all('DELETE FROM uploads WHERE t<? RETURNING photo', now() - DAY)) dropPhoto(photo);
     if (backups) await dailyBackup();
   };

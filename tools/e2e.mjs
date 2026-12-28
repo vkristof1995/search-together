@@ -263,6 +263,30 @@ try {
     await phone.locator('.row.duty').waitFor({ state: 'detached' });
     assert.deepEqual([(await mine()).id, (await mine()).ready, (await mine()).order.status], [id, false, 'declined']);
   });
+  await step('the team writes to one helper in private; the bell shows it, and the answer arrives', async () => {
+    await desk.locator('[name=query]').fill('furesz');
+    await desk.locator('#offers [data-act="offer-open"]').first().click();
+    await shot(desk, 'desktop-4-contact');
+    await act(desk, 'talk').click();
+    await desk.locator('dialog textarea').fill('Hozd a fűrészt is');
+    await desk.locator('dialog .send').click();
+    await desk.locator('#talk .bub', { hasText: 'Hozd a fűrészt is' }).waitFor();
+    await phone.locator('[data-act="inbox"] i.n').waitFor();
+    await act(phone, 'inbox').click();
+    await act(phone, 'inbox-tab', '[data-id="notices"]').click();
+    await shot(phone, 'phone-10-notices');
+    await act(phone, 'inbox-tab', '[data-id="messages"]').click();
+    await shot(phone, 'phone-10-messages');
+    await phone.locator('#inbox [data-act="talk"]').click();
+    await phone.locator('dialog textarea').fill('Viszem, 10 perc');
+    await phone.locator('dialog .send').click();
+    await desk.locator('#talk .bub', { hasText: 'Viszem, 10 perc' }).waitFor();
+    await shot(phone, 'phone-10-talk'); await shot(desk, 'desktop-4-talk');
+    await act(phone, 'close').click(); await act(desk, 'close').click();
+    await phone.waitForTimeout(1500);
+    assert.equal(await phone.evaluate(async () => (await (await fetch('/api/me/notices')).json()).unread.messages), 0, 'reading it is enough');
+    await desk.locator('[name=query]').fill('');
+  });
   const draw = async (page, pts) => { for (const [x, y] of pts) { await page.mouse.click(x, y); await page.waitForTimeout(400); } await act(page, 'place-ok').click(); };
   await step('areas, and ground searched without the app', async () => {
     const before = await state();
