@@ -18,6 +18,7 @@ import { isPushService } from './push.mjs';
 import { baseOf, sharePage, withBase } from './share.mjs';
 import { translator } from './text.mjs';
 import { fetchWeather } from './weather.mjs';
+import { cleanTraits, DANGER, dangerOf, held, SOURCES, TRAITS } from './traits.mjs';
 import { KINDS } from '../public/help.js';
 import { GRID, MODES, crosses, distance, roughly, polygonKm2, searchedCells, walked } from '../public/geo.js';
 
@@ -417,6 +418,20 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     for (const x of facts) if (!had.includes(x.photo)) x.photo = photoOf(x.photo, user);
     return JSON.stringify(facts);
   };
+  const traitsOf = (list, old = '[]') => {
+    if (list === undefined) return old;
+    const ids = cleanTraits(list);
+    need(ids, 'Invalid value: {field}', 400, { field: 'state' });
+    return JSON.stringify(ids);
+  };
+  const dangerFrom = (d, old = '{}') => {
+    if (d === undefined) return old;
+    need(d && Array.isArray(d.is), 'Invalid value: {field}', 400, { field: 'danger' });
+    const is = [...new Set(d.is.map((x) => oneOf(x, DANGER, 'danger')))];
+    return is.length ? JSON.stringify({ is, by: oneOf(d.by, Object.keys(SOURCES), 'source'), out: d.out === true }) : '{}';
+  };
+  // Nobody is sent, called or let out to somebody who may be dangerous. The team can still go where the police wants them.
+  const safe = (c) => need(!held(c), 'This person may be dangerous, so nobody should go out now. If you see them, keep away and call 112.', 409);
   const caseFields = (b, user, old) => {
     const seen = b.seen_at ?? old?.seen_at;
     need(Number.isFinite(seen) && seen <= now() + 60_000, 'Invalid time last seen');
@@ -430,6 +445,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       description: f('description', 3000, 'description'), clothing: f('clothing', 600, 'clothing'), health: f('health', 600, 'health'),
       seen_at: seen, seen_lat: pos.lat, seen_lng: pos.lng, seen_place: f('seen_place', 200, 'place last seen'),
       police_ref: f('police_ref', 80, 'police case number'), facts: factsOf(b.facts, user, old?.facts),
+      traits: traitsOf(b.traits, old?.traits), danger: dangerFrom(b.danger, old?.danger),
     };
   };
 
@@ -441,7 +457,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // Approved searches that ended with somebody found, also those deleted since.
   const COUNTS = "status='found' AND listed=1 AND demo=0";
   const foundSoFar = () => db.get(`SELECT (SELECT count(*) FROM cases WHERE ${COUNTS}) + coalesce((SELECT n FROM totals WHERE name='found'), 0) AS n`).n;
-  on('GET', '/api/config', {}, () => ({ found: foundSoFar(), push: pusher?.info ?? {}, httpsUrl, mail: !!mail, lanPort: lan?.port ?? null, terms: TERMS, grid: GRID, operator }));
+  on('GET', '/api/config', {}, () => ({ found: foundSoFar(), push: pusher?.info ?? {}, httpsUrl, mail: !!mail, lanPort: lan?.port ?? null, terms: TERMS, grid: GRID, operator, traits: TRAITS.map(({ id, group, label }) => ({ id, group, label })), sources: Object.entries(SOURCES).map(([id, label]) => ({ id, label })) }));
   on('GET', '/api/me', {}, ({ user }) => (user ? meView(user) : { id: null }));
   on('POST', '/api/me', {}, ({ req, user, body, res, ip }) => {
     const anon = body.anon ? 1 : 0, phone = text(body.phone, 30, 'phone number');
@@ -731,7 +747,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       db.insert('roles', { case_id: c.id, user_id: user.id, role: 'admin' });
       log(c.id, user, 'started the search');
     });
-    if (c.listed) notify.missing(c, user.id); else notify.waiting(c);
+    if (!c.listed) notify.waiting(c); else if (!held(c)) notify.missing(c, user.id);
     return { id: c.id };
   });
   // What a stranger sees: the poster and the pictures made for sharing contain nothing else.
@@ -860,7 +876,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     roleChanged(c.id, user.id);
     notify.tell(c, { topic: 'team', text: '{name} asks to join.', params: { name: shown(user) }, but: user.id, tag: `join-${user.id}`, about: { kind: 'join', id: user.id } });
   });
-  on('PATCH', '/api/cases/:cid', { staff: true }, ({ c, user, body }) => {
+  on('PATCH', '/api/cases/:cid', { staff: true }, ({ c, user, role, body }) => {
+    need(body.danger === undefined || role === 'admin', 'Only admins can do this', 403);
     const f = caseFields(body, user, c);
     if (body.notice !== undefined) {
       f.notice = text(body.notice, 500, 'announcement');
@@ -871,7 +888,12 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const kept = factPhotos(f);
     for (const x of factPhotos(c)) if (!kept.includes(x)) dropPhoto(x);
     dropCard(c);
-    if (body.notice === undefined) log(c.id, user, 'edited the details');
+    if (f.danger !== c.danger) {
+      const d = dangerOf(f);
+      log(c.id, user, d.is.length ? 'warned that they may be dangerous. Source: {detail}' : 'took back the warning that they may be dangerous', SOURCES[d.by]);
+      if (c.status === 'active' && d.is.length && !dangerOf(c).is.length) notify.tell(c, { topic: 'notice', text: held(f) ? 'Go back. This person may be dangerous. Do not approach them, and call 112 if you see them.' : 'Be careful. This person may be dangerous. Do not approach them, and call 112 if you see them.', urgent: true, but: user.id, tag: 'danger' });
+    }
+    if (body.notice === undefined) { if (Object.keys(body).some((k) => k !== 'danger')) log(c.id, user, 'edited the details'); }
     else if (f.notice) {
       log(c.id, user, 'posted an announcement: {detail}', f.notice);
       if (f.notice !== c.notice) notify.tell(c, { topic: 'notice', text: '{text}', params: { text: f.notice }, urgent: true, but: user.id, about: { kind: 'notice', id: c.id } });
@@ -987,7 +1009,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     changed(c.id, 'case');
     if (body.listed && !c.listed && c.status === 'active') {
       notify.tell(c, { topic: 'team', text: 'The search is on the public list now.', but: user.id });
-      notify.missing(c, user.id);
+      if (!held(c)) notify.missing(c, user.id);
     }
   });
   // Admins can only delete what has been saved: every backup must be checked, and the last one must be up to date.
@@ -1134,10 +1156,11 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
 
   // searching with GPS
-  on('POST', '/api/cases/:cid/sessions', { user: true, open: true }, ({ c, user, can, body }) => {
+  on('POST', '/api/cases/:cid/sessions', { user: true, open: true }, ({ c, user, staff, can, body }) => {
     need(can.ground, 'The team has to approve you first', 403);
     const key = idOf(user, body.once), sent = db.get('SELECT id, started FROM sessions WHERE id=?', key);
     if (sent) return sent;
+    if (!staff && !body.late) safe(c); // a walk that began without signal has already happened
     const s = { id: key, case_id: c.id, user_id: user.id, mode: oneOf(body.mode, Object.keys(MODES), 'mode'), people: headcount(body.people), started: now() - lateness(body.late) };
     // One person searches in one place at a time.
     for (const o of db.all('UPDATE sessions SET ended=? WHERE user_id=? AND ended IS NULL RETURNING case_id', now(), user.id)) moved(o.case_id);
@@ -1494,6 +1517,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
   // The team says what is needed and where; dispatch.mjs finds somebody. offer: whom to ask first.
   const needed = ({ c, user, body }) => {
+    safe(c);
     const o = body.offer ? db.get('SELECT * FROM offers WHERE id=? AND case_id=?', String(body.offer), c.id) : null;
     need(!body.offer || o, 'It is already gone', 404);
     need(!o || o.ready, 'They are not available right now. Call them.', 409);
@@ -1518,6 +1542,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   on('POST', '/api/cases/:cid/needs/:xid/take', { user: true, open: true }, ({ c, p, user, role, can }) => {
     const n = needRow(c, p.xid);
     need(role !== 'pending' && (isStaff(role) || seesNeeds(can) || db.get('SELECT 1 FROM orders WHERE need_id=? AND user_id=?', n.id, user.id)), 'Not found', 404);
+    safe(c);
     limit(`take:${user.id}`, 20, 3600_000); // every yes and no is told to the team
     return { id: dispatch.take(c, user, n) };
   });

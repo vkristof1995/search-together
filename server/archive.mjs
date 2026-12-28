@@ -1,5 +1,6 @@
 // Backup of one search as evidence: a ZIP with a readable report, the raw data, the GPS tracks and every photo.
 // Written synchronously, so a search can be saved and closed in one step, with nothing arriving in between.
+import { dangerOf, labelOf, SOURCES } from './traits.mjs';
 import { createHash } from 'node:crypto';
 import { closeSync, openSync, writeSync } from 'node:fs';
 import { crc32, deflateRawSync } from 'node:zlib';
@@ -64,7 +65,7 @@ export function report(d, { t, lang, by, at }) {
   const claim = (r) => [r.status === 'open' ? '' : r.status === 'done' ? t('Done') : t('Taken'), who(r.user_id)].filter(Boolean).join(': ');
   return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><title>${esc(c.name)}</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:1000px;margin:40px auto;padding:0 20px;color:#1d1d1f}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:7px 10px 7px 0;text-align:left;vertical-align:top;white-space:pre-line}h2{margin-top:36px}img{max-width:220px;max-height:220px;border-radius:8px}</style>
 <h1>${esc(c.name)}</h1><p>${esc(t('Backup made by {name}, {when} ({zone})', { name: by, when: time(at), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }))}</p>${pic(c.photo).html ?? ''}
-<h2>${esc(t('Details'))}</h2><table>${fact(t('Last seen'), `${time(c.seen_at)}\n${c.seen_place}\n${c.seen_lat}, ${c.seen_lng}`)}${fact(t('Age'), c.age)}${fact(t('Clothing'), c.clothing)}${fact(t('Description'), c.description)}${fact(t('Health'), c.health)}${fact(t('Police case number'), c.police_ref)}${fact(t('Announcement'), c.notice)}${fact(t('Outcome'), { alive: t('Found alive'), dead: t('Found, not alive') }[c.outcome])}</table>
+<h2>${esc(t('Details'))}</h2><table>${fact(t('Last seen'), `${time(c.seen_at)}\n${c.seen_place}\n${c.seen_lat}, ${c.seen_lng}`)}${fact(t('Age'), c.age)}${fact(t('Clothing'), c.clothing)}${fact(t('Description'), c.description)}${fact(t('What one has to know about them'), JSON.parse(c.traits).map((x) => t(labelOf(x))).join(', '))}${fact(t('Danger to others'), dangerOf(c).is.length ? `${dangerOf(c).is.map((x) => t(labelOf(x))).join(', ')} (${t(SOURCES[dangerOf(c).by])})` : '')}${fact(t('Health'), c.health)}${fact(t('Police case number'), c.police_ref)}${fact(t('Announcement'), c.notice)}${fact(t('Outcome'), { alive: t('Found alive'), dead: t('Found, not alive') }[c.outcome])}</table>
 ${table(t('Other details'), c.facts, [(r) => r.label, (r) => r.value, (r) => pic(r.photo), (r) => (r.staff ? t('Only the team sees it') : '')])}
 ${table(t('Team'), d.roles, [(r) => who(r.user_id), (r) => r.role, (r) => d.people.find((p) => p.id === r.user_id)?.phone])}
 ${table(t('Reports'), d.reports, [(r) => time(r.t), (r) => who(r.user_id), (r) => [r.type, r.state, r.status].filter(Boolean).join(' · '), (r) => r.text, place, (r) => pic(r.photo)])}

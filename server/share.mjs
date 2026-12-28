@@ -15,7 +15,7 @@ export async function sharePage(file, c, site, lang) {
   const active = c.status === 'active', who = c.age === null ? c.name : `${c.name}, ${c.age}`;
   const title = active ? t('Missing: {name}', { name: who }) : t('This search is closed.');
   const seen = new Date(c.seen_at).toLocaleDateString(lang, { year: 'numeric', month: 'long', day: 'numeric' });
-  const text = active ? [[seen, c.seen_place].filter(Boolean).join(', '), c.clothing, t('Seen them? Call 112. Open the link to help with the search.')].filter(Boolean).join(' · ') : t(c.status === 'found' ? 'Thank you to everyone who helped.' : ENDED);
+  const text = active ? [[seen, c.seen_place].filter(Boolean).join(', '), c.clothing, c.danger ? t('Do not approach. Call 112.') : t('Seen them? Call 112. Open the link to help with the search.')].filter(Boolean).join(' · ') : t(c.status === 'found' ? 'Thank you to everyone who helped.' : ENDED);
   const image = active && (c.card ?? c.photo);
   const tags = {
     'og:type': 'website', 'og:site_name': t('Search Together'), 'og:title': title, 'og:description': text, 'og:url': `${site}/s/${c.id}`,

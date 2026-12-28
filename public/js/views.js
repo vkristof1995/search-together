@@ -138,6 +138,10 @@ const resource = (r) => {
 const offerTitle = () => (isStaff() && newOffers() ? t('{n} new offers of help', { n: newOffers() }) : S.data.offers.some((o) => o.mine) ? t('Your offer of help') : t('Offer other help'));
 // Looks like a field over the map, opens the search over everything. Those who only search get it when there is much to find.
 export const finder = () => { const d = S.data; return isStaff() || d.pins.length + d.needs.length + d.areas.length > 8 ? html`<button class="finder" data-act="find">${icon('search')}<span>${t('Find a person, request, report…')}</span></button>` : ''; };
+const traitName = (id) => (id.startsWith('own:') ? id.slice(4) : t(S.config?.traits?.find((x) => x.id === id)?.label ?? id));
+const dangerNote = (c) => (c.danger && active() ? html`<div class="notice bad"><b>${icon('triangle-alert')} ${t('This person may be dangerous.')}</b><p>${c.hold ? t('Nobody should go out to search now. If you see them, keep away, and tell the team from where.') : t('Do not approach. Call 112.')}</p>
+  ${c.risk ? html`<div class="chips red">${c.risk.is.map((x) => html`<span class="tag">${traitName(x)}</span>`)}</div><small>${t('Who says so')}: ${t(S.config?.sources?.find((x) => x.id === c.risk.by)?.label ?? '')}</small>` : ''}<a class="btn stop" href="tel:112">${icon('phone')}<span>112</span></a></div>` : '');
+const tellNote = (c) => (c.tell?.length && active() ? html`<div class="fact"><small>${t('What to look out for')}</small><ul class="tell">${c.tell.map((x) => html`<li>${t(x)}</li>`)}</ul></div>` : '');
 function info() {
   const { case: c, stats, resources } = S.data, staff = isStaff(), w = S.weather;
   const km2 = ((S.data.can.ground ? S.cells.size + [...S.manual].filter((k) => !S.cells.has(k)).length : stats.cells) * cellMeters(c.seen_lat) ** 2) / 1e6;
@@ -148,6 +152,7 @@ function info() {
     ${c.notice ? html`<div class="notice"><p>${c.notice}</p><small>${when(c.notice_t)}</small></div>` : ''}
     ${mustJoin() ? html`<div class="notice"><b>${t('Join to see the searchers and reports')}</b><p>${t('Until then the map shows only the place and the searched ground. A name is enough, or stay anonymous.')}</p>${btn('profile', t('Join'), { cls: 'go' })}</div>` : ''}
     ${waitingForTeam()}
+    ${dangerNote(c)}
     ${c.photo ? html`<button class="photo" data-act="photo" data-id="${c.photo}"><img src="photos/${c.photo}" alt="${t('Photo of {name}', { name: c.name })}"></button>` : ''}
     <div class="group">
       ${c.demo ? fact(t('Note'), t('Sample, fictional person')) : ''}
@@ -155,6 +160,8 @@ function info() {
       ${fact(t('Age'), c.age !== null && String(c.age))}
       ${fact(t('Clothing'), c.clothing)}
       ${fact(t('Description'), c.description)}
+      ${tellNote(c)}
+      ${c.traits?.length ? html`<div class="fact"><small>${icon('lock')} ${t('What one has to know about them')}</small><div class="chips">${c.traits.map((x) => html`<span class="tag">${traitName(x)}</span>`)}</div></div>` : ''}
       ${fact(t('Health'), c.health)}
       ${fact(t('Police case number'), c.police_ref)}
       ${c.facts.map((x) => html`<div class="fact more"><div><small>${x.staff ? html`${icon('lock')} ` : ''}${x.label}</small>${x.value ? html`<p>${x.value}</p>` : ''}</div>${x.photo ? html`<button data-act="photo" data-id="${x.photo}"><img src="photos/${x.photo}" alt="${x.label}"></button>` : ''}</div>`)}

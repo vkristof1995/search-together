@@ -1,3 +1,4 @@
+import { dangerOf, held, tellOf } from './traits.mjs';
 // Who sees what. Every search has its own settings, changed by its admins.
 // Levels: 0 anyone, 1 joined volunteers, 2 volunteers approved by the team, 3 the team only.
 // Anyone can join, even anonymously, so only level 2 and 3 keep a determined stranger out.
@@ -50,8 +51,12 @@ export const seesNeeds = (can) => can.names && can.place && can.needs;
 // and no announcement: "we meet at the mill" would tell it.
 // The outcome never leaves the server here: the team gets it with the settings.
 // Facts are free text of any kind, a licence plate too: never for strangers, and like an announcement they can give the place away.
-export function caseView({ settings, outcome, facts, layers, rules, ...c }, can, staff) {
+// Of the condition only what to do reaches everybody, and that somebody may be dangerous is never kept from anyone. How they are is for the team alone.
+export function caseView({ settings, outcome, facts, layers, rules, traits, danger, ...c }, can, staff) {
   const v = { ...c, listed: !!c.listed, demo: !!c.demo, facts: can.names && can.place && can.details ? JSON.parse(facts).filter((x) => staff || !x.staff) : [] };
+  const is = JSON.parse(traits), risk = dangerOf({ danger });
+  if (can.details) Object.assign(v, { traits: can.health ? is : [], tell: tellOf(is, risk.is.length > 0) });
+  if (can.details && risk.is.length) Object.assign(v, { danger: true, hold: held({ danger }), ...(staff ? { risk } : {}) });
   const about = (x) => Math.round(x * 20) / 20;
   if (!can.health) v.health = '';
   if (!can.place) Object.assign(v, { seen_place: '', seen_lat: about(c.seen_lat), seen_lng: about(c.seen_lng), vague: true, notice: '', notice_t: null });

@@ -2149,3 +2149,39 @@ test('who is not available any more is not followed any more, and a ban frees wh
   const all = await w.anna.ok('GET', w.url);
   assert.deepEqual([all.offers[0].at_t, all.offers[0].lng, all.tasks[0].status, all.tasks[0].who], [null, about(HOME), 'open', null]);
 });
+
+test('what one has to know about the missing person: the team sees why, searchers what to do', async (t) => {
+  const w = await world(t), stranger = w.client();
+  await w.anna.ok('PATCH', w.url, { traits: ['dementia', 'water', 'own:  likes   trams '] });
+  assert.deepEqual((await w.anna.ok('GET', w.url)).case.traits, ['dementia', 'water', 'own:likes trams']);
+  const seen = (await stranger.ok('GET', `${w.url}/public`)).case;
+  assert.deepEqual(seen.traits, []);
+  assert.ok(seen.tell.includes('They may not answer when called.') && seen.tell.some((x) => x.includes('water')));
+  assert.ok(!/dementia|trams/i.test(JSON.stringify(seen)), 'the condition is nobody else’s business');
+  for (const traits of [['armed'], ['nonsense'], 'dementia', ['own:']]) assert.equal((await w.anna.call('PATCH', w.url, { traits })).status, 400);
+  await w.anna.ok('PATCH', w.url, { clothing: 'red coat' });
+  assert.equal((await w.anna.ok('GET', w.url)).case.traits.length, 3, 'untouched by other changes');
+});
+
+test('somebody who may be dangerous: everybody is warned, nobody is sent out, and only the team knows why', async (t) => {
+  const w = await world(t), vol = await w.person('Vera'), mod = await w.person('Mod');
+  const before = await w.start(vol);
+  await w.start(mod);
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: mod.me.id, role: 'moderator' });
+  const danger = { is: ['armed'], by: 'police' };
+  assert.equal((await mod.call('PATCH', w.url, { danger })).status, 403, 'only an admin');
+  await w.anna.ok('PATCH', w.url, { traits: ['dementia'], danger });
+  const seen = (await vol.ok('GET', w.url)).case;
+  assert.deepEqual([seen.danger, seen.hold, seen.risk, seen.tell], [true, true, undefined, []]);
+  assert.ok(!/armed|weapon/i.test(JSON.stringify(seen)));
+  assert.deepEqual((await mod.ok('GET', w.url)).case.risk, { is: ['armed'], by: 'police', out: false });
+  assert.ok(/Go back\./.test(JSON.stringify(await vol.ok('GET', '/api/me/notices'))), 'who is out is called back');
+  assert.equal((await vol.call('POST', `${w.url}/sessions`, { mode: 'foot' })).status, 409);
+  await vol.ok('POST', `${w.url}/sessions`, { mode: 'foot', late: 60_000 });
+  await vol.ok('POST', `/api/sessions/${before.id}/points`, { now: w.clock.t, points: [{ ...HOME, acc: 8, t: w.clock.t }] });
+  assert.equal((await w.anna.call('POST', `${w.url}/needs`, { text: 'Go there', count: 1, ...HOME })).status, 409);
+  await w.anna.ok('PATCH', w.url, { danger: { ...danger, out: true } });
+  await w.start(vol);
+  await w.anna.ok('PATCH', w.url, { danger: { is: [] } });
+  assert.equal((await vol.ok('GET', w.url)).case.danger, undefined);
+});

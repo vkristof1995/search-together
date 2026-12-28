@@ -267,11 +267,45 @@ const readFacts = (form) => [...form.querySelectorAll('.fact-f')].map((f) => {
   const k = (name) => f.querySelector(`[data-k="${name}"]`);
   return { label: k('label').value.trim(), value: k('value').value.trim(), photo: f.dataset.photo || null, staff: f.querySelector('.check input').checked, file: k('file').files[0] };
 }).filter((x) => x.label || x.value || x.photo || x.file);
+// Chips for what one has to know about them. They have no name, so that they are read here and not with the rest of the form.
+const chip = (id, label, on) => html`<label class="chip"><input type="checkbox" data-trait="${id}" ${on ? html`checked` : ''}><span>${label}</span></label>`;
+const traitFields = (c) => {
+  const all = S.config?.traits ?? [], has = c?.traits ?? [], of = (g) => all.filter((x) => x.group === g).map((x) => chip(x.id, t(x.label), has.includes(x.id)));
+  if (!all.length) return ''; // an older server
+  const risk = c?.risk ?? { is: [], by: 'police', out: false };
+  return html`<div class="facts-f"><b>${t('What one has to know about them')}</b><p class="hint">${t('Seen by the same people as “Health”. Searchers are only told what to do, not why.')}</p>
+    <small>${t('Condition')}</small><div class="chips">${of('state')}</div><small>${t('How they may behave')}</small><div class="chips">${of('ways')}${has.filter((x) => x.startsWith('own:')).map((x) => chip(x, x.slice(4), true))}</div>
+    <div class="own"><input maxlength="60" data-own placeholder="${t('Add your own')}" aria-label="${t('Add your own')}"><button type="button" class="mini" data-fact="own" aria-label="${t('Add your own')}">${icon('plus')}</button></div></div>
+  ${c && S.data.role !== 'admin' ? '' : html`<div class="facts-f danger-f"><b>${t('Danger to others')}</b><p class="hint">${t('Call 112 first: this is a matter for the police. Everybody sees that they may be dangerous, but only the team sees why.')}</p>
+    <div class="chips red">${all.filter((x) => x.group === 'danger').map((x) => chip(x.id, t(x.label), risk.is.includes(x.id)))}</div>
+    <div class="danger-more"><label class="f"><span>${t('Who says so')}</span><select data-by>${(S.config.sources ?? []).map((x) => html`<option value="${x.id}" ${x.id === risk.by ? html`selected` : ''}>${t(x.label)}</option>`)}</select></label>
+    <label class="check"><input type="checkbox" data-out ${risk.out ? html`checked` : ''}><span><b>${t('Volunteers may still go out')}</b><small>${t('Only if the police agreed. Otherwise nobody can start searching, and those who are out are called back.')}</small></span></label></div></div>`}`;
+};
+const addOwn = (box) => {
+  const f = box.querySelector('[data-own]'), text = f.value.trim();
+  if (text) box.querySelectorAll('.chips')[1].insertAdjacentHTML('beforeend', chip(`own:${text}`, text, true));
+  f.value = ''; return !!text;
+};
+// Only what differs from before, because anything sent replaces what somebody else may have changed.
+const readTraits = (form, c) => {
+  const own = form.querySelector('[data-own]');
+  if (!own) return {};
+  addOwn(own.closest('.facts-f')); // typed, but the plus was not pressed
+  const on = [...form.querySelectorAll('[data-trait]:checked')], red = (x) => !!x.closest('.danger-f'), ids = (l) => [...new Set(l.map((x) => x.dataset.trait))];
+  const traits = ids(on.filter((x) => !red(x))), is = ids(on.filter(red)), out = {}, same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+  if (!same(traits, c?.traits ?? [])) out.traits = traits;
+  if (form.querySelector('.danger-f')) {
+    const now = { is, by: form.querySelector('[data-by]').value, out: form.querySelector('[data-out]').checked }, old = c?.risk ?? { is: [] };
+    if (!same(is, old.is) || (is.length && (now.by !== old.by || now.out !== old.out))) out.danger = now;
+  }
+  return out;
+};
 export function caseForm(c, pos, once) {
   const done = caseDialog(c, pos, once);
   el.onclick = (e) => {
     const b = e.target.closest('[data-fact]');
     if (b?.dataset.fact === 'drop') b.closest('.fact-f').remove();
+    if (b?.dataset.fact === 'own') addOwn(b.closest('.facts-f'));
     if (b?.dataset.fact === 'add') { b.insertAdjacentHTML('beforebegin', factForm()); b.previousElementSibling.querySelector('input').focus(); }
   };
   return done;
@@ -283,6 +317,7 @@ const caseDialog = (c, pos, once = onceKey()) => dialog(c ? t('Edit details') : 
   ${field('seen_place', t('Where were they last seen'), { value: c?.seen_place, ph: t('Town, street, landmark') })}
   ${field('clothing', t('Clothing'), { value: c?.clothing, max: 600 })}
   ${field('description', t('Description'), { value: c?.description, max: 3000, rows: 3, ph: t('Height, hair, distinguishing marks, where they may be heading') })}
+  ${traitFields(c)}
   ${field('health', t('Health'), { value: c?.health, max: 600, hint: t('Under “Who sees what” you decide who can read this. By default only the team.') })}
   ${field('police_ref', t('Police case number'), { value: c?.police_ref, max: 80 })}
   <div class="facts-f"><b>${t('Other details')}</b><p class="hint">${t('Shown to those who have joined the search, not on the public page, poster or shared picture.')}</p>
@@ -293,19 +328,20 @@ const caseDialog = (c, pos, once = onceKey()) => dialog(c ? t('Edit details') : 
   const list = readFacts(form), missing = list.find((x) => !x.label || !(x.value || x.photo || x.file));
   if (missing) throw new Error(t('Missing field: {field}', { field: t(missing.label ? 'value' : 'name of the detail') }));
   const factsChanged = list.some((x) => x.file) || JSON.stringify(list) !== JSON.stringify(c?.facts ?? []);
-  const file = fileOf(d), body = { ...d, seen_at: new Date(d.seen_at).getTime(), ...pos };
+  const file = fileOf(d), body = { ...d, seen_at: new Date(d.seen_at).getTime(), ...pos }, known = readTraits(form, c);
   delete body.photo; delete body.ok;
   if (c) { // only what was changed here, so that two people can edit at the same time
     for (const [k, v] of Object.entries(body)) if (k === 'seen_at' ? d.seen_at === localTime(c.seen_at) : String(v) === String(c[k] ?? '')) delete body[k];
-    if (!file && !factsChanged && !Object.keys(body).length) return true;
+    if (!file && !factsChanged && !Object.keys(body).length && !Object.keys(known).length) return true;
   }
+  Object.assign(body, known);
   if (file) body.photo = await uploadPhoto(file);
   if (factsChanged) { body.facts = []; for (const { file: f, ...x } of list) body.facts.push(f ? { ...x, photo: await uploadPhoto(f) } : x); }
   return c ? api('PATCH', `/api/cases/${c.id}`, body) : api('POST', '/api/cases', { ...body, once });
 });
 
 // ---- searching, reporting ----
-export const startSearch = () => dialog(t('Ready to search?'), html`
+export const startSearch = () => dialog(t('Ready to search?'), html`${S.data.case.tell?.length ? html`<div class="notice"><b>${t('What to look out for')}</b><ul class="tell">${S.data.case.tell.map((x) => html`<li>${t(x)}</li>`)}</ul></div>` : ''}
   <div class="pick three">${SEARCHING.map((id) => [id, MODES[id]]).map(([id, m], i) => html`<label><input type="radio" name="mode" value="${id}" ${i ? '' : html`checked`}><span>${icon(MODE_ICON[id])}<b>${t(m.label)}</b><small>${t('up to {n} km/h', { n: maxKmh(id) })}</small></span></label>`)}</div>
   <p class="hint">${t('If you go faster, only your route is recorded. The ground does not count as searched, because nobody sees enough at that speed.')}</p>
   ${field('people', t('How many of you are there?'), { value: 1, type: 'number', req: true, hint: t('One phone is enough for a group.') })}
