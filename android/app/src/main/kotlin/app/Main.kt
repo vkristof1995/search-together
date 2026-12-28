@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
         data += KeyboardShortcutGroup(t("Search Together"), shortcuts.map { (code, name) -> KeyboardShortcutInfo(t(name), code, KeyEvent.META_CTRL_ON) })
     }
 }
-val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent.KEYCODE_I to "Invite", KeyEvent.KEYCODE_E to "Edit details", KeyEvent.KEYCODE_J to "Chat", KeyEvent.KEYCODE_K to "Satellite", KeyEvent.KEYCODE_L to "On map")
+val shortcuts = listOf(KeyEvent.KEYCODE_D to "Mark an area", KeyEvent.KEYCODE_I to "Invite", KeyEvent.KEYCODE_E to "Edit details", KeyEvent.KEYCODE_J to "Chat", KeyEvent.KEYCODE_K to "Satellite", KeyEvent.KEYCODE_L to "On map")
 
 /** The phone's own colours where the system has them. */
 @Composable private fun Theme(content: @Composable () -> Unit) {

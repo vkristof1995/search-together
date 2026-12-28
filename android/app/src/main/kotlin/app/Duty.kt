@@ -281,7 +281,7 @@ data class Sending(val who: Help?, val at: LatLng, val polygon: List<List<Double
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((label, icon) in listOf("" to Icons.Default.Group) + kinds) FilterChip(kind == label, { kind = label }, { Text(t(label.ifEmpty { "Anybody" })) }, leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) })
             }
-            Stepper(t("How many people are needed?"), t("The 20 nearest are asked at once, and 20 more every 3 minutes until enough have accepted."), count) { count = it.coerceIn(1, 50) }
+            Stepper(t("How many people are needed?"), t("Everybody close by is told at once. The 20 nearest are also asked in person, and 20 more every 3 minutes until enough have accepted."), count) { count = it.coerceIn(1, 50) }
         }
     }
 }

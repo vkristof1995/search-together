@@ -78,8 +78,8 @@ private val said = mapOf("sent" to "waiting for an answer", "accepted" to "on th
                         val others = model.talks.filter { it.case != live?.info?.id }
                         if (live != null) {
                             item { Heading(live.info.name) }
-                            if (live.can.chat) item { Room(Icons.Default.Groups, t("Everyone"), live.messages.lastOrNull { !it.staff }, live.news(false)) { room = "chat" } }
-                            if (live.can.chat && live.staff) item { Room(Icons.Default.ManageAccounts, t("Team"), live.messages.lastOrNull { it.staff }, live.news(true)) { room = "staff" } }
+                            if (live.chats) item { Room(Icons.Default.Groups, t("Everyone"), live.messages.lastOrNull { !it.staff }, live.news(false)) { room = "chat" } }
+                            if (live.staff) item { Room(Icons.Default.ManageAccounts, t("Team"), live.messages.lastOrNull { it.staff }, live.news(true)) { room = "staff" } }
                             if (!live.staff && live.can.direct && live.direct.isEmpty()) item { Go(t("Write to the team"), Icons.Default.Edit) { room = "new" } }
                             items(live.talks, { it.with }) { x -> TalkRow(x, if (live.staff) who(x.name) else t("Team"), null) { room = x.with } }
                         } else if (others.isEmpty()) item { Empty("No messages yet") }

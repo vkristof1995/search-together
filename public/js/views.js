@@ -128,6 +128,7 @@ function info() {
     ${!c.listed ? html`<div class="notice"><b>${t('Only reachable by link')}</b><p>${t('It appears on the public list once the site operator approves it. You can share the link in the meantime.')}</p>${S.me?.admin ? btn('approve', t('Approve'), { cls: 'go' }) : ''}</div>` : ''}
     ${c.vague && active() ? html`<div class="notice"><b>${t('Some details are protected')}</b><p>${t('For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.', { name: c.name })}</p></div>` : ''}
     ${c.notice ? html`<div class="notice"><p>${c.notice}</p><small>${when(c.notice_t)}</small></div>` : ''}
+    ${firstHelpers()}
     ${c.photo ? html`<button class="photo" data-act="photo" data-id="${c.photo}"><img src="photos/${c.photo}" alt="${t('Photo of {name}', { name: c.name })}"></button>` : ''}
     <div class="group">
       ${c.demo ? fact(t('Note'), t('Sample, fictional person')) : ''}
@@ -243,13 +244,23 @@ const jobText = (o) => {
   const say = { missed: () => t('no answer: {place}', { place: g.text }), sent: () => t('asked {when}: {place}', { when: ago(g.t), place: g.text }), accepted: () => t('on the way, {km} left: {place}', { km: km(distance(o, g)), place: g.text }), declined: () => t('can’t go: {place}', { place: g.text }), done: () => t('done: {place}', { place: g.text }) }[g?.status];
   return `${say ? say() : t('available')}${seen}`;
 };
+export const freeHelpers = (at) => S.data.offers.filter((o) => o.ready && jobOf(o) === 'free').sort((a, b) => distance(at, a) - distance(at, b));
+const byUse = (at) => (a, b) => b.ready - a.ready || (!a.ready && (a.status === 'contacted') - (b.status === 'contacted')) || distance(at, a) - distance(at, b);
+const offerRow = (o, at, end) => html`<div class="row ${!o.ready && o.status === 'contacted' ? 'done' : ''}"><button data-act="offer-open" data-id="${o.id}"><span class="ic ${o.ready ? `job ${jobOf(o)}` : ''}">${icon(helpIcon(o))}</span><span class="t two"><b>${o.text}</b><small>${who(o.name)} · ${o.ready ? jobText(o) : `${km(distance(at, o))}${o.status === 'contacted' ? ` · ${t('contacted')}` : ''}`}</small></span></button>${end ?? html`<a class="mini tint" href="tel:${tel(o.phone)}" aria-label="${t('Call')}">${icon('phone')}</a>`}</div>`;
+// On the first screen of a search the team sees at once who can help, and can send them.
+const MOST = 4;
+function firstHelpers() {
+  const c = S.data.case, at = { lat: c.seen_lat, lng: c.seen_lng }, all = S.data.offers;
+  if (!isStaff() || !active() || !all.length) return '';
+  const list = [...all].sort((a, b) => (b.ready && jobOf(b) === 'free') - (a.ready && jobOf(a) === 'free') || byUse(at)(a, b)).slice(0, MOST);
+  return html`<h2>${t('Who offered help')}</h2><div class="group" id="first-helpers">${list.map((o) => offerRow(o, at, o.ready && jobOf(o) === 'free' ? html`<button class="btn sm" data-act="offer-send" data-id="${o.id}">${t('Send')}</button>` : undefined))}${all.length > MOST ? html`<div class="row"><button class="add" data-act="all-helpers">${t('All')} · ${all.length}</button></div>` : ''}</div>`;
+}
 // The control room's list of offers: type what is needed, the list and the map follow. Nearest first, one tap to call.
 export const offerList = () => {
   const c = S.data.case, at = { lat: c.seen_lat, lng: c.seen_lng };
-  const list = S.data.offers.filter((o) => !S.query || matches(o, S.query)).sort((a, b) => b.ready - a.ready || (!a.ready && (a.status === 'contacted') - (b.status === 'contacted')) || distance(at, a) - distance(at, b));
+  const list = S.data.offers.filter((o) => !S.query || matches(o, S.query)).sort(byUse(at));
   if (!list.length) return html`<p class="hint pad">${t('Nobody offered this yet.')}</p>`;
-  return html`<div class="group">${list.map((o) => html`<div class="row ${!o.ready && o.status === 'contacted' ? 'done' : ''}"><button data-act="offer-open" data-id="${o.id}"><span class="ic ${o.ready ? `job ${jobOf(o)}` : ''}">${icon(helpIcon(o))}</span><span class="t two"><b>${o.text}</b><small>${who(o.name)} · ${o.ready ? jobText(o) : `${km(distance(at, o))}${o.status === 'contacted' ? ` · ${t('contacted')}` : ''}`}</small></span></button>
-    <a class="mini tint" href="tel:${tel(o.phone)}" aria-label="${t('Call')}">${icon('phone')}</a></div>`)}</div>`;
+  return html`<div class="group">${list.map((o) => offerRow(o, at))}</div>`;
 };
 export const offerChips = () => HELP.filter((h) => S.data.offers.some((o) => matches(o, h.label))).map((h) => html`<button data-act="query" data-id="${h.label}" aria-pressed="${String(S.query === h.label)}">${icon(h.icon)}${h.label}</button>`);
 // What the team needs, and how far the search for somebody has got.

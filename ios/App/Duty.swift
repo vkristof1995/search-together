@@ -282,7 +282,7 @@ struct NeedForm: View {
                         ForEach(Kind.all, id: \.label) { Label(t($0.label), systemImage: $0.icon).tag($0.label) }
                     } label: { Text(t("What is needed")) }.pickerStyle(.navigationLink)
                     Stepper(value: $to.count, in: 1...50) { LabeledContent(t("How many people are needed?"), value: "\(to.count)") }
-                } footer: { Text(t("The 20 nearest are asked at once, and 20 more every 3 minutes until enough have accepted.")) }
+                } footer: { Text(t("Everybody close by is told at once. The 20 nearest are also asked in person, and 20 more every 3 minutes until enough have accepted.")) }
             }
         }.onAppear { if to.text.isEmpty, let a = to.area { (to.text, whole) = (a.name ?? "", true) } }
             // Another text is another errand: "look into the well" doesn't finish the area.

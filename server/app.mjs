@@ -715,7 +715,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(user.email || user.admin, 'Create an account first', 403);
     const key = idOf(user, body.once);
     if (db.get('SELECT 1 FROM cases WHERE id=?', key)) return { id: key }; // sent again: two searches for one person would split the helpers
-    const c = { id: key, ...caseFields(body, user), listed: user.admin ? 1 : 0, demo: user.admin && body.demo ? 1 : 0, t: now() };
+    // The common chat is off until the team turns it on: announcements and private messages do most of it, and nobody has to watch over them.
+    const c = { id: key, ...caseFields(body, user), settings: JSON.stringify({ chat: 3 }), listed: user.admin ? 1 : 0, demo: user.admin && body.demo ? 1 : 0, t: now() };
     if (!user.admin) limit(`case:${user.id}`, 3, 86400_000);
     db.tx(() => {
       db.insert('cases', c);

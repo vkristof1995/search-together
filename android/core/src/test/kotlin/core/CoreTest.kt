@@ -335,7 +335,7 @@ class CoreTest {
     }
 
     @Test fun savingBatteryKeepsTheStripWhole() {
-        for (mode in Mode.entries) {
+        for (mode in Mode.entries - Mode.car) {
             val r = Recorder(mode); val step = mode.maxSpeed * 0.95 * mode.pause / 111_195 // degrees north
             for (i in 0 until 20) { val p = Fix(47.5 + i * step, 19.0, 10.0, i * mode.pause * 1000L); val cells = r.look(p)!!; assertEquals(i == 0, cells.isEmpty()); r.keep(p, cells) }
             assertEquals(1, r.path.size)
@@ -343,14 +343,20 @@ class CoreTest {
     }
 
     @Test fun aFastStretchIsOnTheRouteButNotSearched() {
-        val r = Recorder(Mode.car)
+        val r = Recorder(Mode.bike)
         fun take(lat: Double, t: Double) = Fix(lat, 19.0, 5.0, t.toLong()).let { p -> r.look(p)?.let { r.keep(p, it) } }
         for (i in 0..4) take(47.5 + i * 0.0002, i * 1000.0) // 80 km/h
-        assertTrue(r.fast && r.meters == 0.0 && r.mode.limit == 50 && r.speed == 81 && r.path.map { it.size } == listOf(5))
+        assertTrue(r.fast && r.meters == 0.0 && r.mode.limit < 40 && r.speed == 81 && r.path.map { it.size } == listOf(5))
         take(47.5009, 6000.0)
         assertTrue(!r.fast && r.meters > 0)
         take(47.6, 600_000.0) // nobody knows the way over a gap
         assertEquals(listOf(6, 1), r.path.map { it.size })
+    }
+
+    @Test fun aDriveIsOnlyOnTheRoute() {
+        val r = Recorder(Mode.car)
+        for (i in 0..4) Fix(47.5 + i * 0.0003, 19.0, 5.0, i * 5000L).let { p -> r.keep(p, r.look(p)!!) }
+        assertTrue(r.meters == 0.0 && r.path.map { it.size } == listOf(5))
     }
 
     @Test fun readsRecordedTracksAndBackups() {

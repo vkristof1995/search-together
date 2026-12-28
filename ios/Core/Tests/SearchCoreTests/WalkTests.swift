@@ -65,7 +65,7 @@ private func fix(_ i: Int) -> Fix { Fix(lat: 47.5 + Double(i) * 1e-4, lng: 19, a
 }
 
 @Test func savingBatteryKeepsTheStripWhole() {
-    for mode in Mode.allCases {
+    for mode in Mode.allCases where mode != .car {
         var r = Recorder(mode: mode)
         let step = mode.maxSpeed * 0.95 * mode.pause / 111_195 // degrees north
         for i in 0..<20 { #expect(r.take(Fix(lat: 47.5 + Double(i) * step, lng: 19, acc: 10, t: Double(i) * mode.pause * 1000))?.isEmpty == (i == 0)) }
@@ -82,13 +82,19 @@ private func fix(_ i: Int) -> Fix { Fix(lat: 47.5 + Double(i) * 1e-4, lng: 19, a
 }
 
 @Test func aFastStretchIsOnTheRouteButNotSearched() {
-    var r = Recorder(mode: .car)
+    var r = Recorder(mode: .bike)
     for i in 0..<5 { #expect(r.take(Fix(lat: 47.5 + Double(i) * 0.0002, lng: 19, acc: 5, t: Double(i) * 1000))?.isEmpty == true) } // 80 km/h
-    #expect(r.fast && r.meters == 0 && r.mode.limit == 50 && r.speed == 81 && r.path.map(\.count) == [5])
+    #expect(r.fast && r.meters == 0 && r.mode.limit < 40 && r.speed == 81 && r.path.map(\.count) == [5])
     _ = r.take(Fix(lat: 47.5009, lng: 19, acc: 5, t: 6000))
     #expect(!r.fast && r.meters > 0)
     _ = r.take(Fix(lat: 47.6, lng: 19, acc: 5, t: 600_000)) // nobody knows the way over a gap
     #expect(r.path.map(\.count) == [6, 1])
+}
+
+@Test func aDriveIsOnlyOnTheRoute() {
+    var r = Recorder(mode: .car)
+    for i in 0..<5 { #expect(r.take(Fix(lat: 47.5 + Double(i) * 0.0003, lng: 19, acc: 5, t: Double(i) * 5000))?.isEmpty == true) }
+    #expect(r.meters == 0 && r.path.map(\.count) == [5])
 }
 
 @Test func aCallForHelpIsNeverForgotten() async throws {

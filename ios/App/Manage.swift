@@ -223,30 +223,33 @@ struct Privacy: View {
             func values(_ s: Settings) -> [String: Int] { ["place": s.place, "health": s.health, "people": s.people, "ground": s.ground, "reports": s.reports, "chat": s.chat, "review": s.review ? 1 : 0, "hide_closed": s.hide_closed ? 1 : 0] }
             let old = first.map(values) ?? [:]
             var body: [String: any Sendable] = [:]
-            for (k, v) in values(s) where picked == s || old[k] != v { body[k] = ["review", "hide_closed"].contains(k) ? v == 1 : v }
+            for (k, v) in values(s) where old[k] != v || k != "chat" && picked.map { same($0, s) } == true { body[k] = ["review", "hide_closed"].contains(k) ? v == 1 : v }
             guard body.isEmpty ? true : await model.act("POST", "settings", body) else { return false }
             let changed = rules.filter { self.old[$0.key] != $0.value }
             return changed.isEmpty ? true : await model.act("POST", "layers", changed)
         }) {
             Section {
                 ForEach(presets, id: \.0) { name, hint, preset in
-                    Button { (s, picked) = (preset, preset) } label: {
+                    Button { let chat = s.chat; s = preset; s.chat = chat; picked = s } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) { Text(t(name)).font(.headline); Text(t(hint)).font(.footnote).foregroundStyle(.secondary) }
                             Spacer()
-                            if s == preset { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                            if same(s, preset) { Image(systemName: "checkmark").foregroundStyle(.tint) }
                         }.contentShape(.rect)
-                    }.buttonStyle(.plain).accessibilityAddTraits(s == preset ? .isSelected : [])
+                    }.buttonStyle(.plain).accessibilityAddTraits(same(s, preset) ? .isSelected : [])
                 }
             } footer: { Text(t("Anyone can join, even anonymously. If someone dangerous may be watching, choose “approved volunteers”.")) }
             Section { NavigationLink { advanced } label: { Label(t("Advanced"), systemImage: "slider.horizontal.3") } }
         }.onAppear { if first == nil { first = model.live?.settings; s = first ?? s; rules = model.live?.info.layers ?? [:]; old = rules } }
     }
+    /// The chat is turned on apart from these.
+    private func same(_ a: Settings, _ b: Settings) -> Bool { var a = a; a.chat = b.chat; return a == b }
     private var advanced: some View {
         Form {
             Section(t("Fine-tune")) {
                 level("Exact place last seen", $s.place); level("Health", $s.health); level("Where searchers are", $s.people)
-                level("Searched ground, tasks", $s.ground); level("Reports", $s.reports); level("Chat", $s.chat, from: 1)
+                level("Searched ground, tasks", $s.ground); level("Reports", $s.reports)
+                Picker(t("Chat"), selection: $s.chat) { Text(t("Off")).tag(3); Text(t("Joined volunteers")).tag(1); Text(t("Approved volunteers")).tag(2) }
             }
             Section { Toggle(t("The team checks reports first"), isOn: $s.review) } footer: { Text(t("Volunteers see a sighting only after it is confirmed.")) }
             Section { Toggle(t("Hide everything once closed"), isOn: $s.hide_closed) } footer: { Text(t("Name, photo and map disappear for everyone but the team.")) }

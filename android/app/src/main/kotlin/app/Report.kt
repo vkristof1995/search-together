@@ -182,10 +182,10 @@ val states = mapOf("alive" to "Alive", "dead" to "Not alive", "unsure" to "Not s
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun ChatView(live: Live, modifier: Modifier, start: Boolean = false, look: (LatLng) -> Unit) {
     val model = LocalModel.current; var team by rememberSaveable { mutableStateOf(start) }
-    if (!live.can.chat) return Box(modifier.fillMaxSize(), Alignment.Center) { Text(t("The team has to approve you first")) }
-    val staff = team && live.staff; val messages = live.messages.filter { it.staff == staff }
+    if (!live.chats && !live.staff) return Box(modifier.fillMaxSize(), Alignment.Center) { Text(t("The team has to approve you first")) }
+    val staff = live.staff && (team || !live.chats); val messages = live.messages.filter { it.staff == staff }
     Column(modifier.fillMaxSize()) {
-        if (live.staff) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        if (live.staff && live.chats) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
             SegmentedButton(!team, { team = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text(t("Everyone")) }
             SegmentedButton(team, { team = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text(t("Team")) }
         }

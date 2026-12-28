@@ -30,7 +30,7 @@ export function regrid(db) {
       db.run('DELETE FROM cell_users WHERE case_id=?', id);
       const last = new Map(), times = new Set();
       for (const p of points) {
-        const marked = searchedCells(last.get(p.session_id), p, p.mode);
+        const marked = searchedCells(last.get(p.session_id), p, p.mode, p.mode === 'car' ? { radius: 10, maxSpeed: 14 } : undefined); // drives counted then
         mark(db, id, p.walker, marked, p.t);
         last.set(p.session_id, p); times.add(p.t);
       }

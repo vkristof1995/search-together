@@ -65,6 +65,7 @@ export async function seed(base, adminKey, lang = 'hu') {
   for (const [i, text] of T.cases.entries()) {
     const { photo: file } = await photo(admin, `${i + 1}.jpg`);
     const { id } = await admin.call('POST', '/api/cases', { ...text, photo: file, demo: true, seen_at: Date.now() - HOURS[i] * 3600_000, seen_lat: AT[i].lat, seen_lng: AT[i].lng });
+    await admin.call('POST', `/api/cases/${id}/settings`, { chat: 1 });
     ids.push(id);
   }
   const [cid] = ids, url = `/api/cases/${cid}`, home = AT[0];

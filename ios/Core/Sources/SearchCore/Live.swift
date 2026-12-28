@@ -209,6 +209,8 @@ public struct Live: Sendable {
             return Talk(case: info.id, case_name: info.name, with: with, name: last.name, text: last.text, avatar: last.avatar, team: last.team, t: last.t, unread: list.count { !$0.mine && $0.team != staff && $0.t > read[with] ?? 0 })
         }.sorted { $0.t > $1.t }
     }
+    /// The common chat is off unless the team turned it on. The team can always read it, so for them the setting decides.
+    public var chats: Bool { can.chat && (settings?.chat ?? 1) < 3 }
     /// Whether somebody else has written in the common chat, or in the team's, since I looked there.
     public func news(staff: Bool) -> Bool { messages.contains { $0.staff == staff && !$0.mine && $0.t > read[staff ? "staff" : "chat"] ?? 0 } }
     /// What I was asked to do: the one I said yes to, otherwise the newest. It does not take an offer to be asked.

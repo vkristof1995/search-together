@@ -107,6 +107,7 @@ import SwiftUI
             guard UIApplication.shared.applicationState != .active else { continue }
             let c = UNMutableNotificationContent()
             (c.title, c.body, c.sound) = (title, text, .default)
+            c.userInfo = ["url": "/s/\(live.info.id)?about=zone.\(z.id)"]
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "zone \(z.id)", content: c, trigger: nil))
         }
         within = Set(now.map(\.id))

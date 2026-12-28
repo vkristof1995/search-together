@@ -134,6 +134,8 @@ data class Live(
         val last = list.maxBy { it.t }
         Talk(info.id, info.name, with, last.name, last.avatar, last.team, last.text, last.t, list.count { !it.mine && it.team != staff && it.t > (read[with] ?: 0.0) })
     }.sortedByDescending { it.t }
+    /** The common chat is off unless the team turned it on. The team can always read it, so for them the setting decides. */
+    val chats get() = can.chat && (settings?.chat ?: 1) < 3
     /** Whether somebody else has written in the common chat, or in the team's, since I looked there. */
     fun news(staff: Boolean) = messages.any { it.staff == staff && !it.mine && it.t > (read[if (staff) "staff" else "chat"] ?: 0.0) }
     /** Read on this device or on another one. It never goes backwards. */

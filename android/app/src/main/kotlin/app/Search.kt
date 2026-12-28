@@ -112,7 +112,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
             "zone" -> live.zones.firstOrNull { it.id == x.id }?.let { look(it.polygon); zone = it.id } ?: list(Tab.JOBS)
             "walk" -> live.searchers.firstOrNull { it.id == x.id }?.let { look(LatLng(it.lat, it.lng)) } ?: list(Tab.PEOPLE)
             "team_chat" -> page = "center"
-            "chat" -> page = "chat"
+            "chat" -> page = if (live.chats) "chat" else "center"
             "task", "ground" -> list(Tab.JOBS)
             "join" -> list(Tab.PEOPLE)
             else -> list(Tab.DETAILS)
@@ -191,7 +191,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
             Targeting(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
             Alarm(live, desk, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(start = 12.dp, end = 72.dp, top = 12.dp))
         }
-        @Composable fun pane(modifier: Modifier) = Pane(live, desk, shares, if (free) leave else null, !(desk.chat && roomy), modifier)
+        @Composable fun pane(modifier: Modifier) = Pane(live, desk, shares, if (free) leave else null, !(desk.chat && live.chats && roomy), modifier)
         LaunchedEffect(wide || fold != null) { if (wide || fold != null) desk.sheet = {} }
         when {
             // A phone standing half open on a table: the map above the fold, everything to press below it.
@@ -203,7 +203,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
                             Row {
                                 if (free) IconButton(leave, Modifier.padding(start = 4.dp, top = 2.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) }
-                                Panel(live, !(desk.chat && roomy), desk, Modifier)
+                                Panel(live, !(desk.chat && live.chats && roomy), desk, Modifier)
                             }
                         }
                         LazyColumn(Modifier.weight(1f).fillMaxHeight()) { rows(live, desk, shares) }
@@ -215,7 +215,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
                 pane(Modifier.fillMaxHeight().width(if (book) with(density) { fold!!.bounds.left.toDp() } else (total * 0.34f).coerceIn(320.dp, 420.dp)))
                 if (book) Spacer(Modifier.width(with(density) { fold!!.bounds.width().toDp() }))
                 over(Modifier.weight(1f).fillMaxHeight())
-                if (desk.chat && roomy) Surface(Modifier.width(360.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                if (desk.chat && live.chats && roomy) Surface(Modifier.width(360.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))) {
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) { Text(t("Chat"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge); IconButton({ desk.chat = false }) { Icon(Icons.Default.Close, t("Close")) } }
                         ChatView(live, Modifier.weight(1f)) { desk.look(it) }
@@ -285,7 +285,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     when (code) {
         KeyEvent.KEYCODE_K -> desk.satellite = !desk.satellite
         KeyEvent.KEYCODE_L -> desk.follow++
-        KeyEvent.KEYCODE_J -> if (roomy) desk.chat = !desk.chat else desk.open("chat")
+        KeyEvent.KEYCODE_J -> if (!live.chats) return false else if (roomy) desk.chat = !desk.chat else desk.open("chat")
         KeyEvent.KEYCODE_D -> if (staff && live.info.status == "active") desk.draw(false) else return false
         KeyEvent.KEYCODE_I -> if (staff) desk.open("invite") else return false
         KeyEvent.KEYCODE_E -> if (staff) desk.open("edit") else return false
@@ -389,7 +389,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     }
     Round(Icons.Default.Layers, t("Map layers")) { desk.open("layers") }
     SmallFloatingActionButton({ desk.open("center") }, Modifier.size(48.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) { Bell() }
-    if (roomy) Round(Icons.AutoMirrored.Filled.Chat, t("Chat")) { desk.chat = !desk.chat }
+    if (roomy && live.chats) Round(Icons.AutoMirrored.Filled.Chat, t("Chat")) { desk.chat = !desk.chat }
     if (model.position != null) Round(Icons.Default.MyLocation, t("On map")) { desk.follow++ }
 }
 
@@ -481,7 +481,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         if (active) Row(Modifier.fillMaxWidth()) {
             val c = MaterialTheme.colorScheme
             Action(Icons.Default.AddLocationAlt, t("Report"), c.secondaryContainer, c.onSecondaryContainer) { open("report") }
-            if (live.can.chat && chat && asked != "sent") Action(Icons.AutoMirrored.Filled.Chat, t("Chat"), c.secondaryContainer, c.onSecondaryContainer) { open("chat") }
+            if (live.chats && chat && asked != "sent") Action(Icons.AutoMirrored.Filled.Chat, t("Chat"), c.secondaryContainer, c.onSecondaryContainer) { open("chat") }
             Action(Icons.Default.CrisisAlert, t("SOS"), c.error, c.onError) { open("sos") }
         }
         val note = when {

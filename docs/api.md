@@ -66,13 +66,15 @@ The terms themselves are the pages `/terms` and `/privacy`.
 
 `GET /api/cases/:id` returns `case`, `role` (`admin`, `moderator`, `family`, `trusted`, `pending`, `blocked` or `null`), `can` (what this person may see: `details`, `place`, `health`, `people`, `ground`, `reports`, `chat`), `pins`, `areas`, `tasks`, `grounds`, `zones`, `offers`, `resources`, `messages`, `team`, `stats`, `settings`, and `mine`: ids of my running walks. **Build the screen from `can`, never from guesses**: the server has already removed what must not be seen. With `case.vague` the place is only a rounded area; never draw it as an exact point. A closed search may have an empty name.
 
+In a new search the common chat is off: `settings.chat` is 3, so `can.chat` is false for everybody but the team. Show the common chat only when `can.chat` and, for the team, `settings.chat < 3`; the team’s own channel, announcements and private messages do not depend on it. To turn it on, send `chat` 1 (joined) or 2 (approved) to `/settings`; leave `chat` out when one of the three presets is chosen.
+
 `case.facts`: any other details about the person, `[{ label, value, photo, staff }]`, in the order to show them. `label` 1 to 100 characters, `value` up to 2000, `photo` from `POST /api/photos` or `null`; one of `value` and `photo` is needed; at most 50. `POST /api/cases` and `PATCH /api/cases/:id` take the whole list: left out, nothing changes; `[]` removes all. With `staff: true` only the team gets it. The list is empty for those who have not joined, and for those who may not see the exact place.
 
 A person who opened the link of one search (`/s/:id`) sees that search only, without a way to the list. This is on purpose: people must not mix up the searches.
 
 ## Recording a walk
 
-1. `POST /api/cases/:id/sessions` `{ mode: foot|dog|bike|car, people, once, late }` → `{ id }`. It ends any other walk of the same person.
+1. `POST /api/cases/:id/sessions` `{ mode: foot|dog|bike|car, people, once, late }` → `{ id }`. It ends any other walk of the same person. `car` is only accepted from older apps: the drive is on the route, but no ground counts.
 2. `POST /api/sessions/:sid/points` `{ now, battery, points: [{ lat, lng, acc, t }] }` → `{ meters, every }`. At most 500 points at once, oldest first. `now` is the phone's clock when sending; the server corrects a wrong clock with it. `battery` is a whole number or `null`. Wait at least `every` milliseconds before the next upload; it grows with the crowd and with the load of the server, up to 120 000, and is a little different for everybody. A server that is still overwhelmed answers **503 with `Retry-After`** (seconds, 30–120) to this address only: keep the points and wait that long. After any other temporary error wait longer each time, up to two minutes, with some randomness.
 3. `POST /api/sessions/:sid/stop`
 

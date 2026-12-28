@@ -239,8 +239,13 @@ private class Held(val id: String, val at: LatLng)
         fun polygon(p: List<List<Double>>) = Feature.fromGeometry(Polygon.fromLngLats(listOf((p + p.take(1)).filter { it.size == 2 }.map { Point.fromLngLat(it[1], it[0]) })))
         // Nobody can confirm what they can't see. What is not confirmed yet has no colour inside.
         set("grounds", l.grounds.map { polygon(it.polygon).apply { addStringProperty("status", it.status) } })
-        set("zones", if (!layers.zones) emptyList() else l.zones.filter { it.polygon.size > 2 }.map { z -> polygon(z.polygon).apply { addStringProperty("id", z.id); addStringProperty("kind", z.kind); val kind = t(lookOf(z.kind).label); addStringProperty("name", if (picks || z.name == kind) kind else kind + "\n" + z.name) } })
-        set("areas", if (!showJobs || !layers.jobs) emptyList() else l.areas.mapNotNull { a -> a.polygon?.let(::polygon)?.apply { addStringProperty("id", a.id); addStringProperty("status", a.status); addBooleanProperty("mine", a.mine)
+        val zones = if (!layers.zones) emptyList() else l.zones.filter { z -> z.polygon.size > 2 && z.polygon.all { it.size == 2 } }
+        set("zones", zones.map { z -> polygon(z.polygon).apply { addStringProperty("id", z.id); addStringProperty("kind", z.kind) } })
+        // A name belongs to one point: an outline would get it again in every tile. On the lower edge it doesn't hide a report in the middle.
+        set("zone-name", zones.map { z -> point(z.polygon.minOf { it[0] }, z.polygon.map { it[1] }.average()).apply { val kind = t(lookOf(z.kind).label); addStringProperty("name", if (picks || z.name == kind) kind else kind + "\n" + z.name) } })
+        val areas = if (!showJobs || !layers.jobs) emptyList() else l.areas.filter { a -> a.polygon.orEmpty().let { p -> p.size > 2 && p.all { it.size == 2 } } }
+        set("areas", areas.map { a -> polygon(a.polygon!!).apply { addStringProperty("id", a.id); addStringProperty("status", a.status); addBooleanProperty("mine", a.mine) } })
+        set("area-name", areas.map { a -> val p = a.polygon!!; point(p.map { it[0] }.average(), p.map { it[1] }.average()).apply {
             addStringProperty("name", listOf(a.name.orEmpty(), t(if (a.status == "done") "Done" else if (a.mine) "You took it" else if (a.status == "taken") "Taken" else "Free to take")).filter { it.isNotEmpty() }.joinToString("\n")) } })
         val helpers = showJobs && layers.offers && l.staff
         // Whoever only waits is known to about a kilometre, so several may seem to stand in one spot. They are laid out beside each other.
@@ -285,7 +290,7 @@ private class Held(val id: String, val at: LatLng)
 
 private fun layers(s: Style, context: Context) {
     fun shade(id: Int) = context.getColor(id)
-    for (id in listOf("grounds", "zones", "areas", "walked", "people", "draft", "corners", "ways", "goals", "wanted", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
+    for (id in listOf("grounds", "zones", "areas", "zone-name", "area-name", "walked", "people", "draft", "corners", "ways", "goals", "wanted", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
     fun below(l: Layer) = if (s.getLayer("overlay-anchor") != null) s.addLayerBelow(l, "overlay-anchor") else s.addLayer(l)
     // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
     below(FillLayer("ground-fill", "grounds").withProperties(fillColor(shade(R.color.ground)), fillOpacity(0.32f)).withFilter(eq(get("status"), literal("verified"))))
@@ -305,8 +310,8 @@ private fun layers(s: Style, context: Context) {
     s.addLayer(LineLayer("way", "ways").withProperties(lineColor(shade(R.color.blue)), lineWidth(4f)).withFilter(eq(get("asked"), literal(false))))
     s.addLayer(CircleLayer("goals", "goals").withProperties(circleColor(Color.WHITE), circleRadius(8f), circleStrokeColor(switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))), circleStrokeWidth(5f)))
     dot("people", circleColor(switchCase(eq(get("live"), literal(true)), color(shade(R.color.live)), color(shade(R.color.gone)))), 7f)
-    s.addLayer(label("area-name", "areas", "name", 14f))
-    s.addLayer(label("zone-name", "zones", "name", 13f).withProperties(textOffset(arrayOf(0f, 1.8f)))) // a report in the middle stays visible
+    s.addLayer(label("area-name", "area-name", "name", 14f))
+    s.addLayer(label("zone-name", "zone-name", "name", 13f).withProperties(textAnchor("bottom")))
     val wanted = switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))
     s.addLayer(FillLayer("wanted", "wanted").withProperties(fillColor(wanted), fillOpacity(0.12f)))
     s.addLayer(LineLayer("wanted-line", "wanted").withProperties(lineColor(wanted), lineWidth(2f)))

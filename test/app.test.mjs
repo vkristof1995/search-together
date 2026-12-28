@@ -57,6 +57,7 @@ async function world(t, opts = {}) {
   const person = async (name) => { const c = client(); c.email = `p${++n}@example.com`; c.me = await c.ok('POST', '/api/register', { name, email: c.email, password: PASS }); return c; };
   const anna = await person('Anna');
   const { id: cid } = await anna.ok('POST', '/api/cases', { name: 'Kiss Béla', age: 74, seen_at: clock.t - 3600_000, seen_lat: HOME.lat, seen_lng: HOME.lng });
+  if (!opts.fresh) await anna.ok('POST', `/api/cases/${cid}/settings`, { chat: opts.privacy === 'protected' ? 2 : 1 }); // off in a new search
   const url = `/api/cases/${cid}`;
   return { app, base, dataDir, clock, client, person, anna, cid, url, start: (c, mode = 'foot') => c.ok('POST', `${url}/sessions`, { mode }) };
 }
@@ -870,6 +871,28 @@ test('where people really are counts, and nobody is asked outside the area and t
   assert.equal((await a.call('POST', `${w.url}/needs`, { text: 'x', ...HOME })).status, 403);
   await w.offer('d', east(300)); w.later(1);
   assert.deepEqual(await w.asked(third), ['b', 'd'], 'somebody new is asked at once');
+});
+
+test('the common chat is off in a new search until the team turns it on; the team, announcements and private messages do without', async (t) => {
+  const w = await world(t, { fresh: true }), vol = await w.person('Vili'), see = async (c) => (await c.ok('GET', w.url)).can.chat;
+  await w.start(vol);
+  assert.deepEqual([await see(vol), await see(w.anna), (await w.anna.ok('GET', w.url)).settings.chat], [false, true, 3]);
+  assert.equal((await vol.call('POST', `${w.url}/messages`, { text: 'x' })).status, 403);
+  await w.anna.ok('POST', `${w.url}/messages`, { text: 'x', staff: true });
+  await vol.ok('POST', `${w.url}/offers`, { text: 'Car', phone: '+36 30 111 2233', ...HOME });
+  await vol.ok('POST', `${w.url}/direct`, { text: 'I can come' });
+  const nobody = w.client(); nobody.me = await nobody.ok('POST', '/api/me', { anon: true });
+  await nobody.ok('POST', `${w.url}/offers`, { text: 'Boat', phone: '+36 30 111 2233', ...HOME });
+  assert.match((await w.anna.ok('GET', '/api/me/notices?lang=hu')).notices[0].text, /^Névtelen \d+ /);
+  await w.anna.ok('POST', `${w.url}/settings`, { chat: 1 });
+  assert.equal(await see(vol), true);
+});
+
+test('a drive is on the route but no ground counts, also from older apps', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), s = await vol.ok('POST', `${w.url}/sessions`, { mode: 'car', people: 1 });
+  await vol.walk(s.id, HOME, 200);
+  const { stats } = await vol.ok('GET', w.url);
+  assert.deepEqual([stats.cells, stats.meters, stats.live], [0, 0, 1]);
 });
 
 test('everybody close by hears of a request at once and once, and may go; the main admins hear what the team hears', async (t) => {

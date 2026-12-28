@@ -137,7 +137,7 @@ import org.maplibre.android.geometry.LatLng
         Level("Where searchers are", s.people) { s = s.copy(people = it); picked = false }
         Level("Searched ground, tasks", s.ground) { s = s.copy(ground = it); picked = false }
         Level("Reports", s.reports) { s = s.copy(reports = it); picked = false }
-        Level("Chat", s.chat, 1) { s = s.copy(chat = it); picked = false }
+        Choice(t("Chat"), listOf("3" to "Off", "1" to "Joined volunteers", "2" to "Approved volunteers"), "${s.chat}") { x -> s = s.copy(chat = x.toInt()) }
         Toggle(t("The team checks reports first"), s.review, t("Volunteers see a sighting only after it is confirmed.")) { s = s.copy(review = it); picked = false }
         Toggle(t("Hide everything once closed"), s.hide_closed, t("Name, photo and map disappear for everyone but the team.")) { s = s.copy(hide_closed = it); picked = false }
         HorizontalDivider()
@@ -152,12 +152,12 @@ import org.maplibre.android.geometry.LatLng
     FormPage(t("Who sees what"), t("Save"), close, submit = {
         // Only what was changed: another admin may have protected the place while this was open.
         val all = json.encodeToJsonElement(s).jsonObject; val before = first?.let { json.encodeToJsonElement(it).jsonObject }.orEmpty()
-        val changes = all.filter { (k, v) -> picked || before[k] != v }
+        val changes = all.filter { (k, v) -> picked && k != "chat" || before[k] != v }
         val shown = rules.filter { (k, v) -> old[k] != v }
         (changes.isEmpty() || model.act("POST", "settings") { for ((k, v) in changes) put(k, v) }) && (shown.isEmpty() || model.act("POST", "layers") { for ((k, v) in shown) put(k, v) })
     }) {
         for ((name, hint, preset) in listOf(Triple("Open", "For a well-known, simple search", Settings.open), Triple("Balanced", "Health and unchecked reports stay with the team", Settings.balanced), Triple("Protected", "If someone may want to harm them: strangers see neither the place nor the map", Settings.protected)))
-            Row(Modifier.fillMaxWidth().selectable(s == preset, role = Role.RadioButton) { s = preset; picked = true }, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) { RadioButton(s == preset, null); Column { Text(t(name), style = MaterialTheme.typography.titleMedium); Hint(t(hint)) } }
+            Row(Modifier.fillMaxWidth().selectable(s == preset.copy(chat = s.chat), role = Role.RadioButton) { s = preset.copy(chat = s.chat); picked = true }, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) { RadioButton(s == preset.copy(chat = s.chat), null); Column { Text(t(name), style = MaterialTheme.typography.titleMedium); Hint(t(hint)) } }
         Hint(t("Anyone can join, even anonymously. If someone dangerous may be watching, choose “approved volunteers”."))
         Go(t("Advanced"), Icons.Default.Tune) { advanced = true }
     }

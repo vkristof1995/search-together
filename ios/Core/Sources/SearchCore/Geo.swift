@@ -14,7 +14,7 @@ public struct Cell: Hashable, Sendable {
 public enum Mode: String, Codable, CaseIterable, Sendable {
     case foot, dog, bike, car
     /// How far a searcher sees to each side, in meters.
-    var radius: Double { switch self { case .foot: 12; case .dog: 18; case .bike, .car: 10 } }
+    var radius: Double { switch self { case .foot: 12; case .dog: 18; case .bike: 10; case .car: 0 } } // from a car nobody sees enough: a drive is on the route, but no ground counts
     /// Faster than this is travelling, not searching (m/s).
     var maxSpeed: Double { switch self { case .foot: 4; case .dog: 5; case .bike: 9; case .car: 14 } }
     /// Seconds between two positions when the battery has to last. Short enough that the strip stays whole.
@@ -95,6 +95,7 @@ public enum Geo {
 
     /// Which squares count as searched, given two consecutive GPS points.
     public static func searchedCells(_ prev: Fix?, _ next: Fix, _ mode: Mode) -> [Cell] {
+        guard mode.radius > 0 else { return [] }
         guard let prev, prev.acc <= maxAcc, next.acc <= maxAcc else { return [] }
         let dt = (next.t - prev.t) / 1000, d = distance(prev, next)
         guard dt > 0, dt <= maxGapS, d <= maxGapM, d / dt <= mode.maxSpeed else { return [] }

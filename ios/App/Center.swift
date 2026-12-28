@@ -95,8 +95,8 @@ struct Center: View {
         let others = model.talks.filter { $0.case != model.live?.info.id }
         if let live = model.live {
             Section(live.info.name) {
-                if live.can.chat { row(.chat(team: false), "bubble.left.and.bubble.right", t("Everyone"), live.messages.last { !$0.staff }, live.news(staff: false)) }
-                if live.staff, live.can.chat { row(.chat(team: true), "person.2.badge.gearshape", t("Team"), live.messages.last { $0.staff }, live.news(staff: true)) }
+                if live.chats { row(.chat(team: false), "bubble.left.and.bubble.right", t("Everyone"), live.messages.last { !$0.staff }, live.news(staff: false)) }
+                if live.staff { row(.chat(team: true), "person.2.badge.gearshape", t("Team"), live.messages.last { $0.staff }, live.news(staff: true)) }
                 if !live.staff, live.can.direct == true, live.talks.isEmpty { NavigationLink(value: Room.talk(nil)) { Label(t("Write to the team"), systemImage: "square.and.pencil") } }
                 ForEach(live.talks) { x in NavigationLink(value: Room.talk(x.with)) { TalkRow(talk: x, staff: live.staff) } }
             }

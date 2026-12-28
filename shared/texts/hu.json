@@ -474,7 +474,6 @@
   "This part has been searched.": "Ezt a részt már átnézték.",
   "Search an area": "Terület átnézése",
   "Help in other ways": "Egyéb teendők",
-  "Draw an area on the map": "Terület rajzolása a térképen",
   "Add a task": "Teendő hozzáadása",
   "Map layers": "Térképrétegek",
   "Searched ground": "Átnézett terület",
@@ -1120,7 +1119,7 @@
   "It is off until you turn it on, and everything works without it.": "Ki van kapcsolva, amíg be nem kapcsolod, és nélküle is minden működik.",
   "You can let the app send crash reports. Nothing is sent unless you say yes.": "Engedélyezheted, hogy az app hibajelentést küldjön. Csak akkor küld bármit, ha igent mondasz.",
   "New task here": "Új teendő itt",
-  "Mark an area": "Terület jelölése",
+  "Mark an area": "Terület kijelölése",
   "Something else to do here": "Más teendő van itt",
   "The nearest helpers are asked.": "A legközelebbi segítőket kérjük meg.",
   "This is ground to search": "Ezt a területet át kell nézni",
@@ -1131,5 +1130,7 @@
   "Please leave this place.": "Kérjük, menj ki innen.",
   "To add one, hold your finger on the map where it is.": "Újat úgy is adhatsz hozzá, hogy a térképen ott tartod az ujjad.",
   "What should others watch out for?": "Mire vigyázzanak a többiek?",
-  "What did you find?": "Mit találtál?"
+  "What did you find?": "Mit találtál?",
+  "Point": "Pont",
+  "Everybody close by is told at once. The 20 nearest are also asked in person, and 20 more every 3 minutes until enough have accepted.": "A közelben mindenki azonnal értesítést kap. A 20 legközelebbit személyesen is megkérjük, és 3 percenként még 20 embert, amíg elegen el nem vállalják."
 }

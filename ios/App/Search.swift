@@ -111,7 +111,7 @@ struct Search: View {
             guard let s = live.searchers.first(where: { $0.id == x.id }) else { return list(.people) }
             at(s.lat, s.lng); stop = .low
         case "team_chat": sheet = .center
-        case "chat": sheet = .chat
+        case "chat": sheet = live.chats ? .chat : .center
         case "task", "ground": list(.jobs)
         case "join": list(.people)
         default: list(.details)
@@ -172,7 +172,7 @@ struct Search: View {
             .toolbar { tools }
             .toolbarBackground(.hidden, for: .navigationBar)
         }
-        .inspector(isPresented: Binding { chat && roomy } set: { chat = $0 }) { ChatView(goTo: { focus = .init(at: [$0]) }).inspectorColumnWidth(min: 280, ideal: 340, max: 420) }
+        .inspector(isPresented: Binding { chat && roomy && model.live?.chats == true } set: { chat = $0 }) { ChatView(goTo: { focus = .init(at: [$0]) }).inspectorColumnWidth(min: 280, ideal: 340, max: 420) }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .modifier(Hinge(halfOpen: $halfOpen))
     }
@@ -307,7 +307,7 @@ struct Search: View {
             }
             Bell { sheet = .center }
             if model.position != nil { Button(t("On map"), systemImage: "location") { follow += 1 }.keyboardShortcut("l") }
-            if roomy { Button(t("Chat"), systemImage: chat ? "bubble.right.fill" : "bubble.right") { chat.toggle() }.keyboardShortcut("j") }
+            if roomy, model.live?.chats == true { Button(t("Chat"), systemImage: chat ? "bubble.right.fill" : "bubble.right") { chat.toggle() }.keyboardShortcut("j") }
             if let live = model.live, live.staff {
                 Menu(t("Coordination"), systemImage: "person.2.badge.gearshape") {
                     Button(t("Announcement"), systemImage: "megaphone") { text = live.info.notice ?? ""; noticing = true }
@@ -471,7 +471,7 @@ struct Search: View {
             if live.info.status == "active" {
                 HStack(alignment: .top) {
                     action("plus", t("Report"), nil, .report)
-                    if live.can.chat, !(chat && roomy), asked != "sent" { action("bubble.left", t("Chat"), nil, .chat) }
+                    if live.chats, !(chat && roomy && model.live?.chats == true), asked != "sent" { action("bubble.left", t("Chat"), nil, .chat) }
                     action("light.beacon.max", t("SOS"), .red, .sos)
                 }
             }
@@ -901,7 +901,7 @@ struct ChatView: View {
         Task { await model.send("messages", body, photo: photo) }
     }
     var body: some View {
-        if let live = model.live, live.can.chat {
+        if let live = model.live, team ? live.staff : live.chats {
             let list = live.messages.filter { $0.staff == (team && live.staff) }
             ScrollView {
                 LazyVStack(spacing: 10) {
@@ -926,7 +926,7 @@ struct ChatView: View {
             .task(id: list.last?.id) { if let m = list.last { await model.saw(m.staff ? "staff" : "chat", until: m.t) } }
             .overlay { if list.isEmpty { Text(team ? t("Only the team can see this") : t("No messages yet")).foregroundStyle(.secondary) } }
             .safeAreaInset(edge: .top) {
-                if live.staff { Picker("", selection: $team) { Text(t("Everyone")).tag(false); Text(t("Team")).tag(true) }.pickerStyle(.segmented).labelsHidden().padding(10).background(.bar) }
+                if live.staff, live.chats { Picker("", selection: $team) { Text(t("Everyone")).tag(false); Text(t("Team")).tag(true) }.pickerStyle(.segmented).labelsHidden().padding(10).background(.bar) }
             }
             .safeAreaInset(edge: .bottom) {
                 HStack {

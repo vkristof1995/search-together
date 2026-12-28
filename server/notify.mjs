@@ -49,7 +49,7 @@ export function createNotifier({ db, pusher, now, canSee, roleOf, arrived = () =
 
   // The notification centre: whatever somebody is told is kept for a while, except messages, which have a place of their own.
   const KEEP = 30 * 86400_000, MOST = 100;
-  const render = (tr, text, params) => tr(text, Object.fromEntries(Object.entries(params).map(([k, v]) => [k, v?.tr ? tr(v.tr) : v])));
+  const render = (tr, text, params) => tr(text, Object.fromEntries(Object.entries(params).map(([k, v]) => [k, v?.tr ? tr(v.tr) : k === 'name' && typeof v === 'string' ? v.replace(/^Anonymous(?= \d+$)/, tr('Anonymous')) : v])));
   const keep = (c, users, { topic, text, params = {}, urgent = false, tag, order, about, with: talk }) => {
     if (!users.length || talk || topic === 'chat' || tag === 'team-chat') return;
     const what = aboutOf({ about, tag });

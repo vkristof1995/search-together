@@ -11,7 +11,7 @@ data class Cell(val x: Int, val y: Int)
 /** radius: how far a searcher sees to each side (m); maxSpeed: faster than this is travelling, not searching (m/s) */
 @Suppress("EnumEntryName")
 @Serializable enum class Mode(val label: String, val radius: Double, val maxSpeed: Double) {
-    foot("On foot", 12.0, 4.0), dog("With a dog", 18.0, 5.0), bike("By bike", 10.0, 9.0), car("By car", 10.0, 14.0);
+    foot("On foot", 12.0, 4.0), dog("With a dog", 18.0, 5.0), bike("By bike", 10.0, 9.0), car("By car", 0.0, 14.0); // from a car nobody sees enough: a drive is on the route, but no ground counts
 
     /** Seconds between two positions when the battery has to last. Short enough that the strip stays whole. */
     val pause get() = when (this) { foot, dog -> 10; bike -> 6; car -> 4 }
@@ -83,6 +83,7 @@ object Geo {
 
     /** Which squares count as searched, given two consecutive GPS points. */
     fun searchedCells(prev: Fix?, next: Fix, mode: Mode): List<Cell> {
+        if (mode.radius == 0.0) return emptyList()
         if (prev == null || prev.acc > MAX_ACC || next.acc > MAX_ACC) return emptyList()
         val dt = (next.t - prev.t) / 1000.0; val d = distance(prev, next)
         if (dt <= 0 || dt > MAX_GAP_S || d > MAX_GAP_M || d / dt > mode.maxSpeed) return emptyList()
