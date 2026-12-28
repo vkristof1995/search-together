@@ -111,11 +111,11 @@ val states = mapOf("alive" to "Alive", "dead" to "Not alive", "unsure" to "Not s
 
 /** `live` is missing when the app was started again without signal, in the middle of a walk. */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun Report(live: Live?, fixed: String?, close: () -> Unit) {
+@Composable fun Report(live: Live?, fixed: String?, place: LatLng? = null, close: () -> Unit) {
     val model = LocalModel.current
     var type by rememberSaveable { mutableStateOf(fixed) }
     var text by rememberSaveable { mutableStateOf("") }; var staff by rememberSaveable { mutableStateOf(false) }; var tell by rememberSaveable { mutableStateOf(false) }; var state by rememberSaveable { mutableStateOf<String?>(null) }
-    var photo by rememberPhoto(); var at by rememberSaveable { mutableStateOf<LatLng?>(null) }; var busy by remember { mutableStateOf(false) }
+    var photo by rememberPhoto(); var at by rememberSaveable { mutableStateOf(place) }; var busy by remember { mutableStateOf(false) }
     val (pick, camera) = photos { photo = it }
     // Help has to come to where this person is, not to where the missing person was last seen.
     val context = LocalContext.current; val urgent = fixed == "sos" || fixed == "found"; val seen = live?.info?.let { LatLng(it.seen_lat, it.seen_lng) } ?: LatLng(47.4979, 19.0402)

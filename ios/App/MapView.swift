@@ -26,6 +26,8 @@ struct MapView: UIViewRepresentable {
     var onHelp: ((String) -> Void)?
     var onNeed: ((String) -> Void)? // for the team: something needed, or somebody on the way there without an offer
     var onArea: ((String) -> Void)?
+    var onHold: ((CLLocationCoordinate2D) -> Void)? // a long press, or a click with the other button of a mouse
+    var held: CLLocationCoordinate2D? // where that was, while the menu for it is open
     var onDrop: ((String, CLLocationCoordinate2D) -> Void)? // somebody available was dragged there
     @Environment(\.colorScheme) private var scheme
 
@@ -66,6 +68,10 @@ struct MapView: UIViewRepresentable {
         (press.delegate, twice.delegate) = (context.coordinator, context.coordinator)
         press.require(toFail: twice)
         m.addGestureRecognizer(twice); m.addGestureRecognizer(press)
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.heldDown)), other = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.heldDown))
+        other.buttonMaskRequired = .secondary; other.allowedTouchTypes = [UITouch.TouchType.indirectPointer.rawValue as NSNumber]
+        (hold.delegate, other.delegate) = (context.coordinator, context.coordinator)
+        m.addGestureRecognizer(hold); m.addGestureRecognizer(other)
         let cross = context.coordinator.cross
         cross.image = UIImage(systemName: "scope", withConfiguration: UIImage.SymbolConfiguration(pointSize: 44, weight: .semibold))
         cross.tintColor = UIColor(resource: .go)
@@ -166,9 +172,18 @@ struct MapView: UIViewRepresentable {
             return true
         }
         @objc func pressed(_ g: UITapGestureRecognizer) {
-            guard isDrawing != true, let m = g.view as? MKMapView, let v = view, let open = v.onArea, v.showJobs, v.layers.jobs else { return }
+            guard isDrawing != true, let m = g.view as? MKMapView, let v = view else { return }
             let p = m.convert(g.location(in: m), toCoordinateFrom: m)
-            if let a = v.live?.areas.last(where: { a in a.polygon.map { p.latitude.isFinite && $0.allSatisfy { $0.count == 2 } && Geo.inside(p.latitude, p.longitude, $0) } == true }) { look(for: MapView.pause, m); open(a.id) }
+            var hit = false
+            defer { if !hit, ProcessInfo.processInfo.isiOSAppOnMac { v.onHold?(p) } }
+            guard let open = v.onArea, v.showJobs, v.layers.jobs else { return }
+            if let a = v.live?.areas.last(where: { a in a.polygon.map { p.latitude.isFinite && $0.allSatisfy { $0.count == 2 } && Geo.inside(p.latitude, p.longitude, $0) } == true }) { hit = true; look(for: MapView.pause, m); open(a.id) }
+        }
+        @objc func heldDown(_ g: UIGestureRecognizer) {
+            guard isDrawing != true, held == nil, let m = g.view as? MKMapView, let open = view?.onHold, g.state == (g is UILongPressGestureRecognizer ? .began : .ended) else { return }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            look(for: MapView.pause, m)
+            open(m.convert(g.location(in: m), toCoordinateFrom: m))
         }
         /// The handle under the finger, and how far beside its middle the finger is, so that nothing jumps.
         private func handle(_ p: CGPoint, _ m: MKMapView) -> (id: String, off: CGPoint)? {
@@ -317,6 +332,7 @@ struct MapView: UIViewRepresentable {
                     spot("offer \(o.id)", .offer, p, o.job.map { UIColor($0.color) } ?? UIColor(resource: .teal), name: who(o.name), movable: o.job != nil && l.info.status == "active")
                 }
                 for n in l.needs where v.showJobs && n.status != "done" && (on.needs || !l.staff && n.mine?.status == "accepted") { // every searcher may take one on
+                    if let p = n.polygon { let c = UIColor(resource: n.status == "taken" ? .go : .asked); outline("need \(n.id) \(n.status)", corners(p), rank: 3, fill: c.withAlphaComponent(0.12), line: c, width: 2) }
                     spot("goal \(n.id)", .goal, at(n.lat, n.lng), UIColor(resource: n.status == "taken" ? .go : .asked), name: n.text, need: v.onNeed == nil ? nil : n.id)
                     guard l.staff else { continue }
                     for p in n.people ?? [] where p.status == "sent" || p.status == "accepted" {
@@ -332,6 +348,7 @@ struct MapView: UIViewRepresentable {
                 }
             }
             outline("draft", corners(v.draft?.polygon ?? []), rank: 4, fill: UIColor(resource: .go).withAlphaComponent(0.2), line: UIColor(resource: .go), width: 2)
+            if let h = v.held { points.append(Spot("held", .corner, h, Look(color: .systemRed, name: t("On map"), icon: "mappin"))) }
             for h in v.draft?.handles ?? [] {
                 points.append(Spot("corner \(h.id)", .corner, at(h.lat, h.lng), Look(color: UIColor(resource: .go), name: h.id == "middle" ? t("Move") : h.id == "turn" ? t("Turn") : t("Size"),
                                    icon: h.id == "middle" ? "arrow.up.and.down.and.arrow.left.and.right" : h.id == "turn" ? "arrow.clockwise" : nil)))

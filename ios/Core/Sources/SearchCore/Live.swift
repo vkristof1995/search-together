@@ -104,6 +104,8 @@ public struct Help: Decodable, Identifiable, Equatable, Sendable {
 public struct Need: Decodable, Identifiable, Equatable, Sendable {
     public let id, kind, text, status: String
     public let count: Int, lat, lng, changed_t: Double, mine: Mine?
+    /// The outline, if it is about an area. `lat` and `lng` are its middle then.
+    public let polygon: [[Double]]?
     /// How many said yes so far. Missing on an older server.
     public let going: Int?
     /// Everybody who was asked. Only the team gets them.

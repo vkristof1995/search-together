@@ -38,6 +38,12 @@ struct Search: View {
     private struct Aiming { let who: Help? }
     @State private var aim = MapView.Aim()
     @State private var order: Sending?
+    @State private var here: Place? // a long press on the map
+    private struct Place: Identifiable { let id = UUID(), at: CLLocationCoordinate2D }
+    /// Where the report that is open belongs, if a place was chosen first.
+    @State private var place: CLLocationCoordinate2D?
+    /// The outline is where something is needed, and this is who is asked first.
+    @State private var needing: Sending?
     @State private var walkedBefore = false // the outline is ground searched without the app, not a new task
     @State private var naming = false
     @State private var noticing = false
@@ -62,12 +68,12 @@ struct Search: View {
             }
             .task(id: "\(model.live?.role ?? "") \(quiet)") { await welcome() }
             .onDisappear { model.panel = false }
-            .onChange(of: sheet) { _, now in if now == nil { early = false } }
+            .onChange(of: sheet) { _, now in if now == nil { (early, place) = (false, nil) } }
     }
     /// Opens what a notification or the centre was about, once nothing else is in the way.
     private func grant() async {
         guard let wish = model.wish, let live = model.live else { return }
-        (sheet, help, need, order, talk) = (nil, nil, nil, nil, nil)
+        (sheet, help, need, order, talk, here) = (nil, nil, nil, nil, nil, nil)
         try? await Task.sleep(for: .seconds(0.6)) // the panel, or what was open, is still moving
         guard !Task.isCancelled else { return }
         model.wish = nil
@@ -87,8 +93,10 @@ struct Search: View {
             pin = p
         case "need", "order":
             guard let n = live.needs.first(where: { $0.id == x.id || x.id != nil && $0.mine?.id == x.id }) else { return list(live.staff ? .people : .details) }
-            at(n.lat, n.lng)
-            if live.staff { need = Shown(id: n.id) } else { stop = .low } // the panel asks, or tells the way
+            if let p = n.polygon, p.count > 2 { show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) } else { at(n.lat, n.lng) }
+            if live.staff { need = Shown(id: n.id) }
+            else if n.mine == nil { list(.jobs) } // not asked in person, but there they may say that they go
+            else { stop = .low } // the panel asks, or tells the way
         case "offer":
             guard let o = live.offers.first(where: { $0.id == x.id }) else { return list(.people) }
             at(o.lat, o.lng); help = o
@@ -100,6 +108,7 @@ struct Search: View {
             guard let s = live.searchers.first(where: { $0.id == x.id }) else { return list(.people) }
             at(s.lat, s.lng); stop = .low
         case "team_chat": sheet = .center
+        case "chat": sheet = .chat
         case "task", "ground": list(.jobs)
         case "join": list(.people)
         default: list(.details)
@@ -171,7 +180,7 @@ struct Search: View {
             Group {
                 switch s {
                 case .start: Start().halfSheet()
-                case .report: Report(type: nil)
+                case .report: Report(type: nil, place: place)
                 case .sos: Report(type: "sos")
                 case .found: Report(type: "found")
                 case .chat: Page(title: t("Chat")) { ChatView(goTo: { sheet = nil; show([$0]) }) }.halfSheet()
@@ -197,7 +206,10 @@ struct Search: View {
         .sheet(item: Binding { on ? area : nil } set: { area = $0 }) { a in AreaCard(id: a.id, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, start: { sheet = .start }).environment(model).halfSheet() }
         .sheet(item: Binding { on ? need : nil } set: { need = $0 }) { n in NeedCard(id: n.id) { show([$0]) }.environment(model).halfSheet() }
         .sheet(item: Binding { on ? talk : nil } set: { talk = $0 }) { TalkPage(with: $0.id, name: "").environment(model).above { over { talk = nil } } }
-        .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { NeedForm(to: $0).environment(model).above { over { order = nil } }.presentationDetents([.medium, .large]) }
+        .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { o in NeedForm(to: o) { mark(false, at: o.at, need: o) }.environment(model).above { over { order = nil } }.presentationDetents([.medium, .large]) }
+        .sheet(item: Binding { on ? here : nil } set: { here = $0 }) { p in
+            HereMenu(at: p.at, send: { o in if let live = model.live { send(o, p.at, live) } }, mark: { mark($0, at: p.at) }, report: { place = p.at; sheet = .report }).environment(model).halfSheet()
+        }
         .alert(t("New area"), isPresented: Binding { on && naming } set: { naming = $0 }) {
             TextField(t("Area name"), text: $text)
             Button(t("Save")) {
@@ -252,9 +264,9 @@ struct Search: View {
 
     private var outline: [[Double]] { draft?.polygon ?? [] }
     /// A rectangle is there at once, in the middle of the map.
-    private func mark(_ before: Bool, _ kind: Outline.Kind = .box) {
-        guard let c = sight.at() else { return }
-        walkedBefore = before; draft = Outline(kind, lat: c.latitude, lng: c.longitude, size: (sight.across() ?? 600) * 0.5)
+    private func mark(_ before: Bool, _ kind: Outline.Kind = .box, at: CLLocationCoordinate2D? = nil, need: Sending? = nil) {
+        guard let c = at ?? sight.at() else { return }
+        walkedBefore = before; needing = need; draft = Outline(kind, lat: c.latitude, lng: c.longitude, size: (sight.across() ?? 600) * 0.5)
     }
     /// Room for the chat as a third column.
     private var roomy: Bool { size.width >= 1000 }
@@ -263,7 +275,7 @@ struct Search: View {
         MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, follow: follow, tracks: model.walk?.caseId == live.info.id && draft == nil && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || draft != nil || live.staff, layers: model.layers,
                 covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .low || busy ? low : size.height / 2, right: 0),
                 focus: focus, draft: draft, onGrab: { draft?.move($0, lat: $1.latitude, lng: $1.longitude) }, sight: sight, onTap: draft?.kind != .free ? nil : { draft?.add(lat: $0.latitude, lng: $0.longitude) }, onPin: { id in pin = live.pins.first { $0.id == id } },
-                aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: draft != nil || aiming != nil ? nil : { area = Shown(id: $0) }, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
+                aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: draft != nil || aiming != nil ? nil : { area = Shown(id: $0) }, onHold: draft != nil || aiming != nil || live.info.status != "active" ? nil : { here = Place(at: $0) }, held: here?.at, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
             .ignoresSafeArea()
             .ignoresSafeArea(.keyboard)
             .accessibilityLabel(t("Map"))
@@ -343,7 +355,7 @@ struct Search: View {
 
     private func drawing(_ o: Outline) -> some View {
         VStack(spacing: 12) {
-            Picker(t("Shape"), selection: Binding { o.kind } set: { if let same = o.becoming($0) { draft = same } else { mark(walkedBefore, $0) } }) {
+            Picker(t("Shape"), selection: Binding { o.kind } set: { if let same = o.becoming($0) { draft = same } else { mark(walkedBefore, $0, need: needing) } }) {
                 Text(t("Rectangle")).tag(Outline.Kind.box); Text(t("Circle")).tag(Outline.Kind.circle); Text(t("Draw")).tag(Outline.Kind.free)
             }.pickerStyle(.segmented)
             Text(o.kind == .box ? "\(km(o.width)) × \(km(o.height))" : o.kind == .circle ? t("Radius {km}", ["km": km(o.radius)])
@@ -354,7 +366,12 @@ struct Search: View {
                 Button(t("Cancel")) { draft = nil }.keyboardShortcut(.cancelAction)
                 if o.kind == .free { Button(t("Undo"), systemImage: "arrow.uturn.backward") { draft?.undo() }.disabled(o.count == 0).keyboardShortcut("z") }
                 Spacer()
-                Button(t("Save")) { if walkedBefore { sheet = .ground } else { text = ""; naming = true } }.buttonStyle(.borderedProminent).disabled(!o.ready)
+                Button(t(needing == nil ? "Save" : "Next")) {
+                    if let n = needing {
+                        let p = o.polygon, k = Double(p.count)
+                        order = Sending(who: n.who, at: .init(latitude: p.map { $0[0] }.reduce(0, +) / k, longitude: p.map { $0[1] }.reduce(0, +) / k), area: nil, polygon: p, km2: o.km2)
+                        (draft, needing) = (nil, nil)
+                    } else if walkedBefore { sheet = .ground } else { text = ""; naming = true } }.buttonStyle(.borderedProminent).disabled(!o.ready)
             }.buttonStyle(.bordered).buttonBorderShape(.capsule)
         }
     }
@@ -613,6 +630,7 @@ struct Report: View {
     @Environment(Model.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State var type: String?
+    var place: CLLocationCoordinate2D?
     @State private var text = ""
     @State private var staffOnly = false
     @State private var tell = false
@@ -709,6 +727,7 @@ struct Report: View {
     }
     /// Help has to come to where this person is, not to where the missing person was last seen.
     private func locate() async {
+        if let place { mine = place; focus = .init(at: [place]); return }
         if let p = model.place, !urgent || p.acc <= 100 { put(p, nil); return }
         guard urgent else { if let p = await model.measure(), !moving { put(p, nil) }; return }
         // An old or a rough place is better than none, but whoever goes there must know.

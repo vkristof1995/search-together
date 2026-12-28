@@ -81,13 +81,14 @@ private class Held(val id: String, val at: LatLng)
     /** During a walk the map goes along, except for a while after somebody has looked elsewhere. */ tracks: Boolean = false,
     /** Where I went on this walk. */ path: List<List<Fix>> = emptyList(),
     /** An area was tapped. */ onArea: ((String) -> Unit)? = null,
+    /** A place was held, or clicked with the other button of a mouse; `held` marks it while its menu is open. */ onHold: ((LatLng) -> Unit)? = null, held: LatLng? = null,
     /** Somebody available was held and dragged there. */ onDrop: ((String, LatLng) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val picks = onCenter != null
     val report by rememberUpdatedState(onCenter); val tap by rememberUpdatedState(onTap); val pin by rememberUpdatedState(onPin); val drawing by rememberUpdatedState(draft != null); val marked by rememberUpdatedState(draft); val grab by rememberUpdatedState(onGrab)
-    val helped by rememberUpdatedState(onHelp); val needed by rememberUpdatedState(onNeed); val chosen by rememberUpdatedState(onArea); val drop by rememberUpdatedState(onDrop)
+    val helped by rememberUpdatedState(onHelp); val needed by rememberUpdatedState(onNeed); val chosen by rememberUpdatedState(onArea); val drop by rememberUpdatedState(onDrop); val hold by rememberUpdatedState(onHold); val here = held
     val online = LocalModel.current.online
     LaunchedEffect(online) { if (online) Tiles.again() }
     var held by remember { mutableStateOf<Held?>(null) } // stays in the hand during live updates
@@ -128,7 +129,7 @@ private class Held(val id: String, val at: LatLng)
                     override fun onLongPress(e: MotionEvent) {
                         val r = 18 * density.density
                         val id = if (drawing || drop == null) null else m.queryRenderedFeatures(RectF(e.x - r, e.y - r, e.x + r, e.y + r), "offers").firstOrNull { it.getBooleanProperty("movable") }?.getStringProperty("id")
-                        if (id == null) return
+                        if (id == null) { hold?.let { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); it(m.projection.fromScreenLocation(PointF(e.x, e.y))) }; return }
                         held = Held(id, under(e))
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         parent?.requestDisallowInterceptTouchEvent(true)
@@ -137,6 +138,7 @@ private class Held(val id: String, val at: LatLng)
                 })
                 var pulled: Pair<String, PointF>? = null // a handle, and how far beside its middle the finger is, so that nothing jumps
                 @Suppress("ClickableViewAccessibility") setOnTouchListener { _, e ->
+                    if (!drawing && e.actionMasked == MotionEvent.ACTION_DOWN && e.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) { hold?.invoke(m.projection.fromScreenLocation(PointF(e.x, e.y))); return@setOnTouchListener true }
                     if (e.actionMasked == MotionEvent.ACTION_DOWN) pulled = marked?.handles?.map { h -> m.projection.toScreenLocation(LatLng(h.lat, h.lng)).let { h.id to PointF(it.x - e.x, it.y - e.y) } }
                         ?.minByOrNull { it.second.length() }?.takeIf { it.second.length() < 30 * density.density }?.also { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); parent?.requestDisallowInterceptTouchEvent(true) }
                     pulled?.let { (id, off) ->
@@ -228,7 +230,7 @@ private class Held(val id: String, val at: LatLng)
     LaunchedEffect(style, path) {
         style?.getSourceAs<GeoJsonSource>("walked")?.setGeoJson(FeatureCollection.fromFeatures(path.filter { it.size > 1 }.map { l -> Feature.fromGeometry(LineString.fromLngLats(l.map { Point.fromLngLat(it.lng, it.lat) })) }))
     }
-    LaunchedEffect(style, live, me, showJobs, layers, draft, held) {
+    LaunchedEffect(style, live, me, showJobs, layers, draft, held, here) {
         val s = style ?: return@LaunchedEffect
         val l = live ?: return@LaunchedEffect
         val since = if (layers.recent) System.currentTimeMillis() - 86_400_000.0 else 0.0
@@ -248,6 +250,7 @@ private class Held(val id: String, val at: LatLng)
             .apply { addStringProperty("id", o.id); addStringProperty("job", o.job?.name.orEmpty()); addBooleanProperty("movable", o.job != null && l.info.status == "active") } }.toMutableList()
         val needs = if (picks) emptyList() else l.needs.filter { showJobs && it.status != "done" && (layers.needs || !l.staff && it.mine?.status == "accepted") } // every searcher may take one on
         set("goals", needs.map { n -> point(n.lat, n.lng).apply { addStringProperty("need", n.id); addBooleanProperty("taken", n.status == "taken") } })
+        set("wanted", needs.mapNotNull { n -> n.polygon?.takeIf { it.size > 2 }?.let(::polygon)?.apply { addBooleanProperty("taken", n.status == "taken") } })
         val ways = mutableListOf<Feature>()
         if (l.staff) for (n in needs) for (p in n.people) {
             val going = p.status == "accepted"
@@ -267,7 +270,7 @@ private class Held(val id: String, val at: LatLng)
             polygon((0 until 72).map { val a = it * Math.PI / 36; listOf(c.seen_lat + k * sin(a), c.seen_lng + k * cos(a) / cos(Math.toRadians(c.seen_lat))) })
         } + rings.map { point(c.seen_lat + it * 1000 / 111_195.0, c.seen_lng).apply { addStringProperty("label", "$it km") } })
         set("draft", draft?.polygon?.takeIf { it.size > 2 }?.let { listOf(polygon(it)) }.orEmpty())
-        set("corners", draft?.handles.orEmpty().map { h -> point(h.lat, h.lng).apply { if (h.id == "middle" || h.id == "turn") addStringProperty("icon", h.id) } })
+        set("corners", draft?.handles.orEmpty().map { h -> point(h.lat, h.lng).apply { if (h.id == "middle" || h.id == "turn") addStringProperty("icon", h.id) } } + listOfNotNull(here?.let { point(it.latitude, it.longitude).apply { addBooleanProperty("held", true) } }))
         set("me", listOfNotNull(me?.let { point(it.lat, it.lng) }))
     }
     LaunchedEffect(style, live?.cells, layers.heat, layers.recent, part) {
@@ -287,7 +290,7 @@ private class Held(val id: String, val at: LatLng)
 
 private fun layers(s: Style, context: Context) {
     fun shade(id: Int) = context.getColor(id)
-    for (id in listOf("grounds", "areas", "walked", "rings", "people", "draft", "corners", "ways", "goals", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
+    for (id in listOf("grounds", "areas", "walked", "rings", "people", "draft", "corners", "ways", "goals", "wanted", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
     fun below(l: Layer) = if (s.getLayer("overlay-anchor") != null) s.addLayerBelow(l, "overlay-anchor") else s.addLayer(l)
     // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
     below(FillLayer("ground-fill", "grounds").withProperties(fillColor(shade(R.color.ground)), fillOpacity(0.32f)).withFilter(eq(get("status"), literal("verified"))))
@@ -307,6 +310,9 @@ private fun layers(s: Style, context: Context) {
     s.addLayer(CircleLayer("goals", "goals").withProperties(circleColor(Color.WHITE), circleRadius(8f), circleStrokeColor(switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))), circleStrokeWidth(5f)))
     dot("people", circleColor(switchCase(eq(get("live"), literal(true)), color(shade(R.color.live)), color(shade(R.color.gone)))), 7f)
     s.addLayer(label("area-name", "areas", "name", 14f))
+    val wanted = switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))
+    s.addLayer(FillLayer("wanted", "wanted").withProperties(fillColor(wanted), fillOpacity(0.12f)))
+    s.addLayer(LineLayer("wanted-line", "wanted").withProperties(lineColor(wanted), lineWidth(2f)))
     s.addLayer(FillLayer("draft", "draft").withProperties(fillColor(shade(R.color.go)), fillOpacity(0.2f)))
     s.addLayer(LineLayer("draft-line", "draft").withProperties(lineColor(shade(R.color.go)), lineWidth(2f)))
     s.addLayer(CircleLayer("offers", "offers").withProperties(
@@ -319,7 +325,7 @@ private fun layers(s: Style, context: Context) {
     ))
     dot("me", circleColor(shade(R.color.go)), 9f)
     // What can be pulled is above everything else.
-    s.addLayer(CircleLayer("corners", "corners").withProperties(circleColor(shade(R.color.go)), circleRadius(switchCase(has("icon"), literal(16f), literal(10f))), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
+    s.addLayer(CircleLayer("corners", "corners").withProperties(circleColor(switchCase(has("held"), color(shade(R.color.red)), color(shade(R.color.go)))), circleRadius(switchCase(has("icon"), literal(16f), literal(10f))), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
     for ((name, id) in listOf("middle" to R.drawable.move, "turn" to R.drawable.turn)) context.getDrawable(id)?.let { s.addImage(name, it.toBitmap()) }
     s.addLayer(SymbolLayer("corner-icon", "corners").withProperties(iconImage(get("icon")), iconAllowOverlap(true), iconIgnorePlacement(true)).withFilter(has("icon")))
 }

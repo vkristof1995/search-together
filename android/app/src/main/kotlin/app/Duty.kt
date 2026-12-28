@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import core.*
+import java.text.NumberFormat
 import java.text.Normalizer
 import kotlinx.serialization.json.put
 import org.maplibre.android.geometry.LatLng
@@ -241,7 +242,7 @@ private val said = mapOf("sent" to "waiting for an answer", "accepted" to "on th
 /** The crosshair is for this person, or without one for a place where help is needed. */
 class Aiming(val who: Help?)
 /** A place was chosen. `who`: the person dropped on it, or the one the crosshair was for, is asked first. Otherwise the nearest are. */
-class Sending(val who: Help?, val at: LatLng)
+class Sending(val who: Help?, val at: LatLng, val polygon: List<List<Double>>? = null, val km2: Double = 0.0)
 
 /** The buttons for the crosshair. */
 @Composable fun Targeting(desk: Desk, modifier: Modifier) {
@@ -259,10 +260,10 @@ class Sending(val who: Help?, val at: LatLng)
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun NeedForm(live: Live, desk: Desk) {
     val to = desk.order ?: return; val model = LocalModel.current; val o = to.who; val at = to.at
-    val area = remember(to) { live.areas.firstOrNull { a -> a.status == "open" && a.polygon?.let { p -> p.all { it.size == 2 } && Geo.inside(at.latitude, at.longitude, p) } == true } }
+    val area = remember(to) { if (to.polygon != null) null else live.areas.firstOrNull { a -> a.status == "open" && a.polygon?.let { p -> p.all { it.size == 2 } && Geo.inside(at.latitude, at.longitude, p) } == true } }
     var text by remember(to) { mutableStateOf(area?.name.orEmpty()) }; var whole by remember(to) { mutableStateOf(area != null) }; var kind by remember(to) { mutableStateOf("") }; var count by remember(to) { mutableIntStateOf(1) }
     FormPage(if (o == null) t("What do you need there?") else t("Send {name}", "name" to who(o.name)), t(if (o == null) "Find somebody" else "Send request"), { desk.order = null }, text.isNotBlank(), {
-        model.act("POST", "needs") { put("kind", kind); put("text", text); put("count", count); put("lat", at.latitude); put("lng", at.longitude); if (area != null && whole) put("area", area.id); if (o != null) put("offer", o.id) }
+        model.act("POST", "needs") { put("kind", kind); put("text", text); put("count", count); put("lat", at.latitude); put("lng", at.longitude); if (area != null && whole) put("area", area.id); if (o != null) put("offer", o.id); to.polygon?.let { outline(it) } }
             .also { if (it) model.toast = t("We are looking for somebody. You can follow it here.") }
     }) {
         if (o == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -270,7 +271,33 @@ class Sending(val who: Help?, val at: LatLng)
         } else Hint(o.text + " · " + t("{km} away", "km" to km(Geo.distance(o.lat, o.lng, at.latitude, at.longitude))))
         // Another text is another errand: "look into the well" doesn't finish the area.
         Field(text, { text = it; whole = area != null && it.trim() == area.name }, t("What should they do there?"), lines = 2, hint = if (o == null) t("Look around the old mill") else t("If they cannot go or do not answer in 10 minutes, somebody else is asked."))
+        if (to.polygon != null) Hint(t("Area") + ": " + NumberFormat.getInstance(locale).apply { maximumFractionDigits = 2 }.format(to.km2) + " km²")
+        else if (area == null) TextButton({ desk.order = null; desk.draw(false, at, to) }) { Icon(Icons.Default.Draw, null); Spacer(Modifier.width(8.dp)); Text(t("Mark an area instead of a point")) }
         if (area != null) Toggle(t("Search the whole area “{name}”", "name" to area.name.orEmpty()), whole, t("When they are done, the area counts as done.")) { whole = it }
         if (o == null) Stepper(t("How many people are needed?"), t("The 20 nearest are asked at once, and 20 more every 3 minutes until enough have accepted."), count) { count = it.coerceIn(1, 50) }
+    }
+}
+
+/** Everything that can be done at a place of the map. Everybody sees only what they may do. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable fun HereMenu(live: Live, desk: Desk) {
+    val at = desk.here ?: return; val model = LocalModel.current; val go = starter(); var choosing by remember { mutableStateOf(false) }
+    val free = if (live.staff) live.helpers.filter { it.job == Help.Job.FREE } else emptyList()
+    fun pick(what: () -> Unit) { desk.here = null; what() }
+    ModalBottomSheet({ desk.here = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Text(t(if (choosing) "Send somebody here" else "What do you want to do here?"), Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp), style = MaterialTheme.typography.titleLarge)
+            if (choosing) for (o in free) Go(who(o.name), Icons.Default.Person, o.text) { pick { desk.order = Sending(o, at) } }
+            else {
+                if (live.staff) {
+                    Go(t("Ask for something"), Icons.Default.PersonPinCircle) { pick { desk.order = Sending(null, at) } }
+                    if (free.isNotEmpty()) Go(t("Send somebody here"), Icons.AutoMirrored.Filled.DirectionsWalk) { choosing = true }
+                    Go(t("New area to search"), Icons.Default.Draw) { pick { desk.draw(false, at) } }
+                }
+                Go(t("Report something here"), Icons.Default.AddLocationAlt) { pick { desk.open("report"); desk.place = at } }
+                if (live.can.ground) Go(t("Searched without the app"), Icons.Default.CheckBox) { pick { desk.draw(true, at) } }
+                Go(t("Directions"), Icons.Default.Directions) { pick { go(web("geo:${at.latitude},${at.longitude}?q=${at.latitude},${at.longitude}")) } }
+            }
+        }
     }
 }

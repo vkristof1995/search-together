@@ -1104,5 +1104,11 @@
   "Requests and who goes where": "Kérések, és hogy ki hova megy",
   "The places where help is needed, and the lines to those who were asked or are on the way.": "Ahol segítség kell, és a vonalak azokhoz, akiket megkértetek, vagy már úton vannak.",
   "All": "Mind",
-  "They did not ask to be sent by the app. Call or write to them.": "Nem kérte, hogy az appból küldjétek valahová. Hívd fel, vagy írj neki."
+  "They did not ask to be sent by the app. Call or write to them.": "Nem kérte, hogy az appból küldjétek valahová. Hívd fel, vagy írj neki.",
+  "What do you want to do here?": "Mit szeretnél itt?",
+  "Send somebody here": "Valakit ide küldök",
+  "New area to search": "Új átnézendő terület",
+  "Report something here": "Bejelentek itt valamit",
+  "Mark an area instead of a point": "Pont helyett területet jelölök",
+  "Area": "Terület"
 }

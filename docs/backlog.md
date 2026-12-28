@@ -12,6 +12,19 @@ What was asked for and is not finished. Whoever finishes something moves it to *
   3. Everything in the notification center opens what it is about and shows it on the map; for example an accepted request must not end on the start screen.
   4. A request for something goes to everybody nearby, not only to those who have offered help.
   5. The team sees at once, on the first screen of a search, who has offered help, and can send them somewhere from there.
+- **Simplify the whole software** (*agreed with the user on 28 December; server and web in the other session*). Older data stays readable, older app builds keep working.
+  1. One job instead of area + request: what, where (point, circle, rectangle, drawing), how many people. One form, one list.
+  2. One way of marking the map: the team makes zones, searchers only report, and the team turns a report into a zone with one tap.
+  3. Three kinds of report: I saw them, I found something, danger.
+  4. Visibility: only the three presets; the details and the map layers are on an "Advanced" page.
+  5. First screen of a searcher: one big "Search", below it helping in another way, reporting and SOS. "I found them" is the first line of the report.
+  6. First screen of the team: only what waits for a decision.
+  7. Coordination menu: announcement, invite, settings, close. Drawing starts with a long press on the map.
+  8. The common chat is off in new searches until the team turns it on.
+  9. A car is no way of searching: a drive is only a line.
+  10. Log, backup, GPX and operator key are only on the web.
+  11. No distance circles, no "only the last 24 hours".
+  12. No usage analytics, only crash reports, with consent.
 - **Long press on the map puts down a point**, and a menu offers everything that can be done at a place: ask for something here, send somebody here, report something here, mark an area or a zone here (circle or rectangle), call for help. Everybody sees only what they may do. Right after the five points above; on iOS, Android and the web. On a computer a right click does the same, and so does a plain click on an empty place of the map.
 - **A request can be for an area, not only for a point**: a circle, a rectangle or free corners, marked like an area to search (for example "fill sandbags along here", "search this field"). Everybody who is asked sees the outline on the map; the way leads to its middle. Server, iOS, Android and web.
 

@@ -87,10 +87,16 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     var aiming by mutableStateOf<Aiming?>(null)
     val aim = Aim()
     var order by mutableStateOf<Sending?>(null)
+    /** A place that was held on the map, while its menu is open. */
+    var here by mutableStateOf<LatLng?>(null)
+    /** Where the report that is open belongs, if a place was chosen first. */
+    var place by mutableStateOf<LatLng?>(null)
+    /** The outline is where something is needed, and this is who is asked first. */
+    var needing by mutableStateOf<Sending?>(null)
     /** Moves the sheet of a phone out of the way of the map (true), or up. */
     var sheet: (away: Boolean) -> Unit = {}
 
-    fun open(to: String) { if (model.joined || to in listOf("layers", "sos", "found")) page = to else model.asking = Model.Ask.JOIN }
+    fun open(to: String) { place = null; if (model.joined || to in listOf("layers", "sos", "found")) page = to else model.asking = Model.Ask.JOIN }
     fun look(vararg at: LatLng) { focus = Focus(at.toList()); sheet(true) }
     fun look(outline: List<List<Double>>) = look(*outline.filter { it.size == 2 }.map { LatLng(it[0], it[1]) }.toTypedArray())
     fun show(p: Pin) { pin = p.id; if (p.lat != null && p.lng != null) focus = Focus(listOf(LatLng(p.lat!!, p.lng!!))) }
@@ -99,20 +105,21 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
         fun list(to: Tab) { pin = null; tab = to; sheet(false) }
         when (x.kind) {
             "pin" -> live.pins.firstOrNull { it.id == x.id }?.let { show(it); sheet(false) } ?: list(Tab.REPORTS)
-            "need", "order" -> live.needs.firstOrNull { it.id == x.id || x.id != null && it.mine?.id == x.id }?.let { look(LatLng(it.lat, it.lng)); if (live.staff) need = it.id } ?: list(if (live.staff) Tab.PEOPLE else Tab.DETAILS)
+            "need", "order" -> live.needs.firstOrNull { it.id == x.id || x.id != null && it.mine?.id == x.id }?.let { val p = it.polygon; if (p != null && p.size > 2) look(p) else look(LatLng(it.lat, it.lng)); if (live.staff) need = it.id else if (it.mine == null) list(Tab.JOBS) } ?: list(if (live.staff) Tab.PEOPLE else Tab.DETAILS)
             "offer" -> live.offers.firstOrNull { it.id == x.id }?.let { look(LatLng(it.lat, it.lng)); help = it.id } ?: list(Tab.PEOPLE)
             "area" -> live.areas.firstOrNull { it.id == x.id }?.let { a -> a.polygon?.takeIf { it.size > 2 }?.let(::look); area = a.id } ?: list(Tab.JOBS)
             "walk" -> live.searchers.firstOrNull { it.id == x.id }?.let { look(LatLng(it.lat, it.lng)) } ?: list(Tab.PEOPLE)
             "team_chat" -> page = "center"
+            "chat" -> page = "chat"
             "task", "ground" -> list(Tab.JOBS)
             "join" -> list(Tab.PEOPLE)
             else -> list(Tab.DETAILS)
         }
     }
-    fun draw(before: Boolean) { if (!model.joined) { model.asking = Model.Ask.JOIN; return }; walked = before; shape(Outline.Kind.BOX); sheet(true) }
+    fun draw(before: Boolean, at: LatLng? = null, need: Sending? = null) { if (!model.joined) { model.asking = Model.Ask.JOIN; return }; walked = before; needing = need; shape(Outline.Kind.BOX, at); sheet(true) }
     /** What can be seen of the map. A new outline is there at once, in its middle. */
     val sight = Aim()
-    fun shape(kind: Outline.Kind) { sight.at()?.let { draft = Outline.start(kind, it.latitude, it.longitude, (sight.across() ?: 600.0) * 0.5) } }
+    fun shape(kind: Outline.Kind, at: LatLng? = null) { (at ?: sight.at())?.let { draft = Outline.start(kind, it.latitude, it.longitude, (sight.across() ?: 600.0) * 0.5) } }
 }
 
 /** Where the window is folded, when it is. */
@@ -223,11 +230,12 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     if (desk.need != null) NeedCard(live, desk)
     if (desk.area != null) AreaCard(live, desk, shares)
     NeedForm(live, desk)
+    if (desk.here != null) HereMenu(live, desk)
     desk.talk?.let { TalkPage(live, it) { desk.talk = null } }
     // What a notification, the centre or a person's row asked for.
     LaunchedEffect(model.wish) {
         val wish = model.wish ?: return@LaunchedEffect
-        desk.page = null; desk.help = null; desk.need = null; desk.area = null; desk.talk = null; model.wish = null
+        desk.page = null; desk.help = null; desk.need = null; desk.area = null; desk.talk = null; desk.here = null; model.wish = null
         when (wish) { is Model.Wish.Talk -> desk.talk = wish.with; is Model.Wish.Open -> desk.point(wish.about, live) }
     }
     // Once by itself, later from the panel.
@@ -238,7 +246,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     val close = { desk.page = null }
     when (desk.page) {
         "start" -> Start(close)
-        "report" -> Report(live, null, close)
+        "report" -> Report(live, null, desk.place, close)
         "sos", "found" -> urgent(live, desk.page)
         "chat" -> Page(t("Chat"), close) { ChatView(live, Modifier.padding(it)) { at -> desk.page = null; desk.look(at) } }
         "offer" -> Offer(live, close)
@@ -292,7 +300,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     val model = LocalModel.current; val live = model.live ?: return
     MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.draft != null || model.walk != null || live.staff, bottom, model.layers, desk.focus, desk.draft,
         onTap = { desk.draft = desk.draft?.plus(it.latitude, it.longitude) }, onGrab = { id, to -> desk.draft = desk.draft?.moved(id, to.latitude, to.longitude) }, sight = desk.sight, onPin = { desk.pin = it; desk.sheet(false) },
-        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, path = if (model.walk?.caseId == live.info.id) model.path else emptyList(), tracks = model.walk?.caseId == live.info.id && desk.draft == null && desk.aiming == null, onArea = if (desk.draft != null || desk.aiming != null) null else ({ desk.area = it }), onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
+        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, path = if (model.walk?.caseId == live.info.id) model.path else emptyList(), tracks = model.walk?.caseId == live.info.id && desk.draft == null && desk.aiming == null, onArea = if (desk.draft != null || desk.aiming != null) null else ({ desk.area = it }), onHold = if (desk.draft != null || desk.aiming != null || live.info.status != "active") null else ({ desk.here = it }), held = desk.here, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
 }
 
 /** One hand on a phone: the map fills the screen, the rest is in a sheet at the bottom. */
@@ -431,7 +439,9 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
                 TextButton({ desk.draft = null }) { Text(t("Cancel")) }
                 if (o.kind == Outline.Kind.FREE) TextButton({ desk.draft = o.undone() }, enabled = o.corners.isNotEmpty()) { Text(t("Undo")) }
                 Spacer(Modifier.weight(1f))
-                Button({ desk.page = if (desk.walked) "ground" else "area" }, enabled = o.ready) { Text(t("Save")) }
+                val n = desk.needing
+                if (n == null) Button({ desk.page = if (desk.walked) "ground" else "area" }, enabled = o.ready) { Text(t("Save")) }
+                else Button({ val p = o.polygon; desk.order = Sending(n.who, LatLng(p.map { it[0] }.average(), p.map { it[1] }.average()), p, o.km2); desk.draft = null; desk.needing = null }, enabled = o.ready) { Text(t("Next")) }
             }
         }
     }
