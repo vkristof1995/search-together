@@ -900,6 +900,8 @@ export default {
   "{name} is on the way: {place}": "{name} úton van: {place}",
   "{name} is done: {place}": "{name} végzett: {place}",
   "The team needs you: {place}. Can you go?": "Szükség van rád: {place}. Tudsz menni?",
+  "Help is needed near you: {place}. Can you go?": "Segítség kell a közeledben: {place}. Tudsz menni?",
+  "Help is needed near you: {kind}. {place}. Can you go?": "Segítség kell a közeledben: {kind}. {place}. Tudsz menni?",
   "You don’t have to go any more: {place}": "Már nem kell menned: {place}",
   "asked somebody to go: {detail}": "megkért valakit, hogy menjen: {detail}",
   "called off: {detail}": "lemondta: {detail}",

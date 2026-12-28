@@ -10,7 +10,7 @@ import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
 import { mark, regrid } from './ground.mjs';
 import { helpers, keepHelpers, mayThank, thanks } from './thanks.mjs';
-import { LEVELS, FLAGS, LAYERS, LAYER_SETTING, PRESETS, SHOWN, access, caseView, layersOf, levelOf, settingsOf } from './privacy.mjs';
+import { LEVELS, FLAGS, LAYERS, LAYER_SETTING, PRESETS, SHOWN, access, caseView, layersOf, levelOf, settingsOf, seesNeeds } from './privacy.mjs';
 import { createLoad } from './load.mjs';
 import { createDispatch } from './dispatch.mjs';
 import { createNotifier } from './notify.mjs';
@@ -150,7 +150,6 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     return late && state !== 'open' ? null : { ...rest, checking: !!o.checking, status: late ? 'sent' : o.status };
   };
 
-  const seesNeeds = (can) => can.names && can.place && can.jobs;
   const views = {
     case: (cid, user, staff, can) => { const c = getCase(cid, user); return { ...caseView(c, can, staff), layers: layersOf(c, privacy), ...(mayThank(db, c, user, staff) ? { thanks: true } : {}) }; },
     settings: (cid, user, staff) => { if (!staff) return null; const c = getCase(cid, user); return { ...settingsOf(c, privacy), ...(c.outcome ? { outcome: c.outcome } : {}) }; },
@@ -171,8 +170,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     offers: (cid, user, staff) => (user ? db.all(`SELECT o.*, u.name, u.avatar FROM offers o JOIN people u ON u.id=o.user_id WHERE o.case_id=:c ${staff ? '' : 'AND o.user_id=:u'} ORDER BY o.t DESC`, staff ? { c: cid } : { c: cid, u: user.id })
       .map(({ case_id, user_id, ...o }) => ({ ...o, ...(staff ? { with: user_id } : {}), ready: !!o.ready, mine: user_id === user.id, order: orderOf(cid, user_id, user_id === user.id) })) : []),
     // The team sees everything about its needs. Those who see the tasks see what is still needed and how many are going, never who; others only what they were asked to do.
-    needs: (cid, user, staff, can) => (!user ? [] : db.all('SELECT * FROM needs WHERE case_id=? ORDER BY t DESC', cid).map(({ case_id, user_id, told, ...n }) => ({
-      ...n, going: db.get("SELECT COUNT(*) n FROM orders WHERE need_id=? AND status='accepted'", n.id).n, mine: askedOf(n, db.get('SELECT * FROM orders WHERE need_id=? AND user_id=?', n.id, user.id)),
+    needs: (cid, user, staff, can) => (!user ? [] : db.all('SELECT * FROM needs WHERE case_id=? ORDER BY t DESC', cid).map(({ case_id, user_id, told, polygon, ...n }) => ({
+      ...n, ...(polygon ? { polygon: JSON.parse(polygon) } : {}), going: db.get("SELECT COUNT(*) n FROM orders WHERE need_id=? AND status='accepted'", n.id).n, mine: askedOf(n, db.get('SELECT * FROM orders WHERE need_id=? AND user_id=?', n.id, user.id)),
       ...(staff ? { people: db.all(`SELECT o.id, o.user_id AS "with", o.status, o.t, o.changed_t, o.until, o.checking, o.lat, o.lng, o.at_t, u.name, u.avatar, u.phone, f.id AS offer
         FROM orders o JOIN people u ON u.id=o.user_id LEFT JOIN offers f ON f.case_id=o.case_id AND f.user_id=o.user_id AND f.ready=1 WHERE o.need_id=? ORDER BY o.changed_t DESC`, n.id).map((o) => ({ ...o, checking: !!o.checking })) } : {}),
     })).filter((n) => staff || n.mine || (n.status !== 'done' && seesNeeds(can)))),
@@ -849,7 +848,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.insert('roles', { case_id: c.id, user_id: user.id, role: 'pending' });
     changed(c.id, 'team');
     roleChanged(c.id, user.id);
-    notify.tell(c, { topic: 'team', text: '{name} asks to join.', params: { name: shown(user) }, but: user.id });
+    notify.tell(c, { topic: 'team', text: '{name} asks to join.', params: { name: shown(user) }, but: user.id, tag: `join-${user.id}`, about: { kind: 'join', id: user.id } });
   });
   on('PATCH', '/api/cases/:cid', { staff: true }, ({ c, user, body }) => {
     const f = caseFields(body, user, c);
@@ -865,7 +864,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     if (body.notice === undefined) log(c.id, user, 'edited the details');
     else if (f.notice) {
       log(c.id, user, 'posted an announcement: {detail}', f.notice);
-      if (f.notice !== c.notice) notify.tell(c, { topic: 'notice', text: '{text}', params: { text: f.notice }, urgent: true, but: user.id });
+      if (f.notice !== c.notice) notify.tell(c, { topic: 'notice', text: '{text}', params: { text: f.notice }, urgent: true, but: user.id, about: { kind: 'notice', id: c.id } });
     }
     else log(c.id, user, 'removed the announcement');
     changed(c.id, 'case');
@@ -1134,7 +1133,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     for (const o of db.all('UPDATE sessions SET ended=? WHERE user_id=? AND ended IS NULL RETURNING case_id', now(), user.id)) moved(o.case_id);
     const quiet = !db.get('SELECT 1 FROM sessions WHERE case_id=? AND started>?', c.id, now() - 3600_000);
     db.insert('sessions', s);
-    if (quiet && !body.late) notify.tell(c, { topic: 'progress', text: 'Somebody is out searching.', but: user.id });
+    if (quiet && !body.late) notify.tell(c, { topic: 'progress', text: 'Somebody is out searching.', but: user.id, about: { kind: 'walk', id: s.id } });
     return { id: s.id, started: s.started };
   });
   const mySession = (sid, user) => {
@@ -1293,10 +1292,11 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   };
   on('POST', '/api/cases/:cid/areas', { staff: true, open: true }, ({ c, user, body }) => {
     const polygon = outline(body.polygon), name = text(body.name, 60, 'name', true);
-    db.insert('areas', { id: id(), case_id: c.id, name, polygon, t: now() });
+    const aid = id();
+    db.insert('areas', { id: aid, case_id: c.id, name, polygon, t: now() });
     log(c.id, user, 'new area: {detail}', name);
     changed(c.id, 'areas');
-    notify.tell(c, { topic: 'tasks', text: 'New area to search: {name}', params: { name }, near: middle(polygon), but: user.id });
+    notify.tell(c, { topic: 'tasks', text: 'New area to search: {name}', params: { name }, near: middle(polygon), but: user.id, tag: `area-${aid}` });
   });
   // zones: marked by the team for anything but searching. Nobody takes them, and they do not count as searched.
   const MAX_ZONE = 100; // km²; where a phone was last heard of can be wide
@@ -1335,10 +1335,11 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
   on('POST', '/api/cases/:cid/tasks', { staff: true, open: true }, ({ c, user, body }) => {
     const what = text(body.text, 200, 'task', true);
-    db.insert('tasks', { id: id(), case_id: c.id, text: what, t: now() });
+    const xid = id();
+    db.insert('tasks', { id: xid, case_id: c.id, text: what, t: now() });
     log(c.id, user, 'new task: {detail}', what);
     changed(c.id, 'tasks');
-    notify.tell(c, { topic: 'tasks', text: 'New task: {name}', params: { name: what }, near: true, but: user.id });
+    notify.tell(c, { topic: 'tasks', text: 'New task: {name}', params: { name: what }, near: true, but: user.id, tag: `task-${xid}` });
   });
   for (const kind of ['areas', 'tasks']) {
     on('PATCH', `/api/cases/:cid/${kind}/:xid`, { user: true, open: true }, ({ c, p, user, staff, can, body }) => {
@@ -1351,7 +1352,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       const who = { open: null, taken: user.id, done: row.user_id ?? user.id }[status];
       db.run(`UPDATE ${kind} SET status=?, user_id=? WHERE id=?`, status, who, row.id);
       changed(c.id, kind);
-      if (status === 'done' && row.status !== 'done') notify.tell(c, { topic: 'progress', text: 'Done: {name}', params: { name: row.name ?? row.text }, but: user.id, tag: row.id });
+      if (status === 'done' && row.status !== 'done') notify.tell(c, { topic: 'progress', text: 'Done: {name}', params: { name: row.name ?? row.text }, but: user.id, tag: row.id, about: { kind: kind.slice(0, -1), id: row.id } });
     });
     on('DELETE', `/api/cases/:cid/${kind}/:xid`, { staff: true }, ({ c, p, user }) => {
       db.run(`DELETE FROM ${kind} WHERE id=? AND case_id=?`, p.xid, c.id);
@@ -1364,9 +1365,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   on('POST', '/api/cases/:cid/grounds', { user: true, open: true }, ({ c, user, staff, can, body }) => {
     limit(`ground:${user.id}`, 20, 3600_000);
     need(can.ground, 'The team has to approve you first', 403);
-    db.insert('grounds', { id: id(), case_id: c.id, user_id: user.id, polygon: outline(body.polygon), people: headcount(body.people), note: text(body.note, 300, 'description', true), status: staff ? 'verified' : 'open', t: now() - lateness(body.late, 60 * DAY) });
+    const gid = id();
+    db.insert('grounds', { id: gid, case_id: c.id, user_id: user.id, polygon: outline(body.polygon), people: headcount(body.people), note: text(body.note, 300, 'description', true), status: staff ? 'verified' : 'open', t: now() - lateness(body.late, 60 * DAY) });
     changed(c.id, 'grounds', 'stats');
-    if (!staff) notify.tell(c, { topic: 'team', text: 'Somebody reports searched ground. Please check it.', but: user.id, tag: 'ground' });
+    if (!staff) notify.tell(c, { topic: 'team', text: 'Somebody reports searched ground. Please check it.', but: user.id, tag: `ground-${gid}`, about: { kind: 'ground', id: gid } });
   });
   on('PATCH', '/api/cases/:cid/grounds/:xid', { staff: true }, ({ c, p, user }) => {
     need(db.run("UPDATE grounds SET status='verified' WHERE id=? AND case_id=?", p.xid, c.id).changes, 'It is already gone', 404);
@@ -1386,9 +1388,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const phone = text(body.phone, 30, 'phone number', true), at = body.ready ? roughly(position(body)) : position(body), km = body.km ? oneOf(body.km, [5, 10, 25, 50, 100], 'distance') : null;
     need(PHONE.test(phone), 'Invalid phone number');
     db.run('DELETE FROM offers WHERE case_id=? AND user_id=?', c.id, user.id);
-    db.insert('offers', { id: id(), case_id: c.id, user_id: user.id, text: what, phone, ...at, base_lat: at.lat, base_lng: at.lng, km, t: now() - lateness(body.late), ready: body.ready ? 1 : 0 });
+    const oid = id();
+    db.insert('offers', { id: oid, case_id: c.id, user_id: user.id, text: what, phone, ...at, base_lat: at.lat, base_lng: at.lng, km, t: now() - lateness(body.late), ready: body.ready ? 1 : 0 });
     changed(c.id, 'offers');
-    notify.tell(c, { topic: 'team', text: '{name} offers help.', params: { name: shown(user) }, but: user.id, tag: 'offers' });
+    notify.tell(c, { topic: 'team', text: '{name} offers help.', params: { name: shown(user) }, but: user.id, tag: `offer-${user.id}`, about: { kind: 'offer', id: oid } });
     if (body.ready) dispatch.seekAll(c.id); else dispatch.drop(c, user);
   });
   // "The team no longer sees where you are": the last place their phone told goes too.
@@ -1418,10 +1421,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(!o || o.ready, 'They are not available right now. Call them.', 409);
     const area = body.area ? db.get('SELECT id, name FROM areas WHERE id=? AND case_id=?', String(body.area), c.id) : null;
     need(!body.area || area, 'It is already gone', 404);
-    const what = text(body.text, 200, 'task', !area) || area.name, kind = oneOf(body.kind ?? '', ['', ...KINDS.map((k) => k.label)], 'kind'), at = position(body), count = body.count ?? 1;
+    const what = text(body.text, 200, 'task', !area) || area.name, kind = oneOf(body.kind ?? '', ['', ...KINDS.map((k) => k.label)], 'kind'), polygon = body.polygon ? outline(body.polygon, MAX_ZONE) : null, at = polygon ? middle(polygon) : position(body), count = body.count ?? 1;
     need(Number.isInteger(count) && count >= 1 && count <= 50, 'Enter how many people are needed, at most 50');
     log(c.id, user, 'needs somebody: {detail}', what, o?.user_id ?? null);
-    return { id: dispatch.create(c, user, { kind, text: what, count, ...at, area_id: area?.id ?? null }, o?.user_id) };
+    return { id: dispatch.create(c, user, { kind, text: what, count, ...at, polygon, area_id: area?.id ?? null }, o?.user_id) };
   };
   on('POST', '/api/cases/:cid/needs', { staff: true, open: true }, needed);
   const needRow = (c, xid) => { const n = db.get('SELECT * FROM needs WHERE id=? AND case_id=?', xid, c.id); need(n, 'It is already gone', 404); return n; };
@@ -1481,8 +1484,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.insert('messages', m);
     const row = db.get(`${MSG} WHERE m.id=?`, m.id), roles = roleMap(c.id);
     eachStream(c.id, (s, u, st, r, can2) => { if (can2.chat && (!m.staff || st)) push(s, 'message', msgView(row, u, st, roles)); });
-    if (m.staff) notify.tell(c, { topic: 'team', text: 'Team chat – {name}: {text}', params: { name: shown(user), text: m.text || '📷' }, but: user.id, tag: 'team-chat' });
-    else notify.tell(c, { topic: 'chat', text: '{name}: {text}', params: { name: shown(user), text: m.text || '📷' }, but: user.id });
+    if (m.staff) notify.tell(c, { topic: 'team', text: 'Team chat – {name}: {text}', params: { name: shown(user), text: m.text || '📷' }, but: user.id, tag: 'team-chat', about: { kind: 'team_chat', id: m.id } });
+    else notify.tell(c, { topic: 'chat', text: '{name}: {text}', params: { name: shown(user), text: m.text || '📷' }, but: user.id, about: { kind: 'chat', id: m.id } });
     return { id: m.id };
   });
   on('DELETE', '/api/cases/:cid/messages/:xid', { user: true }, ({ c, p, user, staff }) => {

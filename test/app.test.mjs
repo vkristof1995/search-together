@@ -872,9 +872,56 @@ test('where people really are counts, and nobody is asked outside the area and t
   assert.deepEqual(await w.asked(third), ['b', 'd'], 'somebody new is asked at once');
 });
 
+test('everybody close by hears of a request at once and once, and may go; the main admins hear what the team hears', async (t) => {
+  const w = await dispatchWorld(t), far = await w.offer('ready', east(20_000)), boss = await w.person('Boss'), quiet = await w.person('Quiet boss');
+  const at = async (name, place, km) => { const c = await w.person(name); await w.sub(c, name); await c.ok('POST', '/api/me/nearby', { ...place, km }); return c; };
+  const near = await at('near', HOME, 10); await at('away', east(60_000), 25); const muted = await at('muted', HOME, 10), mum = await at('mum', HOME, 10), banned = await at('banned', HOME, 10);
+  await muted.ok('POST', `${w.url}/follow`, { topics: ['notice'] }); await w.invite(mum, 'family');
+  await banned.ok('POST', `${w.url}/messages`, { text: 'x' });
+  for (const c of [boss, quiet]) { await c.ok('POST', '/api/admin', { key: 'secret' }); await w.sub(c, c === boss ? 'boss' : 'quiet'); }
+  await quiet.ok('POST', `${w.url}/follow`, { topics: [] });
+  await boss.ok('POST', `${w.url}/listed`, { listed: true });
+  const who = (await w.anna.ok('GET', w.url)).messages.find((m) => m.text === 'x').user_id;
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: who, role: 'blocked' });
+  await w.news();
+  const id = await w.need(), call = 'near: Help is needed near you: Old mill. Can you go?';
+  assert.deepEqual(await w.news(), [call, 'ready: The team needs you: Old mill. Can you go?']);
+  assert.deepEqual(await w.asked(id), ['ready'], 'only those who offered themselves are asked one by one');
+  const [note] = (await near.ok('GET', '/api/me/notices?lang=en')).notices;
+  assert.deepEqual([note.about, note.order], [{ kind: 'need', id }, undefined]);
+  w.later(3); w.later(3);
+  assert.ok(!(await w.news()).includes(call), 'once');
+  await near.ok('POST', `${w.url}/needs/${id}/take`, {});
+  assert.deepEqual(await w.news(), ['anna: near is on the way: Old mill', 'boss: near is on the way: Old mill']);
+  await w.offer('new', HOME);
+  assert.deepEqual(await w.news(), ['anna: new offers help.', 'boss: new offers help.']);
+  const [offer] = (await boss.ok('GET', '/api/me/notices?lang=en')).notices;
+  assert.equal(offer.about.kind, 'offer');
+  await w.anna.ok('DELETE', `${w.url}/offers/${offer.about.id}`);
+  const [left] = (await boss.ok('GET', '/api/me/notices?lang=en')).notices;
+  assert.deepEqual([left.id, left.about], [offer.id, undefined], 'the notification stays when the offer is gone');
+  // A search that hides its place asks no strangers, and neither does one that keeps its requests for the team.
+  await boss.ok('POST', `${w.url}/layers`, { needs: 'team' });
+  assert.deepEqual((await near.ok('GET', w.url)).needs.map((n) => n.id), [id], 'they see their own');
+  await at('late', HOME, 10); await w.news();
+  await w.need({ text: 'Bridge' });
+  assert.ok(!(await w.news()).some((m) => m.startsWith('late')));
+});
+
+test('a request can be about an area; its middle is where people are asked to go', async (t) => {
+  const w = await dispatchWorld(t), a = await w.offer('a', HOME), d = 0.01, box = [[HOME.lat - d, HOME.lng - d], [HOME.lat - d, HOME.lng + d], [HOME.lat + d, HOME.lng + d], [HOME.lat + d, HOME.lng - d]];
+  const id = await w.need({ polygon: box, lat: 10, lng: 10 }), n = (await a.ok('GET', w.url)).needs.find((x) => x.id === id);
+  assert.deepEqual(n.polygon, box);
+  assert.ok(Math.abs(n.lat - HOME.lat) < 0.001 && Math.abs(n.lng - HOME.lng) < 0.001);
+  assert.equal((await w.anna.call('POST', `${w.url}/needs`, { text: 'x', ...HOME, polygon: [[1, 1], [2, 2]] })).status, 400);
+  assert.equal((await w.anna.call('POST', `${w.url}/needs`, { text: 'x', ...HOME, polygon: [[47, 18], [47, 20], [48, 20], [48, 18]] })).status, 400, 'too large');
+  assert.equal((await w.state(await w.need({ text: 'Creek' }))).polygon, undefined);
+});
+
 test('when no volunteer is left, others with notifications on are asked too', async (t) => {
   const w = await dispatchWorld(t), ready = await w.offer('ready', east(20_000));
-  const helper = async (name, topics) => { const c = await w.person(name), s = await w.start(c); await c.walk(s.id, HOME, 30); await c.ok('POST', `/api/sessions/${s.id}/stop`); await w.sub(c, name); if (topics) await c.ok('POST', `${w.url}/follow`, { topics }); return c; };
+  const helper = async (name, topics) => { const c = await w.person(name), s = await w.start(c); await c.walk(s.id, east(15_000), 30); // too far to be told at once
+    await c.ok('POST', `/api/sessions/${s.id}/stop`); await w.sub(c, name); if (topics) await c.ok('POST', `${w.url}/follow`, { topics }); return c; };
   const one = await helper('one'), two = await helper('two'); await helper('muted', ['notice']); const mum = await helper('mum'); await w.invite(mum, 'family');
   const stranger = await w.person('stranger'); await w.sub(stranger, 'stranger');
   await w.news();

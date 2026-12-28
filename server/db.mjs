@@ -143,6 +143,7 @@ const ADDED = [
   ['sessions', 'anchor', 'TEXT'], // the point distance is counted from, see walked() in public/geo.js
   ['sessions', 'track', 'INTEGER NOT NULL DEFAULT 0'], // from another device, added by the team
   ['offers', 'base_lat', 'REAL'], ['offers', 'base_lng', 'REAL'], ['offers', 'km', 'INTEGER'], ['orders', 'times', 'INTEGER NOT NULL DEFAULT 1'],
+  ['notices', 'about', 'TEXT'], ['needs', 'polygon', 'TEXT'],
 ];
 
 export function openDb(file) {

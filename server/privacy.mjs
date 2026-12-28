@@ -15,7 +15,7 @@ export const settingsOf = (c, preset) => ({ ...PRESETS[preset], ...JSON.parse(c.
 // What the map shows: 'on' or 'off' at first, which everybody may change for themselves; 'must' cannot be hidden; 'team' never
 // leaves the server for anybody else. What is missing is left to the apps. For three of them 'team' is not stored here but is
 // the setting of the same thing, so that there are no two switches for one question.
-export const LAYERS = ['heat', 'people', 'pins', 'jobs', 'offers', 'rings', 'zones'];
+export const LAYERS = ['heat', 'people', 'pins', 'jobs', 'needs', 'offers', 'rings', 'zones'];
 export const SHOWN = ['on', 'off', 'must', 'team'];
 export const LAYER_SETTING = { heat: 'ground', people: 'people', pins: 'reports' };
 export function layersOf(c, preset) {
@@ -36,9 +36,12 @@ export function access(c, level, preset, family = false) {
   if (family) can.details = can.place = can.health = true;
   const own = JSON.parse(c.layers), open = (k) => level === 3 || own[k] !== 'team';
   can.jobs = can.ground && open('jobs');
+  can.needs = can.jobs && open('needs');
   can.zones = can.place && open('zones');
   return can;
 }
+// What is needed and where, but never who goes.
+export const seesNeeds = (can) => can.names && can.place && can.needs;
 // The case as a person with this access may see it. Without access to the place, only a ~5 km area is given,
 // and no announcement: "we meet at the mill" would tell it.
 // The outcome never leaves the server here: the team gets it with the settings.

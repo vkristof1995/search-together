@@ -1,6 +1,6 @@
 // Finds somebody for what the team needs, like a courier service whose couriers are all volunteers.
 // The team only says what is needed and where. The nearest are asked together, and more of them every few minutes until
-// as many accepted as the team needs. The others are then told so, and may still go. A no is replaced by the next person at once. Those who made themselves available come first, then others who turned on notifications.
+// as many accepted as the team needs. Everybody else close by is told at once that help is needed, see notify.near. The others are then told so, and may still go. A no is replaced by the next person at once. Those who made themselves available come first, then others who turned on notifications.
 // need: open -> taken -> done.   order (one person asked for one need): sent -> accepted -> done, or declined, or missed (too late, or not heard of again).
 import { KINDS, mentions, wordsOf } from '../public/help.js';
 import { distance } from '../public/geo.js';
@@ -31,7 +31,17 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
 
   // ---- who ----
   // The next ones to ask, at most so many. asked: volunteers were asked just now, so the others have to wait.
-  const candidates = (c, n, max, asked) => {
+  const heardOf = (n) => new Set(db.all('SELECT user_id FROM notices WHERE case_id=? AND tag=?', n.case_id, `near-${n.id}`).map((x) => x.user_id));
+  // Everybody close by who was not asked themselves, is not on the way already and has not heard of it yet.
+  const callNear = (c, n, reached) => {
+    const skip = heardOf(n), kind = KINDS.find((k) => k.label === n.kind), words = kind && LANGS.flatMap((tr) => wordsOf(kind, tr));
+    for (const o of db.all("SELECT user_id FROM orders WHERE case_id=? AND (need_id=? OR status='accepted')", c.id, n.id)) skip.add(o.user_id);
+    for (const o of db.all('SELECT user_id, text FROM offers WHERE case_id=? AND ready=1', c.id)) if (!words || mentions(o.text, words)) skip.add(o.user_id); // their turn comes
+    const people = reached().filter((p) => p.near && !skip.has(p.user)).map((p) => p.user);
+    if (people.length) notify.near(c, n, people);
+    return people.length;
+  };
+  const candidates = (c, n, max, asked, reached) => {
     const kind = KINDS.find((k) => k.label === n.kind), words = kind && LANGS.flatMap((tr) => wordsOf(kind, tr)), fits = (text) => !words || mentions(text, words);
     const offers = new Map(db.all('SELECT * FROM offers WHERE case_id=?', c.id).map((o) => [o.user_id, o]));
     // Everything anybody was asked in this search, read once.
@@ -56,7 +66,8 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
     const best = first(ready);
     if (best.length || asked) return best;
     const tired = (u) => (past.get(u) ?? []).some((o) => o.status === 'sent' || (['missed', 'declined'].includes(o.status) && o.changed_t > now() - REST));
-    const others = notify.reach(c, n).filter((p) => !offers.get(p.user)?.ready && !tired(p.user))
+    const heard = heardOf(n);
+    const others = reached().filter((p) => !heard.has(p.user) && !offers.get(p.user)?.ready && !tired(p.user))
       .map((p) => ({ ...p, fits: !!words && fits(offers.get(p.user)?.text ?? '') }))
       .sort((a, b) => b.fits - a.fits || (a.away === b.away ? 0 : a.away - b.away));
     const more = first(others);
@@ -83,13 +94,16 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
     const { asked, last } = db.get("SELECT COUNT(*) asked, MAX(t) last FROM orders WHERE need_id=? AND status='sent'", nid);
     const room = Math.max(WAVE, EACH * n.count) * Math.min(WAVES, 1 + Math.floor((now() - n.changed_t) / START)) - asked;
     if (room <= 0) return;
-    const users = candidates(c, n, room, last > now() - START);
-    if (users.length) { wait.delete(nid); ask(c, n, users); return; }
-    wait.set(nid, Math.max(now() + MIN, last > now() - START ? last + START : now() + 5 * MIN)); // or until somebody turns up, see wake
-    if (asked) return;
+    let all = null;
+    const reached = () => (all ??= notify.reach(c, n)), users = candidates(c, n, room, last > now() - START, reached);
+    if (users.length) { wait.delete(nid); ask(c, n, users); }
+    const called = callNear(c, n, reached);
+    if (users.length) return;
+    wait.set(nid, Math.max(now() + MIN, last > now() - START ? last + START : now() + (called ? START : 5 * MIN))); // or until somebody turns up, see wake
+    if (asked || called) return;
     if (db.run('UPDATE needs SET told=1 WHERE id=? AND told=0', nid).changes) {
       const { found } = db.get("SELECT COUNT(*) found FROM orders WHERE need_id=? AND status IN ('accepted','done')", nid);
-      notify.tell(c, { topic: 'team', text: found ? 'Not enough people yet: {place} ({n} of {count})' : 'Nobody could be found yet: {place}', params: { place: n.text, n: found, count: n.count }, tag: nid });
+      notify.tell(c, { topic: 'team', text: found ? 'Not enough people yet: {place} ({n} of {count})' : 'Nobody could be found yet: {place}', params: { place: n.text, n: found, count: n.count }, tag: nid, about: { kind: 'need', id: nid } });
     }
   };
   const wake = () => wait.clear(); // somebody new can be asked, so it is worth looking again
@@ -124,7 +138,7 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
     told(n);
   };
 
-  const tellTeam = (c, user, n, text) => notify.tell(c, { topic: 'team', text, params: { name: shown(user), place: n.text }, but: user.id, tag: n.id });
+  const tellTeam = (c, user, n, text) => notify.tell(c, { topic: 'team', text, params: { name: shown(user), place: n.text }, but: user.id, tag: n.id, about: { kind: 'need', id: n.id } });
   const busyElsewhere = (c, user, n) => db.get("SELECT 1 FROM orders WHERE case_id=? AND user_id=? AND need_id<>? AND status='accepted'", c.id, user.id, n.id);
   const accept = (c, user, n, o) => {
     const at = db.get('SELECT lat, lng, at_t FROM offers WHERE case_id=? AND user_id=? AND ready=1', c.id, user.id);
@@ -210,7 +224,7 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
     // Somebody is not available any more, was banned, or is leaving.
     drop(c, user) {
       for (const o of db.all(`SELECT * FROM orders WHERE case_id=? AND user_id=? AND ${active}`, c.id, user.id)) {
-        if (o.status === 'accepted') notify.tell(c, { topic: 'team', text: '{name} can’t go: {place}', params: { name: shown(user), place: needOf(o.need_id).text }, but: user.id, tag: o.need_id });
+        if (o.status === 'accepted') notify.tell(c, { topic: 'team', text: '{name} can’t go: {place}', params: { name: shown(user), place: needOf(o.need_id).text }, but: user.id, tag: o.need_id, about: { kind: 'need', id: o.need_id } });
         release(o, 'declined');
       }
     },
@@ -230,7 +244,7 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
           notify.ask(c, o.user_id, { text: 'Are you still on it? {place}', params: { place: n.text }, tag: `order-${n.id}`, order: o.id, choices: { accepted: 'Still on it', done: 'Done' } });
           continue;
         }
-        notify.tell(c, { topic: 'team', text: 'No answer from {name}: {place}. Are they all right?', params: { name: shown({ id: o.user_id }), place: n.text }, but: o.user_id, urgent: true, tag: n.id });
+        notify.tell(c, { topic: 'team', text: 'No answer from {name}: {place}. Are they all right?', params: { name: shown({ id: o.user_id }), place: n.text }, but: o.user_id, urgent: true, tag: n.id, about: { kind: 'need', id: n.id } });
         release(o, 'missed');
       }
       // Whoever is done or has stopped searching only waits again, so their exact place is not kept.
