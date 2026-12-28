@@ -74,7 +74,7 @@ const HU = {
 
 const page = route().slice(1), L = lang === 'hu' ? HU : EN, d = L[page], { operator: o = {}, terms = '' } = await api('GET', '/api/config').catch(() => ({}));
 const block = (x) => (Array.isArray(x) ? html`<ul>${x.map((l) => html`<li>${rich(l)}</li>`)}</ul>` : typeof x === 'string' ? html`<p>${rich(x)}</p>` : html`<p>${x}</p>`);
-const tab = (id) => html`<a href="/${id}" ${id === page ? html`aria-current="page"` : ''}>${L[id].title}</a>`;
+const tab = (id) => html`<a href="${id}" ${id === page ? html`aria-current="page"` : ''}>${L[id].title}</a>`;
 $('#p').innerHTML = html`<nav>${tab('terms')}${tab('privacy')}<button id="lang">${lang === 'hu' ? 'English' : 'Magyar'}</button></nav>
   <h1>${d.title}</h1><p class="mut">${t('Search Together')} · ${L.who[3].replace('{date}', new Date(terms || Date.now()).toLocaleDateString(lang, { dateStyle: 'long' }))}</p>
   ${o.name && o.email ? '' : html`<p class="box">${rich(L.missing)}</p>`}

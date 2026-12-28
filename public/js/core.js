@@ -6,8 +6,13 @@ import { MODES } from '../geo.js';
 export const ROOT = new URL('..', import.meta.url).href;
 export const route = () => `/${location.href.split(/[?#]/)[0].slice(ROOT.length)}`;
 
+// Who uses this phone is remembered: without signal the server can't say it, and what waits here is sent only for them.
+let me = null;
+try { me = JSON.parse(localStorage.getItem('search-me')); } catch {}
 export const S = {
-  me: null, config: {}, solo: false, // solo: opened from the link of one search, so the others stay out of the way
+  get me() { return me; },
+  set me(v) { me = v; try { if (v) localStorage.setItem('search-me', JSON.stringify(v)); else localStorage.removeItem('search-me'); } catch {} },
+  config: {}, solo: false, // solo: opened from the link of one search, so the others stay out of the way
   overview: [], caseId: null, data: null, cells: new Map(), manual: new Set(), weather: null,
   view: 'info', open: false, channel: 'all', full: false, online: true, stale: false, lost: false, heard: false, busy: () => false, query: '', crew: 'ground',
   layers: { heat: true, recent: false, people: true, pins: false, areas: false, rings: false, offers: false, ...JSON.parse(localStorage.getItem('layers') ?? '{}') },

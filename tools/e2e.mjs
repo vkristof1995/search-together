@@ -86,6 +86,10 @@ try {
   });
   await step('a call for help without signal: says that nobody knows yet, until it has arrived', async () => {
     const bar = phone.locator('#alert.sos a[href="tel:112"]'), calls = async () => (await state()).pins.filter((p) => p.type === 'sos' && p.text === 'e2e').length;
+    await phone.evaluate(() => navigator.serviceWorker.ready);
+    await phone.reload(); // lets the service worker store the search
+    await act(phone, 'sos').waitFor();
+    await phone.waitForTimeout(1000);
     await phone.context().setOffline(true);
     await act(phone, 'sos').click();
     await phone.locator('dialog [name=text]').fill('e2e');
@@ -94,6 +98,8 @@ try {
     await phone.waitForTimeout(4000);
     assert.ok(await bar.isVisible(), 'it does not go away by itself');
     await shot(phone, 'phone-6b-not-sent');
+    await phone.reload(); // the page is loaded again without signal: it still knows whose call it is
+    await bar.waitFor();
     await phone.context().setOffline(false);
     await bar.waitFor({ state: 'detached' });
     assert.equal(await calls(), 1);

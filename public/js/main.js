@@ -1,13 +1,13 @@
 import { t } from './i18n.js';
-import { $, PINS, ROOT, S, api, html, icon, isStaff, km, matches, old, route, toast, uploadPhoto, ultra, who, wide } from './core.js';
+import { $, PINS, ROOT, S, api, html, icon, isStaff, km, matches, old, route, toast, uploadPhoto, ultra, when, who, wide } from './core.js';
 import * as V from './views.js';
 import * as D from './dialogs.js';
 import * as M from './map.js';
-import { flush, gpsProblem, locate, resume, start, stop, track, waiting } from './track.js';
+import { flush, gpsProblem, left, locate, resume, start, stop, track, waiting } from './track.js';
 import { drawCard } from './card.js';
 import { duty, followDuty, myOffer } from './duty.js';
 import { inPolygon } from '../geo.js';
-import { flushOutbox, outbox, send, vital } from './outbox.js';
+import { dismiss, flushOutbox, outbox, send, vital } from './outbox.js';
 
 // ---- rendering ----
 const put = (sel, content) => {
@@ -136,12 +136,12 @@ async function loadCase(now) {
   }
 }
 // The search may have been deleted in the meantime.
-const reload = () => loadCase(true).catch(async (e) => { if (e.code === 404) { toast(e.message, true); await openCase(null); } else { S.stale = true; draw(); } });
-setInterval(() => { if (S.data && S.stale && !loading) reload(); }, 8000);
+const reload = () => loadCase(true).then(() => { if (!S.fitted && S.data) { S.fitted = true; M.fitCase(); } }).catch(async (e) => { if (e.code === 404) { toast(e.message, true); await openCase(null); } else { S.stale = true; draw(); } });
+setInterval(() => { if (S.caseId && (S.stale || !S.data) && !loading) reload(); }, 8000);
 async function openCase(id, push = true) {
   D.closeDialog(); placing?.done(null);
   es?.close(); es = null;
-  Object.assign(S, { caseId: id, data: null, stale: false, weather: null, channel: 'all', view: 'info', open: !id, full: false, query: '' });
+  Object.assign(S, { caseId: id, data: null, stale: false, fitted: false, weather: null, channel: 'all', view: 'info', open: !id, full: false, query: '' });
   S.cells.clear();
   drawAlert(); // the bar of the previous search must not stay
   // Whoever came from the list can go back to it, also after a reload. From a shared link there is nothing to go back to.
@@ -152,7 +152,7 @@ async function openCase(id, push = true) {
   if (S.caseId !== id) return;
   // Someone arriving through a shared link first needs to see who is missing.
   if (!S.me && !wide.matches) { S.open = true; draw(); }
-  M.fitCase();
+  M.fitCase(); S.fitted = true;
   api('GET', `/api/cases/${id}/weather`).then((r) => { if (S.caseId === id) { S.weather = r.weather; draw(); } }).catch(() => {});
 }
 const fitHome = () => M.fit(S.overview.filter((c) => c.status === 'active' && !c.deleted_t).map((c) => [c.seen_lat, c.seen_lng]), 12);
@@ -212,11 +212,16 @@ const muted = new Set();
 function drawAlert() {
   if (outbox.unheard) {
     $('#alert').hidden = false; $('#alert').className = 'sos';
-    put('#alert', html`${icon('siren')}<b>${t('This has not been sent yet, so nobody knows about it. Call 112!')}</b><a class="btn sm" href="tel:112">${t('Call 112')}</a>`);
+    put('#alert', html`${icon('siren')}<b>${outbox.stuck ? t('This could not be delivered, so nobody knows about it. Call 112!') : t('This has not been sent yet, so nobody knows about it. Call 112!')}</b><a class="btn sm" href="tel:112">${t('Call 112')}</a>${outbox.stuck ? html`<button class="mini" data-act="unheard-ok" aria-label="${t('Hide')}">${icon('x')}</button>` : ''}`);
     return;
   }
   const all = S.data?.pins.filter((x) => (x.status === 'open' ? x.type === 'sos' || x.type === 'found' : x.type === 'sos' && x.status === 'verified') && !muted.has(x.id) && Date.now() - x.t < 12 * 3600_000) ?? [], p = all.find((x) => x.type === 'sos') ?? all[0]; // whoever needs help comes first
-  $('#alert').hidden = !p;
+  const waits = !p && !muted.has('left') && (outbox.left || left());
+  $('#alert').hidden = !p && !waits;
+  if (waits) {
+    $('#alert').className = 'left';
+    put('#alert', html`<b>${t('Something here was not sent, because its sender is signed out. Sign in and it goes.')}</b><button class="btn sm" data-act="sign-in">${t('Sign in')}</button><button class="mini" data-act="mute" data-id="left" aria-label="${t('Hide')}">${icon('x')}</button>`);
+  }
   if (!p) return;
   $('#alert').className = p.type;
   put('#alert', html`${icon(PINS[p.type].icon)}<b>${p.type === 'sos' ? t('{who} needs help', { who: who(p.author) ?? t('A searcher') }) : p.quiet ? t('Found? Only the organisers know') : t('Someone reported finding them')}${all.length > 1 ? ` (+${all.length - 1})` : ''}</b>
@@ -270,8 +275,8 @@ const needMe = async (why) => { if (S.me) return needTerms(); const ok = await D
 const needAccount = async (why) => { if (S.me?.email || S.me?.admin) return needTerms(); const ok = await D.account('register', why); if (ok) afterMe(); return ok; };
 // Signing in as somebody else would orphan a track that is still on this phone.
 const busy = () => { if (!track.on && !waiting() && !outbox.count) return false; toast(t('Finish your search and wait until it is uploaded.'), true); return true; };
-const leave = async () => { await caches.delete('data-1').catch(() => {}); location.href = S.solo && S.caseId ? `${ROOT}s/${S.caseId}` : ROOT; };
-const afterMe = () => { put('#composer', ''); if (S.caseId) reconnect(); draw(); loadOverview(); };
+const leave = async () => { S.me = null; await caches.delete(`search-together ${new URL(ROOT).pathname} data-1`).catch(() => {}); location.href = S.solo && S.caseId ? `${ROOT}s/${S.caseId}` : ROOT; };
+const afterMe = () => { flush(); flushOutbox(); put('#composer', ''); if (S.caseId) reconnect(); draw(); loadOverview(); };
 const here = async (quick) => { if (track.pos) return track.pos; if (gpsProblem() === 'insecure') { D.insecure(); return null; } return locate(quick); };
 const sendPin = async (body, file, cid = S.caseId) => {
   if (await send(`/api/cases/${cid}/pins`, body, file)) toast(t('Sent, thank you'));
@@ -385,6 +390,8 @@ const ACT = {
   async 'pin-tell'(id) { if (await D.confirmBox(t('Tell everyone?'), t('Every searcher sees that somebody was found, but not where. This can’t be undone.'), t('Tell everyone'))) await api('POST', `${url()}/pins/${id}/tell`); },
   async 'pin-del'(id) { if (await D.confirmBox(t('Delete this report?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/pins/${id}`); },
   mute: (id) => { muted.add(id); drawAlert(); },
+  'unheard-ok': dismiss,
+  async 'sign-in'() { if (await D.account('login')) afterMe(); },
   'area-goto'(id) { const a = S.data.areas.find((x) => x.id === id); S.open = false; draw(); M.fit(a.polygon, 17); },
   'person-goto'(id) { const s = S.data.searchers.find((x) => x.id === id); S.open = false; draw(); M.goTo(s.lat, s.lng); },
   'person-menu'(id) { const s = S.data.searchers.find((x) => x.id === id); D.memberForm({ ...s, role: S.data.team.find((m) => m.user_id === s.user_id)?.role }); },
@@ -431,14 +438,18 @@ const ACT = {
 const answer = (id, status) => api('PATCH', `${url()}/orders/${id}`, { status });
 async function urgent(type) {
   // Finding the position can take 20 seconds, so it starts while they are still typing, unless the browser would ask for permission over the 112 button.
-  const allowed = !track.pos && !gpsProblem() && await navigator.permissions?.query({ name: 'geolocation' }).then((p) => p.state === 'granted', () => false);
+  // Someone may have walked on for an hour with the screen off since the last position.
+  const known = track.pos, exact = known && Date.now() - known.t < 120_000 && known.acc <= 100;
+  const allowed = !exact && !gpsProblem() && await navigator.permissions?.query({ name: 'geolocation' }).then((p) => p.state === 'granted', () => false);
   const cid = track.on?.caseId ?? S.caseId; // whoever is out searching needs their own team, whatever they are looking at
   const early = allowed ? locate(true).catch(() => null) : null;
   const r = await D.urgent(type);
   if (!r) return;
-  if (!track.pos && !gpsProblem()) toast(t('Looking for GPS signal…'));
-  const pos = track.pos ?? await (early ?? here(true).catch(() => null)) ?? await place(t('No GPS signal. Show on the map where you are.'));
-  if (pos) await sendPin({ ...r.body, lat: pos.lat, lng: pos.lng }, null, cid);
+  if (!exact && !gpsProblem()) toast(t('Looking for GPS signal…'));
+  const pos = (exact ? known : await (early ?? (gpsProblem() ? null : locate(true).catch(() => null)))) ?? known ?? await place(t('No GPS signal. Show on the map where you are.'));
+  // Whoever goes there must know when the place is old or rough.
+  const rough = pos?.t && (pos.acc > 100 || Date.now() - pos.t > 180_000) && t('Position: {time}, ±{acc} m', { time: when(pos.t), acc: Math.round(pos.acc) });
+  if (pos) await sendPin({ ...r.body, ...(rough && { text: [r.body.text, rough].filter(Boolean).join('\n') }), lat: pos.lat, lng: pos.lng }, null, cid);
   else toast(t('Nothing was sent. Call 112!'), true);
 }
 const say = async (body, file) => { if (!await needMe()) return; if (!await send(`${url()}/messages`, { ...body, staff: S.channel === 'staff' }, file)) toast(t('No signal. Saved, and it will be sent automatically.')); };
@@ -509,12 +520,15 @@ track.cells = (cells, at) => { if (track.on?.caseId === S.caseId) M.addCells(cel
 track.taken = () => { M.showMe(null); draw(); toast(t('Tracking continues in your other tab.')); };
 track.dropped = (msg) => { M.showMe(null); draw(); toast(t('Tracking stopped: {error}', { error: msg }), true); };
 outbox.change = () => { draw(); drawAlert(); };
-let asking = false;
-outbox.terms = async () => {
-  if (asking || !S.me) return;
-  asking = true;
-  try { if (await D.terms()) flushOutbox(); } finally { asking = false; }
+// Never over a form that is being filled in, and not again and again.
+let asked = 0;
+outbox.terms = track.terms = async () => {
+  if (!S.me || D.isOpen() || placing || Date.now() - asked < 5 * 60_000) return;
+  asked = Date.now();
+  if (await D.terms()) { flush(); flushOutbox(); }
 };
+// Signed out from another device. What waits here stays until they are back.
+outbox.signedOut = track.signedOut = () => refreshMe().then(() => { draw(); drawAlert(); }, () => {});
 S.busy = busy;
 outbox.failed = (msg) => toast(t('A saved report could not be sent: {error}', { error: msg }), true);
 
@@ -525,6 +539,7 @@ async function acceptLink(code) {
   history.replaceState(null, '', ROOT);
   const l = await api('GET', `/api/links/${code}`), app = V.inApp(`join/${code}`);
   if (l.kind === 'reset') {
+    if (busy()) return null;
     if (!await D.newPassword((d) => api('POST', `/api/links/${code}`, { password: d.password }))) return null;
     await refreshMe(); toast(t('Password changed')); return null;
   }
@@ -543,11 +558,12 @@ async function acceptLink(code) {
   toast(l.kind === 'verify' ? t('E-mail address confirmed') : t('You’re in'));
   return r.case_id;
 }
-async function refreshMe() { const me = await api('GET', '/api/me'); S.me = me.id ? me : null; }
+async function refreshMe() { const me = await api('GET', '/api/me', undefined, true); S.me = me.id ? me : null; }
 async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register(`${ROOT}sw.js`).catch((e) => console.error('Offline mode unavailable:', e));
-  const [me, config] = await Promise.all([api('GET', '/api/me').catch(() => ({})), api('GET', '/api/config').catch(() => ({}))]);
-  S.me = me.id ? me : null; S.config = config;
+  const [me, config] = await Promise.all([api('GET', '/api/me').catch(() => null), api('GET', '/api/config').catch(() => ({}))]);
+  if (me && !old.has(me)) S.me = me.id ? me : null; // otherwise whoever was here last
+  S.config = config;
   let id = linked();
   S.solo = !!id && !history.state?.list;
   await loadOverview();

@@ -1,7 +1,9 @@
 // The page must open without signal: the network always comes first, the saved copy is only a fallback.
 // Where the site lives, ending with a slash. Everything here is relative to it.
 const ROOT = self.registration.scope, HOME = new URL(ROOT).pathname;
-const SHELL = 'shell-1', DATA = 'data-1', TILES = 'tiles-1', MAX_TILES = 1500;
+// Other sites may share the address, each with saved files of its own.
+const OURS = `search-together ${HOME} `, SHELL = `${OURS}shell-1`, DATA = `${OURS}data-1`, TILES = `${OURS}tiles-1`, MAX_TILES = 1500;
+const BEFORE = ['shell-1', 'data-1', 'tiles-1']; // the names until December 2026
 const FILES = ['', 'app.css', 'colors.css', 'geo.js', 'icons.svg', 'icon.svg', 'manifest.webmanifest',
   ...['i18n', 'hu', 'colors', 'core', 'style', 'card', 'map', 'track', 'outbox', 'duty', 'views', 'dialogs', 'main'].map((f) => `js/${f}.js`),
   'vendor/maplibre/maplibre-gl.mjs', 'vendor/maplibre/maplibre-gl-shared.mjs', 'vendor/maplibre/maplibre-gl-worker.mjs', 'vendor/maplibre/maplibre-gl.css', 'vendor/qrcode.js',
@@ -12,7 +14,7 @@ self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => ![SHELL, DATA, TILES].includes(k)).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => (k.startsWith(OURS) || BEFORE.includes(k)) && ![SHELL, DATA, TILES].includes(k)).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 // Only the first answer has a time limit: a slow download that has started may finish. After one timeout the saved copy

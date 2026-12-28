@@ -14,7 +14,9 @@
 - [OpenFreeMap](https://openfreemap.org) has no request limit or key, and can be self-hosted. We save a 5 km area around the search on the phone when a search starts.
 
 **Existing tools**
-- Professional teams use tools such as [CalTopo](https://caltopo.com/rescue): powerful, but made for trained teams with accounts. The gap is untrained volunteers arriving through a Facebook post.
+- Professional teams use tools such as [CalTopo](https://caltopo.com/rescue): powerful, but made for trained teams, although guests have been able to join by a QR code [since 2020](https://blog.caltopo.com/?p=2263).
+- [Samen Zoeken](https://samenzoeken.app) (Netherlands and Belgium, since 2023) is the nearest: free, for relatives and volunteers, shows where people have walked. It has to be installed. [FindSquad](https://www.findsquad.app) (US, 2025) is similar, joined by a code.
+- Not found: one that opens from a plain link without installing anything, has a control room, is open source, or is in Hungarian. That is the gap: untrained volunteers arriving through a Facebook post.
 
 **Who helps in Europe**
 - The European hotline for missing children is [116 000](https://missingchildreneurope.eu/hotline-116-000/).

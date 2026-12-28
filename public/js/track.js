@@ -15,6 +15,7 @@ export const track = {
   cells: () => {}, // squares covered just now, even offline
   dropped: () => {}, // the server rejected it for good
   taken: () => {}, // another tab of this browser continues it
+  terms: () => {}, signedOut: () => {}, // why nothing is accepted for now
 };
 export const isMine = (s) => s.id === track.on?.sid || !!S.data?.mine?.includes(s.id);
 let every = 0, sentAt = 0; // the server asks for fewer uploads when very many people are searching
@@ -28,6 +29,7 @@ const save = () => {
 };
 const mine = (j) => !j.user || j.user === S.me?.id;
 export const waiting = () => jobs.filter(mine).reduce((n, j) => n + j.queue.length, 0);
+export const left = () => jobs.some((j) => !mine(j)); // a walk of somebody who is not signed in here now
 export const gpsProblem = () => {
   if (!isSecureContext) return 'insecure';
   return 'geolocation' in navigator ? null : 'missing';
@@ -39,7 +41,7 @@ const gpsError = (e) => (e.code === 1
 // quick: for a call for help, a place of two minutes ago is better than waiting for a better one
 export const locate = (quick = false) => new Promise((ok, no) => {
   navigator.geolocation.getCurrentPosition(
-    ({ coords: c }) => ok({ lat: c.latitude, lng: c.longitude, acc: c.accuracy }), (e) => no(new Error(gpsError(e))),
+    ({ coords: c, timestamp }) => ok({ lat: c.latitude, lng: c.longitude, acc: c.accuracy, t: timestamp }), (e) => no(new Error(gpsError(e))),
     { enableHighAccuracy: true, timeout: quick ? 10_000 : 20_000, maximumAge: quick ? 120_000 : 10_000 });
 });
 
@@ -87,12 +89,15 @@ export async function flush() {
         if (!owner || !j.done) break;
         await api('POST', `/api/sessions/${j.sid}/stop`);
       } catch (e) {
+        if (e.code === 401) track.signedOut();
+        if (e.code === 428) track.terms();
         if (!owner || e.offline || e.code === 401 || e.code === 428 || e.code === 429 || e.code >= 500) break; // try again later
         console.error('The server rejected the search:', e.message);
-        if (track.on === j) halt();
+        if (track.on?.once === j.once) halt();
         track.dropped(e.message);
       }
-      jobs.splice(jobs.indexOf(j), 1);
+      const i = jobs.findIndex((x) => x.once === j.once); // the list may have been read again in the meantime
+      if (i >= 0) jobs.splice(i, 1);
       save();
     }
   } finally { sending = false; save(); track.change(); }

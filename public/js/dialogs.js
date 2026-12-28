@@ -10,6 +10,7 @@ import { drawCard } from './card.js';
 const el = $('#dialog');
 let current = null;
 
+export const isOpen = () => el.open;
 export const closeDialog = (value = null) => { const c = current; current = null; if (el.open) el.close(); c?.(value); };
 // Dismissing the file picker also sends a cancel event, which must not close the form with everything typed in it.
 el.addEventListener('cancel', (e) => { if (e.target !== el) return; e.preventDefault(); closeDialog(); });

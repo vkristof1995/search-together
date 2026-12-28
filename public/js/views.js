@@ -44,7 +44,7 @@ function onDuty() {
 // Somebody who is out searching must find the way back, and help, from everywhere.
 const elsewhere = () => html`<div class="notice"><p>${t('You are still searching for {name}.', { name: track.on.name ?? t('somebody') })}</p><div class="duo">${btn('open-case', t('Go back'), { id: track.on.caseId })}${btn('sos', t('Help'), { ic: 'siren', cls: 'red' })}</div></div>`;
 export function main() {
-  if (!S.data) return track.on && !S.caseId ? elsewhere() : '';
+  if (!S.data) return track.on ? elsewhere() : '';
   return html`${onDuty()}${mainAction()}`;
 }
 function mainAction() {
