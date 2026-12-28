@@ -9,7 +9,7 @@ import { duty, followDuty, myJob } from './duty.js';
 import { GRID, crosses, inPolygon } from '../geo.js';
 import { dismiss, flushOutbox, forget, outbox, recount, send, vital } from './outbox.js';
 import { inbox, loadInbox } from './inbox.js';
-import { choose, forgetChoice, setLayers, showAll } from './layers.js';
+import { choose, forgetChoice, setLayers, showAll, sign } from './layers.js';
 
 // ---- rendering ----
 const put = (sel, content) => {
@@ -18,7 +18,7 @@ const put = (sel, content) => {
 };
 // What stands beside the map on a big screen. Each can be hidden, and stays so on this computer.
 const kept = (k, usual) => { const v = localStorage.getItem(k); return v === null ? usual : v === '1'; };
-S.rail = kept('rail', true); S.side = kept('side', true); S.filters = kept('filters', innerWidth >= 1500);
+S.rail = kept('rail', true); S.side = kept('side', true); S.filters = kept('filters', false); S.legend = kept('legend', true);
 const keep = (k, on) => { S[k] = on; localStorage.setItem(k, on ? '1' : '0'); draw(); };
 const chatVisible = () => hasChat() && (ultra.matches ? S.rail : S.view === 'chat');
 function draw() {
@@ -34,6 +34,8 @@ function draw() {
   $('#rail').hidden = !hasChat() || !ultra.matches || !S.rail;
   $('#side').hidden = has && wide.matches && !S.side;
   $('#fold').hidden = !has || !wide.matches; put('#fold', html`<button class="circle glass" data-act="side" aria-expanded="${String(S.side)}" aria-label="${S.side ? t('Hide') : t('Details')}" title="${S.side ? t('Hide') : t('Details')}">${icon(S.side ? 'panel-left-close' : 'panel-left-open')}</button>`);
+  $('#signs').hidden = !has || !wide.matches;
+  if (!$('#signs').hidden) { put('#signs', V.signs()); $('#signs').classList.toggle('named', S.legend); }
   $('#filters').hidden = !has || !wide.matches || !S.filters;
   if (!$('#filters').hidden) put('#filters', html`<header><h2>${t('Map layers')}</h2><button class="mini" data-act="filters-off" aria-label="${t('Hide')}">${icon('x')}</button></header><div class="body">${D.filters(true)}</div>`);
   for (const [k, sel] of [['side', '#side'], ['rail', '#rail'], ['filter', '#filters']]) document.body.classList.toggle(`no-${k}`, $(sel).hidden);
@@ -438,6 +440,7 @@ const ACT = {
   async copy(id) { try { await navigator.clipboard.writeText(id); } catch { $('.copy').select(); document.execCommand('copy'); } toast(t('Link copied')); },
   tab: (id) => showTab(id),
   layers: () => (S.data && wide.matches ? keep('filters', !S.filters) : D.layers(filter)),
+  sign(id, d) { sign(id, d.part); draw(); drawMap(); }, legend: () => keep('legend', !S.legend),
   'filters-off': () => keep('filters', false), side: () => keep('side', !S.side), rail: () => keep('rail', !S.rail),
   async 'area-filter'() {
     D.closeDialog();

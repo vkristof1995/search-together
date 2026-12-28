@@ -6,7 +6,7 @@ import { isMine, track, waiting } from './track.js';
 import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
 import { bell } from './inbox.js';
-import { less, listed } from './layers.js';
+import { given, inArea, less, listed, signOn } from './layers.js';
 import { distance } from '../geo.js';
 
 const btn = (act, label, { ic, cls = '', id = '' } = {}) => html`<button class="btn ${cls}" data-act="${act}" data-id="${id}">${ic && icon(ic)}<span>${label}</span></button>`;
@@ -23,6 +23,22 @@ export const controls = () => html`
   ${circle('profile', 'user-round', t('Profile'))}${bell()}${ultra.matches && hasChat() ? circle('rail', 'message-circle', S.rail ? t('Hide') : t('Chat'), S.rail ? 'on' : unread() ? 'new' : '') : ''}
   <div class="pill"><button data-act="layers" aria-label="${t('Map layers')}">${icon(S.data && less() ? 'list-filter' : 'layers')}</button>
   <button data-act="locate" aria-label="${t('Where am I?')}">${icon('navigation')}</button></div>`;
+
+// The signs of the map: what is what, and at the same time the quickest filter. Their names can be hidden.
+export function signs() {
+  const count = (list) => list.filter(inArea).length, d = S.data, pins = d.pins.filter((p) => !p.hidden && !p.same_as && p.status !== 'rejected');
+  const all = [
+    ['heat', '', html`<i class="sg heat"></i>`, t('Searched ground')],
+    ['people', '', html`<i class="sg pin people">${icon('footprints')}</i>`, t('Searchers'), count(d.searchers)],
+    ...Object.entries(PINS).map(([k, p]) => ['pins', `pins.${k}`, html`<i class="sg pin t-${p.tone}">${icon(p.icon)}</i>`, p.long, count(pins.filter((x) => x.type === k))]).filter(([, part, , , n]) => n || !signOn('pins', part)),
+    ['areas', '', html`<i class="sg box"></i>`, t('Tasks'), count(d.areas)], ['zones', '', html`<i class="sg box zone"></i>`, t('Zones'), count(d.zones ?? [])],
+    ['needs', '', html`<i class="sg pin goal asked">${icon('map-pin')}</i>`, t('Requests'), count(d.needs.filter((n) => n.status !== 'done'))], ...(isStaff() ? [['offers', '', html`<i class="sg pin offer free">${icon('user-round')}</i>`, t('Offers of help'), count(d.offers)]] : []),
+  ].filter(([k, , , , n]) => (n !== 0 || !S.layers[k] || k === 'pins') && (given(k) !== 'team' || isStaff()));
+  return html`<button class="names" data-act="legend" aria-expanded="${String(S.legend)}" title="${t('Legend')}" aria-label="${t('Legend')}">${S.legend ? html`<b>${t('Legend')}</b>` : ''}${icon('chevron-right')}</button>${all.map(([k, part, look, label, n]) => {
+    const fixed = given(k) === 'must' || part === 'pins.sos'; // nothing hides a call for help
+    return html`<button data-act="sign" data-id="${k}" data-part="${part}" aria-pressed="${String(fixed || signOn(k, part))}" ${fixed ? html`disabled` : ''} title="${label}" aria-label="${label}">${look}${S.legend ? html`<span>${label}</span>${n ? html`<small>${n}</small>` : ''}` : ''}</button>`;
+  })}`;
+}
 
 // ---- header and the one main action ----
 export function head() {

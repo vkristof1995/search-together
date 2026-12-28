@@ -38,6 +38,16 @@ export const shows = (k, x) => S.opened === `${k} ${x.id}` || passes(k, x, S.onl
 export const jobsOn = (k, x) => S.opened === `${k} ${x.id}` || wide.matches || isStaff() || S.view === 'areas' || !!S.only;
 // What a list shows. What I took on stays. One thing alone on the map is only pointed at, so the lists keep the rest.
 export const listed = (k, list) => { const only = S.only?.ids.size > 1 ? S.only : null; return list.filter((x) => (k !== 'pins' && x.mine) || passes(k, x, only)); };
+// A sign of the legend beside the map, a layer or one kind of report: a tap shows or hides just that.
+export const signOn = (k, part) => !!S.layers[k] && (!part || partOn(part, k));
+export function sign(k, part) {
+  const on = signOn(k, part);
+  if (!part) { choose(k, !on); return; }
+  // From a layer that is off, only what was asked for comes back.
+  if (!S.layers[k]) for (const p of Object.keys(PARTS[k])) if (p.includes('.') && p !== part) choose(p, false);
+  if (!on) choose(k, true);
+  choose(part, !on);
+}
 export const less = () => !!S.only || !!S.area || LAYERS.some((k) => !S.layers[k] && given(k) !== 'team' && (k !== 'offers' || isStaff())) || Object.keys(read(key())).some((part) => /[.:]/.test(part) && !partOn(part));
 export function showAll() {
   S.only = S.area = null;
