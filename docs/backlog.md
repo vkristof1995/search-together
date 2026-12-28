@@ -18,6 +18,21 @@ Every item is measured by these, in this order:
 
 How to check a screen: count the taps from opening the app; can it be used with the thumb of one hand; does a new user know what to press without reading; what happens without signal; what happens with 300 of them (the crowd test); large text, VoiceOver and TalkBack.
 
+## Start here: the first ten
+
+1. The crash on iPhone (part 1)
+2. The automatic walk through the main paths, so that no build goes out with a dead button (1)
+3. Better pages for whatever is tapped on the map (2)
+4. The first screen of the team: one list of what needs a decision, decided there (4)
+5. The five main paths in fewer taps, SOS and the report first (2)
+6. The filter on a phone, and filters ready-made with one tap (3)
+7. Notifications by weight (4)
+8. Take things out of every screen, and the small panel of the team on a phone (5)
+9. Photos and videos with a report (2)
+10. The first screen of a searcher (4)
+
+Then the other P1 items from the top.
+
 ## 1. Reliability
 
 - P1 · **Crash on iPhone when a page opens** (TestFlight report of 2026-12-28, iOS 27.2.1, 36 seconds after the start, after a tap). UIKit fails while it puts a sheet on the screen: `UIWindow addKeyboardLayoutGuideIfNeeded` → `UIKeyboardLayoutGuide constrainToReference` → `NSLayoutConstraint _setActive`. **Not reproduced and not proven fixed.**
@@ -34,7 +49,7 @@ How to check a screen: count the taps from opening the app; can it be used with 
 - P1 · **On real phones:** a long recording with the screen off, also by car; Xiaomi, Huawei, Samsung and other makers that stop apps in the background; answering a request from a notification; drawing an area with hundreds of markers (it stuttered, both apps have a fix that nobody has confirmed yet); a foldable.
 - P1 · **Battery, signal and GPS seen before it is too late** (*idea*): the team sees who has under 15% battery or no signal for long, and the searcher is told to turn back in time. The numbers are there on the phone already; to be checked what the team gets of them.
 - P1 · **Nothing is ever lost** (*idea*): a test that switches the network off, kills the app and restarts the phone in the middle of a walk, a report with a photo and an SOS, and then compares what arrived. On both apps, and on the web as far as a browser can.
-- P1 · **Time-sensitive notifications** (*idea*). A call for help and a request in person should come through Focus on iOS (`interruption-level: time-sensitive`) and have their own loud channel on Android. The server does not send the level today. Critical alerts, which sound even on silent, need a permission from Apple; ask for it for SOS only.
+- P2 · **Time-sensitive notifications** (*idea*). A call for help and a request in person should come through Focus on iOS (`interruption-level: time-sensitive`) and have their own loud channel on Android. The server does not send the level today. Critical alerts, which sound even on silent, need a permission from Apple; ask for it for SOS only.
 - P2 · **A page that says whether it works** (*idea*): server, live connection, push, last backup, for the super admin; and "Try it" in the profile of everybody: position, notification and upload are tested in ten seconds before setting off.
 - P2 · **Daily backup to another place, and an alert when the server is down.** From the roadmap.
 - P2 · **Field test:** 5 to 10 people, an hour in a wood, old phones too. From the roadmap. Nothing shows more.
@@ -61,10 +76,10 @@ How to check a screen: count the taps from opening the app; can it be used with 
 - P2 · **Anybody can ask for something, not only the team,** and anybody can take it (server, web, both apps). No approval. At most 2 open requests for one person, gone after 6 hours. Only people nearby get a push; everybody else sees it among the tasks. What the team asks for comes first, the others say "a searcher asks". The team can take one over or delete it, and can turn the whole thing off in a search. Whoever asked sees no phone number and no exact place of those who come; they write to each other in the app. SOS stays a thing of its own.
 - P1 · **Nobody needs approval to search or help.** That is so with the default settings already; only a protected search asks. "Asking to join" must not show up anywhere else, also not from before the settings were changed.
 - P2 · **Apply as a moderator** when offering help, with a short description of what a moderator does. This is the only thing that needs approval: one tap of the team accepts it, without a link. The team can take rights away too. Moderators may accept too; an admin can only be changed by an admin. Server first.
-- P1 · **The walk on the lock screen** (*idea*): Live Activity and Dynamic Island on iOS, the ongoing notification on Android: how long, how far, sending or waiting for signal, and SOS and Finish as buttons. iOS ends a Live Activity after 8 hours, so a longer walk has to start a new one.
+- P2 · **The walk on the lock screen** (*idea*): Live Activity and Dynamic Island on iOS, the ongoing notification on Android: how long, how far, sending or waiting for signal, and SOS and Finish as buttons. iOS ends a Live Activity after 8 hours, so a longer walk has to start a new one.
 - P1 · **SOS that works blind** (*idea*): big, held for a second instead of confirmed, answers with a vibration and says in words "the team knows" only when it is true. iOS has no vibration at all in the app today.
 - P1 · **A report in one hand** (*idea*): the camera opens at once, the place is there already, one tap for the kind, send. Text and the rest can come afterwards.
-- P1 · **"I have searched this area" at the end of a task** (*idea*): done, partly, or could not get in (fence, water, too thick), with one tap each. The team sees at once what has to be repeated.
+- P2 · **"I have searched this area" at the end of a task** (*idea*): done, partly, or could not get in (fence, water, too thick), with one tap each. The team sees at once what has to be repeated.
 - P2 · **Take me there** (*idea*): an arrow and the distance to the task, the edge of the area while walking in it, and a warning when leaving it. On foot in a wood street navigation is of no use.
 - P2 · **Speak instead of typing** (*idea*): a voice message in the chat and in a report, for gloves and rain, written out as text on the phone if it can.
 - P2 · **Teams of two or more** (*idea*): one phone records for the group (the number of people is asked already), everybody is listed by name, and the group gets one task. "Don’t go alone" is only a sentence today.
@@ -83,7 +98,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 - P3 · **Own filters can be saved** with a name by the team, and shared with the other members of the team (*idea*).
 - P1 · **Searched ground hardly shows on a green forest** in the light map: walked once it is a pale green on pale green. Another colour or an outline, on all platforms alike.
 - P1 · **Every number is a filter** (*idea*): a tap on "69 reports to check" or "150 searching" shows exactly those on the map and in the list, and the filter stays until it is taken off.
-- P1 · **What the filter hides is always said** (*idea*): one chip for each thing that is filtered, over the map, each with an x. There is one for the area and one for a found person; kinds only change the icon of the layers button.
+- P2 · **What the filter hides is always said** (*idea*): one chip for each thing that is filtered, over the map, each with an x. There is one for the area and one for a found person; kinds only change the icon of the layers button.
 - P2 · **Sort the lists:** nearest, newest, most urgent (*idea*). The phone remembers it for each list.
 - P2 · **Offers by what they can do and how soon** (*idea*): dog, drone, four-wheel drive, boat, first aid, languages; free now or from when; how far away. "Tea" also finds food.
 - P2 · **Bad spelling and missing accents still find it** (*idea*): "kovacs" finds "Kovács"; to be checked in all three.
@@ -96,10 +111,10 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 - P1 · **Notifications by weight.** With 150 searchers the list fills with "no signal for half an hour, are they all right?", one line for each person. Put the same kind together ("6 people have not sent a signal"), show what is urgent first, and let what is settled disappear.
 - P2 · **Where nobody has searched yet** is shown to the team by itself, with a suggestion for the next area (*idea*).
 - P2 · **Moderation against noise, what is left:** both apps have muting, deleting all somebody wrote, the rules of the chat and the reports, a pinned message, several reports at once and merging similar ones; to be checked on all of them against `docs/api.md`, "Against noise". Calls for help and "found" always get through to the team.
-- P1 · **The first hours, as a list** (*idea*). When a search is started, the team gets a short list to tick off: call 112, a photo and the clothes, ask the hospitals (again every 4 to 6 hours), cameras nearby, look through the house and the garden once more, keep a place clean for the search dog. Experts name these again and again, and a family under shock forgets them.
-- P1 · **Suggested places to search first** (*idea*), by who is missing: small child, older child, person with dementia, hiker, somebody who may harm themselves. Rings around the last place with a short text on where such people are usually found. In one study people with dementia were on average 0.9 km from where they were last seen, other older people 2.6 km; the advice is to look first in the inhabited area, and after about 12 hours very closely in the hidden, natural places within 1.6 km. Only from published numbers, with the source, and as advice, never as an order.
+- P2 · **The first hours, as a list** (*idea*). When a search is started, the team gets a short list to tick off: call 112, a photo and the clothes, ask the hospitals (again every 4 to 6 hours), cameras nearby, look through the house and the garden once more, keep a place clean for the search dog. Experts name these again and again, and a family under shock forgets them.
+- P2 · **Suggested places to search first** (*idea*), by who is missing: small child, older child, person with dementia, hiker, somebody who may harm themselves. Rings around the last place with a short text on where such people are usually found. In one study people with dementia were on average 0.9 km from where they were last seen, other older people 2.6 km; the advice is to look first in the inhabited area, and after about 12 hours very closely in the hidden, natural places within 1.6 km. Only from published numbers, with the source, and as advice, never as an order.
 - P1 · **Protect the traces** (*idea*): before the first walk one screen with three sentences: do not touch, photograph, tell the team; and the team can close an area "for the dog" or "for the police" so that nobody walks in (the zone "no entry" exists; this is about offering it at the right moment).
-- P1 · **Handover to the next shift** (*idea*): one page that writes itself: what was found out, what is being searched, what is open, who is outside, what is dangerous. It can be shared and printed.
+- P2 · **Handover to the next shift** (*idea*): one page that writes itself: what was found out, what is being searched, what is open, who is outside, what is dangerous. It can be shared and printed.
 - P2 · **How well was it searched** (*idea*). Today ground is searched or not. Professionals count the chance that the person would have been seen: how close together people walked, how thick the wood is, day or night. A simple version: once, twice, thoroughly, in three shades, and "thick" or "dark" makes it count for less.
 - P2 · **Everybody back?** (*idea*): when the search ends or it gets dark, the team sees who is still outside, asks them with one tap, and those who do not answer stay at the top.
 - P2 · **Weather and dark as a warning** (*idea*): cold night, storm, an hour to sunset; to everybody who is outside, not only as a line in the details.
@@ -110,13 +125,13 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 ## 5. Simpler
 
 - P1 · **Go through every screen and take things out.** For each button: who presses it, how often, is there another way to the same thing. Keep one way. Write the list of what was removed here.
-- P1 · **One word for one thing,** in the texts of all platforms (`shared/texts/hu.json`): task, request, report, offer, announcement, SOS. "Help" was used for too many of them.
+- P2 · **One word for one thing,** in the texts of all platforms (`shared/texts/hu.json`): task, request, report, offer, announcement, SOS. "Help" was used for too many of them.
 - P1 · **The panel of the team on a phone covers more than half of the map** when it opens. *Idea:* the four counters become one row of chips.
 - P3 · **The code too:** `Search.swift`, `Search.kt` and `views.js` have grown large. Cut them along the screens while working on them, not in one big change.
 - P3 · **Guide:** a very short introduction for searchers and a hands-on one for the team is in both apps; the web has none yet. If a screen needs explaining, first make the screen simpler.
-- P1 · **One thing open at a time, one way back** (*idea*): every page closes with the same gesture and in the same place, and closing never loses what was typed.
-- P1 · **A simple mode for the searcher** (*idea*): until somebody belongs to the team, only four things: map, Search, Report, SOS. All the rest is behind "More".
-- P1 · **Large text and screen readers** on every main path (*idea*): the biggest letters, VoiceOver and TalkBack, contrast in the sun. Android has nothing of its own for large letters yet.
+- P2 · **One thing open at a time, one way back** (*idea*): every page closes with the same gesture and in the same place, and closing never loses what was typed.
+- P2 · **A simple mode for the searcher** (*idea*): until somebody belongs to the team, only four things: map, Search, Report, SOS. All the rest is behind "More".
+- P2 · **Large text and screen readers** on every main path (*idea*): the biggest letters, VoiceOver and TalkBack, contrast in the sun. Android has nothing of its own for large letters yet.
 - P2 · **Good settings instead of questions** (*idea*): for each question the app asks, is there an answer that is right for nine in ten? Then do that, and let it be changed later.
 - P2 · **Empty pages say what to do** (*idea*), with one button, instead of "nothing here yet".
 - P2 · **Watch five strangers use it** (*idea*): tell them only "somebody is missing, help", and count where they stop. An elderly person and somebody on a cheap Android phone among them.
@@ -127,7 +142,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 - P2 · **Super admin** (today: operator). Must never need a developer: search and ban people on the whole site, sign them out, delete profiles and content, reset passwords, manage every search, complaints, announcements for everybody, settings, backups, server state, and a log of all this that cannot be edited.
 - P2 · **Map layers from the team:** upload (GeoJSON, KML, GPX) or draw, for example where the flood is. Admins choose the colour, who sees it, and whether it always shows, can be hidden, or is off at first.
 - P3 · **Zones, later:** call the volunteers inside a circle, no signal here, a time from when to when a zone counts, and for disasters flood, fire, evacuation and places to work, together with the map layers of the team.
-- P1 · **Crash reports through Firebase**, with consent under the GDPR. No usage analytics.
+- P2 · **Crash reports through Firebase**, with consent under the GDPR. No usage analytics.
    - Nothing is sent, and no Firebase identifier is made, before the person says yes. Not ticked in advance, and it can be changed later in the profile.
    - It was asked whether crash reports can be compulsory. Consent that is forced is not valid, and Crashlytics stores an identifier on the phone, so the plan is to ask for it too. Apple and Google Play collect crashes by the choice made in the phone's own settings, which needs nothing from us.
    - Never in them: names, places, texts, anything about the missing person.
