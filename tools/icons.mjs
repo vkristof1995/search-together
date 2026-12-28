@@ -5,7 +5,7 @@ import path from 'node:path';
 const names = `log-out mail share-2 settings arrow-up battery-low bed bell bike camera car cctv chevron-down chevron-right dog download drone ellipsis external-link eye flag
 footprints heart heart-handshake heart-pulse house info layers link list-checks lock map-pin message-circle moon navigation
 pencil phone plane plus printer radio sailboat search shield siren smartphone soup trash-2 triangle-alert truck undo-2 user-plus
-user-round users-round x ban move rotate-cw hourglass wifi-off list-filter pin`.split(/\s+/);
+user-round users-round x ban move rotate-cw hourglass wifi-off list-filter pin megaphone`.split(/\s+/);
 
 const src = process.argv[2];
 const out = names.map((n) => {

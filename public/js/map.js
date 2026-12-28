@@ -121,10 +121,10 @@ function mark(lat, lng, content, { title, z = 0, pick, anchor = 'center' } = {})
 // item: { id, lat, lng, content, title, z, pick, alone: never in a group, drop: it can be dragged, and this is told where to, off: moved aside on the screen }
 // Usually they are tiny dots from far away instead; grouping is for whoever switches it on, on this device.
 const MANY = 30, APART = 62, CLOSE_UP = 17, NEAR = 12.8;
-export let grouped = localStorage.getItem('grouped') === '1';
+export let grouped = localStorage.getItem('together') === '1';
 const stand = () => map.getContainer().classList.toggle('far', !grouped && map.getZoom() < NEAR);
 map.on('zoom', stand); stand();
-export const setGrouped = (on) => { grouped = on; localStorage.setItem('grouped', on ? '1' : '0'); stand(); for (const k of Object.keys(kinds)) lay(k); };
+export const setGrouped = (on) => { grouped = on; localStorage.setItem('together', on ? '1' : '0'); stand(); for (const k of Object.keys(kinds)) lay(k); };
 const kinds = {}, GROUP = { pins: ['violet', 'flag'], helpers: ['green', 'user-round'], people: ['live', 'footprints'], goals: ['asked', 'map-pin'] };
 let held = null; // the one being dragged stays in the hand during live updates
 function show(kind, items) { (kinds[kind] ??= { on: new Map() }).items = items; lay(kind); }

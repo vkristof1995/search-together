@@ -1,7 +1,7 @@
 // What we show: the side sheet (header, main action, tabs, views) and the chat.
 import { cellMeters, polygonCoverage, GRID } from '../geo.js';
 import { lang, t } from './i18n.js';
-import { ZONES, PINS, PIN_STATUS, S, HELP, ago, areaState, face, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, channel, commonChat, hasChat, muted, ultra, when, who, JOB_ICON, jobOf, needIcon } from './core.js';
+import { ZONES, PINS, PIN_STATUS, S, HELP, ago, areaState, face, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, channel, commonChat, hasChat, muted, mustJoin, ultra, when, who, JOB_ICON, jobOf, needIcon } from './core.js';
 import { isMine, track, waiting } from './track.js';
 import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
@@ -64,7 +64,8 @@ function mainAction() {
   if (!active()) return '';
   if (!S.data.can.ground) return html`<div class="duo">${S.data.role === 'pending' ? html`<button class="btn go" disabled>${t('Waiting for approval')}</button>` : btn('join', t('Ask to join'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
   // One thing stands out. Whoever is available already has offered their help.
-  const second = isStaff() ? btn('need-new', t('Ask for something')) : myOffer()?.ready ? '' : btn('offer', t('Help in another way'));
+  if (isStaff()) return html`${btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo three team">${btn('need-new', t('Ask for something'))}${btn('notice', t('Announcement'), { ic: 'megaphone' })}${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
+  const second = myOffer()?.ready ? '' : btn('offer', t('Help in another way'));
   return html`${btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo three">${second}${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
 }
 function tracking() {
@@ -90,6 +91,8 @@ export const unread = () => {
 const requests = () => (isStaff() ? S.data.team.filter((m) => m.role === 'pending') : []);
 const newOffers = () => (isStaff() ? S.data.offers.filter((o) => o.status === 'open').length : 0);
 const TABS = [['info', t('Details')], ['pins', t('Reports')], ['areas', t('Tasks')], ['people', t('Helpers')], ['chat', t('Chat')]];
+// What waits in the panels, so that it is noticed while they are folded away.
+export const waitingLeft = () => (isStaff() ? S.data.pins.filter((p) => p.status === 'open' && !p.hidden && !p.same_as && !['danger', 'meeting'].includes(p.type)).length + requests().length + newOffers() + S.data.grounds.filter((g) => g.status === 'open').length : S.data.needs.filter((n) => n.mine?.status === 'sent').length);
 export const tabs = () => (S.data ? TABS.filter(([id]) => (id !== 'chat' || (!ultra.matches && hasChat())) && (id !== 'people' || (isStaff() && ultra.matches))).map(([id, label]) => {
   const on = S.view === id || (id === 'info' && S.view === 'people' && !(isStaff() && ultra.matches));
   return html`<button role="tab" aria-selected="${String(on)}" data-act="tab" data-id="${id}">${label}${(id === 'chat' && unread()) || (id === 'people' && (newOffers() || requests().length)) || (id === 'pins' && isStaff() && S.data.pins.some((p) => p.status === 'open' && p.type !== 'danger' && p.type !== 'meeting')) || (id === 'areas' && isStaff() && S.data.grounds.some((g) => g.status === 'open')) ? html`<i></i>` : ''}</button>`;
@@ -130,6 +133,7 @@ function info() {
     ${!c.listed ? html`<div class="notice"><b>${t('Only reachable by link')}</b><p>${t('It appears on the public list once the site operator approves it. You can share the link in the meantime.')}</p>${S.me?.admin ? btn('approve', t('Approve'), { cls: 'go' }) : ''}</div>` : ''}
     ${c.vague && active() ? html`<div class="notice"><b>${t('Some details are protected')}</b><p>${t('For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.', { name: c.name })}</p></div>` : ''}
     ${c.notice ? html`<div class="notice"><p>${c.notice}</p><small>${when(c.notice_t)}</small></div>` : ''}
+    ${mustJoin() ? html`<div class="notice"><b>${t('Join to see the searchers and reports')}</b><p>${t('Until then the map shows only the place and the searched ground. A name is enough, or stay anonymous.')}</p>${btn('profile', t('Join'), { cls: 'go' })}</div>` : ''}
     ${waitingForTeam()}
     ${c.photo ? html`<button class="photo" data-act="photo" data-id="${c.photo}"><img src="photos/${c.photo}" alt="${t('Photo of {name}', { name: c.name })}"></button>` : ''}
     <div class="group">

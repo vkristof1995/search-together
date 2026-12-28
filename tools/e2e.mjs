@@ -187,7 +187,7 @@ try {
     await phone.locator('dialog [name=base][value="1"] + span').click();
     await phone.locator('dialog [name=pins]').check();
     await phone.locator('dialog [name=grouped]').check();
-    assert.equal(await phone.evaluate(() => localStorage.getItem('grouped')), '1');
+    assert.equal(await phone.evaluate(() => localStorage.getItem('together')), '1');
     await phone.locator('dialog [name=grouped]').uncheck();
     await act(phone, 'close').click();
     await shot(phone, 'phone-9-satellite');
@@ -437,8 +437,40 @@ try {
     await act(desk, 'close').click();
     assert.equal(await pins.count(), before - all.filter((p) => p.type === kind).length);
     await act(desk, 'layers').click();
-    await act(desk, 'show-all').click();
+    await desk.locator('dialog [data-act=show-all]').click();
     assert.equal(await pins.count(), before);
+  });
+  await step('on a big screen the map filter is always in sight; a visitor reads why the map is empty', async () => {
+    const box = desk.locator('#filters');
+    await box.locator('[name=heat]').waitFor();
+    if (!await box.locator('[name=pins]').isChecked()) await box.locator('[name=pins]').click();
+    const kind = box.locator('.sub [name^="pins."]').first();
+    await kind.waitFor();
+    await shot(desk, 'desktop-7-filters');
+    await kind.click();
+    assert.equal(await kind.isChecked(), false);
+    await box.locator('[data-act=show-all]').click();
+    assert.equal(await kind.isChecked(), true);
+    await box.locator('[data-act=filters]').click();
+    await desk.reload();
+    await box.locator('[data-act=filters]').waitFor();
+    assert.equal(await box.locator('.list').count(), 0, 'stays folded');
+    await box.locator('[data-act=filters]').click();
+    await box.locator('.list').waitFor();
+    for (const what of ['side', 'rail']) await desk.locator(`#fold-${what}`).click();
+    await desk.locator('#side').waitFor({ state: 'hidden' });
+    await desk.reload();
+    await desk.locator('#fold-side i.n').waitFor(); // what waits for the team is still noticed
+    assert.ok(await desk.locator('#side').isHidden() && await desk.locator('#rail').isHidden());
+    await shot(desk, 'desktop-7-folded');
+    for (const what of ['side', 'rail']) await desk.locator(`#fold-${what}`).click();
+    await desk.locator('#side').waitFor(); await desk.locator('#rail').waitFor();
+    await shot(desk, 'desktop-7-unfolded');
+    const visitor = await open(devices['iPhone 14'], `/s/${ids[0]}`);
+    await visitor.locator('#only [data-act=profile]').waitFor();
+    await shot(visitor, 'phone-0-visitor');
+    assert.ok(await visitor.locator('#filters').isHidden());
+    await visitor.context().close();
   });
   await step('without the live stream the page goes on with ordinary requests, and shows no outage', async () => {
     const ctx = await browser.newContext({ locale: lang, serviceWorkers: 'block' }); await ctx.addCookies([{ name: 'st', value: admin.cookie.split('=')[1], url: base }]);
@@ -829,6 +861,8 @@ try {
     await small.addStyleTag({ content: 'html { font-size: 130%; }' });
     await tab(small, 'areas').catch(async () => { await small.locator('#grip').click(); await tab(small, 'areas'); });
     await shot(small, 'phone-13-large-text');
+    const sos = await small.locator('#main .sos').boundingBox();
+    assert.ok(sos.x + sos.width <= 320, 'the call for help is not cut off');
     assert.ok(await small.evaluate(() => document.querySelector('#view').scrollWidth <= document.querySelector('#view').clientWidth + 1));
   });
   await step('the track of another GPS is added from a file', async () => {

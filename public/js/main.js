@@ -1,5 +1,5 @@
 import { lang, t } from './i18n.js';
-import { $, PINS, ROOT, S, ZONES, api, html, icon, isAdmin, isStaff, km, matches, old, route, toast, uploadPhoto, channel, hasChat, ultra, when, who, wide } from './core.js';
+import { $, PINS, ROOT, S, ZONES, api, html, icon, isAdmin, isStaff, km, matches, old, route, toast, uploadPhoto, channel, hasChat, mustJoin, ultra, when, who, wide } from './core.js';
 import * as V from './views.js';
 import * as D from './dialogs.js';
 import * as M from './map.js';
@@ -16,10 +16,27 @@ const put = (sel, content) => {
   const el = $(sel), next = Array.isArray(content) ? content.join('') : String(content ?? '');
   if (el.last !== next) { el.last = next; el.innerHTML = next; }
 };
-const chatVisible = () => hasChat() && (ultra.matches || S.view === 'chat');
+// On a big screen both panels can be folded away, which is remembered on this device. Not while searching: that is where one finishes, and calls for help.
+const kept = (key) => { try { return localStorage.getItem(key) === '1'; } catch { return false; } };
+const folded = (what) => kept(`fold-${what}`) && !!S.data && (what === 'side' ? wide.matches && !track.on : ultra.matches);
+const fold = (what, on) => { if (kept(`fold-${what}`) !== on) try { localStorage.setItem(`fold-${what}`, on ? '1' : '0'); } catch {} };
+const drawHandles = () => {
+  const show = (what, on, n) => {
+    const shut = folded(what), b = $(`#fold-${what}`), name = what === 'side' ? t('Details') : t('Chat');
+    b.hidden = !on;
+    document.body.classList.toggle(`no-${what}`, on && shut);
+    b.setAttribute('aria-label', `${shut ? t('Show') : t('Hide')}: ${name}`); b.title = b.getAttribute('aria-label'); b.setAttribute('aria-expanded', String(!shut));
+    put(`#fold-${what}`, html`${icon('chevron-right')}${on && shut && n ? html`<i class="n">${n}</i>` : ''}`);
+  };
+  show('side', !!S.data && wide.matches && !track.on, S.data && V.waitingLeft());
+  show('rail', hasChat() && ultra.matches, S.data && V.unread());
+  document.body.classList.toggle('has-rail', hasChat() && ultra.matches);
+};
+const chatVisible = () => hasChat() && (ultra.matches ? !folded('rail') : S.view === 'chat');
 function draw() {
   const has = !!S.data;
   document.body.classList.toggle('case', has);
+  drawHandles();
   if (S.view === 'chat' && (ultra.matches || (has && !hasChat()))) S.view = 'info';
   put('#head', V.head()); put('#controls', V.controls()); put('#tabs', V.tabs());
   drawMain();
@@ -38,6 +55,7 @@ function draw() {
     if (opened && $('#view details')) $('#view details').open = true;
   }
   drawChat();
+  if (has) { drawFilters(); drawOnly(); }
   layoutSheet();
   followDuty();
   document.title = has ? `${S.data.case.name} · ${t('Search Together')}` : t('Search Together');
@@ -74,11 +92,24 @@ function drawChat() {
     if (S.me && seen > (S.data.read[what] ?? 0)) { S.data.read[what] = seen; put('#tabs', V.tabs()); api('POST', `/api/cases/${S.caseId}/read`, { with: what, t: seen }).catch(() => {}); }
   }
 }
-const drawOnly = () => { const o = S.only; $('#only').hidden = !o; put('#only', o ? html`<button data-act="only-off" title="${t('Show everything')}">${icon('list-filter')}<span>${o.name ? t('Only {name} on the map', { name: o.name }) : t('Only {n} on the map', { n: o.ids.size })}</span>${icon('x')}</button>` : ''); };
-const drawMap = () => { drawOnly(); put('#controls', V.controls()); M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawZones(showZone); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
+const drawOnly = () => { const o = S.only, join = !o && mustJoin(); $('#only').hidden = !o && !join; put('#only', join ? html`<button data-act="profile">${icon('user-plus')}<span>${t('Join to see the searchers and reports')}</span></button>` : o ? html`<button data-act="only-off" title="${t('Show everything')}">${icon('list-filter')}<span>${o.name ? t('Only {name} on the map', { name: o.name }) : t('Only {n} on the map', { n: o.ids.size })}</span>${icon('x')}</button>` : ''); };
+// On a big screen what the map shows can be chosen without opening anything. Folding it away is remembered on this device.
+const filtersOpen = () => { try { const v = localStorage.getItem('filters'); return v === null ? ultra.matches : v === '1'; } catch { return ultra.matches; } };
+const drawFilters = () => {
+  const on = !!S.data && wide.matches && S.data.can.names !== undefined, box = $('#filters');
+  box.hidden = !on;
+  if (!on) { put('#filters', ''); return; }
+  const at = box.contains(document.activeElement) && document.activeElement.name, y = $('.list', box)?.scrollTop;
+  put('#filters', D.filters(filtersOpen()));
+  if (at) $(`[name="${at}"]`, box)?.focus();
+  if (y) $('.list', box)?.scrollTo(0, y);
+};
+$('#filters').addEventListener('change', (e) => { choose(e.target.name, e.target.checked); drawMap(); });
+const drawMap = () => { drawOnly(); drawFilters(); put('#controls', V.controls()); M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawZones(showZone); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
 
 function showTab(view, open = true) {
   S.view = view; S.open = open; S.pick = null;
+  if (open) fold('side', false);
   if (view === 'chat') S.full = true;
   draw(); drawMap();
   if (view === 'chat') requestAnimationFrame(() => { $('#messages').scrollTop = 1e9; });
@@ -423,6 +454,8 @@ const ACT = {
     choose(name, on);
     drawMap();
   }),
+  fold(what) { fold(what, !kept(`fold-${what}`)); draw(); drawFilters(); },
+  filters() { try { localStorage.setItem('filters', filtersOpen() ? '0' : '1'); } catch {} drawFilters(); },
   'show-all'() { D.closeDialog(); showAll(); drawMap(); },
   'only-off'() { S.only = null; drawMap(); },
   find: () => D.find((x) => {
@@ -482,7 +515,7 @@ const ACT = {
   },
   'inbox-tab'(id) { inbox.tab = id; D.drawInbox(); readNotices(); },
   'inbox-settings': () => (S.caseId ? ACT.follow() : ACT.notifications()),
-  'inbox-chat'(id) { D.closeDialog(); S.channel = id; if (ultra.matches) draw(); else showTab('chat'); },
+  'inbox-chat'(id) { D.closeDialog(); S.channel = id; fold('rail', false); if (ultra.matches) draw(); else showTab('chat'); },
   async 'notice-open'(id) {
     const n = inbox.notices.find((x) => x.id === id);
     D.closeDialog();
@@ -735,6 +768,7 @@ for (const sel of ['#grip', '#head']) {
   $(sel).addEventListener('pointercancel', release);
 }
 addEventListener('resize', layoutSheet);
+for (const q of [wide, ultra]) q.addEventListener('change', () => { draw(); drawFilters(); });
 M.map.on('dragstart', () => { if (!placing && S.open && !wide.matches && S.data) { S.open = false; draw(); } });
 for (const q of [wide, ultra]) q.addEventListener('change', draw);
 

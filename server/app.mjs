@@ -780,7 +780,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     markRead(c, user, what, body.t);
   });
   on('GET', '/api/cases/:cid', {}, ({ c, user, role, staff, can }) => {
-    const out = { role, can: { ...can, direct: mayWrite(c, user, staff) }, messages: [], direct: talks(c, user, staff), read: user ? Object.fromEntries(db.all('SELECT what, t FROM reads WHERE user_id=? AND case_id=?', user.id, c.id).map((r) => [r.what, r.t])) : {}, mine: user ? db.all('SELECT id FROM sessions WHERE case_id=? AND user_id=? AND ended IS NULL', c.id, user.id).map((s) => s.id) : [] };
+    const then = user ? null : access(c, 1, privacy); // what a visitor would see after joining
+    const out = { role, can: { ...can, direct: mayWrite(c, user, staff), ...(then ? { join: (then.people && !can.people) || (then.reports && !can.reports) } : {}) }, messages: [], direct: talks(c, user, staff), read: user ? Object.fromEntries(db.all('SELECT what, t FROM reads WHERE user_id=? AND case_id=?', user.id, c.id).map((r) => [r.what, r.t])) : {}, mine: user ? db.all('SELECT id FROM sessions WHERE case_id=? AND user_id=? AND ended IS NULL', c.id, user.id).map((s) => s.id) : [] };
     for (const k of Object.keys(views)) out[k] = views[k](c.id, user, staff, can);
     if (can.chat) {
       const roles = roleMap(c.id);

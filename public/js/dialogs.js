@@ -345,12 +345,22 @@ const LAYER = {
   heat: [html`<i class="sw heat"></i>${t('Searched ground')}`, t('Searched only means that somebody walked there. The missing person can still be there.')],
   people: [html`<i class="sw live"></i>${t('Searchers')}`], pins: [t('Reports')], areas: [t('Areas')], zones: [t('Zones')], needs: [t('Requests and who goes where'), t('The places where help is needed, and the lines to those who were asked or are on the way.')], offers: [t('Offers of help')],
 };
+// Every kind and state there is now, with how many there are; and what was switched off.
+const partsOf = (id, all) => {
+  if (!S.data || given(id) === 'must') return [];
+  const list = Object.entries(PARTS[id]).map(([k, label]) => [k, label, all.filter((x) => x.tags.includes(k)).length, partOn(k, id)]).filter(([k, , n, on]) => n || !on || id === 'heat' || (k === 'needs:ways' && isStaff()));
+  return list.length > 1 || list.some(([, , , on]) => !on) ? list : [];
+};
+// On a big screen the same choice is always in sight, beside the map.
+export const filters = (open) => {
+  const all = open ? everything() : [], rows = Object.keys(LAYER).filter((id) => (id !== 'offers' || isStaff()) && (given(id) !== 'team' || isStaff()));
+  return html`<button class="fold" data-act="filters" aria-expanded="${String(open)}">${icon(less() ? 'list-filter' : 'layers')}<b>${t('Map layers')}</b>${icon('chevron-down')}</button>
+    ${open ? html`<div class="list">${rows.map((id) => html`<fieldset ${given(id) === 'must' ? html`disabled` : ''}>${check(id, LAYER[id][0], null, S.layers[id])}${S.layers[id] ? partsOf(id, all).map(([k, label, n, on]) => html`<div class="sub">${check(k, n ? html`${label} <i>${n}</i>` : label, null, on)}</div>`) : ''}</fieldset>`)}</div>${less() ? html`<button class="lnk" data-act="show-all">${t('Show everything')}</button>` : ''}` : ''}`;
+};
 export const layers = (change) => {
-  // Every kind and state there is now, with how many there are; and what was switched off.
   const all = S.data ? everything() : [], parts = (id) => {
-    if (!S.data || given(id) === 'must') return '';
-    const list = Object.entries(PARTS[id]).map(([k, label]) => [k, label, all.filter((x) => x.tags.includes(k)).length, partOn(k, id)]).filter(([k, , n, on]) => n || !on || id === 'heat' || (k === 'needs:ways' && isStaff()));
-    return list.length > 1 || list.some(([, , , on]) => !on) ? html`<details class="parts"><summary>${t('Fine-tune')}${icon('chevron-down')}</summary>${list.map(([k, label, n, on]) => check(k, n ? html`${label} <i>${n}</i>` : label, null, on))}</details>` : '';
+    const list = partsOf(id, all);
+    return list.length ? html`<details class="parts"><summary>${t('Fine-tune')}${icon('chevron-down')}</summary>${list.map(([k, label, n, on]) => check(k, n ? html`${label} <i>${n}</i>` : label, null, on))}</details>` : '';
   };
   const row = (id) => {
     const [label, hint] = LAYER[id], v = given(id), box = check(id, label, v === 'must' ? t('The team always shows it.') : v === 'team' ? t('Only the team sees it') : hint, S.layers[id]);
