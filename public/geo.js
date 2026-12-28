@@ -10,8 +10,10 @@ export const MODES = {
   foot: { label: 'On foot', radius: 12, maxSpeed: 4 },
   dog: { label: 'With a dog', radius: 18, maxSpeed: 5 },
   bike: { label: 'By bike', radius: 10, maxSpeed: 9 },
-  car: { label: 'By car', radius: 10, maxSpeed: 14 },
+  // Not offered any more: nobody sees enough from a car. Older apps still send it; a drive is on the route, but no ground counts.
+  car: { label: 'By car', radius: 0, maxSpeed: 14 },
 };
+export const SEARCHING = Object.keys(MODES).filter((k) => MODES[k].radius);
 export const MAX_ACC = 40; // less accurate GPS points don’t count as coverage
 export const MAX_GAP_S = 120; // longer gaps are not bridged
 export const MAX_GAP_M = 250;
@@ -53,9 +55,8 @@ export function cellsAlong(a, b, radius) {
 }
 
 // Which cells count as searched, given two consecutive GPS points.
-export function searchedCells(prev, next, mode) {
-  const m = MODES[mode];
-  if (!prev || !m || prev.acc > MAX_ACC || next.acc > MAX_ACC) return [];
+export function searchedCells(prev, next, mode, m = MODES[mode]) {
+  if (!prev || !m?.radius || prev.acc > MAX_ACC || next.acc > MAX_ACC) return [];
   const dt = (next.t - prev.t) / 1000, d = distance(prev, next);
   if (dt <= 0 || dt > MAX_GAP_S || d > MAX_GAP_M || d / dt > m.maxSpeed) return [];
   return cellsAlong(prev, next, m.radius);
