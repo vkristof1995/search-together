@@ -63,7 +63,10 @@ function drawChat() {
   put('#channels', V.channels());
   const before = box.last;
   put('#messages', html`${V.messages()}${V.queued()}`);
-  $('#composer').hidden = !S.data.can.chat;
+  put('#pinned', V.pinned());
+  const why = channel() === 'staff' ? '' : V.silenced();
+  $('#composer').hidden = !S.data.can.chat || !!why;
+  $('#silenced').hidden = !S.data.can.chat || !why; put('#silenced', why);
   if (!$('#composer').firstChild) put('#composer', V.composer());
   if (box.last !== before && atEnd) requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
   if (!document.hidden) {
@@ -75,7 +78,7 @@ const drawOnly = () => { const o = S.only; $('#only').hidden = !o; put('#only', 
 const drawMap = () => { drawOnly(); put('#controls', V.controls()); M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawZones(showZone); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
 
 function showTab(view, open = true) {
-  S.view = view; S.open = open;
+  S.view = view; S.open = open; S.pick = null;
   if (view === 'chat') S.full = true;
   draw(); drawMap();
   if (view === 'chat') requestAnimationFrame(() => { $('#messages').scrollTop = 1e9; });
@@ -219,11 +222,11 @@ function connect() {
     M.drawPeople(showPerson); draw();
   });
   on('searchers', (d) => { S.data.searchers = d; M.drawPeople(showPerson); draw(); });
-  for (const k of ['stats', 'resources', 'tasks', 'team']) on(k, (d) => { S.data[k] = d; draw(); });
+  for (const k of ['stats', 'resources', 'tasks', 'team', 'rules', 'mutes']) on(k, (d) => { S.data[k] = d; draw(); });
   on('case', (d) => { if (d.notice_t !== S.data.case.notice_t) S.heard = false; S.data.case = named(d); setLayers(); drawMap(); draw(); ensureCard(); });
   on('settings', (d) => { S.data.settings = d; });
   on('grounds', (d) => { S.data.grounds = d; M.drawGrounds(); draw(); });
-  on('pins', (d) => { S.data.pins = d; M.drawPins(showPin); draw(); drawAlert(); });
+  on('pins', (d) => { S.data.pins = d; if (S.pick) S.pick = new Set([...S.pick].filter((id) => d.some((p) => p.id === id && !p.same_as))); M.drawPins(showPin); draw(); drawAlert(); });
   on('zones', (d) => { S.data.zones = d; M.drawZones(showZone); draw(); });
   on('areas', (d) => { S.data.areas = d; M.drawAreas(showArea); draw(); });
   on('needs', (d) => {
@@ -540,6 +543,7 @@ const ACT = {
     navigator.storage?.persist?.();
     M.saveMapAround({ lat: S.data.case.seen_lat, lng: S.data.case.seen_lng });
     centered = false; S.open = false; draw();
+    setTimeout(() => askMore(S.caseId).catch(fail), 1000);
   },
   async stop() {
     if (!await D.confirmBox(t('Finish searching?'), t('Your location disappears from the map, the covered strip stays.'), t('Finish'))) return;
@@ -590,6 +594,26 @@ const ACT = {
   'zone-edit'(id) { D.zoneForm(S.data.zones.find((x) => x.id === id)); },
   async 'zone-del'(id) { D.closeDialog(); if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/zones/${id}`); },
   async 'add-ground'() { if (await needMe(t('Tell us who is reporting it.'))) await outline((pts) => D.groundForm(pts), D.MAX_AREA); },
+  author(id, d) { const role = S.data.team.find((m) => m.user_id === id)?.role; D.closeDialog(); return D.memberForm({ user_id: id, name: d.name, role, account: S.data.team.find((m) => m.user_id === id)?.account ?? true }); },
+  mute(id, d) { D.closeDialog(); return D.mute(id, d.name); },
+  rules() { D.closeDialog(); return D.rules(); },
+  async 'posts-del'(id, d) {
+    D.closeDialog();
+    if (!await D.confirmBox(t('Delete all they wrote?'), t('Every message of {name} in the common chat, and every report the team has not confirmed. Calls for help and “found” stay. This can’t be undone.', { name: who(d.name) }), t('Delete'), 'red')) return;
+    const r = await api('DELETE', `${url()}/people/${id}/posts`);
+    toast(t('Deleted: {n}', { n: r.messages + r.pins + r.grounds }));
+  },
+  'msg-pin': (id) => api('POST', `${url()}/rules`, { pinned: id }), 'msg-unpin': () => api('POST', `${url()}/rules`, { pinned: null }),
+  pinned() { $('#pinned').classList.toggle('all'); },
+  pick() { S.pick = S.pick ? null : new Set(); draw(); },
+  'pick-one'(id) { if (!S.pick.delete(id)) S.pick.add(id); draw(); },
+  async 'pick-set'(_, d) { await api('PATCH', `${url()}/pins`, { ids: [...S.pick], status: d.v }); S.pick = null; draw(); },
+  async 'pick-merge'() {
+    const all = S.data.pins.filter((p) => S.pick.has(p.id)), into = await D.mergeInto(all);
+    if (!into) return;
+    await api('POST', `${url()}/pins/merge`, { ids: all.map((p) => p.id), into }); S.pick = null; draw();
+  },
+  async 'pin-apart'(id) { await api('POST', `${url()}/pins/merge`, { ids: [id], into: null }); D.closeDialog(); },
   walks(id) { D.closeDialog(); return D.walks(id || undefined); },
   async 'walk-count'(id, d) { await api('PATCH', `${url()}/walks/${id}`, { counts: !!d.v }); D.closeDialog(); await D.walks(d.user || undefined); },
   async 'clear-ground'() {
@@ -653,6 +677,13 @@ async function urgent(type, at) {
 }
 const say = async (body, file) => { if (!await needMe()) return; if (!await send(`${url()}/messages`, { ...body, staff: channel() === 'staff' }, file)) toast(t('No signal. Saved, and it will be sent automatically.')); };
 
+// Whoever has just started to search is asked once in each search whether they offer other help too.
+async function askMore(id) {
+  const key = `offer ${id}`, asked = () => { try { return localStorage.getItem(key); } catch { return true; } };
+  if (!track.on || S.caseId !== id || !S.data || isStaff() || S.data.offers.some((o) => o.mine) || D.isOpen() || !$('#placing').hidden || asked()) return;
+  try { localStorage.setItem(key, 1); } catch {}
+  if (await D.askMore()) await ACT.offer();
+}
 const fail = (e) => { console.error(e); toast(e.message, true); };
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act]');

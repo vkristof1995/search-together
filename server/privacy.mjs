@@ -23,6 +23,10 @@ export function layersOf(c, preset) {
   for (const [k, setting] of Object.entries(LAYER_SETTING)) if (s[setting] === 3) own[k] = 'team';
   return own;
 }
+// Against noise. team: only the team writes in the common chat; slow: seconds between two messages of one person;
+// reports: how many one person can send in an hour. 0: no limit. Calls for help and "found" are never held back.
+export const RULES = { team: [false, true], slow: [0, 30, 60, 300, 900], reports: [0, 1, 3, 10] };
+export const rulesOf = (c) => ({ team: false, slow: 0, reports: 0, pinned: null, ...JSON.parse(c.rules) });
 export const levelOf = (user, role) => {
   if (role === 'admin' || role === 'moderator') return 3;
   if (!user || role === 'blocked') return 0;
@@ -46,7 +50,7 @@ export const seesNeeds = (can) => can.names && can.place && can.needs;
 // and no announcement: "we meet at the mill" would tell it.
 // The outcome never leaves the server here: the team gets it with the settings.
 // Facts are free text of any kind, a licence plate too: never for strangers, and like an announcement they can give the place away.
-export function caseView({ settings, outcome, facts, layers, ...c }, can, staff) {
+export function caseView({ settings, outcome, facts, layers, rules, ...c }, can, staff) {
   const v = { ...c, listed: !!c.listed, demo: !!c.demo, facts: can.names && can.place && can.details ? JSON.parse(facts).filter((x) => staff || !x.staff) : [] };
   const about = (x) => Math.round(x * 20) / 20;
   if (!can.health) v.health = '';

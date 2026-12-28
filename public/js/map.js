@@ -182,7 +182,7 @@ export function drawCase() {
 export function drawPins(onPick) {
   show('pins', (S.data?.pins ?? []).flatMap((p) => {
     const urgent = calls(p);
-    if (p.hidden || (p.status === 'rejected' && !S.only) || !shows(S.view === 'pins' || S.layers.pins, 'pins', p)) return [];
+    if (p.hidden || (p.same_as && !S.only) || (p.status === 'rejected' && !S.only) || !shows(S.view === 'pins' || S.layers.pins, 'pins', p)) return [];
     const k = PINS[p.type];
     return [{ id: p.id, lat: p.lat, lng: p.lng, content: html`<div class="pin t-${k.tone} ${urgent ? 'sos' : ''}">${icon(k.icon)}</div>`, title: k.long, many: t('Reports'), z: urgent ? 20 : 6, alone: urgent || p.type === 'found', pick: () => onPick(p.id) }];
   }));

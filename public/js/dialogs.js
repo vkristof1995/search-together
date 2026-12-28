@@ -1,7 +1,7 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
 import { MODES, SEARCHING, polygonKm2 } from '../geo.js';
 import { lang, setLang, t } from './i18n.js';
-import { $, MODE_ICON, PINS, ROOT, S, ZONES, ago, api, areaState, face, HELP, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
+import { $, MODE_ICON, PINS, ROOT, S, ZONES, ago, api, commonChat, areaState, face, HELP, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { distance } from '../geo.js';
 import { inbox as box, inboxView } from './inbox.js';
 import { areaCard, bubbles, contactCard, caseTitle, freeHelpers, goLabel, manage as tools, settings as more, needCard, takeCard, offerCard, pinCard } from './views.js';
@@ -57,6 +57,7 @@ el.addEventListener('change', (e) => {
   box.querySelector('img, svg').outerHTML = `<img src="${URL.createObjectURL(e.target.files[0])}" alt="">`;
 });
 
+export const askMore = () => dialog(t('Do you offer other help too?'), html`<p>${t('Your search is being recorded already. If you have a dog, a drone or a car, or would go where you are needed, tell the team.')}</p>${submitBtn(t('Yes, I offer help'))}<button type="button" class="btn big" data-act="close">${t('Now I only search')}</button>`, () => true);
 export const confirmBox = (title, text, label, cls = 'solid', more = '') => dialog(title, html`<p>${text}</p>${submitBtn(label, cls)}${more}`, () => true);
 
 // ---- terms ----
@@ -679,8 +680,29 @@ export const memberForm = ({ user_id, name, role, account }) => dialog(who(name)
   ${account ? '' : html`<p class="hint">${t('They can only join the team once they have registered.')}</p>`}${isAdmin() && role !== 'admin' ? html`<button class="btn big" name="role" value="admin">${t('Make admin')}</button>` : ''}${role !== 'moderator' ? html`<button class="btn big" name="role" value="moderator">${t('Make moderator')}</button>` : ''}${isAdmin() && role !== 'family' ? html`<button class="btn big" name="role" value="family">${t('Mark as close relative')}</button>` : ''}
   ${role !== 'trusted' && !['admin', 'moderator'].includes(role) ? html`<button class="btn big" name="role" value="trusted">${t('Approve as volunteer')}</button>` : ''}
   ${role ? html`<button class="btn big" name="role" value="">${role === 'blocked' ? t('Lift the ban') : t('Make regular volunteer')}</button>` : ''}
-  ${role !== 'blocked' ? html`<button class="btn big red" name="role" value="blocked">${t('Ban from this search')}</button>` : ''}${S.data.case.status === 'active' ? html`<button type="button" class="btn big" data-act="walks" data-id="${user_id}">${t('Walks')}</button>` : ''}${role === 'trusted' ? html`<p class="hint">${t('A ban also ends the invitation link of the approved volunteers. Make a new one for the others.')}</p>` : ''}</div>`,
+  ${S.data.case.status === 'active' ? html`<button type="button" class="btn big" data-act="walks" data-id="${user_id}">${t('Walks')}</button>` : ''}${!['admin', 'moderator'].includes(role) ? html`<button type="button" class="btn big" data-act="mute" data-id="${user_id}" data-name="${name}">${S.data.mutes?.some((m) => m.user_id === user_id) ? t('Muted, change') : t('Mute')}</button>` : ''}${!['admin', 'moderator'].includes(role) ? html`<button type="button" class="btn big red" data-act="posts-del" data-id="${user_id}" data-name="${name}">${t('Delete all they wrote')}</button>` : ''}${role !== 'blocked' ? html`<button class="btn big red" name="role" value="blocked">${t('Ban from this search')}</button>` : ''}${role === 'trusted' ? html`<p class="hint">${t('A ban also ends the invitation link of the approved volunteers. Make a new one for the others.')}</p>` : ''}</div>`,
 (d) => api('POST', `/api/cases/${S.caseId}/roles`, { user_id, role: d.role || null }));
+// Which of the similar reports stays on the map: usually the one that tells the most.
+export const mergeInto = (all) => dialog(t('Which one should stay?'), html`<p class="hint">${t('The others disappear from the map, and you find them in this one. You can separate them again.')}</p>
+  <div class="stack">${[...all].sort((a, b) => !!b.photo - !!a.photo || b.text.length - a.text.length).map((p) => html`<button class="btn big" name="into" value="${p.id}">${p.photo ? icon('camera') : ''}<span>${p.text || PINS[p.type].long}</span></button>`)}</div>`, (d) => d.into);
+// Against noise.
+const choice = (name, label, list, value) => html`<label class="sel"><span>${label}</span><select name="${name}">${list.map(([v, l]) => html`<option value="${v}" ${String(v) === String(value) ? html`selected` : ''}>${l}</option>`)}</select></label>`;
+export const mute = (id, name) => {
+  const now = S.data.mutes?.find((m) => m.user_id === id), list = (at) => [...(at > Date.now() ? [['', t('Muted until {when}', { when: when(at) })]] : []), [0, t('Allowed')], [1, t('Not for an hour')], [24, t('Not for a day')], [168, t('Not for a week')]];
+  return dialog(who(name), html`<div class="group">${choice('chat', t('Common chat'), list(now?.chat), now?.chat > Date.now() ? '' : 0)}${choice('pins', t('Reports'), list(now?.pins), now?.pins > Date.now() ? '' : 0)}</div>
+    <p class="hint">${t('Calls for help and “found” always get through. They see that they are muted, and until when.')}</p>${submitBtn(t('Save'))}`, (d) => {
+    const body = Object.fromEntries(['chat', 'pins'].filter((k) => d[k] !== '' && !(d[k] === '0' && !(now?.[k] > Date.now()))).map((k) => [k, Number(d[k])]));
+    return Object.keys(body).length ? api('POST', `/api/cases/${S.caseId}/mutes`, { user_id: id, ...body }) : true;
+  });
+};
+export const rules = () => {
+  const r = S.data.rules, wait = (n) => (n < 60 ? t('{n} seconds', { n }) : t('{n} minutes', { n: n / 60 }));
+  return dialog(t('Chat and reports'), html`<div class="group">${commonChat() ? html`${choice('team', t('Who writes in the common chat'), [['', t('Everyone')], [1, t('Only the team')]], r.team ? 1 : '')}
+    ${choice('slow', t('Between two messages of the same person'), [[0, t('No waiting')], ...[30, 60, 300, 900].map((n) => [n, wait(n)])], r.slow)}` : ''}
+    ${choice('reports', t('Reports from one person in an hour'), [[0, t('No limit')], [1, 1], [3, 3], [10, 10]], r.reports)}</div>
+    <p class="hint">${t('Calls for help and “found” always get through.')}</p>${submitBtn(t('Save'))}`,
+  (d) => api('POST', `/api/cases/${S.caseId}/rules`, { ...(d.team !== undefined ? { team: !!d.team, slow: Number(d.slow) } : {}), reports: Number(d.reports) }));
+};
 // What somebody walked, or everybody: the team decides what counts as searched.
 export async function walks(user) {
   const list = (await api('GET', `/api/cases/${S.caseId}/walks`)).filter((w) => !user || w.user_id === user);

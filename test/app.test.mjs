@@ -987,6 +987,100 @@ test('a recorded track can be taken off too, and what was cleared is in the log'
   assert.ok(log.includes('a walk does not count as searched: {detail}') && log.includes('removed searched ground from the map: {detail}'));
 });
 
+test('the team mutes somebody for a time; help, "found" and the private conversation with the team always get through', async (t) => {
+  const w = await world(t), vili = await w.person('Vili'), say = (text) => vili.call('POST', `${w.url}/messages`, { text }), report = (type, more = {}) => vili.call('POST', `${w.url}/pins`, { type, text: 'x', ...HOME, ...more });
+  const id = vili.me.id, mute = (body) => w.anna.call('POST', `${w.url}/mutes`, { user_id: id, ...body });
+  assert.equal((await say('hello')).status, 200);
+  assert.equal((await vili.call('POST', `${w.url}/mutes`, { user_id: id, chat: 1 })).status, 403);
+  assert.equal((await mute({ user_id: w.anna.me.id, chat: 1 })).status, 409, 'nobody of the team');
+  assert.equal((await mute({ chat: 1 })).status, 200);
+  assert.equal((await say('again')).status, 403);
+  assert.equal((await report('clue')).status, 200, 'the chat only');
+  const own = (await vili.ok('GET', w.url)).mutes;
+  assert.ok(own.length === 1 && own[0].chat > w.clock.t && own[0].pins === 0);
+  assert.deepEqual((await (await w.person('Béla')).ok('GET', w.url)).mutes, [], 'nobody else learns it');
+  assert.equal((await mute({ pins: 24 })).status, 200);
+  assert.equal((await report('clue')).status, 403);
+  assert.equal((await vili.call('POST', `${w.url}/grounds`, { polygon: box(HOME, 0, 100), people: 1, note: 'x' })).status, 403);
+  assert.deepEqual([(await report('sos')).status, (await report('found')).status], [200, 200]);
+  await w.start(vili); // the team can write to whoever is out there
+  await w.anna.ok('POST', `${w.url}/direct`, { with: id, text: 'Please stop' });
+  assert.equal((await vili.call('POST', `${w.url}/direct`, { text: 'why?' })).status, 200);
+  w.clock.t += 3601_000;
+  assert.equal((await say('the hour is over')).status, 200);
+  assert.equal((await report('clue')).status, 403);
+  assert.equal((await mute({ pins: 0 })).status, 200);
+  assert.equal((await report('clue')).status, 200);
+});
+
+test('the team deletes all that somebody wrote, except what it confirmed and calls for help', async (t) => {
+  const w = await world(t), vili = await w.person('Vili'), bela = await w.person('Béla');
+  const pin = async (who, type, text) => (await who.ok('POST', `${w.url}/pins`, { type, text, ...HOME })).id;
+  await vili.ok('POST', `${w.url}/messages`, { text: 'one' }); const pinned = await vili.ok('POST', `${w.url}/messages`, { text: 'two' });
+  await w.anna.ok('POST', `${w.url}/rules`, { pinned: pinned.id });
+  await bela.ok('POST', `${w.url}/messages`, { text: 'stays' });
+  const good = await pin(vili, 'clue', 'good'), sos = await pin(vili, 'sos', ''), other = await pin(bela, 'clue', 'other');
+  await pin(vili, 'clue', 'noise'); await w.anna.ok('PATCH', `${w.url}/pins/${good}`, { status: 'verified' });
+  assert.equal((await bela.call('DELETE', `${w.url}/people/${vili.me.id}/posts`)).status, 403);
+  assert.deepEqual(await w.anna.ok('DELETE', `${w.url}/people/${vili.me.id}/posts`), { messages: 2, pins: 1, grounds: 0 });
+  const d = await w.anna.ok('GET', w.url);
+  assert.deepEqual(d.messages.map((m) => m.text), ['stays']);
+  assert.deepEqual(d.pins.map((p) => p.id).sort(), [good, sos, other].sort());
+  assert.equal(d.rules.pinned, null);
+});
+
+test('rules: only the team writes, slow chat, a limit on reports, a pinned message', async (t) => {
+  const w = await world(t), vili = await w.person('Vili'), rules = (body) => w.anna.ok('POST', `${w.url}/rules`, body), say = async (who, more = {}) => (await who.call('POST', `${w.url}/messages`, { text: 'x', ...more })).status;
+  const seen = await vili.stream(w.cid);
+  await rules({ team: true });
+  assert.equal((await seen.next('rules')).team, true);
+  assert.deepEqual([await say(vili), await say(w.anna)], [403, 200]);
+  await rules({ team: false, slow: 60 });
+  assert.deepEqual([await say(vili), await say(vili), await say(w.anna), await say(w.anna)], [200, 403, 200, 200]);
+  assert.equal(await say(vili, { late: 600_000 }), 200, 'written without signal');
+  w.clock.t += 61_000;
+  assert.equal(await say(vili), 200);
+  const report = async (type = 'clue') => (await vili.call('POST', `${w.url}/pins`, { type, text: 'x', ...HOME })).status;
+  await rules({ slow: 0, reports: 1 });
+  assert.deepEqual([await report(), await report(), await report('sos')], [200, 403, 200]);
+  w.clock.t += 3601_000;
+  assert.equal(await report(), 200);
+  const { id } = await w.anna.ok('POST', `${w.url}/messages`, { text: 'We meet at eight' });
+  await rules({ pinned: id });
+  assert.equal((await vili.ok('GET', w.url)).rules.pinned.text, 'We meet at eight');
+  assert.equal((await w.client().ok('GET', w.url)).rules.pinned, null, 'strangers do not see the chat');
+  assert.equal((await vili.call('POST', `${w.url}/rules`, { pinned: null })).status, 403);
+  const inside = await w.anna.ok('POST', `${w.url}/messages`, { text: 'secret', staff: true });
+  assert.equal((await w.anna.call('POST', `${w.url}/rules`, { pinned: inside.id })).status, 404);
+  await w.anna.ok('DELETE', `${w.url}/messages/${id}`);
+  assert.equal((await vili.ok('GET', w.url)).rules.pinned, null);
+});
+
+test('similar reports are merged into one, handled together, and can be separated', async (t) => {
+  const w = await world(t), vili = await w.person('Vili'), bela = await w.person('Béla'), pins = async (who) => (await who.ok('GET', w.url)).pins;
+  const pin = async (who, type, text) => (await who.ok('POST', `${w.url}/pins`, { type, text, ...HOME })).id;
+  const a = await pin(vili, 'sighting', 'a'), b = await pin(bela, 'sighting', 'b'), c = await pin(bela, 'clue', 'c'), sos = await pin(bela, 'sos', '');
+  const merge = (ids, into) => w.anna.call('POST', `${w.url}/pins/merge`, { ids, into });
+  assert.equal((await vili.call('POST', `${w.url}/pins/merge`, { ids: [a, b], into: a })).status, 403);
+  assert.deepEqual([(await merge([a, sos], a)).status, (await merge([a, b], sos)).status, (await merge([a], a)).status], [409, 409, 400]);
+  assert.equal((await merge([b, c], b)).status, 200);
+  assert.equal((await merge([a, b], a)).status, 200, 'takes along what was merged into it');
+  const all = await pins(w.anna);
+  assert.deepEqual([all.find((p) => p.id === a).same, all.filter((p) => p.same_as === a).map((p) => p.id).sort()], [2, [b, c].sort()]);
+  await w.anna.ok('PATCH', `${w.url}/pins/${a}`, { status: 'verified' });
+  assert.ok((await pins(w.anna)).filter((p) => p.type !== 'sos').every((p) => p.status === 'verified'));
+  const guest = await w.person('Gina');
+  assert.deepEqual((await pins(guest)).filter((p) => p.type !== 'sos').map((p) => [p.id, p.same, p.user_id]), [[a, 2, undefined]]);
+  assert.equal((await pins(bela)).filter((p) => p.type !== 'sos').length, 3, 'one still sees one’s own');
+  assert.equal((await merge([c], null)).status, 200);
+  assert.equal((await pins(guest)).filter((p) => p.type !== 'sos').length, 2);
+  await w.anna.ok('DELETE', `${w.url}/pins/${a}`);
+  assert.equal((await pins(w.anna)).find((p) => p.id === b).same_as, null, 'nothing is lost with the one that stood for it');
+  assert.equal((await w.anna.call('PATCH', `${w.url}/pins`, { ids: [b, sos], status: 'rejected' })).status, 409);
+  await w.anna.ok('PATCH', `${w.url}/pins`, { ids: [b, c], status: 'rejected' });
+  assert.ok((await pins(w.anna)).filter((p) => p.type !== 'sos').every((p) => p.status === 'rejected'));
+});
+
 test('a drive is on the route but no ground counts, also from older apps', async (t) => {
   const w = await world(t), vol = await w.person('Vili'), s = await vol.ok('POST', `${w.url}/sessions`, { mode: 'car', people: 1 });
   await vol.walk(s.id, HOME, 200);
