@@ -96,7 +96,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     /** Moves the sheet of a phone out of the way of the map (true), or up. */
     var sheet: (away: Boolean) -> Unit = {}
 
-    fun open(to: String) { place = null; if (model.joined || to in listOf("layers", "sos", "found")) page = to else model.asking = Model.Ask.JOIN }
+    fun open(to: String) { place = null; if (model.joined || to in listOf("layers", "sos", "found", "report")) page = to else model.asking = Model.Ask.JOIN }
     fun look(vararg at: LatLng) { focus = Focus(at.toList()); sheet(true) }
     fun look(outline: List<List<Double>>) = look(*outline.filter { it.size == 2 }.map { LatLng(it[0], it[1]) }.toTypedArray())
     fun show(p: Pin) { pin = p.id; if (p.lat != null && p.lng != null) focus = Focus(listOf(LatLng(p.lat!!, p.lng!!))) }
@@ -246,14 +246,14 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     val close = { desk.page = null }
     when (desk.page) {
         "start" -> Start(close)
-        "report" -> Report(live, null, desk.place, close)
+        "report" -> Report(live, null, desk.place, { desk.page = "found" }, close)
         "sos", "found" -> urgent(live, desk.page)
         "chat" -> Page(t("Chat"), close) { ChatView(live, Modifier.padding(it)) { at -> desk.page = null; desk.look(at) } }
         "offer" -> Offer(live, close)
         "thanks" -> Together(live.info.name, close)
         "layers" -> LayerForm(live, desk, close)
         "invite" -> Invite(live, close)
-        "log" -> LogPage(close)
+        "manage" -> Manage(live, { desk.open(it) }, close)
         "edit" -> CaseForm(live.info, close)
         "center" -> Center(close) { desk.look(it) }
         "guide" -> Guide(live.staff, close, live.staff, live.role == "admin", if (!live.staff) null else { what ->
@@ -269,9 +269,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
         })
         "privacy" -> Privacy(live.settings, close)
         "contact" -> ContactForm(close)
-        "track" -> TrackForm(close)
         "close" -> CloseForm(close)
-        "backups" -> Backups(close)
         "ground" -> GroundForm(live, desk.draft?.polygon.orEmpty(), { desk.draft = null }, close)
         "area" -> Prompt(t("New area"), t("Area name"), "", t("Save"), close = close) { name ->
             val corners = desk.draft?.polygon.orEmpty()
@@ -375,29 +373,18 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     SmallFloatingActionButton(onClick, modifier.size(48.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) { Icon(icon, label) }
 
 @Composable private fun Tools(live: Live, desk: Desk, roomy: Boolean, modifier: Modifier = Modifier) = Column(modifier, Arrangement.spacedBy(12.dp)) {
-    val model = LocalModel.current; val active = live.info.status == "active"; val admin = live.role == "admin"
+    val model = LocalModel.current; val active = live.info.status == "active"
     var menu by remember { mutableStateOf(false) }
     if (live.staff) Box {
         Round(Icons.Default.ManageAccounts, t("Coordination")) { menu = true }
         DropdownMenu(menu, { menu = false }) {
             @Composable fun line(label: String, icon: ImageVector, act: () -> Unit) = DropdownMenuItem({ Text(t(label)) }, { menu = false; act() }, leadingIcon = { Icon(icon, null) })
-            if (active) line("Draw an area on the map", Icons.Default.Draw) { desk.draw(false) }
             line("Announcement", Icons.Default.Campaign) { desk.open("notice") }
             line("Invite", Icons.Default.PersonAdd) { desk.open("invite") }
-            HorizontalDivider()
-            line("Edit details", Icons.Default.Edit) { desk.open("edit") }
-            line("Add a link or phone number", Icons.Default.AddLink) { desk.open("contact") }
-            if (admin) line("Who sees what", Icons.Default.Visibility) { desk.open("privacy") }
-            HorizontalDivider()
-            line("How it works", Icons.AutoMirrored.Filled.Help) { desk.open("guide") }
-            line("Log", Icons.Default.History) { desk.open("log") }
-            if (active) line("Add a recorded track", Icons.Default.Route) { desk.open("track") }
+            line("Settings", Icons.Default.Settings) { desk.open("manage") }
             HorizontalDivider()
             if (active) line("Close the search", Icons.Default.CheckCircle) { desk.open("close") }
-            if (admin) {
-                if (!active) { line("Backup and deletion", Icons.Default.Archive) { desk.open("backups") }; line("Reopen", Icons.Default.Refresh) { model.launch { act("POST", "status") { put("status", "active") } } } }
-            }
-            if (model.me?.admin == true) { val listed = live.info.listed == true; line(if (listed) "Remove from list" else "Approve", Icons.Default.Checklist) { model.launch { act("POST", "listed") { put("listed", !listed) } } } }
+            else if (live.role == "admin") line("Reopen", Icons.Default.Refresh) { model.launch { act("POST", "status") { put("status", "active") } } }
         }
     }
     Round(Icons.Default.Layers, t("Map layers")) { desk.open("layers") }
@@ -474,34 +461,27 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             Icon(Icons.Default.Favorite, null); Spacer(Modifier.width(8.dp)); Text(t("What we did together"), style = MaterialTheme.typography.titleMedium)
         }
         if (live.settings?.outcome == "dead") Hint(t("Not found alive. Only the team sees this."))
-        DutyCard(live, desk)
         val walk = model.walk
+        DutyCard(live, desk)
+        if (live.staff && active && walk == null) Waiting(live, desk)
         // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
         val asked = if (walk == null) live.job?.mine?.status else null
         if (walk != null) Recording(walk)
         else if (active && asked == null && (live.can.ground || !model.joined) && live.role != "pending" && live.duty == null) {
-            // The two ways to help are equally big. Whoever is available already needs only the first.
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val big = Modifier.weight(1f).heightIn(min = 60.dp); val edge = PaddingValues(horizontal = 12.dp)
-                @Composable fun label(icon: ImageVector, text: String) { Icon(icon, null); Spacer(Modifier.width(8.dp)); Text(t(text), maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = MaterialTheme.typography.titleMedium.fontSize), style = MaterialTheme.typography.titleMedium) }
-                Button({ open("start") }, big, contentPadding = edge) { label(Icons.AutoMirrored.Filled.DirectionsWalk, "Search") }
-                Button({ open("offer") }, big, contentPadding = edge, colors = ButtonDefaults.buttonColors(colorResource(R.color.green), colorResource(R.color.solid))) { label(Icons.Default.VolunteerActivism, "Offer something") }
-            }
+            // One thing stands out. Whoever is available already needs only this.
+            Button({ open("start") }, Modifier.fillMaxWidth().heightIn(min = 60.dp)) { Icon(Icons.AutoMirrored.Filled.DirectionsWalk, null); Spacer(Modifier.width(8.dp)); Text(t("Search"), style = MaterialTheme.typography.titleMedium) }
+            if (!live.staff) Quiet("Help in another way", Icons.Default.VolunteerActivism) { open("offer") }
         }
         else if (active && asked == null) {
             val ground = live.can.ground || !model.joined; val pending = live.role == "pending"
             Big(t(if (pending) "Waiting for approval" else if (ground) "Start searching" else "Ask to join"), !pending) { if (ground) open("start") else model.launch { askToJoin() } }
         }
-        if (live.staff && active && asked == null && walk == null) FilledTonalButton({ desk.sheet(true); desk.aiming = Aiming(null) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-            Icon(Icons.Default.PersonPinCircle, null); Spacer(Modifier.width(8.dp)); Text(t("Ask for something"), style = MaterialTheme.typography.titleMedium)
-        }
-        if (live.staff && active && walk == null && live.offers.isNotEmpty()) Helpers(live, desk)
+        if (live.staff && active && asked == null && walk == null) Quiet("Ask for something", Icons.Default.PersonPinCircle) { desk.sheet(true); desk.aiming = Aiming(null) }
         // Somebody in trouble, or beside the missing person, must not have to answer a request first.
         if (active) Row(Modifier.fillMaxWidth()) {
             val c = MaterialTheme.colorScheme
-            if (asked != "sent") Action(Icons.Default.AddLocationAlt, t("Report"), c.secondaryContainer, c.onSecondaryContainer) { open("report") }
-            if (chat && asked != "sent") Action(Icons.AutoMirrored.Filled.Chat, t("Chat"), c.secondaryContainer, c.onSecondaryContainer) { open("chat") }
-            Action(Icons.Default.Favorite, t("I found them"), c.tertiaryContainer, c.onTertiaryContainer) { open("found") }
+            Action(Icons.Default.AddLocationAlt, t("Report"), c.secondaryContainer, c.onSecondaryContainer) { open("report") }
+            if (live.can.chat && chat && asked != "sent") Action(Icons.AutoMirrored.Filled.Chat, t("Chat"), c.secondaryContainer, c.onSecondaryContainer) { open("chat") }
             Action(Icons.Default.CrisisAlert, t("SOS"), c.error, c.onError) { open("sos") }
         }
         val note = when {
@@ -512,14 +492,35 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         if (note != null) Hint(note)
     }
 }
-/** Who could be sent somewhere, right on the first screen. Those who are free come first. */
-@Composable private fun Helpers(live: Live, desk: Desk) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+@Composable private fun Quiet(text: String, icon: ImageVector, go: () -> Unit) =
+    FilledTonalButton(go, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Icon(icon, null); Spacer(Modifier.width(8.dp)); Text(t(text), style = MaterialTheme.typography.titleMedium) }
+/** The first screen of the team: only what somebody has to decide. */
+@Composable private fun Waiting(live: Live, desk: Desk) {
+    val pins = live.pins.count { it.status == "open" }; val asking = live.team.count { it.role == "pending" }; val needs = live.needs.count { it.status == "open" }
+    val free = live.helpers.filter { it.job == Help.Job.FREE || it.job == null && it.status != "contacted" }
+    if (pins + asking + needs + free.size == 0) return Hint(t("Nothing is waiting for you right now."))
+    @Composable fun line(icon: ImageVector, tint: Color, text: String, n: Int, to: Tab) {
+        if (n > 0) Surface({ desk.pin = null; desk.tab = to; desk.sheet(false) }, Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Icon(icon, null, tint = tint); Text(t(text), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall); Text("$n", style = MaterialTheme.typography.titleMedium); Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+            }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        line(Icons.Default.Flag, colorResource(R.color.violet), "Reports to check", pins, Tab.REPORTS)
+        line(Icons.Default.PersonAdd, MaterialTheme.colorScheme.primary, "Asking to join", asking, Tab.PEOPLE)
+        line(Icons.Default.PersonPinCircle, colorResource(R.color.asked), "Nobody has taken it yet", needs, Tab.JOBS)
+    }
+    if (free.isNotEmpty()) Helpers(live, free, desk)
+}
+/** Who could be sent somewhere, right on the first screen. */
+@Composable private fun Helpers(live: Live, free: List<Help>, desk: Desk) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button) { desk.pin = null; desk.tab = Tab.PEOPLE; desk.sheet(false) }, verticalAlignment = Alignment.CenterVertically) {
         Text(t("Who offered help") + " · " + live.offers.size, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
         Text(t("All"), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-        for (o in live.helpers.take(12)) Surface({ desk.help = o.id }, Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+        for (o in free.take(12)) Surface({ desk.help = o.id }, Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Icon(Icons.Default.Circle, null, Modifier.size(12.dp), shade(o.job))
                 Column(Modifier.widthIn(max = 180.dp)) {
@@ -589,8 +590,9 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     if (asking) Confirm(t("Finish searching?"), t("Your location disappears from the map, the covered strip stays."), t("Finish"), close = { asking = false }) { model.launch { finish() } }
 }
 
+/** Nobody searches from a car. A drive is only a line, whatever was chosen. */
 @Composable fun ModePicker(mode: Mode, change: (Mode) -> Unit) = Column {
-    for (m in Mode.entries) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(m == mode, role = Role.RadioButton) { change(m) }, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+    for (m in Mode.entries) if (m != Mode.car) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(m == mode, role = Role.RadioButton) { change(m) }, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         RadioButton(m == mode, null)
         Icon(when (m) { Mode.foot -> Icons.AutoMirrored.Filled.DirectionsWalk; Mode.dog -> Icons.Default.Pets; Mode.bike -> Icons.AutoMirrored.Filled.DirectionsBike; Mode.car -> Icons.Default.DirectionsCar }, null)
         Text(t(m.label), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)

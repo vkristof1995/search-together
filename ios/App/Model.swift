@@ -463,7 +463,6 @@ import SwiftUI
     /// Something an organiser does to the open search. The change comes back through the event stream.
     @discardableResult func act(_ method: String, _ path: String, _ body: [String: any Sendable] = [:]) async -> Bool {
         guard let caseId else { return false }
-        Telemetry.used("team_" + (path.split(separator: "/").first ?? "details"))
         return await attempt { try await server.post("/api/cases/\(caseId)/\(path)", body, method: method) }
     }
     func change(_ kind: String, _ id: String, _ status: String) async {
@@ -474,7 +473,6 @@ import SwiftUI
     func send(_ kind: String, _ body: [String: any Sendable], photo: Data? = nil, in other: String? = nil) async {
         let now = kind == "pins" && ["sos", "found"].contains(body["type"] as? String)
         guard let id = other ?? (now ? walk?.caseId : nil) ?? caseId else { return }
-        Telemetry.used("send_" + kind)
         do { try await (now ? urgent : outbox).add("/api/cases/\(id)/\(kind)", body, photo: photo, user: who) } catch { say(error); return }
         if now {
             Task { if await call() { toast = t("Sent, thank you") } }
@@ -501,7 +499,6 @@ import SwiftUI
         await sync()
     }
     func finish() async {
-        Telemetry.used("walk")
         try? await walks.finish()
         let n = Int(meters)
         stopped()

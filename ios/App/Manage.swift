@@ -184,6 +184,29 @@ struct CaseForm: View {
     }
 }
 
+/// Everything about this search that is set once, on one page.
+struct Manage: View {
+    @Environment(Model.self) private var model
+    let open: (Search.Sheet) -> Void
+    var body: some View {
+        Page(title: t("Settings")) {
+            if let live = model.live {
+                List {
+                    Section {
+                        row("Edit details", "pencil", .edit)
+                        row("Add a link or phone number", "phone.badge.plus", .contact)
+                        if live.role == "admin" { row("Who sees what", "eye", .privacy) }
+                        row("How it works", "questionmark.circle", .guide)
+                    }
+                    if model.me?.admin == true { Section { Button(live.info.listed == true ? t("Remove from list") : t("Approve"), systemImage: "list.bullet.rectangle") { Task { await model.act("POST", "listed", ["listed": live.info.listed != true]) } } } }
+                    Section { Link(destination: model.server.url("/s/\(live.info.id)")) { Label(t("Open the website"), systemImage: "safari") } } footer: { Text(t("The log, the backup and GPX files are on the website.")) }
+                }
+            }
+        }.halfSheet()
+    }
+    private func row(_ name: String, _ icon: String, _ to: Search.Sheet) -> some View { Button { open(to) } label: { Label(t(name), systemImage: icon) } }
+}
+
 struct Privacy: View {
     @Environment(Model.self) private var model
     @State private var s = Settings.balanced
@@ -263,35 +286,11 @@ struct GroundForm: View {
     }
 }
 
-struct TrackForm: View {
-    @Environment(Model.self) private var model
-    @State private var mode = Mode.foot
-    @State private var points: [Fix] = []
-    @State private var file: String?
-    @State private var choosing = false
-    var body: some View {
-        FormPage(title: t("Add a recorded track"), button: t("Add"), ready: points.count > 1, submit: {
-            await model.act("POST", "tracks", ["mode": mode.rawValue, "people": 1, "points": points.map { ["lat": $0.lat, "lng": $0.lng, "t": $0.t] }])
-        }) {
-            Section { ModePicker(mode: $mode) } footer: { Text(t("From a handheld GPS, a sports watch or a dog collar. The ground it covered appears on the map.")) }
-            Button(file ?? t("Choose a GPX file"), systemImage: "point.topleft.down.to.point.bottomright.curvepath") { choosing = true }
-        }
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType(filenameExtension: "gpx") ?? .xml, .xml]) { r in
-            guard case .success(let url) = r else { return }
-            let open = url.startAccessingSecurityScopedResource()
-            defer { if open { url.stopAccessingSecurityScopedResource() } }
-            points = (try? Data(contentsOf: url)).map(Gpx.points) ?? []
-            file = url.lastPathComponent
-            if points.count < 2 { model.toast = t("There is no track with times in this file") }
-        }
-        .halfSheet()
-    }
-}
-
+/// Nobody searches from a car. A drive is only a line, whatever was chosen.
 struct ModePicker: View {
     @Binding var mode: Mode
     var body: some View {
-        Picker("", selection: $mode) { ForEach(Mode.allCases, id: \.self) { m in HStack { Label(t(modeNames[m]!), systemImage: modeIcons[m]!); Spacer(); Text(t("up to {n} km/h", ["n": m.limit])).font(.subheadline).foregroundStyle(.secondary) }.tag(m) } }.pickerStyle(.inline).labelsHidden()
+        Picker("", selection: $mode) { ForEach(Mode.allCases.filter { $0 != .car }, id: \.self) { m in HStack { Label(t(modeNames[m]!), systemImage: modeIcons[m]!); Spacer(); Text(t("up to {n} km/h", ["n": m.limit])).font(.subheadline).foregroundStyle(.secondary) }.tag(m) } }.pickerStyle(.inline).labelsHidden()
     }
 }
 let modeNames: [Mode: String] = [.foot: "On foot", .dog: "With a dog", .bike: "By bike", .car: "By car"]
@@ -377,74 +376,15 @@ struct Together: View {
     private func row(_ icon: String, _ what: String, _ much: String) -> some View { LabeledContent { Text(much).font(.headline).foregroundStyle(.primary) } label: { Label(what, systemImage: icon) } }
 }
 
-/// Backups of a closed search. Deleting is only offered once the saved file has been checked.
-struct Backups: View {
-    @Environment(Model.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    private struct Archive: Decodable, Identifiable { let id, sha256: String; let t: Double, size: Int, checked, current: Bool }
-    @State private var list: [Archive] = []
-    @State private var loaded = false
-    @State private var busy = false
-    @State private var saving: Zip?
-    @State private var choosing = false
-    @State private var deleting = false
-    var body: some View {
-        Page(title: t("Backup and deletion")) {
-            List {
-                if loaded, list.isEmpty { Text(t("There is no backup of this search yet.")) }
-                ForEach(list) { a in
-                    Section {
-                        Button { Task { await download(a) } } label: {
-                            Label { VStack(alignment: .leading) { Text(when(a.t)); Text("\(ByteCountFormatter.string(fromByteCount: Int64(a.size), countStyle: .file))\(a.checked ? " · \(t("saved copy checked"))" : "")").font(.footnote).foregroundStyle(.secondary) } } icon: { Image(systemName: "square.and.arrow.down") }
-                        }
-                        VStack(alignment: .leading) { Text(t("Fingerprint (SHA-256)")).font(.footnote).foregroundStyle(.secondary); Text(a.sha256).font(.caption.monospaced()).textSelection(.enabled) }
-                    }
-                }
-                Section {
-                    if let last = list.first, !last.current { Text(t("Something changed since the last backup.")).foregroundStyle(.orange) }
-                    if loaded, list.first?.current != true { Button(t("Make a backup"), systemImage: "archivebox") { run { list = try model.server.decode(await model.server.post("\(url)/archives")) } } }
-                    if !list.isEmpty, !ready { Button(t("Check the saved file"), systemImage: "checkmark.shield") { choosing = true } }
-                    if ready { Button(t("Delete from the server"), systemImage: "trash", role: .destructive) { deleting = true } }
-                } footer: { Text(ready ? t("The file contains personal data. Keep it safe, and only give it to the authorities.") : list.isEmpty ? "" : t("Download the backup and pick the saved file here. Once it is complete, the search can be deleted from the server.")) }
-            }
-            .disabled(busy).overlay { if busy { ProgressView() } }.overlay(alignment: .top) { Toast() }
-            .task { run { list = try await model.server.get("\(url)/archives"); loaded = true } }
-            .fileExporter(isPresented: Binding { saving != nil } set: { if !$0 { saving = nil } }, document: saving, contentType: .zip, defaultFilename: "search-together") { _ in }
-            .fileImporter(isPresented: $choosing, allowedContentTypes: [.zip]) { r in if case .success(let u) = r { check(u) } }
-            .confirmationDialog(t("Delete from the server"), isPresented: $deleting, titleVisibility: .visible) {
-                Button(t("Delete for good"), role: .destructive) { run { try await model.server.post(url, method: "DELETE"); dismiss(); model.leave() } }
-            } message: { Text(t("Everything about this search disappears for everyone. For 30 days the site operator can still restore it, then only your saved file remains.")) }
-        }
-    }
-    private var url: String { "/api/cases/\(model.caseId ?? "")" }
-    private var ready: Bool { list.first?.current == true && list.allSatisfy(\.checked) }
-    private func run(_ work: @escaping () async throws -> Void) { busy = true; Task { await model.attempt(work); busy = false } }
-    private func download(_ a: Archive) async { busy = true; await model.attempt { saving = Zip(data: try await model.server.send("GET", "\(url)/archives/\(a.id)", nil)) }; busy = false }
-    private func check(_ file: URL) {
-        let open = file.startAccessingSecurityScopedResource()
-        defer { if open { file.stopAccessingSecurityScopedResource() } }
-        guard let d = try? Data(contentsOf: file, options: .mappedIfSafe), let id = receipt(of: d), list.contains(where: { $0.id == id }) else { model.toast = t("This is not the complete backup. Download it again."); return }
-        let size = d.count
-        run { list = try model.server.decode(await model.server.post("\(url)/archives/\(id)/check", ["receipt": id, "size": size])) }
-    }
-    struct Zip: FileDocument {
-        static let readableContentTypes = [UTType.zip]
-        let data: Data
-        init(data: Data) { self.data = data }
-        init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
-        func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
-    }
-}
-
 struct Layers: Codable, Equatable {
-    var heat = true, recent = false, people = true, pins = true, jobs = true, rings = false, offers = true, needs = true
+    var heat = true, people = true, pins = true, jobs = true, offers = true, needs = true
     init() {}
     /// What was saved before a layer existed must stay readable.
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func get(_ k: CodingKeys, _ usual: Bool) throws -> Bool { try c.decodeIfPresent(Bool.self, forKey: k) ?? usual }
-        (heat, recent, people, pins) = (try get(.heat, true), try get(.recent, false), try get(.people, true), try get(.pins, true))
-        (jobs, rings, offers, needs) = (try get(.jobs, true), try get(.rings, false), try get(.offers, true), try get(.needs, true))
+        (heat, people, pins) = (try get(.heat, true), try get(.people, true), try get(.pins, true))
+        (jobs, offers, needs) = (try get(.jobs, true), try get(.offers, true), try get(.needs, true))
     }
 }
 
@@ -456,12 +396,10 @@ struct LayerForm: View {
             Form {
                 Section {
                     Toggle(t("Searched ground"), isOn: $model.layers.heat)
-                    Toggle(t("Only the last 24 hours"), isOn: $model.layers.recent)
                 } footer: { Text(t("Searched only means that somebody walked there. The missing person can still be there.")) }
                 Toggle(t("Searchers"), isOn: $model.layers.people)
                 Toggle(t("Reports"), isOn: $model.layers.pins)
                 Toggle(t("Areas"), isOn: $model.layers.jobs)
-                Toggle(t("Distance circles"), isOn: $model.layers.rings)
                 if model.live?.staff == true { Toggle(t("Offers of help"), isOn: $model.layers.offers) }
                 Section { Toggle(t("Requests and who goes where"), isOn: $model.layers.needs) } footer: { if model.live?.staff == true { Text(t("The places where help is needed, and the lines to those who were asked or are on the way.")) } }
             }
@@ -531,7 +469,7 @@ struct Operators: View {
 
 /// Changing the password, the e-mail address, or choosing a new password from a link.
 struct Secret: View {
-    enum Kind { case password, email, reset(String), key }
+    enum Kind { case password, email, reset(String) }
     @Environment(Model.self) private var model
     @Environment(\.dismiss) private var dismiss
     let kind: Kind
@@ -550,22 +488,20 @@ struct Secret: View {
                     Row(icon: "envelope") { TextField(t("New e-mail address"), text: $email).textContentType(.emailAddress).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled() }
                     Password(label: t("Password"), text: $old)
                 }
-            case .key: Section { Row(icon: "key") { SecureField(t("Key"), text: $old) } }
             }
             Section { Big(label: t("Save")) { if await save() { dismiss(); done() } } }
         }.scrollDismissesKeyboard(.interactively).navigationBarTitleDisplayMode(.inline)
     }
     private var fresh: some View { Section { Password(label: t("New password"), text: $new, new: true) } footer: { Text(t("At least 10 characters. A few random words are easy to remember.")) } }
-    private var icon: String { switch kind { case .password, .reset: "lock.rotation"; case .email: "envelope"; case .key: "key" } }
-    private var hint: String { switch kind { case .password, .reset: t("All your other devices will be signed out."); case .email: t("You will sign in with the new address."); case .key: t("The site operator can edit every search and approves new ones.") } }
-    private var title: String { switch kind { case .password: t("Change password"); case .reset: t("New password"); case .email: t("Change e-mail address"); case .key: t("Operator key") } }
+    private var icon: String { switch kind { case .password, .reset: "lock.rotation"; case .email: "envelope" } }
+    private var hint: String { switch kind { case .password, .reset: t("All your other devices will be signed out."); case .email: t("You will sign in with the new address.") } }
+    private var title: String { switch kind { case .password: t("Change password"); case .reset: t("New password"); case .email: t("Change e-mail address") } }
     private func save() async -> Bool {
         await model.attempt {
             switch kind {
             case .password: try await model.server.post("/api/me/password", ["old": old, "password": new])
             case .reset(let code): try await model.server.post("/api/links/\(code)", ["password": new]); await model.refresh()
             case .email: model.me = try model.server.decode(await model.server.post("/api/me/email", ["email": email, "password": old]))
-            case .key: model.me = try model.server.decode(await model.server.post("/api/admin", ["key": old.trimmingCharacters(in: .whitespaces)])); await model.refresh()
             }
         }
     }

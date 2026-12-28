@@ -233,12 +233,11 @@ private class Held(val id: String, val at: LatLng)
     LaunchedEffect(style, live, me, showJobs, layers, draft, held, here) {
         val s = style ?: return@LaunchedEffect
         val l = live ?: return@LaunchedEffect
-        val since = if (layers.recent) System.currentTimeMillis() - 86_400_000.0 else 0.0
         fun set(id: String, list: List<Feature>) = s.getSourceAs<GeoJsonSource>(id)?.setGeoJson(FeatureCollection.fromFeatures(list))
         fun point(lat: Double, lng: Double) = Feature.fromGeometry(Point.fromLngLat(lng, lat))
         fun polygon(p: List<List<Double>>) = Feature.fromGeometry(Polygon.fromLngLats(listOf((p + p.take(1)).filter { it.size == 2 }.map { Point.fromLngLat(it[1], it[0]) })))
         // Nobody can confirm what they can't see. What is not confirmed yet has no colour inside.
-        set("grounds", l.grounds.filter { (it.t ?: since) >= since }.map { polygon(it.polygon).apply { addStringProperty("status", it.status) } })
+        set("grounds", l.grounds.map { polygon(it.polygon).apply { addStringProperty("status", it.status) } })
         set("areas", if (!showJobs || !layers.jobs) emptyList() else l.areas.mapNotNull { a -> a.polygon?.let(::polygon)?.apply { addStringProperty("id", a.id); addStringProperty("status", a.status); addBooleanProperty("mine", a.mine)
             addStringProperty("name", listOf(a.name.orEmpty(), t(if (a.status == "done") "Done" else if (a.mine) "You took it" else if (a.status == "taken") "Taken" else "Free to take")).filter { it.isNotEmpty() }.joinToString("\n")) } })
         val helpers = showJobs && layers.offers && l.staff
@@ -264,20 +263,14 @@ private class Held(val id: String, val at: LatLng)
             .map { p -> point(p.lat!!, p.lng!!).apply { addStringProperty("id", p.id); addBooleanProperty("urgent", p.type == "sos" && p.status in listOf("open", "verified")) } })
         val c = l.info
         set("seen", if (picks) emptyList() else listOf(point(c.seen_lat, c.seen_lng).apply { addStringProperty("label", t(if (c.vague) "Somewhere around here" else "Last seen here")) }))
-        val rings = if (layers.rings && !c.vague && !picks) listOf(1, 3, 5) else emptyList()
-        set("rings", rings.map { km ->
-            val k = km * 1000 / 111_195.0
-            polygon((0 until 72).map { val a = it * Math.PI / 36; listOf(c.seen_lat + k * sin(a), c.seen_lng + k * cos(a) / cos(Math.toRadians(c.seen_lat))) })
-        } + rings.map { point(c.seen_lat + it * 1000 / 111_195.0, c.seen_lng).apply { addStringProperty("label", "$it km") } })
         set("draft", draft?.polygon?.takeIf { it.size > 2 }?.let { listOf(polygon(it)) }.orEmpty())
         set("corners", draft?.handles.orEmpty().map { h -> point(h.lat, h.lng).apply { if (h.id == "middle" || h.id == "turn") addStringProperty("icon", h.id) } } + listOfNotNull(here?.let { point(it.latitude, it.longitude).apply { addBooleanProperty("held", true) } }))
         set("me", listOfNotNull(me?.let { point(it.lat, it.lng) }))
     }
-    LaunchedEffect(style, live?.cells, layers.heat, layers.recent, part) {
+    LaunchedEffect(style, live?.cells, layers.heat, part) {
         val s = style ?: return@LaunchedEffect
         val at = part ?: map?.let { partOf(it, density.density) } ?: return@LaunchedEffect
-        val since = System.currentTimeMillis() - 86_400_000.0
-        val cells = when { live == null || !layers.heat -> emptyMap(); layers.recent -> live.cells.filter { (live.walked[it.key] ?: 0.0) >= since }; else -> live.cells }
+        val cells = if (live == null || !layers.heat) emptyMap() else live.cells
         val heat = withContext(Dispatchers.Default) { heat(cells, at, listOf(R.color.heat1, R.color.heat2, R.color.heat3, R.color.heat4).map(shades::getColor)) }
         if (!s.isFullyLoaded) return@LaunchedEffect
         s.removeLayer("heat"); s.removeSource("heat")
@@ -290,7 +283,7 @@ private class Held(val id: String, val at: LatLng)
 
 private fun layers(s: Style, context: Context) {
     fun shade(id: Int) = context.getColor(id)
-    for (id in listOf("grounds", "areas", "walked", "rings", "people", "draft", "corners", "ways", "goals", "wanted", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
+    for (id in listOf("grounds", "areas", "walked", "people", "draft", "corners", "ways", "goals", "wanted", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
     fun below(l: Layer) = if (s.getLayer("overlay-anchor") != null) s.addLayerBelow(l, "overlay-anchor") else s.addLayer(l)
     // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
     below(FillLayer("ground-fill", "grounds").withProperties(fillColor(shade(R.color.ground)), fillOpacity(0.32f)).withFilter(eq(get("status"), literal("verified"))))
@@ -299,9 +292,7 @@ private fun layers(s: Style, context: Context) {
     val mine = eq(get("mine"), literal(true))
     below(FillLayer("area-fill", "areas").withProperties(fillColor(state), fillOpacity(switchCase(mine, literal(0.16f), literal(0.07f)))))
     below(LineLayer("area-line", "areas").withProperties(lineColor(state), lineOpacity(switchCase(mine, literal(1f), literal(0.6f))), lineWidth(switchCase(mine, literal(3f), literal(1.5f)))))
-    below(LineLayer("ring", "rings").withProperties(lineColor(shade(R.color.ink)), lineOpacity(0.5f), lineWidth(1.5f)))
     fun label(id: String, source: String, field: String, size: Float) = SymbolLayer(id, source).withProperties(textField(get(field)), textFont(arrayOf("Noto Sans Bold")), textSize(size), textColor(shade(R.color.ink)), textHaloColor(shade(R.color.solid)), textHaloWidth(2f))
-    s.addLayer(label("ring-label", "rings", "label", 13f).withFilter(has("label")))
     fun dot(id: String, fill: PropertyValue<*>, radius: Float) =
         s.addLayer(CircleLayer(id, id).withProperties(fill, circleRadius(radius), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
     s.addLayer(LineLayer("walked", "walked").withProperties(lineColor(shade(R.color.blue)), lineWidth(2f), lineCap("round"), lineJoin("round")))

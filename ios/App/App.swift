@@ -349,7 +349,6 @@ struct Profile: View {
                     Section { Button { guide = true } label: { Entry(t("How it works"), "questionmark.circle.fill", .blue) }.buttonStyle(.plain)
                         if Telemetry.offered { NavigationLink { Improve() } label: { Entry(t("Help improve the app"), "waveform.path.ecg", .green) } } }
                     if model.me?.admin == true { Section { NavigationLink { Operators() } label: { Entry(t("Operators"), "person.2.fill", .purple) } } }
-                    if model.me?.admin != true { Section { NavigationLink { Secret(kind: .key) } label: { Entry(t("Operator key"), "key.fill", .orange) } } }
                     Section { FileButton(title: t("Download my data"), icon: "square.and.arrow.down", path: "/api/me/data", name: "my-data.json"); Button(t("Delete my profile"), role: .destructive) { deleting = true } }
                 } else {
                     Section { Hero(title: t("Help with the search"), text: t("No account needed. Say who you are, and you can start.")) }

@@ -281,7 +281,7 @@ struct MapView: UIViewRepresentable {
                 self.dark = dark
                 m.removeOverlays(Array(shapes.values)); shapes = [:]; m.removeOverlays(Array(ways.values)); ways = [:]; drawnCells = []
             }
-            let on = v.layers, since = on.recent ? nowMs() - 86_400_000 : 0
+            let on = v.layers
             var points: [Spot] = [], outlines: [Shape] = [], routes: [Way] = []
             func at(_ lat: Double, _ lng: Double) -> CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lng) }
             func spot(_ id: String, _ kind: Kind, _ p: CLLocationCoordinate2D, _ color: UIColor? = nil, label: String? = nil, name: String? = nil, movable: Bool = false, need: String? = nil) { points.append(Spot(id, kind, p, Look(color: color, label: label, name: name, movable: movable, need: need))) }
@@ -296,7 +296,7 @@ struct MapView: UIViewRepresentable {
             func corners(_ p: [[Double]]) -> [CLLocationCoordinate2D] { p.filter { $0.count == 2 }.map { at($0[0], $0[1]) } }
 
             // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
-            for (i, g) in l.grounds.enumerated() where (g.t ?? since) >= since { // nobody can confirm what they can’t see; until then it has no colour inside
+            for (i, g) in l.grounds.enumerated() { // nobody can confirm what they can’t see; until then it has no colour inside
                 outline("ground \(i) \(g.status)", corners(g.polygon), rank: 1, fill: g.status == "verified" ? UIColor(resource: .ground).withAlphaComponent(0.32) : nil, line: UIColor(resource: .ground), width: 2, dashed: true)
             }
             if v.showJobs && on.jobs {
@@ -359,13 +359,6 @@ struct MapView: UIViewRepresentable {
             }
             if v.center == nil { spot("seen", .seen, at(l.info.seen_lat, l.info.seen_lng), label: l.info.vague == true ? t("Somewhere around here") : t("Last seen here")) }
             if let me = v.me { spot("me", .me, at(me.lat, me.lng), UIColor(resource: .go), name: t("My position")) }
-            if on.rings && l.info.vague != true && v.center == nil {
-                for km in [1.0, 3, 5] {
-                    let k = km * 1000 / 111_195, c = cos(l.info.seen_lat * .pi / 180)
-                    outline("ring \(km)", (0..<72).map { let a = Double($0) * .pi / 36; return at(l.info.seen_lat + k * sin(a), l.info.seen_lng + k * cos(a) / c) }, rank: 3, line: UIColor(resource: .ink).withAlphaComponent(0.5), width: 1.5)
-                    spot("ring \(km)", .ring, at(l.info.seen_lat + k, l.info.seen_lng), label: "\(Int(km)) km")
-                }
-            }
             place(points, m)
 
             // What has not changed stays, so that nothing flickers.
@@ -379,11 +372,11 @@ struct MapView: UIViewRepresentable {
             ways = ways.filter { new[$0.key] != nil }
             for (id, w) in new where ways[id] == nil { ways[id] = w; m.addOverlay(w, level: .aboveRoads) }
 
-            let picture = [l.cellsVersion, on.heat ? 1 : 0, on.recent ? 1 : 0]
+            let picture = [l.cellsVersion, on.heat ? 1 : 0]
             if drawnCells != picture {
                 drawnCells = picture
                 if let heat { m.removeOverlay(heat) }
-                heat = Heat(!on.heat ? [:] : on.recent ? l.cells.filter { l.walked[$0.key] ?? 0 >= since } : l.cells)
+                heat = Heat(on.heat ? l.cells : [:])
                 if let heat { add(heat, 0, m) }
             }
         }

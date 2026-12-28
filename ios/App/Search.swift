@@ -50,7 +50,7 @@ struct Search: View {
     @State private var text = ""
     @State private var halfOpen = false
 
-    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, log, edit, privacy, contact, track, close, backups, layers, ground, center, guide, thanks; var id: Self { self } }
+    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, manage, edit, privacy, contact, close, layers, ground, center, guide, thanks; var id: Self { self } }
 
     var body: some View {
         pages(page, !narrow)
@@ -186,16 +186,14 @@ struct Search: View {
                 case .chat: Page(title: t("Chat")) { ChatView(goTo: { sheet = nil; show([$0]) }) }.halfSheet()
                 case .offer: Offer()
                 case .invite: Invite().halfSheet()
-                case .log: LogPage()
+                case .manage: Manage(open: { sheet = $0 })
                 case .edit: CaseForm(old: model.live?.info)
                 case .center: Center()
                 case .thanks: Together()
                 case .guide: Guide(team: staff, both: staff, start: staff ? { lead($0) } : nil, admin: model.live?.role == "admin")
                 case .privacy: Privacy()
                 case .contact: ContactForm()
-                case .track: TrackForm()
                 case .close: CloseForm()
-                case .backups: Backups()
                 case .layers: LayerForm()
                 case .ground: GroundForm(polygon: outline) { draft = nil }
                 }
@@ -305,29 +303,12 @@ struct Search: View {
             if roomy { Button(t("Chat"), systemImage: chat ? "bubble.right.fill" : "bubble.right") { chat.toggle() }.keyboardShortcut("j") }
             if let live = model.live, live.staff {
                 Menu(t("Coordination"), systemImage: "person.2.badge.gearshape") {
-                    if !wide { Button(t("Coordination"), systemImage: "list.bullet") { if section == .details { section = .reports }; stop = .middle } }
-                    if live.info.status == "active" { Button(t("Draw an area on the map"), systemImage: "skew") { mark(false) }.keyboardShortcut("d") }
                     Button(t("Announcement"), systemImage: "megaphone") { text = live.info.notice ?? ""; noticing = true }
                     Button(t("Invite"), systemImage: "person.badge.plus") { sheet = .invite }.keyboardShortcut("i")
-                    Section {
-                        Button(t("Edit details"), systemImage: "pencil") { sheet = .edit }.keyboardShortcut("e")
-                        Button(t("Add a link or phone number"), systemImage: "phone.badge.plus") { sheet = .contact }
-                        if live.role == "admin" { Button(t("Who sees what"), systemImage: "eye") { sheet = .privacy } }
-                    }
+                    Button(t("Settings"), systemImage: "gearshape") { sheet = .manage }.keyboardShortcut("e")
                     Section {
                         if live.info.status == "active" { Button(t("Close the search"), systemImage: "checkmark.circle") { sheet = .close } }
-                        if live.role == "admin" {
-                            if live.info.status != "active" {
-                                Button(t("Backup and deletion"), systemImage: "archivebox") { sheet = .backups }
-                                Button(t("Reopen"), systemImage: "arrow.counterclockwise") { Task { await model.act("POST", "status", ["status": "active"]) } }
-                            }
-                            if model.me?.admin == true { Button(live.info.listed == true ? t("Remove from list") : t("Approve"), systemImage: "list.bullet.rectangle") { Task { await model.act("POST", "listed", ["listed": live.info.listed != true]) } } }
-                        }
-                    }
-                    Section {
-                        Button(t("How it works"), systemImage: "questionmark.circle") { sheet = .guide }
-                        Button(t("Log"), systemImage: "clock.arrow.circlepath") { sheet = .log }
-                        if live.info.status == "active" { Button(t("Add a recorded track"), systemImage: "point.topleft.down.to.point.bottomright.curvepath") { sheet = .track } }
+                        else if live.role == "admin" { Button(t("Reopen"), systemImage: "arrow.counterclockwise") { Task { await model.act("POST", "status", ["status": "active"]) } } }
                     }
                 }
             }
@@ -451,15 +432,14 @@ struct Search: View {
             if live.settings?.outcome == "dead" { Label(t("Not found alive. Only the team sees this."), systemImage: "lock").font(.subheadline).foregroundStyle(.secondary) }
             gpsWarning
             DutyCard(live: live, goTo: { show([$0]) }, search: { sheet = .start })
+            if live.staff, live.info.status == "active", model.walk == nil { waiting(live) }
             // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
             let asked = model.walk == nil ? live.job?.mine?.status : nil
             if let walk = model.walk { recording(walk) }
             else if live.info.status == "active", asked == nil, live.can.ground, live.duty == nil {
-                // The two ways to help are equally big. Whoever is available already needs only the first.
-                HStack {
-                    big(t("Search"), "figure.walk", .accentColor) { if model.joined { sheet = .start } else { model.asking = .join } }
-                    big(t("Offer something"), "hands.sparkles", Color(.green)) { if model.joined { sheet = .offer } else { model.asking = .join } }
-                }
+                // One thing stands out. Whoever is available already needs only this.
+                big(t("Search"), "figure.walk", .accentColor) { if model.joined { sheet = .start } else { model.asking = .join } }
+                if !live.staff { quietly("Help in another way", "hands.sparkles") { if model.joined { sheet = .offer } else { model.asking = .join } } }
             }
             else if live.info.status == "active", asked == nil {
                 Button { if !model.joined { model.asking = .join } else if live.can.ground { sheet = .start } else { ask() } } label: {
@@ -467,16 +447,13 @@ struct Search: View {
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(live.role == "pending")
             }
             if live.staff, live.info.status == "active", asked == nil, model.walk == nil {
-                Button { aiming = Aiming(who: nil) } label: { Label(t("Ask for something"), systemImage: "person.wave.2").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                quietly("Ask for something", "person.wave.2") { aiming = Aiming(who: nil) }
             }
-            if live.staff, live.info.status == "active", model.walk == nil, !live.offers.isEmpty { helpers(live) }
             // Somebody in trouble, or beside the missing person, must not have to answer a request first.
             if live.info.status == "active" {
                 HStack(alignment: .top) {
-                    if asked != "sent" { action("plus", t("Report"), nil, .report) }
-                    if !(chat && roomy), asked != "sent" { action("bubble.left", t("Chat"), nil, .chat) }
-                    action("heart", t("I found them"), .green, .found)
+                    action("plus", t("Report"), nil, .report)
+                    if live.can.chat, !(chat && roomy), asked != "sent" { action("bubble.left", t("Chat"), nil, .chat) }
                     action("light.beacon.max", t("SOS"), .red, .sos)
                 }
             }
@@ -484,15 +461,43 @@ struct Search: View {
             else if model.waiting + model.unsent > 0, model.walk == nil { Text(t("Waiting to be sent: {n}", ["n": model.waiting + model.unsent])).font(.footnote).foregroundStyle(.secondary) }
         }
     }
-    /// Who could be sent somewhere, right on the first screen. Those who are free come first.
-    private func helpers(_ live: Live) -> some View {
+    private func quietly(_ text: String, _ icon: String, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) { Label(t(text), systemImage: icon).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+    }
+    /// The first screen of the team: only what somebody has to decide.
+    @ViewBuilder private func waiting(_ live: Live) -> some View {
+        let pins = live.pins.filter { $0.status == "open" }, asking = live.team.filter { $0.role == "pending" }, needs = live.needs.filter { $0.status == "open" }
+        let free = live.helpers.filter { $0.job == .free || $0.job == nil && $0.status != "contacted" }
+        if pins.isEmpty, asking.isEmpty, needs.isEmpty, free.isEmpty { Label(t("Nothing is waiting for you right now."), systemImage: "checkmark.circle").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+        else {
+            VStack(spacing: 8) {
+                if !pins.isEmpty { decide("flag.fill", Color(.violet), t("Reports to check"), pins.count, .reports) }
+                if !asking.isEmpty { decide("person.fill.questionmark", .accentColor, t("Asking to join"), asking.count, .people) }
+                if !needs.isEmpty { decide("person.wave.2.fill", Color(.asked), t("Nobody has taken it yet"), needs.count, .jobs) }
+            }
+            if !free.isEmpty { helpers(live, free) }
+        }
+    }
+    private func decide(_ icon: String, _ tint: Color, _ text: String, _ n: Int, _ to: Section_) -> some View {
+        Button { pin = nil; section = to; if !wide { stop = .middle } } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).foregroundStyle(tint).frame(width: 28).accessibilityHidden(true)
+                Text(text).font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                Text("\(n)").font(.subheadline.bold().monospacedDigit())
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary).accessibilityHidden(true)
+            }.padding(.horizontal, 14).frame(minHeight: 48).background(.quaternary, in: .rect(cornerRadius: 16)).contentShape(.rect)
+        }.buttonStyle(.plain)
+    }
+    /// Who could be sent somewhere, right on the first screen.
+    private func helpers(_ live: Live, _ free: [Help]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { pin = nil; section = .people; if !wide { stop = .middle } } label: {
                 HStack { Text("\(t("Who offered help")) · \(live.offers.count)").font(.subheadline.weight(.semibold)); Spacer(); Text(t("All")).font(.subheadline); Image(systemName: "chevron.right").font(.footnote).accessibilityHidden(true) }.contentShape(.rect)
             }.buttonStyle(.plain)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(live.helpers.prefix(12)) { o in
+                    ForEach(free.prefix(12)) { o in
                         Button { help = o } label: {
                             HStack(spacing: 8) {
                                 Circle().fill(o.job?.color ?? Color(.gone)).frame(width: 10, height: 10).accessibilityHidden(true)
@@ -578,7 +583,7 @@ struct Search: View {
     private func action(_ icon: String, _ label: String, _ tint: Color?, _ to: Sheet) -> some View {
         VStack(spacing: 6) {
             let go = {
-                guard model.joined || to == .sos || to == .found else { model.asking = .join; return }
+                guard model.joined || to == .sos || to == .found || to == .report else { model.asking = .join; return }
                 early = model.live == nil
                 sheet = to
             }
@@ -648,15 +653,14 @@ struct Report: View {
     @State private var camera = false
     @State private var busy = false
     @State private var focus: MapView.Focus?
-    private static let types = [("sighting", "I saw them", "eye.fill", Color.blue), ("clue", "Clue, object", "magnifyingglass", .purple), ("danger", "Danger", "exclamationmark.triangle.fill", .orange),
-                                ("camera", "Camera", "video.fill", .gray), ("building", "Checked building", "house.fill", .brown), ("meeting", "Meeting point", "flag.fill", .green), ("other", "Other", "ellipsis", .teal)]
-    private var needsText: Bool { ["sighting", "clue", "other"].contains(type) && text.trimmingCharacters(in: .whitespaces).isEmpty }
+    private static let types = [("found", "I found them", "heart.fill", Color.green), ("sighting", "I saw them", "eye.fill", .blue), ("clue", "I found something", "magnifyingglass", .purple), ("danger", "Danger", "exclamationmark.triangle.fill", .orange)]
+    private var needsText: Bool { ["sighting", "clue"].contains(type) && text.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         Page(title: type == "sos" ? t("Are you in trouble?") : type == "found" ? t("I found them") : t("What are you reporting?")) {
             if let type { form(type) } else {
                 List(Self.types, id: \.0) { item in
-                    Button { type = item.0 } label: { HStack { Entry(t(item.1), item.2, item.3); Spacer(); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true) }.padding(.vertical, 5).contentShape(.rect) }.foregroundStyle(.primary)
+                    Button { if model.known || item.0 == "found" { type = item.0 } else { dismiss(); model.asking = .join } } label: { HStack { Entry(t(item.1), item.2, item.3); Spacer(); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true) }.padding(.vertical, 5).contentShape(.rect) }.foregroundStyle(.primary)
                 }
             }
         }.sheet(isPresented: $camera) { Camera { photo = shrink($0) }.ignoresSafeArea() }
@@ -817,7 +821,6 @@ struct DetailRows: View {
                 ShareLink(item: model.server.url("/s/\(c.id)"), subject: Text(t("Help find {name}", ["name": c.name])), message: Text(t("Help find {name}", ["name": c.name]))) { Label(t("Share"), systemImage: "square.and.arrow.up") }
                 Link(destination: model.server.url("/poster/\(c.id)")) { Label(t("Poster"), systemImage: "printer") }
             }
-            if live.staff { FileButton(title: t("GPX for rescue teams"), icon: "square.and.arrow.down", path: "/api/cases/\(c.id)/gpx", name: "search.gpx") }
         }
         Section {
             Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets())

@@ -103,15 +103,14 @@ private fun lastPlace(context: Context): Fix? {
 }
 
 private val reports = listOf(
-    Triple("sighting", "I saw them", Icons.Default.Visibility), Triple("clue", "Clue, object", Icons.Default.Search), Triple("danger", "Danger", Icons.Default.Warning),
-    Triple("camera", "Camera", Icons.Default.Videocam), Triple("building", "Checked building", Icons.Default.Home), Triple("meeting", "Meeting point", Icons.Default.Flag), Triple("other", "Other", Icons.Default.Info),
+    Triple("found", "I found them", Icons.Default.Favorite), Triple("sighting", "I saw them", Icons.Default.Visibility), Triple("clue", "I found something", Icons.Default.Search), Triple("danger", "Danger", Icons.Default.Warning),
 )
 
 val states = mapOf("alive" to "Alive", "dead" to "Not alive", "unsure" to "Not sure")
 
 /** `live` is missing when the app was started again without signal, in the middle of a walk. */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun Report(live: Live?, fixed: String?, place: LatLng? = null, close: () -> Unit) {
+@Composable fun Report(live: Live?, fixed: String?, place: LatLng? = null, found: () -> Unit = {}, close: () -> Unit) {
     val model = LocalModel.current
     var type by rememberSaveable { mutableStateOf(fixed) }
     var text by rememberSaveable { mutableStateOf("") }; var staff by rememberSaveable { mutableStateOf(false) }; var tell by rememberSaveable { mutableStateOf(false) }; var state by rememberSaveable { mutableStateOf<String?>(null) }
@@ -141,7 +140,7 @@ val states = mapOf("alive" to "Alive", "dead" to "Not alive", "unsure" to "Not s
 
     Page(t(when (type) { "sos" -> "Are you in trouble?"; "found" -> "I found them"; else -> "What are you reporting?" }), close) { padding ->
         val kind = type
-        if (kind == null) Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(16.dp, 8.dp)) { Panel { for ((id, label, icon) in reports) Go(t(label), icon) { type = id } } }
+        if (kind == null) Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(16.dp, 8.dp)) { Panel { for ((id, label, icon) in reports) Go(t(label), icon) { if (id == "found") found() else if (model.known) type = id else { close(); model.asking = Model.Ask.JOIN } } } }
         else Form(padding) {
             val now = kind == "sos" || kind == "found"
             if (now) { Emergency(); Hint(t(if (kind == "sos") "Call 112 first. If you also report it here, other searchers can see where you are." else "Call 112 first and stay with them. Only the organisers see the exact place.")) }

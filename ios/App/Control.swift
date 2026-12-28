@@ -516,20 +516,3 @@ struct QR: View {
         if let picture { Image(uiImage: picture).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 220).padding(12).background(.white, in: .rect(cornerRadius: 16)).frame(maxWidth: .infinity).accessibilityLabel(t("QR code")) }
     }
 }
-
-struct LogPage: View {
-    @Environment(Model.self) private var model
-    private struct Entry: Decodable { let text, detail, name: String; let t: Double, target: String? }
-    @State private var rows: [Entry] = []
-    var body: some View {
-        Page(title: t("Log")) {
-            List(rows.indices, id: \.self) { i in
-                let r = rows[i]
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("**\(who(r.name))** \(t(r.text, ["detail": t(r.detail)]))\(r.target.map { ": \(who($0))" } ?? "")")
-                    Text(when(r.t)).font(.footnote).foregroundStyle(.secondary)
-                }
-            }.task { if let id = model.caseId { await model.attempt { rows = try await model.read("/api/cases/\(id)/log") } } }
-        }
-    }
-}

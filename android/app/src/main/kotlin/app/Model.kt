@@ -468,7 +468,6 @@ class Model(private val app: Application) {
     /** Something an organiser does to the open search. The change comes back through the event stream. */
     suspend fun act(method: String, path: String, body: JsonObjectBuilder.() -> Unit = {}): Boolean {
         val id = caseId ?: return false
-        Telemetry.used("team_" + path.substringBefore('/').ifEmpty { "details" })
         return attempt { server.post("/api/cases/$id" + if (path.isEmpty()) "" else "/$path", method, body) }
     }
     suspend fun change(kind: String, id: String, status: String) {
@@ -479,7 +478,6 @@ class Model(private val app: Application) {
     suspend fun send(kind: String, photo: ByteArray? = null, case: String? = null, body: JsonObjectBuilder.() -> Unit) {
         val what = buildJsonObject(body); val now = kind == "pins" && what["type"]?.jsonPrimitive?.content in listOf("sos", "found")
         val id = case ?: (if (now) walk?.caseId else null) ?: caseId ?: return
-        Telemetry.used("send_$kind")
         if (!attempt { withContext(Dispatchers.IO) { (if (now) urgent else outbox).add("/api/cases/$id/$kind", what, photo, who) } }) return
         if (now) {
             launch { if (call()) toast = t("Sent, thank you") }
@@ -505,7 +503,6 @@ class Model(private val app: Application) {
         sync()
     }
     suspend fun finish() {
-        Telemetry.used("walk")
         attempt { withContext(Dispatchers.IO) { walks.finish() } }
         val n = meters.toInt()
         stopped()
@@ -690,4 +687,4 @@ class Model(private val app: Application) {
 }
 
 /** What the map shows. Remembered on this phone. */
-@Serializable data class Layers(val heat: Boolean = true, val recent: Boolean = false, val people: Boolean = true, val pins: Boolean = true, val jobs: Boolean = true, val rings: Boolean = false, val offers: Boolean = true, val needs: Boolean = true)
+@Serializable data class Layers(val heat: Boolean = true, val people: Boolean = true, val pins: Boolean = true, val jobs: Boolean = true, val offers: Boolean = true, val needs: Boolean = true)

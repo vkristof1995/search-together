@@ -13,6 +13,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -111,6 +112,20 @@ import org.maplibre.android.geometry.LatLng
     }
 }
 
+/** Everything about this search that is set once, on one page. */
+@Composable fun Manage(live: Live, open: (String) -> Unit, close: () -> Unit) = Page(t("Settings"), close) { padding ->
+    val model = LocalModel.current; val go = starter()
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 16.dp)) {
+        Go(t("Edit details"), Icons.Default.Edit) { open("edit") }
+        Go(t("Add a link or phone number"), Icons.Default.AddLink) { open("contact") }
+        if (live.role == "admin") Go(t("Who sees what"), Icons.Default.Visibility) { open("privacy") }
+        Go(t("How it works"), Icons.AutoMirrored.Filled.Help) { open("guide") }
+        if (model.me?.admin == true) { val listed = live.info.listed == true; Go(t(if (listed) "Remove from list" else "Approve"), Icons.Default.Checklist) { model.launch { act("POST", "listed") { put("listed", !listed) } } } }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Go(t("Open the website"), Icons.Default.Language, t("The log, the backup and GPX files are on the website.")) { go(web(model.server.url("/s/${live.info.id}"))) }
+    }
+}
+
 @Composable fun Privacy(now: Settings?, close: () -> Unit) {
     val model = LocalModel.current; val first = remember { now }; var s by remember { mutableStateOf(now ?: Settings.balanced) }
     var picked by remember { mutableStateOf(false) } // one of the three as a whole
@@ -174,29 +189,6 @@ fun JsonObjectBuilder.outline(corners: List<List<Double>>) { putJsonArray("polyg
     }
 }
 
-@Composable fun TrackForm(close: () -> Unit) {
-    val model = LocalModel.current; val context = LocalContext.current
-    var mode by rememberSaveable { mutableStateOf(Mode.foot) }; var points by remember { mutableStateOf(emptyList<Fix>()) }; var file by remember { mutableStateOf<String?>(null) }
-    val choose = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if (uri != null) model.launch {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    points = context.contentResolver.openInputStream(uri)!!.use(::gpx)
-                    file = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-                }
-            }
-            if (points.size < 2) toast = t("There is no track with times in this file")
-        }
-    }
-    FormPage(t("Add a recorded track"), t("Add"), close, points.size > 1, {
-        model.act("POST", "tracks") { put("mode", mode.name); put("people", 1); putJsonArray("points") { for (p in points) addJsonObject { put("lat", p.lat); put("lng", p.lng); put("t", p.t) } } }
-    }) {
-        Text(t("From a handheld GPS, a sports watch or a dog collar. The ground it covered appears on the map."))
-        ModePicker(mode) { mode = it }
-        FilledTonalButton({ choose.launch(arrayOf("*/*")) }) { Icon(Icons.Default.Route, null); Spacer(Modifier.width(8.dp)); Text(file ?: t("Choose a GPX file")) }
-    }
-}
-
 @Composable fun CloseForm(close: () -> Unit) {
     val model = LocalModel.current; var backup by rememberSaveable { mutableStateOf(true) }; var busy by remember { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) } // alive, dead or closed
@@ -221,43 +213,6 @@ fun JsonObjectBuilder.outline(corners: List<List<Double>>) { putJsonArray("polyg
     }
 }
 
-@Serializable private data class Archive(val id: String, val sha256: String, val t: Double, val size: Long, val checked: Boolean = false, val current: Boolean = false)
-/** Backups of a closed search. Deleting is only offered once the saved file has been checked. */
-@Composable fun Backups(close: () -> Unit) {
-    val model = LocalModel.current; val context = LocalContext.current; val url = remember { "/api/cases/${model.caseId}" }
-    var list by remember { mutableStateOf<List<Archive>?>(null) }; var busy by remember { mutableStateOf(false) }; var deleting by remember { mutableStateOf(false) }
-    fun run(work: suspend () -> Unit) { busy = true; model.launch { attempt(work); busy = false } }
-    LaunchedEffect(Unit) { run { list = model.get("$url/archives") } }
-    val save = saver("application/zip")
-    val choose = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if (uri != null) run {
-            val (size, id) = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)!!.use(::receipt) }
-            if (list.orEmpty().none { it.id == id }) model.toast = t("This is not the complete backup. Download it again.")
-            else list = decode(model.server.post("$url/archives/$id/check") { put("receipt", id); put("size", size) })
-        }
-    }
-    val all = list.orEmpty(); val current = all.firstOrNull()?.current == true; val ready = current && all.all { it.checked }
-    Page(t("Backup and deletion"), close) { padding ->
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 16.dp)) {
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (list?.isEmpty() == true) Text(t("There is no backup of this search yet."), Modifier.padding(16.dp))
-            for (a in all) {
-                Go(time(a.t), Icons.Default.Download, Formatter.formatFileSize(context, a.size) + if (a.checked) " · " + t("saved copy checked") else "") { save("$url/archives/${a.id}", "search-together.zip") }
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Hint(t("Fingerprint (SHA-256)")); SelectionContainer { Text(a.sha256, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) } }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            if (all.isNotEmpty() && !current) Text(t("Something changed since the last backup."), Modifier.padding(16.dp), MaterialTheme.colorScheme.error)
-            if (list != null && !current) Go(t("Make a backup"), Icons.Default.Archive) { if (!busy) run { list = decode(model.server.post("$url/archives")) } }
-            if (all.isNotEmpty() && !ready) Go(t("Check the saved file"), Icons.Default.VerifiedUser) { choose.launch(arrayOf("application/zip", "application/octet-stream")) }
-            if (ready) Go(t("Delete from the server"), Icons.Default.Delete, danger = true) { deleting = true }
-            if (all.isNotEmpty()) Hint(t(if (ready) "The file contains personal data. Keep it safe, and only give it to the authorities." else "Download the backup and pick the saved file here. Once it is complete, the search can be deleted from the server."), Modifier.padding(16.dp))
-        }
-    }
-    if (deleting) Confirm(t("Delete from the server"), t("Everything about this search disappears for everyone. For 30 days the site operator can still restore it, then only your saved file remains."), t("Delete for good"), true, { deleting = false }) {
-        run { model.server.post(url, "DELETE"); close(); model.leave() }
-    }
-}
-
 @Composable fun LayerForm(live: Live, desk: Desk, close: () -> Unit) {
     val model = LocalModel.current; val l = model.layers
     Page(t("Map layers"), close) { padding ->
@@ -265,11 +220,9 @@ fun JsonObjectBuilder.outline(corners: List<List<Double>>) { putJsonArray("polyg
             Toggle(t("Satellite"), desk.satellite) { desk.satellite = it }
             HorizontalDivider()
             Toggle(t("Searched ground"), l.heat, t("Searched only means that somebody walked there. The missing person can still be there.")) { model.show(l.copy(heat = it)) }
-            Toggle(t("Only the last 24 hours"), l.recent) { model.show(l.copy(recent = it)) }
             Toggle(t("Searchers"), l.people) { model.show(l.copy(people = it)) }
             Toggle(t("Reports"), l.pins) { model.show(l.copy(pins = it)) }
             Toggle(t("Areas"), l.jobs) { model.show(l.copy(jobs = it)) }
-            Toggle(t("Distance circles"), l.rings) { model.show(l.copy(rings = it)) }
             if (live.staff) Toggle(t("Offers of help"), l.offers) { model.show(l.copy(offers = it)) }
             Toggle(t("Requests and who goes where"), l.needs, if (live.staff) t("The places where help is needed, and the lines to those who were asked or are on the way.") else null) { model.show(l.copy(needs = it)) }
         }

@@ -11,7 +11,7 @@ settings:
     SWIFT_VERSION: "6.0"
     # Address of the server. Real addresses do not belong in this repository: pass SERVER=… to xcodebuild.
     SERVER: "http:/$()/localhost:8480"
-    # A Firebase project for crash reports and usage data. Empty: the app has neither, and does not ask.
+    # A Firebase project for crash reports. Empty: the app sends none, and does not ask.
     TELEMETRY_APP: ""
     TELEMETRY_KEY: ""
     TELEMETRY_PROJECT: ""
@@ -36,7 +36,6 @@ targets:
           - $(SRCROOT)/App/Generated/hu.lproj/InfoPlist.strings
     dependencies:
       - package: SearchCore
-      - { package: Firebase, product: FirebaseAnalyticsCore } # the one without the advertising identifier
       - { package: Firebase, product: FirebaseCrashlytics }
     settings:
       base:
@@ -72,7 +71,6 @@ targets:
         FirebaseCrashlyticsCollectionEnabled: false
         GOOGLE_ANALYTICS_IDFV_COLLECTION_ENABLED: false
         GOOGLE_ANALYTICS_DEFAULT_ALLOW_AD_PERSONALIZATION_SIGNALS: false
-        FirebaseAutomaticScreenReportingEnabled: false
         FirebaseAppDelegateProxyEnabled: false
         UILaunchScreen: {}
         UIBackgroundModes: [location]

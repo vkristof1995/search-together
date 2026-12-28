@@ -90,7 +90,7 @@ import kotlinx.serialization.json.put
         "register" -> return Account(true, back, close)
         "signin" -> return Account(false, back, close)
         "me" -> return EditMe(back)
-        "password", "email", "key" -> return Secret(page!!, back)
+        "password", "email" -> return Secret(page!!, back)
         "devices" -> return Devices(back)
         "link" -> return DeviceLink(back)
         "operators" -> return Operators(back)
@@ -126,7 +126,6 @@ import kotlinx.serialization.json.put
                 Go(t("How it works"), Icons.AutoMirrored.Filled.Help) { page = "guide" }
                 if (Telemetry.offered) Go(t("Help improve the app"), Icons.Default.MonitorHeart) { page = "improve" }
                 if (me?.admin == true) Go(t("Operators"), Icons.Default.AdminPanelSettings) { page = "operators" }
-                if (model.joined && me?.admin != true) Go(t("Operator key"), Icons.Default.Key) { page = "key" }
             }
             if (model.joined) Panel {
                 Go(t("Download my data"), Icons.Default.Download) { save("/api/me/data", "my-data.json") }
@@ -155,22 +154,21 @@ import kotlinx.serialization.json.put
     }
 }
 
-/** kind: password, email, reset (a new password from a link) or key (the site operator). */
+/** kind: password, email or reset (a new password from a link). */
 @Composable fun Secret(kind: String, close: () -> Unit) {
     val model = LocalModel.current
     var email by rememberSaveable { mutableStateOf("") }; var old by remember { mutableStateOf("") }; var new by remember { mutableStateOf("") }
-    val title = when (kind) { "password" -> "Change password"; "email" -> "Change e-mail address"; "key" -> "Operator key"; else -> "New password" }
+    val title = when (kind) { "password" -> "Change password"; "email" -> "Change e-mail address"; else -> "New password" }
     FormPage(t(title), t("Save"), close, hero = true, submit = {
         when (kind) {
             "password" -> model.attempt { model.server.post("/api/me/password") { put("old", old); put("password", new) } }
             "email" -> model.update("/api/me/email") { put("email", email.trim()); put("password", old) }
-            "key" -> model.update("/api/admin") { put("key", old.trim()) }.also { if (it) model.refresh() }
             else -> model.attempt { model.server.post("/api/links/${model.reset}") { put("password", new) } }.also { if (it) model.refresh() }
         }
     }) {
-        Hero(t(title), t(when (kind) { "email" -> "You will sign in with the new address."; "key" -> "The site operator can edit every search and approves new ones."; else -> "All your other devices will be signed out." }), when (kind) { "email" -> Icons.Outlined.Email; "key" -> Icons.Outlined.Key; else -> Icons.Outlined.Lock })
+        Hero(t(title), t(when (kind) { "email" -> "You will sign in with the new address."; else -> "All your other devices will be signed out." }), when (kind) { "email" -> Icons.Outlined.Email; "key" -> Icons.Outlined.Key; else -> Icons.Outlined.Lock })
         if (kind == "email") Field(email, { email = it }, t("New e-mail address"), KeyboardType.Email, icon = Icons.Outlined.Email)
-        if (kind != "reset") Field(old, { old = it }, t(when (kind) { "password" -> "Current password"; "key" -> "Key"; else -> "Password" }), KeyboardType.Password)
+        if (kind != "reset") Field(old, { old = it }, t(when (kind) { "password" -> "Current password"; else -> "Password" }), KeyboardType.Password)
         if (kind == "password" || kind == "reset") Field(new, { new = it }, t("New password"), KeyboardType.Password, hint = t("At least 10 characters. A few random words are easy to remember."))
     }
 }

@@ -70,10 +70,9 @@ fun LazyListScope.details(live: Live, desk: Desk) {
         if (mine != null) Go(t("Withdraw my offer"), Icons.Default.Close, danger = true) { model.launch { act("DELETE", "offers/${mine.id}") } }
     }
     item {
-        val model = LocalModel.current; val go = starter(); val save = saver("application/gpx+xml")
+        val model = LocalModel.current; val go = starter()
         if (c.name.isNotEmpty()) Go(t("Share"), Icons.Default.Share) { go(shared(t("Help find {name}", "name" to c.name) + " " + model.server.url("/s/${c.id}"))) }
         if (c.name.isNotEmpty()) Go(t("Poster"), Icons.Default.Print) { go(web(model.server.url("/poster/${c.id}"))) }
-        if (live.staff) Go(t("GPX for rescue teams"), Icons.Default.Download) { save("/api/cases/${c.id}/gpx", "search.gpx") }
     }
     if (!live.staff && (live.can.reports || live.pins.any { it.mine })) reports(live, desk, true)
     item {
@@ -316,17 +315,6 @@ private val hints = mapOf("volunteer" to "Anyone can use it, as often as needed.
             if (open.isNotEmpty()) Heading(t("Open invitations"))
             for (l in open) Item({ Text(t(roleNames[l.role] ?: "Volunteer")) }, supportingContent = { Text(who(l.name) + " · " + t("until {when}", "when" to time(l.expires))) },
                 trailingContent = { OutlinedButton({ model.launch { if (act("DELETE", "invites/${l.id}")) { links = links.filterKeys { it == "volunteer" }; load() } } }) { Text(t("Withdraw")) } })
-        }
-    }
-}
-
-@Serializable private data class Entry(val text: String, val detail: String = "", val name: String = "", val t: Double, val target: String? = null)
-@Composable fun LogPage(close: () -> Unit) {
-    val model = LocalModel.current; var list by remember { mutableStateOf(emptyList<Entry>()) }
-    LaunchedEffect(Unit) { model.attempt { list = model.read("/api/cases/${model.caseId}/log") } }
-    Page(t("Log"), close) { padding ->
-        androidx.compose.foundation.lazy.LazyColumn(contentPadding = padding) {
-            items(list) { e -> Item({ Text(who(e.name) + " " + t(e.text, "detail" to t(e.detail)) + (e.target?.let { ": " + who(it) } ?: "")) }, supportingContent = { Text(time(e.t)) }) }
         }
     }
 }

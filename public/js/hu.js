@@ -1111,5 +1111,15 @@ export default {
   "New area to search": "Új átnézendő terület",
   "Report something here": "Bejelentek itt valamit",
   "Mark an area instead of a point": "Pont helyett területet jelölök",
-  "Area": "Terület"
+  "Area": "Terület",
+  "I found something": "Találtam valamit",
+  "Help in another way": "Segítek mással",
+  "Nothing is waiting for you right now.": "Most semmi nem vár rád.",
+  "Reports to check": "Ellenőrizendő bejelentések",
+  "Nobody has taken it yet": "Még senki nem vállalta",
+  "Settings": "Beállítások",
+  "Open the website": "Weboldal megnyitása",
+  "The log, the backup and GPX files are on the website.": "A napló, a mentés és a GPX-fájlok a weboldalon vannak.",
+  "It is off until you turn it on, and everything works without it.": "Ki van kapcsolva, amíg be nem kapcsolod, és nélküle is minden működik.",
+  "You can let the app send crash reports. Nothing is sent unless you say yes.": "Engedélyezheted, hogy az app hibajelentést küldjön. Csak akkor küld bármit, ha igent mondasz."
 };
