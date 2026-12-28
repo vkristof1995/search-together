@@ -313,14 +313,14 @@ import SwiftUI
         return true
     }
 
-    /// Asked until it is so: the server may be newer, or older, than this app.
-    private var sameGrid = false
+    /// Of the server. Asked until it is ours: the server may be newer, or older, than this app.
+    private var grid: Double?
     private func load(_ id: String) async throws -> Live {
-        if !sameGrid { sameGrid = (try await server.get("/api/config") as Config).grid == Geo.grid }
+        if grid != Geo.grid { grid = (try await server.get("/api/config") as Config).grid }
         async let whole = server.send("GET", "/api/cases/\(id)", nil)
         async let cells = server.send("GET", "/api/cases/\(id)/cells", nil)
         async let people = server.send("GET", "/api/cases/\(id)/searchers", nil)
-        return try await Live(whole: whole, cells: cells, searchers: people, sameGrid: sameGrid)
+        return try await Live(whole: whole, cells: cells, searchers: people, grid: grid)
     }
 
     /// Connects first and loads after the first ping. Events wait in the stream meanwhile, so nothing is missed.

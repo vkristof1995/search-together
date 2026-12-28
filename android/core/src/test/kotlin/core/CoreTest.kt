@@ -180,12 +180,34 @@ class CoreTest {
         assertEquals(0, walks.waiting("anna"))
     }
 
+    @Test fun aSearchOpensWithoutSignalAsItWasLast() {
+        val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47,"seen_lng":19,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true},"mine":[],"pins":[],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0}}"""
+        val dir = folder(); val a = Shelf(dir)
+        assertEquals(null, a.search("c"))
+        a.keep("c", whole, "[[10,20,2,123]]", "[]", Geo.GRID)
+        assertTrue(a.note("c", "message", """{"id":"m","text":"at the mill","t":5}""")); assertTrue(a.note("c", "cells", """{"c":[5,6,1]}""")); assertTrue(a.note("c", "moved", "rubbish")) // the last one is not kept
+        File(dir, "c+news").appendText("99 message {\"id\":") // the app ended in the middle of a line
+        val (l, at) = Shelf(dir).search("c")!! // the app was started again
+        assertEquals(listOf("at the mill"), l.messages.map { it.text }); assertEquals(mapOf(Cell(10, 20) to 2, Cell(5, 6) to 1), l.cells)
+        assertTrue(System.currentTimeMillis() - at in 0..5000)
+        a.keep("c", whole, "[[10,20,2,123]]", "[]", 3e6)
+        val other = a.search("c")!!.first
+        assertTrue(other.messages.isEmpty() && other.cells.isEmpty()) // old news are gone, and ground of another grid is not drawn
+        a.put("photos/x.jpg", byteArrayOf(1)); a.forget("c")
+        assertEquals(null, a.search("c")); assertEquals(1, a.get("photos/x.jpg")!!.size)
+        a.prune(bytes = 0)
+        assertEquals(null, a.get("photos/x.jpg"))
+    }
+
     @Test fun appliesMovementAndSquares() {
         val whole = """{"case":{"id":"c","name":"A","age":null,"seen_at":1,"seen_lat":47,"seen_lng":19,"status":"active"},"can":{"review":true,"details":true,"place":true,"health":false,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[{"id":"p","type":"found","status":"open","t":1,"hidden":true}],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":1,"meters":3493,"cells":7}}"""
         val people = """[{"n":1,"id":"a","meters":5,"t":1,"lat":47,"lng":19,"live":true,"name":null},{"n":2,"id":"b","meters":5,"t":1,"lat":47,"lng":19,"live":true}]"""
-        val other = Live.load(whole, "[[10,20,2,123]]", people, sameGrid = false).apply("cells", """{"c":[1,2,1]}""")
+        val other = Live.load(whole, "[[10,20,2,123]]", people, 3e6).apply("cells", """{"c":[1,2,1]}""")
         assertTrue(other.cells.isEmpty()) // it would be drawn in the wrong place
         assertEquals(1, other.cover(listOf(Cell(5, 6))).cells.size) // what this phone walked is right
+        val old = Live.load(whole, "[[10,20,2,123]]", people, null).apply("cells", """{"c":[1,2,1]}""") // a server from before the finer grid
+        assertEquals(listOf(Cell(20, 40), Cell(20, 41), Cell(21, 40), Cell(21, 41)).associateWith { 2 } + listOf(Cell(2, 4), Cell(2, 5), Cell(3, 4), Cell(3, 5)).associateWith { 1 }, old.cells)
+        assertEquals(123.0, old.walked[Cell(21, 41)])
         var l = Live.load(whole, "[[10,20,2,123]]", people)
         l = l.apply("moved", """{"t":9,"set":[],"gone":[2],"origin":[4750000,1905000],"at":[1,10,-20,42]}""")
         assertEquals(1, l.searchers.size)

@@ -90,8 +90,8 @@ data class Live(
     val walked: Map<Cell, Double> = emptyMap(),
     val needs: List<Need> = emptyList(),
     val direct: List<Direct> = emptyList(), val read: Map<String, Double> = emptyMap(),
-    /** The server counts in the same squares. If not, its ground would be drawn in the wrong place, so it is left out. */
-    val sameGrid: Boolean = true,
+    /** Into how many of ours, along one side, a square of the server is cut. 0: its grid does not fit on ours, so its ground is left out. */
+    val split: Int = 1,
 ) {
     /** The private conversations, the newest first. The team has one with every helper, a helper only their own. */
     val talks get() = direct.groupBy { it.with }.map { (with, list) ->
@@ -123,7 +123,7 @@ data class Live(
     @Serializable private data class At(val id: String, val lat: Double, val lng: Double, val t: Double)
 
     /** Events of an unknown kind are ignored: a newer server may send more. */
-    fun apply(event: String, data: String): Live = when (event) {
+    fun apply(event: String, data: String, at: Double = System.currentTimeMillis().toDouble()): Live = when (event) {
         "case" -> copy(info = decode(data))
         "pins" -> copy(pins = decode(data))
         "resources" -> copy(resources = decode(data))
@@ -152,10 +152,10 @@ data class Live(
                 else s.copy(lat = (m.origin[0] + a[1]) / 1e5, lng = (m.origin[1] + a[2]) / 1e5, meters = a[3], t = m.t)
             })
         }
-        "cells" -> if (!sameGrid) this else {
+        "cells" -> {
             var x = 0; var y = 0
-            val new = decode<Squares>(data).c.chunked(3).filter { it.size == 3 }.associate { (dx, dy, passes) -> x += dx; y += dy; Cell(x, y) to passes }
-            copy(cells = cells + new, walked = walked + now(new.keys))
+            val new = decode<Squares>(data).c.chunked(3).filter { it.size == 3 }.flatMap { (dx, dy, passes) -> x += dx; y += dy; ours(x, y, split).map { it to passes } }.toMap()
+            copy(cells = cells + new, walked = walked + new.keys.associateWith { at })
         }
         else -> this
     }
@@ -165,12 +165,14 @@ data class Live(
     private fun now(list: Collection<Cell>) = System.currentTimeMillis().toDouble().let { t -> list.associateWith { t } }
 
     companion object {
-        fun load(whole: String, cells: String, searchers: String, sameGrid: Boolean = true): Live {
+        fun load(whole: String, cells: String, searchers: String, grid: Double? = Geo.GRID): Live {
+            val ratio = Geo.GRID / (grid ?: Geo.OLD_GRID); val split = if (ratio in 1.0..8.0 && ratio % 1 == 0.0) ratio.toInt() else 0
             val w = decode<Whole>(whole)
-            val list = decode<List<List<Double>>>(cells).filter { sameGrid && it.size >= 3 }
+            val list = decode<List<List<Double>>>(cells).filter { it.size >= 3 }.flatMap { c -> ours(c[0].toInt(), c[1].toInt(), split).map { it to c } }
             return Live(w.case, w.can, w.role, w.mine, w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats, decode(searchers),
-                list.associate { Cell(it[0].toInt(), it[1].toInt()) to it[2].toInt() }, w.team.orEmpty(), w.offers.orEmpty(), w.settings,
-                list.filter { it.size > 3 }.associate { Cell(it[0].toInt(), it[1].toInt()) to it[3] }, w.needs.orEmpty(), w.direct.orEmpty(), w.read.orEmpty(), sameGrid)
+                list.associate { (at, c) -> at to c[2].toInt() }, w.team.orEmpty(), w.offers.orEmpty(), w.settings,
+                list.filter { it.second.size > 3 }.associate { (at, c) -> at to c[3] }, w.needs.orEmpty(), w.direct.orEmpty(), w.read.orEmpty(), split)
         }
+        private fun ours(x: Int, y: Int, split: Int) = if (split == 1) listOf(Cell(x, y)) else (0 until split).flatMap { a -> (0 until split).map { b -> Cell(x * split + a, y * split + b) } }
     }
 }

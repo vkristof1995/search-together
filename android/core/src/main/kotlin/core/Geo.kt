@@ -17,6 +17,8 @@ data class Cell(val x: Int, val y: Int)
 /** The same rules as `public/geo.js`; `test/vectors/geo.json` checks that they agree. */
 object Geo {
     const val GRID = 4194304.0
+    /** Of servers that do not tell theirs yet. */
+    const val OLD_GRID = 2097152.0
     private const val MAX_ACC = 40.0
     private const val MAX_GAP_S = 120.0
     private const val MAX_GAP_M = 250.0

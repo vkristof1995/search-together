@@ -332,15 +332,15 @@ class Model(private val app: Application) {
     }
     private fun continueInvitation() { invitation?.let { launch { accept(it) } } }
 
-    /** Asked until it is so: the server may be newer, or older, than this app. */
-    private var sameGrid = false
+    /** Of the server. Asked until it is ours: the server may be newer, or older, than this app. */
+    private var grid: Double? = null
     private suspend fun load(id: String): Live = coroutineScope {
-        if (!sameGrid) sameGrid = get<Config>("/api/config").grid == Geo.GRID
+        if (grid != Geo.GRID) grid = get<Config>("/api/config").grid
         val whole = async { server.send("GET", "/api/cases/$id") }
         val cells = async { server.send("GET", "/api/cases/$id/cells") }
         val people = async { server.send("GET", "/api/cases/$id/searchers") }
         val (a, b, c) = awaitAll(whole, cells, people)
-        withContext(Dispatchers.Default) { recolor(Live.load(a, b, c, sameGrid)) }
+        withContext(Dispatchers.Default) { recolor(Live.load(a, b, c, grid)) }
     }
     /** The strip of the current walk may not have reached the server yet. */
     private fun recolor(l: Live): Live {

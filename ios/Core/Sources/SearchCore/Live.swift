@@ -174,8 +174,12 @@ public struct Live: Sendable {
     public private(set) var walked: [Cell: Double] = [:]
     /// Changes with every new square, so the picture of the ground is only redrawn when needed.
     public private(set) var cellsVersion = 0
-    /// The server counts in the same squares. If not, its ground would be drawn in the wrong place, so it is left out.
-    private let sameGrid: Bool
+    /// Into how many of ours, along one side, a square of the server is cut. 0: its grid does not fit on ours, so its ground is left out.
+    private let split: Int
+    private func ours(_ x: Int, _ y: Int) -> [Cell] {
+        if split == 1 { return [Cell(x, y)] }
+        return (0..<split).flatMap { a in (0..<split).map { b in Cell(x * split + a, y * split + b) } }
+    }
 
     struct Whole: Decodable {
         let `case`: Case, can: Can, role: String?, mine: [String]
@@ -183,17 +187,19 @@ public struct Live: Sendable {
         let team: [Member]?, offers: [Help]?, needs: [Need]?, settings: Settings?, direct: [Direct]?, read: [String: Double]?
     }
 
-    public init(whole: Data, cells list: Data, searchers: Data, sameGrid: Bool = true) throws {
-        self.sameGrid = sameGrid
+    public init(whole: Data, cells list: Data, searchers: Data, grid: Double? = Geo.grid) throws {
+        let ratio = Geo.grid / (grid ?? Geo.oldGrid)
+        split = ratio >= 1 && ratio <= 8 && ratio == ratio.rounded() ? Int(ratio) : 0
         let d = JSONDecoder(), w = try d.decode(Whole.self, from: whole)
         (info, can, role, mine) = (w.case, w.can, w.role, w.mine)
         (pins, resources, areas, tasks, grounds, messages, stats) = (w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats)
         (team, offers, needs, settings, direct, read) = (w.team ?? [], w.offers ?? [], w.needs ?? [], w.settings, w.direct ?? [], w.read ?? [:])
         self.searchers = try d.decode([Searcher].self, from: searchers)
-        for c in try d.decode([[Double]].self, from: list) where sameGrid && c.count >= 3 {
-            let at = Cell(Int(c[0]), Int(c[1]))
-            cells[at] = Int(c[2])
-            if c.count > 3 { walked[at] = c[3] }
+        for c in try d.decode([[Double]].self, from: list) where c.count >= 3 {
+            for at in ours(Int(c[0]), Int(c[1])) {
+                cells[at] = Int(c[2])
+                if c.count > 3 { walked[at] = c[3] }
+            }
         }
     }
 
@@ -204,7 +210,7 @@ public struct Live: Sendable {
     private struct At: Decodable { let id: String, lat, lng, t: Double }
 
     /// Events of an unknown kind are ignored: a newer server may send more.
-    public mutating func apply(_ event: String, _ data: Data) throws {
+    public mutating func apply(_ event: String, _ data: Data, at now: Double = nowMs()) throws {
         func value<T: Decodable>() throws -> T { try JSONDecoder().decode(T.self, from: data) }
         switch event {
         case "case": info = try value()
@@ -257,10 +263,12 @@ public struct Live: Sendable {
                 searchers[k].t = m.t
             }
         case "cells":
-            guard sameGrid else { return }
             let c = (try value() as Squares).c
             var x = 0, y = 0
-            for i in stride(from: 0, to: c.count - 2, by: 3) { x += c[i]; y += c[i + 1]; cells[Cell(x, y)] = c[i + 2]; walked[Cell(x, y)] = nowMs() }
+            for i in stride(from: 0, to: c.count - 2, by: 3) { 
+                x += c[i]; y += c[i + 1]
+                for at in ours(x, y) { cells[at] = c[i + 2]; walked[at] = now }
+            }
             cellsVersion += 1
         default: break
         }

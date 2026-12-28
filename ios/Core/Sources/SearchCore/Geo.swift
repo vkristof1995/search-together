@@ -22,6 +22,8 @@ public enum Mode: String, Codable, CaseIterable, Sendable {
 /// The same rules as `public/geo.js`; `test/vectors/geo.json` checks that they agree.
 public enum Geo {
     public static let grid = 4_194_304.0
+    /// Of servers that do not tell theirs yet.
+    public static let oldGrid = 2_097_152.0
     static let maxAcc = 40.0, maxGapS = 120.0, maxGapM = 250.0
     static let earth = 6_371_008.8, rad = Double.pi / 180
 
