@@ -1172,3 +1172,38 @@ test('starting a search twice after a lost answer makes one search; an area must
   assert.equal((await area([[47, 18], [48, 19], [48, 18], [47, 19]])).data.error, 'The lines cross each other. Draw it again.');
   assert.equal(crosses([[0, 0], [0, 2], [1, 1], [2, 2], [2, 0]]), false);
 });
+
+test('changing one setting leaves what another admin has just protected', async (t) => {
+  const w = await world(t), all = { place: 2, health: 3, people: 3, ground: 2, reports: 2, chat: 2, review: true, hide_closed: true };
+  await w.anna.ok('POST', `${w.url}/settings`, all);
+  await w.anna.ok('POST', `${w.url}/settings`, { review: false });
+  assert.deepEqual((await w.anna.ok('GET', w.url)).settings, { ...all, review: false });
+  assert.equal((await w.client().ok('GET', w.url)).case.vague, true);
+  assert.equal((await w.anna.call('POST', `${w.url}/settings`, { place: 9 })).status, 400);
+});
+
+test('settling a report does not publish it, unless the team had confirmed it', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga');
+  const seen = async () => (await other.ok('GET', w.url)).pins.map((p) => p.status), { id } = await vol.ok('POST', `${w.url}/pins`, { type: 'sighting', ...HOME, text: 'at the well' });
+  const set = (status) => w.anna.ok('PATCH', `${w.url}/pins/${id}`, { status });
+  for (const status of ['done', 'rejected', 'done']) { await set(status); assert.deepEqual(await seen(), []); }
+  await set('verified'); assert.deepEqual(await seen(), ['verified']);
+  await set('done'); assert.deepEqual(await seen(), ['done']);
+  assert.equal('checked' in (await w.anna.ok('GET', w.url)).pins[0], false);
+});
+
+test('who is not available any more is not followed any more, and a ban frees what they took', async (t) => {
+  const w = await world(t), vol = await w.person('Vili');
+  await vol.ok('POST', `${w.url}/offers`, { text: 'on foot', phone: '+36 30 123 4567', ...HOME, ready: true });
+  const mine = async () => (await w.anna.ok('GET', w.url)).offers[0], far = east(4000), here = () => vol.ok('POST', `${w.url}/here`, far);
+  await here(); assert.equal((await mine()).lng, far.lng);
+  await vol.ok('POST', `${w.url}/available`, { on: false });
+  assert.deepEqual([(await mine()).lng, (await mine()).at_t], [HOME.lng, null]);
+  await vol.ok('POST', `${w.url}/available`, { on: true }); await here();
+  await w.anna.ok('POST', `${w.url}/tasks`, { text: 'Bring torches' });
+  const [task] = (await vol.ok('GET', w.url)).tasks;
+  await vol.ok('PATCH', `${w.url}/tasks/${task.id}`, { status: 'taken' });
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: vol.me.id, role: 'blocked' });
+  const all = await w.anna.ok('GET', w.url);
+  assert.deepEqual([all.offers[0].at_t, all.offers[0].lng, all.tasks[0].status, all.tasks[0].who], [null, HOME.lng, 'open', null]);
+});

@@ -197,7 +197,7 @@ function connect() {
   on('areas', (d) => { S.data.areas = d; M.drawAreas(showArea); draw(); });
   on('offers', (d) => {
     const mine = (l) => ['sent', 'accepted'].includes(l.find((o) => o.mine)?.order?.status);
-    if (mine(S.data.offers) && d.some((o) => o.mine && !o.order)) toast(t('The team called it off. You are not needed there any more.'), true);
+    if (mine(S.data.offers) && d.some((o) => o.mine && o.ready && !o.order)) toast(t('The team called it off. You are not needed there any more.'), true);
     S.data.offers = d; drawHelpers(); draw(); });
   on('offer-at', ({ id, lat, lng, t: at }) => { const o = S.data.offers.find((x) => x.id === id); if (o) { Object.assign(o, { lat, lng, at_t: at }); drawHelpers(); draw(); } });
   on('message', (m) => { if (!S.data.messages.some((x) => x.id === m.id)) S.data.messages.push(m); draw(); });

@@ -167,7 +167,7 @@ export function pinCard(p) {
     ${p.phone ? html`<a class="btn big ${p.type === 'sos' ? 'red' : ''}" href="tel:${tel(p.phone)}">${icon('phone')}<span>${t('Call')} · ${p.phone}</span></a>` : ''}
     ${p.quiet ? html`<p class="hint">${icon('lock')} ${t('Only the organisers and the sender know about this.')}</p>${staff ? html`<button type="button" class="btn" data-act="pin-tell" data-id="${p.id}">${t('Tell everyone')}</button>` : ''}` : ''}
     ${staff ? html`<div class="duo">${p.status !== 'verified' && p.type !== 'sos' ? set('verified', t('Confirm')) : ''}${p.status !== 'rejected' ? set('rejected', t('Rule out')) : ''}</div>` : ''}
-    ${(staff || (p.mine && p.type === 'sos')) && p.status !== 'done' ? set('done', p.type === 'sos' ? t('Resolved') : t('Settled')) : ''}
+    ${(staff || (p.mine && p.type === 'sos')) && !['done', 'rejected'].includes(p.status) ? set('done', p.type === 'sos' ? t('Resolved') : t('Settled')) : ''}
     ${staff || p.mine ? html`<button type="button" class="btn bad" data-act="pin-del" data-id="${p.id}">${t('Delete')}</button>` : ''}`;
 }
 

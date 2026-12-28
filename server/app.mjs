@@ -114,9 +114,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const MSG = 'SELECT m.*, u.name AS author, u.avatar FROM messages m JOIN people u ON u.id=m.user_id';
   // Place, text and photo of "found" and team-only reports go to the team and the author only.
   // staff: 0 = public, 1 = team only (others learn that somebody was found), QUIET = nobody else learns anything.
-  const pinView = ({ user_id, case_id, author, avatar, phone, ...p }, user, staff, can) => {
+  const pinView = ({ user_id, case_id, author, avatar, phone, checked, ...p }, user, staff, can) => {
     const mine = user?.id === user_id;
-    if (!staff && !mine && (!can.reports || (can.review && ['open', 'rejected'].includes(p.status) && p.type !== 'found' && !SAFETY.includes(p.type)))) return null;
+    if (!staff && !mine && (!can.reports || (can.review && (p.status === 'done' ? !checked : p.status !== 'verified') && p.type !== 'found' && !SAFETY.includes(p.type)))) return null;
     if (p.staff && !staff && !mine) {
       return p.type === 'found' && p.staff !== QUIET ? { id: p.id, type: p.type, status: p.status, t: p.t, hidden: true } : null;
     }
@@ -143,7 +143,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       .map(claimView(user, can))),
     // Offers contain contact details: the team sees all of them, everyone else only their own.
     offers: (cid, user, staff) => (user ? db.all('SELECT o.*, u.name, u.avatar FROM offers o JOIN people u ON u.id=o.user_id WHERE o.case_id=? AND (? OR o.user_id=?) ORDER BY o.t DESC', cid, staff ? 1 : 0, user.id)
-      .map(({ case_id, user_id, ...o }) => ({ ...o, ready: !!o.ready, mine: user_id === user.id, order: db.get('SELECT id, text, lat, lng, area_id, status, t, changed_t FROM orders WHERE case_id=? AND user_id=?', cid, user_id) ?? null })) : []),
+      .map(({ case_id, user_id, home_lat, home_lng, ...o }) => ({ ...o, ready: !!o.ready, mine: user_id === user.id, order: db.get('SELECT id, text, lat, lng, area_id, status, t, changed_t FROM orders WHERE case_id=? AND user_id=?', cid, user_id) ?? null })) : []),
     team: (cid, user, staff) => (staff
       ? db.all('SELECT r.user_id,r.role,u.name,u.avatar,u.phone,a.email IS NOT NULL AS account FROM roles r JOIN people u ON u.id=r.user_id JOIN users a ON a.id=r.user_id WHERE r.case_id=? ORDER BY r.role,u.name', cid) : []),
     stats: (cid) => ({
@@ -700,9 +700,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     changed(c.id, 'case');
   });
   on('POST', '/api/cases/:cid/settings', { caseAdmin: true }, ({ c, user, body }) => {
-    const s = {};
-    for (const k of LEVELS) { need([0, 1, 2, 3].includes(body[k]), 'Invalid value: {field}', 400, { field: k }); s[k] = body[k]; }
-    for (const k of FLAGS) { need(typeof body[k] === 'boolean', 'Invalid value: {field}', 400, { field: k }); s[k] = body[k]; }
+    // Only what was changed: another admin may have protected the place while this form was open.
+    const s = settingsOf(c, privacy), given = (k) => body[k] !== undefined;
+    for (const k of LEVELS.filter(given)) { need([0, 1, 2, 3].includes(body[k]), 'Invalid value: {field}', 400, { field: k }); s[k] = body[k]; }
+    for (const k of FLAGS.filter(given)) { need(typeof body[k] === 'boolean', 'Invalid value: {field}', 400, { field: k }); s[k] = body[k]; }
     db.run('UPDATE cases SET settings=? WHERE id=?', JSON.stringify(s), c.id);
     dropCard(c);
     log(c.id, user, 'changed who can see what');
@@ -939,7 +940,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     if (!isStaff(next)) db.run('DELETE FROM links WHERE case_id=? AND user_id=?', c.id, target.id); // their invitations go too
     if (next === 'blocked') {
       stopSessions(c.id, target.id);
-      db.run('UPDATE offers SET ready=0 WHERE case_id=? AND user_id=?', c.id, target.id);
+      unavailable(c.id, target.id);
+      // What they took is free again, or everybody would think that somebody is on it.
+      for (const kind of ['areas', 'tasks']) if (db.run(`UPDATE ${kind} SET status='open', user_id=NULL WHERE case_id=? AND user_id=? AND status='taken'`, c.id, target.id).changes) changed(c.id, kind);
       dropOrder(c, target);
       changed(c.id, 'offers');
       // They know the link of the approved volunteers, and could come back with it under another name.
@@ -1073,6 +1076,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       photo: urgent && !db.get('SELECT 1 FROM uploads WHERE photo=? AND user_id=?', String(body.photo), user.id) ? null : photoOf(body.photo, user), ...pos, staff: type === 'found' ? (body.tell === true ? 1 : QUIET) : body.staff && type !== 'sos' ? 1 : 0, t: now() - lateness(body.late),
     };
     if (staff && !pin.staff && !SAFETY.includes(type)) pin.status = 'verified'; // the team’s own reports need no check
+    pin.checked = pin.status === 'verified' ? 1 : 0;
     db.insert('pins', pin);
     changed(c.id, 'pins');
     if (urgent) alertAbout(c.id, pin, (st) => st || pin.staff !== QUIET);
@@ -1110,7 +1114,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   on('PATCH', '/api/cases/:cid/pins/:xid', { user: true }, ({ c, p, user, staff, body }) => {
     const pin = getPin(c, p.xid), status = oneOf(body.status, ['open', 'verified', 'rejected', 'done'], 'status');
     need(staff || (pin.user_id === user.id && pin.type === 'sos' && status === 'done'), 'You are not allowed to do this', 403);
-    db.run('UPDATE pins SET status=? WHERE id=?', status, pin.id);
+    // Settling a report must not publish what the team never confirmed, or ruled out.
+    const checked = status === 'verified' || (status === 'done' && (pin.status === 'verified' || (pin.status === 'done' && !!pin.checked)));
+    db.run('UPDATE pins SET status=?, checked=? WHERE id=?', status, checked ? 1 : 0, pin.id);
     if (staff) log(c.id, user, 'set a report to: {detail}', status);
     if (staff && status === 'verified' && pin.status === 'open' && !SAFETY.includes(pin.type) && pin.type !== 'found') {
       if (!pin.staff) notify.tell(c, { topic: 'reports', text: 'New confirmed report: {type}', params: { type: { tr: PIN_NAME[pin.type] } }, but: pin.user_id, tag: `pin-${pin.id}` });
@@ -1196,7 +1202,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const phone = text(body.phone, 30, 'phone number', true);
     need(PHONE.test(phone), 'Invalid phone number');
     db.run('DELETE FROM offers WHERE case_id=? AND user_id=?', c.id, user.id);
-    db.insert('offers', { id: id(), case_id: c.id, user_id: user.id, text: what, phone, ...position(body), t: now() - lateness(body.late), ready: body.ready ? 1 : 0 });
+    const pos = position(body);
+    db.insert('offers', { id: id(), case_id: c.id, user_id: user.id, text: what, phone, ...pos, home_lat: pos.lat, home_lng: pos.lng, t: now() - lateness(body.late), ready: body.ready ? 1 : 0 });
     if (!body.ready) dropOrder(c, user);
     changed(c.id, 'offers');
     notify.tell(c, { topic: 'team', text: '{name} offers help.', params: { name: shown(user) }, but: user.id, tag: 'offers' });
@@ -1210,8 +1217,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     notify.tell(c, { topic: 'team', text: '{name} can’t go: {place}', params: { name: shown(user), place: o.text }, but: user.id, tag: o.id });
   };
   const freeArea = (o) => { if (db.run("UPDATE areas SET status='open', user_id=NULL WHERE id=? AND user_id=? AND status='taken'", o.area_id, o.user_id).changes) changed(o.case_id, 'areas'); };
+  // "The team no longer sees where you are": the last place their phone told goes too.
+  const unavailable = (cid, userId) => db.run('UPDATE offers SET ready=0, at_t=NULL, lat=COALESCE(home_lat, lat), lng=COALESCE(home_lng, lng) WHERE case_id=? AND user_id=?', cid, userId).changes;
   on('POST', '/api/cases/:cid/available', { user: true, open: true }, ({ c, user, body }) => {
-    need(db.run('UPDATE offers SET ready=? WHERE case_id=? AND user_id=?', body.on ? 1 : 0, c.id, user.id).changes, 'It is already gone', 404);
+    need(body.on ? db.run('UPDATE offers SET ready=1 WHERE case_id=? AND user_id=?', c.id, user.id).changes : unavailable(c.id, user.id), 'It is already gone', 404);
     if (!body.on) dropOrder(c, user);
     changed(c.id, 'offers');
   });

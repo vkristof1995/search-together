@@ -301,9 +301,15 @@ export function offerForm(old) {
 }
 export const offer = (o) => dialog(who(o.name), offerCard(o));
 // area: dropped on one, so its name says what to do.
-export const orderForm = (o, pos, area) => dialog(t('Send {name}', { name: who(o.name) }), html`<p class="hint">${o.text} · ${t('{km} away', { km: km(distance(o, pos)) })}</p>
-  ${field('text', t('What should they do there?'), { value: area?.name, req: true, ph: t('Look around the old mill') })}${submitBtn(t('Send request'), 'go')}<p class="hint">${t('They get a notification, and accept it or not.')}</p>`,
-(d) => api('POST', `/api/cases/${S.caseId}/orders`, { offer: o.id, text: d.text, area: area?.id, lat: pos.lat, lng: pos.lng }));
+export function orderForm(o, pos, area) {
+  const done = dialog(t('Send {name}', { name: who(o.name) }), html`<p class="hint">${o.text} · ${t('{km} away', { km: km(distance(o, pos)) })}</p>
+    ${field('text', t('What should they do there?'), { value: area?.name, req: true, ph: t('Look around the old mill') })}
+    ${area ? check('area', t('Search the whole area “{name}”', { name: area.name }), t('When they are done, the area counts as done.'), true) : ''}${submitBtn(t('Send request'), 'go')}<p class="hint">${t('They get a notification, and accept it or not.')}</p>`,
+  (d) => api('POST', `/api/cases/${S.caseId}/orders`, { offer: o.id, text: d.text, area: d.area ? area.id : undefined, lat: pos.lat, lng: pos.lng }));
+  // Another text is another errand: "look into the well" doesn't finish the area.
+  if (area) $('[name=text]', el).oninput = (e) => { $('[name=area]', el).checked = e.target.value.trim() === area.name; };
+  return done;
+}
 // Somebody who can be sent has to hear about it.
 export const deaf = async () => !await subscribed();
 
@@ -353,11 +359,16 @@ export function privacy() {
     ${submitBtn(t('Save'))}`, (d) => {
     const s = { review: !!d.review, hide_closed: !!d.hide_closed };
     for (const k of Object.keys(SEES)) s[k] = Number(d[k]);
+    // Another admin may have changed something while this was open.
+    if (!picked) for (const k of Object.keys(s)) if (s[k] === cur[k]) delete s[k];
+    if (!Object.keys(s).length) return true;
     return api('POST', `/api/cases/${S.caseId}/settings`, s);
   });
+  let picked = false; // one of the three as a whole
   const form = $('form', el);
   form.onchange = (e) => {
-    if (e.target.name !== 'preset') { for (const r of form.querySelectorAll('[name=preset]')) r.checked = false; return; }
+    picked = e.target.name === 'preset';
+    if (!picked) { for (const r of form.querySelectorAll('[name=preset]')) r.checked = false; return; }
     for (const [k, v] of Object.entries(PRIVACY[e.target.value][2])) { const f = form.elements[k]; if (f.type === 'checkbox') f.checked = v; else f.value = v; }
   };
   return done;

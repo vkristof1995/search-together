@@ -105,6 +105,10 @@ const ADDED = [
   ['tokens', 'device', "TEXT NOT NULL DEFAULT ''"], ['tokens', 'last_t', 'INTEGER NOT NULL DEFAULT 0'],
   ['cases', 'deleted_t', 'INTEGER'], ['links', 'email', 'TEXT'], ['links', 't', 'INTEGER NOT NULL DEFAULT 0'],
   ['offers', 'ready', 'INTEGER NOT NULL DEFAULT 0'], ['offers', 'at_t', 'INTEGER'],
+  // Where the offer was made: what remains when somebody no longer lets the team follow them.
+  ['offers', 'home_lat', 'REAL'], ['offers', 'home_lng', 'REAL'],
+  // The team confirmed it at some time, so it stays public when it is settled.
+  ['pins', 'checked', 'INTEGER NOT NULL DEFAULT 1'],
 ];
 
 export function openDb(file) {
