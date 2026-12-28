@@ -76,7 +76,7 @@ A person who opened the link of one search (`/s/:id`) sees that search only, wit
 2. `POST /api/sessions/:sid/points` `{ now, battery, points: [{ lat, lng, acc, t }] }` → `{ meters, every }`. At most 500 points at once, oldest first. `now` is the phone's clock when sending; the server corrects a wrong clock with it. `battery` is a whole number or `null`. Wait at least `every` milliseconds before the next upload; it grows with the crowd.
 3. `POST /api/sessions/:sid/stop`
 
-Keep a point after 5 seconds or 8 meters. Points already received are ignored, so resend after a lost answer. Write every point to disk before anything else, and upload whole walks in the order they were made, even if a walk was finished without signal.
+Keep a point after 5 seconds or 8 meters. Distance is counted by `walked()` in `public/geo.js`: only once the walker is at least 10 m, and more than the accuracy of both points, away from where it was last counted, so standing still adds nothing. Points already received are ignored, so resend after a lost answer. Write every point to disk before anything else, and upload whole walks in the order they were made, even if a walk was finished without signal.
 
 What counts as searched is in `public/geo.js`. Clients repeat it to colour the strip at once, also offline. `test/vectors/geo.json` holds cases with the expected result; every client has a test that runs them.
 

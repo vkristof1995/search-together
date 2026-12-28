@@ -5,7 +5,7 @@
 | MAP-01 | A search is opened | The last-seen place is in the part of the map that nothing covers | both |
 | MAP-02 | Somebody starts searching, three kilometres from the last-seen place | The map goes to where they are, and goes along with them in the middle of the free part; the zoom stays as they set it | both |
 | MAP-03 | Somebody is searching | They see themselves once, as their own dot, never also as another person | both |
-| MAP-04 | Three sides of a square are walked | The strip lies on the way that was walked, as wide as the mode allows: about 8 m to each side on foot, 15 m with a dog, 6 m by bike or car | both |
+| MAP-04 | Three sides of a square are walked | The strip lies on the way that was walked, as wide as the mode allows: about 12 m to each side on foot, 18 m with a dog, 10 m by bike or car | both |
 | MAP-05 | The map is zoomed in and out, or the phone is turned | Strips, outlines, markers and circles stay in their places, and stay sharp | both |
 | MAP-06 | GPS is weak (±90 m), or jumps by more than a kilometre | Nothing is coloured in between; a weak signal is said in words | both |
 | MAP-07 | The same way is walked again later or by somebody else | A deeper colour | both |

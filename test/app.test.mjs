@@ -149,13 +149,26 @@ test('standing around does not raise the number of passes, another person does',
   assert.equal(await max(), 2);
 });
 
+test('standing still adds no distance, however the points are uploaded', async (t) => {
+  const w = await world(t), s = await w.start(w.anna);
+  const before = (await w.anna.walk(s.id, HOME, 120)).meters;
+  let after;
+  for (let i = 0; i < 100; i++) { // GPS wanders a few metres around the same spot; the phone sends every point alone
+    w.clock.t += 6000;
+    after = await w.anna.ok('POST', `/api/sessions/${s.id}/points`, { now: w.clock.t, points: [{ ...east(120 + (i % 2 ? 4 : -4)), acc: 8, t: w.clock.t }] });
+  }
+  assert.ok(before > 105 && after.meters - before <= 12, `${before} m, then ${after.meters} m`);
+  const on = await w.anna.walk(s.id, HOME, 120);
+  assert.ok(on.meters > after.meters + 90, 'walking on counts again');
+});
+
 test('resent points are not counted twice, and a wrong phone clock loses nothing', async (t) => {
   const w = await world(t), s = await w.start(w.anna), off = 7 * 3600_000;
   const points = [0, 6, 12, 18].map((k) => ({ ...east(k * 1.2), acc: 5, t: w.clock.t + off + k * 1000 }));
   w.clock.t += 20_000;
   const send = () => w.anna.ok('POST', `/api/sessions/${s.id}/points`, { now: w.clock.t + off, points });
   const first = await send();
-  assert.ok(first.meters > 15);
+  assert.ok(first.meters > 13);
   w.clock.t += 3000;
   assert.equal((await send()).meters, first.meters);
 });
@@ -167,7 +180,7 @@ test('a search started and finished without signal is uploaded later with its re
   const s = await w.anna.ok('POST', `${w.url}/sessions`, { mode: 'foot', late: w.clock.t - begun });
   assert.equal(s.started, begun);
   const r = await w.anna.ok('POST', `/api/sessions/${s.id}/points`, { now: w.clock.t, points });
-  assert.ok(Math.abs(r.meters - 35) < 3);
+  assert.ok(r.meters > 25 && r.meters < 37, `${r.meters} m`); // the last few metres may still be uncounted
   await w.anna.ok('POST', `/api/sessions/${s.id}/stop`);
   const cells = await w.anna.ok('GET', `${w.url}/cells`);
   assert.ok(cells.length > 0 && cells.every((c) => c[3] < begun + 60_000), 'coverage keeps the original time, not the upload time');

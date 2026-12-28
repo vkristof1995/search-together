@@ -7,10 +7,10 @@ const rad = Math.PI / 180;
 
 // radius: how far a searcher sees to each side (m); maxSpeed: faster than this is travelling, not searching (m/s)
 export const MODES = {
-  foot: { label: 'On foot', radius: 8, maxSpeed: 4 },
-  dog: { label: 'With a dog', radius: 15, maxSpeed: 5 },
-  bike: { label: 'By bike', radius: 6, maxSpeed: 9 },
-  car: { label: 'By car', radius: 6, maxSpeed: 14 },
+  foot: { label: 'On foot', radius: 12, maxSpeed: 4 },
+  dog: { label: 'With a dog', radius: 18, maxSpeed: 5 },
+  bike: { label: 'By bike', radius: 10, maxSpeed: 9 },
+  car: { label: 'By car', radius: 10, maxSpeed: 14 },
 };
 export const MAX_ACC = 40; // less accurate GPS points don’t count as coverage
 export const MAX_GAP_S = 120; // longer gaps are not bridged
@@ -59,6 +59,15 @@ export function searchedCells(prev, next, mode) {
   const dt = (next.t - prev.t) / 1000, d = distance(prev, next);
   if (dt <= 0 || dt > MAX_GAP_S || d > MAX_GAP_M || d / dt > m.maxSpeed) return [];
   return cellsAlong(prev, next, m.radius);
+}
+
+// How far somebody has walked. GPS wanders even on one spot, so distance only counts once they are clearly away from the
+// last point it was counted from (the anchor). counted: was the ground between the last two points searched?
+export const MIN_STEP_M = 10;
+export function walked(anchor, next, counted) {
+  if (!anchor || !counted) return { anchor: next, meters: 0 };
+  const d = distance(anchor, next);
+  return d >= Math.max(MIN_STEP_M, anchor.acc, next.acc) ? { anchor: next, meters: d } : { anchor, meters: 0 };
 }
 
 export function inPolygon(lat, lng, poly) {

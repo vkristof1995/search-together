@@ -52,6 +52,13 @@ class CoreTest {
             val prev = e["prev"]?.takeIf { it !is JsonNull }?.fix()
             assertEquals(e["cells"]!!.jsonArray.map { it.cell() }, Geo.searchedCells(prev, e["next"]!!.fix(), Mode.valueOf(e["mode"]!!.jsonPrimitive.content)), e["name"].toString())
         }
+        val walks = v["walked"]!!.jsonArray.map { it.jsonObject }
+        assertTrue(walks.size >= 7)
+        for (w in walks) {
+            val mode = Mode.valueOf(w["mode"]!!.jsonPrimitive.content); var anchor: Fix? = null; var last: Fix? = null; var meters = 0.0
+            for (p in w["points"]!!.jsonArray.map { it.fix() }) { val (a, m) = Geo.walked(anchor, p, Geo.searchedCells(last, p, mode).isNotEmpty()); anchor = a; last = p; meters += m }
+            assertEquals(w["meters"]!!.jsonPrimitive.double, meters, 1e-3, w["name"].toString())
+        }
     }
 
     @Test fun aWalkWithoutSignalSurvivesARestart() = runBlocking {

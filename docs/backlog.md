@@ -10,14 +10,12 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
-- **The searched strip a little wider.** It was made narrower because nobody sees that far, and is now a bit too thin. The same width in `public/geo.js` and both apps, with new test vectors.
 - **New promo video.** The old one shows neither the apps nor what is new. Screen recordings of the iOS app and of the control centre on the web, cut together; recorded only after the three items above, so that it is not out of date at once.
-- **Tidy up the apps, once everything else asked for is done.** Built step by step, they have grown wild: the same thing can be reached in several places (offering something is both a big button at the top and a row at the bottom of the details). Go through every screen on iOS, Android and web, list what is there twice, keep one place for each thing, remove or fold away the rest. The first screen of a search should hold only what somebody needs right now.
+- **Tidy up the apps, once everything else asked for is done.** Built step by step, they have grown wild: the same thing can be reached in several places (offering something is both a big button at the top and a row at the bottom of the details). Go through every screen on iOS, Android and web, list what is there twice, keep one place for each thing, remove or fold away the rest. The first screen of a search should hold only what somebody needs right now. While somebody is on the way and records at the same time, the panel hides most of the map on a phone.
 - **Found alive, or not: the apps.** *Server and web are done; the same screens are missing in iOS and Android.* Whoever reports "I found them" can say alive, not alive, or not sure; only the team learns it, and no notification ever tells it.
   - *Alive*: everybody who helped gets a notification, and the app shows a thank-you with numbers: how far they walked, how far everybody walked together, hours, helpers, area, and who walked how much. Anonymous helpers stay anonymous.
   - *Not alive*: the team is asked first whether the family has been told in person. Everybody else only learns, in the same neutral words as for "closed without a reason", that the search has ended. No numbers, no celebration, not in the public counter. Only the team sees the outcome.
 - **A busy server asks for fewer uploads.** Live positions matter less than a server that keeps up: under load the phones collect their points and send them together, at most two minutes apart (after three minutes without news somebody counts as lost). The server measures its own load, not only the number of searchers; the phones wait longer after every refusal, and never all at the same moment. Calls for help, reports, requests and messages are never slowed down. Measured with a simulated crowd against a local server.
-- **Standing still must not add distance.** GPS wanders, so ten minutes on one spot add 150 to 450 m to "searched N m", and now to the thank-you numbers too. Distance should only count once somebody has really moved away, by the same rule on the server, the web and both apps (`test/vectors`). Found by László.
 - **Remove wrongly "searched" ground**, for example of somebody who drove through by car. Nobody can do it now, not even by banning them.
 2. **Moderation against noise.** The point gets lost when everybody writes and reports. The team can mute one person (chat and reports separately, for a time), delete all they wrote, slow the chat down or let only the team write, pin messages, limit reports per person, merge and bulk-handle similar reports. Calls for help and "found" always get through to the team.
 3. **Apply as moderator** when offering help. One tap of the team accepts it, without a link. The team can take rights away too. Moderators may accept too; an admin can only be changed by an admin.
@@ -48,6 +46,8 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 ## Done
 
 - Android phones that end apps in the background (Xiaomi, Huawei, Honor, Samsung, Oppo, Realme, OnePlus, Vivo and others): the exemption is asked for with the first walk, a sheet leads through the settings of the maker, a silent GPS is asked anew, and a notification says at once when recording has stopped (`Steady.kt`). Tried by ending the app on an emulator; still to be tried on real phones of these makers.
+- The searched strip is a little wider: 12 m to each side on foot, 18 with a dog, 10 by bike or car.
+- Standing still adds no distance: one rule for the server, the web and both apps, with shared test cases
 - The strip of searched ground shows beside the blue line, also where it is one square wide (both apps and the web).
 - Three clear names: SOS, asking for something, offering something (both apps and the web)
 - Areas on the map say what they are and how they stand, and open with a tap (both apps and the web)
@@ -64,7 +64,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 - Searched ground is drawn whichever grid the server uses
 - **The team closes, and four more decisions**: "I found them" is only a signal; admins and moderators close the search, after one more question, and a moderator never without a backup. Moderators may make and remove moderators, only admins touch admins and relatives. Closed without a reason has its own words, without "found". In a protected search strangers see neither the announcement nor links and notes, only public phone numbers. The map says that searched only means somebody walked there.
 - iOS has all fixes of 28 December that Android got: only changed fields are saved, a scrolling finger does not move the place, a request for something else does not finish the area, the alarm shows over open pages too, protected details are explained, a ban says whom and what it ends
-- The strip of searched ground is only as wide as people see: 8 m to each side on foot, 15 m with a dog, 6 m by bike or car (server `42affbd`, apps with the entry below)
+- The strip of searched ground is only as wide as people see: 12 m to each side on foot, 18 m with a dog, 10 m by bike or car (first 8, 15 and 6 m; server `42affbd`, apps with the entry below)
 - iOS: a call for help that has not arrived says so until it has, starts from where the phone is, and is never lost or sent in another name; it can be sent before the search has loaded; a link does not take anybody out of their walk; weak GPS is said
 - Acceptance scenarios, and the fixes they led to on the web, the server and Android, by László Szelenczey (`fe31d98`)
 - Private messages between the team and one helper, and the notification centre behind the bell (server `da645a3`)

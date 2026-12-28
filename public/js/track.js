@@ -1,7 +1,7 @@
 // GPS tracking from the browser. It only works in the foreground with the screen on, so we keep the screen
 // awake and tell the user about gaps. No signal needed: every search is a "job" on the phone that uploads
 // later, even if it was finished in the meantime.
-import { MAX_ACC, MAX_GAP_S, MODES, distance, searchedCells } from '../geo.js';
+import { MAX_ACC, MAX_GAP_S, MODES, distance, searchedCells, walked } from '../geo.js';
 import { S, api, onceKey } from './core.js';
 import { t } from './i18n.js';
 
@@ -74,7 +74,10 @@ function keep({ coords: c, timestamp }) {
   // Thinning: one point every 5 seconds or 8 meters is enough.
   if (!last || p.t - last.t >= 5000 || distance(last, p) >= 8) {
     const cells = searchedCells(last, p, track.on.mode);
-    if (cells.length) { track.on.meters += distance(last, p); track.cells(cells, p.t); }
+    const step = walked(track.on.anchor, p, cells.length > 0);
+    track.on.anchor = step.anchor;
+    track.on.meters += step.meters;
+    if (cells.length) track.cells(cells, p.t);
     route(last, p);
     last = p;
     track.on.queue.push(p);

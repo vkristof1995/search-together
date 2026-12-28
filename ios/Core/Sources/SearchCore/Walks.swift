@@ -166,6 +166,7 @@ public struct Recorder: Sendable {
     public let mode: Mode
     public private(set) var last: Fix?
     public private(set) var meters = 0.0
+    private var anchor: Fix?
     /// Where they went, fast or slow, in pieces: nobody knows the way over a gap.
     public private(set) var path: [[Fix]] = []
     /// The last stretch was travelling, not searching.
@@ -178,7 +179,8 @@ public struct Recorder: Sendable {
     public mutating func take(_ p: Fix) -> [Cell]? {
         if let last, p.t - last.t < 5000, Geo.distance(last, p) < 8 { return nil }
         let cells = Geo.searchedCells(last, p, mode)
-        if !cells.isEmpty, let last { meters += Geo.distance(last, p) }
+        let step = Geo.walked(anchor, p, counted: !cells.isEmpty)
+        (anchor, meters) = (step.anchor, meters + step.meters)
         if let last, p.t > last.t {
             let v = Geo.distance(last, p) / (p.t - last.t) * 1000
             fast = v > mode.maxSpeed && max(last.acc, p.acc) <= 40

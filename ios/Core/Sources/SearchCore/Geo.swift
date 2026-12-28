@@ -14,7 +14,7 @@ public struct Cell: Hashable, Sendable {
 public enum Mode: String, Codable, CaseIterable, Sendable {
     case foot, dog, bike, car
     /// How far a searcher sees to each side, in meters.
-    var radius: Double { switch self { case .foot: 8; case .dog: 15; case .bike, .car: 6 } }
+    var radius: Double { switch self { case .foot: 12; case .dog: 18; case .bike, .car: 10 } }
     /// Faster than this is travelling, not searching (m/s).
     var maxSpeed: Double { switch self { case .foot: 4; case .dog: 5; case .bike: 9; case .car: 14 } }
     /// Seconds between two positions when the battery has to last. Short enough that the strip stays whole.
@@ -99,5 +99,13 @@ public enum Geo {
         let dt = (next.t - prev.t) / 1000, d = distance(prev, next)
         guard dt > 0, dt <= maxGapS, d <= maxGapM, d / dt <= mode.maxSpeed else { return [] }
         return cellsAlong(prev, next, radius: mode.radius)
+    }
+
+    /// GPS wanders even on one spot, so distance only counts once somebody is clearly away from the last point it was counted from (the anchor).
+    /// `counted`: was the ground between the last two points searched?
+    static func walked(_ anchor: Fix?, _ next: Fix, counted: Bool) -> (anchor: Fix, meters: Double) {
+        guard let anchor, counted else { return (next, 0) }
+        let d = distance(anchor, next)
+        return d >= max(10, anchor.acc, next.acc) ? (next, d) : (anchor, 0)
     }
 }

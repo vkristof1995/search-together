@@ -8,7 +8,7 @@ Method: question every requirement, delete what is not needed, simplify what rem
 | Node + SQLite, no dependencies, no build | One process and one file to back up. Anyone can run and change it. |
 | Live updates with server-sent events | One-way updates are enough, and they reconnect by themselves. |
 | Covered ground is a grid of about 6.5 m squares | Shows how often a place was searched, is cheap to store, and contains no personal data. |
-| The strip along a walk is narrow: 8 m to each side on foot, 15 m with a dog, 6 m by bike or car | Marking ground that nobody saw is the dangerous mistake; walking somewhere twice is not. The numbers are estimates, not measurements, and stand in `public/geo.js`. |
+| The strip along a walk is narrow: 12 m to each side on foot, 18 m with a dog, 10 m by bike or car (for a day it was 8, 15 and 6 m, which was too thin to see well on the map) | Marking ground that nobody saw is the dangerous mistake; walking somewhere twice is not. The numbers are estimates, not measurements, and stand in `public/geo.js`. |
 | What counts as searched | GPS accuracy of 40 m or better, walking speed, no gaps over 2 minutes. Driving through does not count as searching. |
 | Two looks for covered ground | Solid orange was measured by phones. A flat dashed shape is somebody's word: ground searched by people without the app. |
 | Word-of-mouth ground waits for the team | A false "already searched" can cost a life, so it counts only after a coordinator confirms it. |

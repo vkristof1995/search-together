@@ -11,7 +11,7 @@ data class Cell(val x: Int, val y: Int)
 /** radius: how far a searcher sees to each side (m); maxSpeed: faster than this is travelling, not searching (m/s) */
 @Suppress("EnumEntryName")
 @Serializable enum class Mode(val label: String, val radius: Double, val maxSpeed: Double) {
-    foot("On foot", 8.0, 4.0), dog("With a dog", 15.0, 5.0), bike("By bike", 6.0, 9.0), car("By car", 6.0, 14.0);
+    foot("On foot", 12.0, 4.0), dog("With a dog", 18.0, 5.0), bike("By bike", 10.0, 9.0), car("By car", 10.0, 14.0);
 
     /** Seconds between two positions when the battery has to last. Short enough that the strip stays whole. */
     val pause get() = when (this) { foot, dog -> 10; bike -> 6; car -> 4 }
@@ -88,12 +88,23 @@ object Geo {
         if (dt <= 0 || dt > MAX_GAP_S || d > MAX_GAP_M || d / dt > mode.maxSpeed) return emptyList()
         return cellsAlong(prev, next, mode.radius)
     }
+
+    /**
+     * GPS wanders even on one spot, so distance only counts once somebody is clearly away from the last point it was counted from (the anchor).
+     * `counted`: was the ground between the last two points searched? Returns the new anchor and the meters to add.
+     */
+    fun walked(anchor: Fix?, next: Fix, counted: Boolean): Pair<Fix, Double> {
+        if (anchor == null || !counted) return next to 0.0
+        val d = distance(anchor, next)
+        return if (d >= maxOf(10.0, anchor.acc, next.acc)) next to d else anchor to 0.0
+    }
 }
 
 /** Thins the GPS stream and adds up what one walk has covered. */
 class Recorder(val mode: Mode) {
     var last: Fix? = null; private set
     var meters = 0.0; private set
+    private var anchor: Fix? = null
 
     /** null: too close to the previous point to be worth keeping. */
     fun look(p: Fix): List<Cell>? {
@@ -102,10 +113,10 @@ class Recorder(val mode: Mode) {
     }
     fun keep(p: Fix, cells: List<Cell>) {
         last?.let {
-            if (cells.isNotEmpty()) meters += Geo.distance(it, p)
             if (p.t > it.t) { val v = Geo.distance(it, p) / (p.t - it.t) * 1000; fast = v > mode.maxSpeed && maxOf(it.acc, p.acc) <= 40; speed = Math.ceil(v * 3.6).toInt() }
         }
         if (p.acc <= 100) { val end = path.lastOrNull()?.last(); path = if (end != null && p.t - end.t <= 120_000) path.dropLast(1).plusElement(path.last() + p) else path.plusElement(listOf(p)) }
+        val (from, more) = Geo.walked(anchor, p, cells.isNotEmpty()); anchor = from; meters += more
         last = p
     }
     /** Where they went, fast or slow, in pieces: nobody knows the way over a gap. */
