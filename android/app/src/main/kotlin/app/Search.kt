@@ -107,11 +107,17 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     LaunchedEffect(model.alerts) { if (model.alerts > 0) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
     val walk = model.walk
     // Restarted without signal: the walk goes on and can be finished.
+    if (live == null && walk != null && page.value in listOf("sos", "found")) return Report(null, page.value) { page.value = null }
     if (live == null && walk != null) return Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp).widthIn(max = 560.dp), Arrangement.spacedBy(16.dp)) {
         if (model.unheard) Unheard()
         model.gpsProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Recording(walk)
         if (!model.online) Hint(t("No signal, your phone is recording"))
+        Row(Modifier.fillMaxWidth()) {
+            val c = MaterialTheme.colorScheme
+            Action(Icons.Default.Favorite, t("I found them"), c.tertiaryContainer, c.onTertiaryContainer) { page.value = "found" }
+            Action(Icons.Default.Sos, t("Help"), c.error, c.onError) { page.value = "sos" }
+        }
         Emergency()
     }
     if (live == null) return Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.Center) {
@@ -368,6 +374,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             }
         }
         if (model.unheard) Unheard()
+        if (model.left) Left()
         model.gpsProblem?.let {
             Card(colors = CardDefaults.cardColors(MaterialTheme.colorScheme.errorContainer)) {
                 Column(Modifier.padding(12.dp)) {
@@ -399,10 +406,19 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     }
 }
 /** Stays until it is sent: nobody may believe that help is on the way when it is not. */
-@Composable private fun Unheard() = Card(Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, colors = CardDefaults.cardColors(MaterialTheme.colorScheme.errorContainer)) {
+@Composable fun Unheard() = Card(Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, colors = CardDefaults.cardColors(MaterialTheme.colorScheme.errorContainer)) {
     Column(Modifier.padding(12.dp), Arrangement.spacedBy(12.dp)) {
-        Text(t("This has not been sent yet, so nobody knows about it. Call 112!"), style = MaterialTheme.typography.titleMedium)
+        val model = LocalModel.current
+        Text(t(if (model.stuck) "This could not be delivered, so nobody knows about it. Call 112!" else "This has not been sent yet, so nobody knows about it. Call 112!"), style = MaterialTheme.typography.titleMedium)
         Emergency()
+        if (model.stuck) TextButton({ model.dismiss() }, Modifier.align(Alignment.End)) { Text(t("Hide")) }
+    }
+}
+@Composable fun Left() = Card {
+    val model = LocalModel.current
+    Column(Modifier.padding(12.dp)) {
+        Text(t("Something here was not sent, because its sender is signed out. Sign in and it goes."))
+        TextButton({ model.asking = Model.Ask.SIGN_IN }, Modifier.align(Alignment.End)) { Text(t("Sign in")) }
     }
 }
 @Composable private fun RowScope.Action(icon: ImageVector, label: String, back: Color, front: Color, onClick: () -> Unit) =

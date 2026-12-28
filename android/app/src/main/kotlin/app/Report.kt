@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import core.Fix
 import core.Geo
 import core.Live
 import core.Message
@@ -77,6 +78,13 @@ private fun places(context: Context) = callbackFlow {
     awaitClose { gps.removeUpdates(hear) }
 }
 
+@SuppressLint("MissingPermission")
+private fun lastPlace(context: Context): Fix? {
+    if (context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
+    val l = context.getSystemService(LocationManager::class.java).run { getProviders(true).mapNotNull { getLastKnownLocation(it) } }.maxByOrNull { it.time } ?: return null
+    return Fix(l.latitude, l.longitude, l.accuracy.toDouble(), l.time)
+}
+
 /** Two ways to get a photo: from the gallery, and with the camera where there is one. */
 @Composable private fun photos(use: (ByteArray) -> Unit): Pair<() -> Unit, (() -> Unit)?> {
     val model = LocalModel.current; val context = LocalContext.current; val scope = rememberCoroutineScope(); val file = remember { File(context.cacheDir, "camera/photo.jpg") }
@@ -94,19 +102,25 @@ private val kinds = listOf(
     Triple("camera", "Camera", Icons.Default.Videocam), Triple("building", "Checked building", Icons.Default.Home), Triple("meeting", "Meeting point", Icons.Default.Flag), Triple("other", "Other", Icons.Default.Info),
 )
 
-@Composable fun Report(live: Live, fixed: String?, close: () -> Unit) {
+/** `live` is missing when the app was started again without signal, in the middle of a walk. */
+@Composable fun Report(live: Live?, fixed: String?, close: () -> Unit) {
     val model = LocalModel.current
     var type by rememberSaveable { mutableStateOf(fixed) }
     var text by rememberSaveable { mutableStateOf("") }; var staff by rememberSaveable { mutableStateOf(false) }; var tell by rememberSaveable { mutableStateOf(false) }
     var photo by rememberPhoto(); var at by rememberSaveable { mutableStateOf<LatLng?>(null) }; var busy by remember { mutableStateOf(false) }
     val (pick, camera) = photos { photo = it }
     // Help has to come to where this person is, not to where the missing person was last seen.
-    val context = LocalContext.current; val urgent = fixed == "sos" || fixed == "found"; val seen = LatLng(live.info.seen_lat, live.info.seen_lng)
-    var mine by rememberSaveable { mutableStateOf(model.position?.let { LatLng(it.lat, it.lng) }) }; var looking by remember { mutableStateOf(false) }; var tries by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current; val urgent = fixed == "sos" || fixed == "found"; val seen = live?.info?.let { LatLng(it.seen_lat, it.seen_lng) } ?: LatLng(47.4979, 19.0402)
+    var mine by rememberSaveable { mutableStateOf(model.position?.takeIf { System.currentTimeMillis() - it.t < 120_000 && it.acc <= 100 }?.let { LatLng(it.lat, it.lng) }) }; var rough by rememberSaveable { mutableStateOf<String?>(null) }
+    var looking by remember { mutableStateOf(false) }; var tries by remember { mutableIntStateOf(0) }
     fun apart(a: LatLng?, b: LatLng?) = a != null && b != null && Geo.distance(a.latitude, a.longitude, b.latitude, b.longitude) > 5
     fun moved() = apart(at, mine ?: seen) // by hand
     val ask = rememberLauncherForActivityResult(RequestPermission()) { tries++ }
-    LaunchedEffect(tries) { if (urgent && mine == null && context.checkSelfPermission(FINE) == PackageManager.PERMISSION_GRANTED) { looking = true; withTimeoutOrNull(15_000) { places(context).collect { if (!moved() && (mine == null || apart(it, mine))) { at = null; mine = it } } }; looking = false } }
+    LaunchedEffect(tries) { if (urgent && mine == null && context.checkSelfPermission(FINE) == PackageManager.PERMISSION_GRANTED) { looking = true; withTimeoutOrNull(15_000) { places(context).collect { if (!moved() && (mine == null || apart(it, mine))) { at = null; mine = it } } }; looking = false }
+        // An old or a rough place is better than none, but whoever goes there must know.
+        val last = model.position ?: lastPlace(context)
+        if (urgent && mine == null && at.let { it == null || !apart(it, seen) } && last != null) { rough = t("Position: {time}, ±{acc} m", "time" to time(last.t.toDouble()), "acc" to last.acc.toInt()); at = null; mine = LatLng(last.lat, last.lng) }
+    }
 
     Page(t(when (type) { "sos" -> "Are you in trouble?"; "found" -> "I found them"; else -> "What are you reporting?" }), close) { padding ->
         val kind = type
@@ -114,11 +128,12 @@ private val kinds = listOf(
         else Form(padding) {
             val now = kind == "sos" || kind == "found"
             if (now) { Emergency(); Hint(t(if (kind == "sos") "Call 112 first. If you also report it here, other searchers can see where you are." else "Call 112 first and stay with them. Only the organisers see the exact place.")) }
-            if (now && !model.joined) { Hint(t("Join with your name or anonymously to report.")); FilledTonalButton({ model.asking = Model.Ask.JOIN }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(t("Join")) }; return@Form } // 112 is above, before any question
-            if (!now) Place(live, at ?: here(live)) { at = it }
+            if (now && !model.known) { Hint(t("Join with your name or anonymously to report.")); FilledTonalButton({ model.asking = Model.Ask.JOIN }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(t("Join")) }; return@Form } // 112 is above, before any question
+            if (!now) Place(live, at ?: here(live!!)) { at = it }
             else {
                 if (mine == null) Text(t(if (looking) "Looking for GPS signal…" else "No GPS signal. Show on the map where you are."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium)
                 if (mine == null && !looking) FilledTonalButton({ ask.launch(FINE) }) { Icon(Icons.Default.MyLocation, null); Spacer(Modifier.width(8.dp)); Text(t("Where am I?")) }
+                if (!moved()) rough?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium) }
                 key(mine) { Place(live, at ?: mine ?: seen) { at = it } }
             }
             Field(text, { text = it }, t(if (now) "What happened?" else "When, which way were they going, what were they wearing?"), lines = 3)
@@ -132,7 +147,7 @@ private val kinds = listOf(
                 val place = at ?: return@Big
                 busy = true
                 model.launch {
-                    send("pins", photo) { put("type", kind); put("lat", place.latitude); put("lng", place.longitude); put("text", text); if (kind == "found") put("tell", tell) else if (staff) put("staff", true) }
+                    send("pins", photo) { put("type", kind); put("lat", place.latitude); put("lng", place.longitude); put("text", listOfNotNull(text.ifBlank { null }, rough.takeIf { now && !moved() }).joinToString("\n")); if (kind == "found") put("tell", tell) else if (staff) put("staff", true) }
                     close()
                 }
             }

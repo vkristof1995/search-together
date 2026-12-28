@@ -36,7 +36,9 @@ import org.maplibre.android.geometry.LatLng
 @Serializable private data class New(val id: String)
 
 /** Starts a new search (`old` is null) or changes the details of one. */
-@Composable fun CaseForm(old: Case?, close: () -> Unit) {
+@Composable fun CaseForm(now: Case?, close: () -> Unit) {
+    // As it was when the form was opened: somebody else may change it in the meantime.
+    val first = rememberSaveable { if (now == null) "" else json.encodeToString(now) }; val old: Case? = remember { if (first.isEmpty()) null else json.decodeFromString<Case>(first) }
     val model = LocalModel.current; val context = LocalContext.current
     var name by rememberSaveable { mutableStateOf(old?.name.orEmpty()) }; var age by rememberSaveable { mutableStateOf(old?.age?.toString().orEmpty()) }
     var seen by rememberSaveable { mutableLongStateOf(old?.seen_at?.toLong() ?: System.currentTimeMillis()) }; var place by rememberSaveable { mutableStateOf(old?.seen_place.orEmpty()) }

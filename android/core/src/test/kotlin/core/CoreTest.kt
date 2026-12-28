@@ -110,6 +110,24 @@ class CoreTest {
         assertEquals(0, dir.list()!!.size)
     }
 
+    @Test fun aCallForHelpComesFirstAndIsNeverForgotten() = runBlocking {
+        val dir = folder(); val server = Fake(); val box = Outbox(dir, calls = true)
+        box.add("/found", buildJsonObject { put("type", "found") }, byteArrayOf(1), "anna"); Thread.sleep(2)
+        box.add("/sos", buildJsonObject { put("type", "sos") }, user = "anna")
+        val noPictures = object : Server { override suspend fun send(method: String, path: String, body: ByteArray?) = if (path == "/api/photos") throw ApiError(428, "Accept the terms first") else server.send(method, path, body) }
+        assertEquals(emptyList(), box.flush(noPictures, "anna"))
+        assertEquals(listOf("/sos", "/found"), server.calls) // the find does not wait for its picture
+        assertEquals(0, box.all())
+
+        box.add("/sos", buildJsonObject { put("type", "sos") }, user = "anna")
+        server.fail = ApiError(409, "This search is closed")
+        assertEquals(listOf("This search is closed"), box.flush(server, "anna"))
+        assertEquals(emptyList(), box.flush(server, "anna"))
+        assertEquals(0, box.count("anna")); assertEquals(1, box.all()) // so that the warning stays
+        box.dismiss("anna")
+        assertEquals(0, dir.list()!!.size)
+    }
+
     @Test fun nothingIsSentInTheNameOfTheNextPerson() = runBlocking {
         val dir = folder(); val server = Fake(); val box = Outbox(dir)
         box.add("/anna", buildJsonObject { put("text", "a") }, user = "anna")
