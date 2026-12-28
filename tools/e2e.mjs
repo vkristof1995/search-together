@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as playwright from 'playwright-core';
 import { createApp } from '../server/app.mjs';
+import { distance } from '../public/geo.js';
 import { liveWalkers, seed, walk } from './demo.mjs';
 
 const { devices } = playwright;
@@ -68,7 +69,8 @@ try {
     assert.ok((await phone.locator('#side').boundingBox()).height < 260);
   });
   const w = walk(home, 3.9, 555);
-  const go = async (n) => { for (let i = 0; i < n; i++) { const p = w.next().value; await phone.context().setGeolocation({ latitude: p.lat, longitude: p.lng, accuracy: 6 }); await phone.waitForTimeout(2100); } };
+  let here = home;
+  const go = async (n) => { for (let i = 0; i < n; i++) { const p = here = w.next().value; await phone.context().setGeolocation({ latitude: p.lat, longitude: p.lng, accuracy: 6 }); await phone.waitForTimeout(2100); } };
   await step('join anonymously, start searching as a group of three', async () => {
     await act(phone, 'start').click();
     await phone.locator('input[name=anon][value="1"] + span').click();
@@ -145,6 +147,7 @@ try {
     const { pins } = await state();
     assert.equal(pins.length, before + 1);
     assert.ok(pins[0].t < offlineAt, 'keeps the time it was written');
+    assert.ok(distance(pins[0], here) < 3, 'a report starts where the person stands');
   });
   await step('layers: satellite and distance circles', async () => {
     await act(phone, 'layers').click();

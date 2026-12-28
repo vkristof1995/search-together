@@ -233,7 +233,11 @@ export const fit = (pts, maxZoom = 15) => {
   map.fitBounds(b, { padding: pad(), maxZoom, duration: 700 });
 };
 export const goTo = (lat, lng, zoom = 16) => fit([[lat, lng]], Math.max(zoom, Math.min(map.getZoom(), 18)));
-export const jumpTo = (lat, lng, zoom) => map.jumpTo({ center: [lng, lat], zoom: Math.max(zoom, map.getZoom()) });
+// under: the point of the screen that it comes to lie under.
+export const jumpTo = (lat, lng, zoom, under) => {
+  const r = map.getContainer().getBoundingClientRect();
+  map.easeTo({ center: [lng, lat], zoom: Math.max(zoom, map.getZoom()), offset: [under.x - r.x - r.width / 2, under.y - r.y - r.height / 2], duration: 0 });
+};
 export const fitCase = () => {
   const c = S.data.case, d = c.vague ? 0.05 : 0.007;
   fit([[c.seen_lat - d, c.seen_lng - d], [c.seen_lat + d, c.seen_lng + d], ...S.data.searchers.filter((s) => s.live).map((s) => [s.lat, s.lng])]);
