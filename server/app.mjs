@@ -155,10 +155,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     tasks: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT k.id,k.text,k.status,k.user_id,u.name AS who FROM tasks k LEFT JOIN people u ON u.id=k.user_id WHERE k.case_id=? ORDER BY k.t', cid)
       .map(claimView(user))),
     // Offers contain contact details: the team sees all of them, everyone else only their own.
-    offers: (cid, user, staff) => (user ? db.all('SELECT o.*, u.name, u.avatar FROM offers o JOIN people u ON u.id=o.user_id WHERE o.case_id=? AND (? OR o.user_id=?) ORDER BY o.t DESC', cid, staff ? 1 : 0, user.id)
+    offers: (cid, user, staff) => (user ? db.all(`SELECT o.*, u.name, u.avatar FROM offers o JOIN people u ON u.id=o.user_id WHERE o.case_id=:c ${staff ? '' : 'AND o.user_id=:u'} ORDER BY o.t DESC`, staff ? { c: cid } : { c: cid, u: user.id })
       .map(({ case_id, user_id, ...o }) => ({ ...o, ready: !!o.ready, mine: user_id === user.id, order: orderOf(cid, user_id, user_id === user.id) })) : []),
     // The team sees everything about its needs, everybody else only what they were asked to do.
-    needs: (cid, user, staff) => (!user ? [] : db.all('SELECT * FROM needs WHERE case_id=? ORDER BY t DESC', cid).map(({ case_id, user_id, told, ...n }) => ({
+    needs: (cid, user, staff) => (!user ? [] : db.all(`SELECT * FROM needs WHERE case_id=:c ${staff ? '' : 'AND id IN (SELECT need_id FROM orders WHERE case_id=:c AND user_id=:u)'} ORDER BY t DESC`, staff ? { c: cid } : { c: cid, u: user.id }).map(({ case_id, user_id, told, ...n }) => ({
       ...n, mine: askedOf(n, db.get('SELECT * FROM orders WHERE need_id=? AND user_id=?', n.id, user.id)),
       ...(staff ? { people: db.all(`SELECT o.id, o.status, o.t, o.changed_t, o.until, o.checking, o.lat, o.lng, o.at_t, u.name, u.avatar, u.phone, f.id AS offer
         FROM orders o JOIN people u ON u.id=o.user_id LEFT JOIN offers f ON f.case_id=o.case_id AND f.user_id=o.user_id AND f.ready=1 WHERE o.need_id=? ORDER BY o.changed_t DESC`, n.id).map((o) => ({ ...o, checking: !!o.checking })) } : {}),
@@ -219,7 +219,15 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       });
     }
   };
-  const dispatch = createDispatch({ db, now, id, notify, shown: (u) => shown(u), roleOf, changed, need });
+  // Looking for somebody can change the same lists many times within a moment. The viewers get the outcome once.
+  const later = new Map();
+  const soon = (cid, ...kinds) => {
+    if (!watching(cid).size) return;
+    if (!later.has(cid)) { later.set(cid, new Set()); setTimeout(() => { const all = later.get(cid); later.delete(cid); if (!closed) changed(cid, ...all); }, 100).unref(); }
+    for (const k of kinds) later.get(cid).add(k);
+  };
+  let closed = false;
+  const dispatch = createDispatch({ db, now, id, notify, shown: (u) => shown(u), roleOf, changed: soon, need });
   const reloadAll = (cid) => eachStream(cid, (s) => push(s, 'reload', {}));
   const roleChanged = (cid, userId) => eachStream(cid, (s, user) => { if (user?.id === userId) push(s, 'reload', {}); });
 
@@ -447,6 +455,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     }
     db.run('DELETE FROM pushes WHERE token=?', token); // one address for each device
     db.run('INSERT OR REPLACE INTO pushes(address,kind,keys,lang,user_id,token,t) VALUES(?,?,?,?,?,?,?)', body.address, kind, JSON.stringify(keys), lang, user.id, token, now());
+    dispatch.wake();
   });
   on('DELETE', '/api/me/push', { user: true }, ({ token }) => { db.run('DELETE FROM pushes WHERE token=?', token); });
   on('GET', '/api/me/push', { user: true }, ({ user, token }) => ({ on: !!db.get('SELECT 1 FROM pushes WHERE token=?', token), nearby: db.get('SELECT lat, lng, km FROM nearby WHERE user_id=?', user.id) ?? null }));
@@ -1456,6 +1465,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     }
   });
   const close = () => new Promise((ok) => {
+    closed = true;
     clearInterval(beat); clearInterval(hourly);
     for (const r of rooms.values()) clearTimeout(r.timer);
     for (const s of streams) s.res.end();

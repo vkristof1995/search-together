@@ -72,12 +72,12 @@ CREATE TABLE IF NOT EXISTS needs(
   kind TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, lat REAL NOT NULL, lng REAL NOT NULL, area_id TEXT REFERENCES areas(id) ON DELETE SET NULL,
   status TEXT NOT NULL DEFAULT 'open', told INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL, changed_t INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS needs_case ON needs(case_id);
--- Who was asked. until: when the answer is due; checking: whoever accepted was asked whether they are still on it.
+-- Who was asked. until: when the answer is due; times: how often they were asked for this; checking: whoever accepted was asked whether they are still on it.
 -- lat, lng: where they are while they are on the way, only the last place.
 CREATE TABLE IF NOT EXISTS orders(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, need_id TEXT NOT NULL REFERENCES needs(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id), status TEXT NOT NULL DEFAULT 'sent', t INTEGER NOT NULL, changed_t INTEGER NOT NULL,
-  until INTEGER NOT NULL, checking INTEGER NOT NULL DEFAULT 0, lat REAL, lng REAL, at_t INTEGER, UNIQUE(need_id, user_id));
+  until INTEGER NOT NULL, times INTEGER NOT NULL DEFAULT 1, checking INTEGER NOT NULL DEFAULT 0, lat REAL, lng REAL, at_t INTEGER, UNIQUE(need_id, user_id));
 CREATE INDEX IF NOT EXISTS orders_user ON orders(case_id, user_id);
 -- Ground searched by people who do not use the app; counts once the team has confirmed it.
 CREATE TABLE IF NOT EXISTS grounds(
@@ -114,7 +114,7 @@ const ADDED = [
   ['tokens', 'device', "TEXT NOT NULL DEFAULT ''"], ['tokens', 'last_t', 'INTEGER NOT NULL DEFAULT 0'],
   ['cases', 'deleted_t', 'INTEGER'], ['links', 'email', 'TEXT'], ['links', 't', 'INTEGER NOT NULL DEFAULT 0'],
   ['offers', 'ready', 'INTEGER NOT NULL DEFAULT 0'], ['offers', 'at_t', 'INTEGER'],
-  ['offers', 'base_lat', 'REAL'], ['offers', 'base_lng', 'REAL'], ['offers', 'km', 'INTEGER'],
+  ['offers', 'base_lat', 'REAL'], ['offers', 'base_lng', 'REAL'], ['offers', 'km', 'INTEGER'], ['orders', 'times', 'INTEGER NOT NULL DEFAULT 1'],
 ];
 
 export function openDb(file) {

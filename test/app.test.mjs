@@ -503,6 +503,24 @@ test('the team says how many people it needs, and others are asked until so many
   for (const count of [0, 51, 1.5, 'x']) assert.equal((await w.anna.call('POST', `${w.url}/needs`, { text: 'x', ...HOME, count })).status, 400);
 });
 
+test('a sleeping phone is left alone after a few requests, until its owner answers something', async (t) => {
+  const w = await dispatchWorld(t), a = await w.offer('a', HOME), ids = [];
+  for (const text of ['One', 'Two', 'Three', 'Four']) { ids.push(await w.need({ text })); w.later(1); }
+  const waiting = async () => (await Promise.all(ids.map(w.asked))).map((x) => x.length);
+  assert.deepEqual(await waiting(), [1, 1, 1, 0], 'three questions are enough at a time');
+  await w.news();
+  for (let i = 0; i < 7 * 6; i++) w.later(10);
+  assert.deepEqual((await w.news()).filter((x) => x.startsWith('a:')), [], 'all night');
+  await w.say(a, 'declined'); // awake
+  w.later(1);
+  assert.equal((await waiting()).reduce((x, y) => x + y), 3);
+  await w.news();
+  // Nobody hears the same question more than twice.
+  for (let i = 0; i < 24 * 6; i++) w.later(10);
+  const heard = (await w.news()).filter((x) => x.startsWith('a:'));
+  assert.ok(ids.length && heard.every((x) => heard.filter((y) => y === x).length <= 2), heard.join());
+});
+
 test('an area stays with somebody as long as one of them is there', async (t) => {
   const w = await dispatchWorld(t), a = await w.offer('a', HOME), b = await w.offer('b', east(500));
   await w.anna.ok('POST', `${w.url}/areas`, { name: 'A', polygon: [[47.7, 18.95], [47.7, 18.96], [47.71, 18.96]] });
