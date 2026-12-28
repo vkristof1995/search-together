@@ -521,7 +521,6 @@ export default {
   "In your own words": "A saját szavaiddal",
   "For example: I can come on Saturday with two friends and a thermal camera drone.": "Például: szombaton jövök két baráttal és hőkamerás drónnal.",
   "Write down how you can help.": "Írd le, mit ajánlasz fel.",
-  "Nobody offered this yet.": "Ezt még senki sem ajánlotta fel.",
   "Somewhere around here": "Valahol a környéken",
   "Ask to join": "Csatlakoznék",
   "Some details are protected": "Védett adatok",

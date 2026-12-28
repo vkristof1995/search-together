@@ -1,11 +1,11 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
 import { MODES, SEARCHING, polygonKm2 } from '../geo.js';
 import { lang, setLang, t } from './i18n.js';
-import { $, MODE_ICON, PINS, ROOT, S, ZONES, ago, api, areaState, face, HELP, html, icon, isAdmin, isStaff, km, maxKmh, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
+import { $, MODE_ICON, PINS, ROOT, S, ZONES, ago, api, areaState, face, HELP, html, icon, isAdmin, isStaff, km, matches, maxKmh, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { distance } from '../geo.js';
 import { inbox as box, inboxView } from './inbox.js';
 import { areaCard, bubbles, contactCard, caseTitle, freeHelpers, goLabel, manage as tools, settings as more, needCard, takeCard, offerCard, pinCard } from './views.js';
-import { satellite } from './map.js';
+import { grouped, satellite } from './map.js';
 import { drawCard } from './card.js';
 import { LAYERS, chosen, given, nameOf } from './layers.js';
 
@@ -350,6 +350,7 @@ export const layers = (change) => {
   };
   const done = dialog(t('Map'), html`<div class="pick two maps"><label><input type="radio" name="base" value="" ${satellite ? '' : html`checked`}><span class="m1"><b>${t('Map')}</b></span></label><label><input type="radio" name="base" value="1" ${satellite ? html`checked` : ''}><span class="m2"><b>${t('Satellite')}</b></span></label></div>
     <div class="group switches">${Object.keys(LAYER).map((k) => row(k))}</div>
+    <div class="group switches">${check('grouped', t('Group markers that are close together'), t('One circle shows how many there are, instead of small dots.'), grouped)}</div>
     ${S.data && chosen() ? html`<button type="button" class="btn" data-act="layers-back">${t('Back to what the team set')}</button>` : ''}`);
   $('form', el).onchange = (e) => change(e.target.name, e.target.type === 'checkbox' ? e.target.checked : e.target.value);
   return done;
@@ -406,7 +407,16 @@ export function needForm(pos, area, o, outline) {
   return done;
 }
 // Whom to send to this place, nearest first.
-export const pickHelper = (pos) => dialog(t('Send somebody here'), html`<div class="group">${freeHelpers(pos).map((o) => html`<div class="row"><button type="button" data-act="here-who" data-id="${o.id}"><span class="ic job free">${icon(helpIcon(o))}</span><span class="t two"><b>${o.text}</b><small>${who(o.name)} · ${t('{km} away', { km: km(distance(pos, o)) })}</small></span>${icon('chevron-right')}</button></div>`)}</div>`);
+const NEAREST = 20;
+export function pickHelper(pos) {
+  const rows = (words) => {
+    const all = freeHelpers(pos).filter((o) => !words || matches(o, words));
+    return all.length ? html`${all.slice(0, NEAREST).map((o) => html`<div class="row"><button type="button" data-act="here-who" data-id="${o.id}"><span class="ic job free">${icon('user-round')}</span><span class="t two"><b>${who(o.name)}</b><small>${o.text}</small></span><span class="count">${km(distance(pos, o))}</span></button></div>`)}${all.length > NEAREST ? html`<p class="hint pad">${t('and {n} more on the map', { n: all.length - NEAREST })}</p>` : ''}` : html`<p class="hint pad">${t('Nobody matches')}</p>`;
+  };
+  const label = t('Name, or what they offer'), done = dialog(t('Send somebody here'), html`<label class="search">${icon('search')}<input name="words" type="search" placeholder="${label}" aria-label="${label}" autocomplete="off"></label><div class="group" id="whom">${rows('')}</div>`);
+  $('[name=words]', el).oninput = (e) => { $('#whom', el).innerHTML = rows(e.target.value.trim()); };
+  return done;
+}
 export const need = (n) => dialog(n.text, needCard(n));
 export const take = (n) => dialog(n.text, html`${takeCard(n)}${submitBtn(goLabel(n), 'go')}`, () => api('POST', `/api/cases/${S.caseId}/needs/${n.id}/take`, {}));
 // Somebody who can be sent has to hear about it.

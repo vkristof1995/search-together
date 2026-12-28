@@ -6,11 +6,8 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
-- **Drawing an area stutters when there are hundreds of markers**: dragging the slider of a circle or rectangle, its corners, or the whole area. It has to follow the finger. *Done in both apps, the web is left.*
+- **Drawing an area stutters when there are hundreds of markers**: dragging the slider of a circle or rectangle, its corners, or the whole area. It has to follow the finger. Both apps have it; the web draws only the outline anyway, to be tried on a phone.
 - **Find and filter everything**: one search on the first page of a case, above all for the team: people, offers, requests, tasks, reports, zones, by name or word. The map can be filtered in detail, by every type there is (kind of report, kind of request, kind of help, state), not only by whole layers. The more people, the more it is needed. *Done in both apps (`find` and `Layers` in the core of each), the web is left.*
-- **Far away tiny dots, close by the marker with its icon** (like the chargers on the map of a car). Grouping with numbers only for those who switch it on, everybody for themselves, off at first. *Done in both apps, the web is left.*
-- **Markers on the map told apart by icons, not only by colour** (done in both apps, the web is left): what kind of report it is, what is needed, whether a helper is free, asked or on the way, who is searching. The same icons in the lists, so that they are learned by themselves.
-- **Very many people, on the web and the server**: the same search field, short lists and groups on the map as in the apps; one request should not ask everybody at once, and the same person not for several requests at a time.
 1. **Guide**: a very short introduction for searchers at first use, and a hands-on one for the team that opens each function. Both can be opened again. The team's one is also the description of what a moderator does. *In both apps; the web comes later.*
 
 ## Next
@@ -47,7 +44,9 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
-- **Very many people, in both apps**: somebody is chosen from a list with search, the nearest first; long lists show their beginning, free people and open tasks come first, finished ones are folded; many markers become one with a number; no lines to everybody who was only asked. Tried with 450 people.
+- Tiny dots from far away, close by the marker with its icon; grouping with numbers only for those who switch it on (both apps and the web).
+- Markers on the map, and the rows of the lists, are told apart by icons, not only by colour (both apps and the web).
+- **Very many people, in both apps and on the web**: somebody is chosen from a list with search, the nearest first; long lists show their beginning, free people and open tasks come first, finished ones are folded; many markers become one with a number; no lines to everybody who was only asked. Tried with 450 people. The server asks nobody a second thing while the first question is open, unless there is nobody else.
 - Everything has been simplified, in both apps and on the web: one form and one list for everything there is to do, three kinds of report, three presets with an "Advanced" page, a short coordination menu, one thing that stands out on the first screen, no distance circles, no car as a way of searching, the common chat off until the team turns it on.
 - Zones in both apps: danger, no entry, probably here, meeting point. The phone warns whoever walks into the first two. A report becomes a zone with one tap.
 - The team decides which map layers people see, and everybody can change what is not fixed (both apps and the web).

@@ -17,7 +17,7 @@ export const S = {
   set me(v) { me = v; try { if (v) localStorage.setItem('search-me', JSON.stringify(v)); else localStorage.removeItem('search-me'); } catch {} },
   config: {}, solo: false, // solo: opened from the link of one search, so the others stay out of the way
   overview: [], caseId: null, data: null, cells: new Map(), manual: new Set(), weather: null,
-  view: 'info', open: false, channel: 'all', full: false, online: true, stale: false, lost: false, heard: false, busy: () => false, query: '', crew: 'ground',
+  view: 'info', open: false, channel: 'all', full: false, online: true, stale: false, lost: false, heard: false, busy: () => false, query: '', crew: 'ground', more: new Set(), // more: the long lists that were opened
   layers: {}, // what the map shows now, see layers.js
 };
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -128,7 +128,10 @@ export const matches = (o, query) => {
   const text = `${o.text} ${who(o.name)}`, kind = HELP.find((h) => h.label === query);
   return kind ? mentions(text, kind.words) : fold(query).split(/[\s,]+/).every((w) => fold(text).includes(w));
 };
-export const helpIcon = (o) => { const kinds = HELP.filter((h) => matches(o, h.label)), q = fold(S.query); return (kinds.find((h) => q && (h.label === S.query || h.words.some((w) => fold(w).startsWith(q) || q.startsWith(fold(w))))) ?? kinds[0])?.icon ?? 'heart-handshake'; };
+// What somebody who offered help is doing: free, asked, moving (on the way), or phone: can only be called. A finished or refused request leaves them free for the next one.
+export const jobOf = (o) => (o.ready || o.guest ? { sent: 'asked', accepted: 'moving' }[o.order?.status] ?? 'free' : 'phone');
+export const JOB_ICON = { free: 'user-round', asked: 'hourglass', moving: 'navigation', phone: 'phone' };
+export const needIcon = (n) => kindOf(n.kind)?.icon ?? 'map-pin';
 export const PIN_STATUS = { open: t('To be checked'), verified: t('Confirmed'), rejected: t('Ruled out'), done: t('Settled') };
 
 // Anonymous helpers arrive from the server as "Anonymous 1234".
