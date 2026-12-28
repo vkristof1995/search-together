@@ -47,7 +47,7 @@ map.on('style.load', () => {
   map.addLayer({ id: 'zone-l', type: 'symbol', source: 'zones', filter: ['==', ['geometry-type'], 'Point'], layout: { 'text-anchor': 'bottom', 'text-offset': [0, -0.4], 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-max-width': 9 }, paint: { 'text-color': tone, 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 } });
   // Who is on the way where; dashed until they have accepted.
   const way = dark ? '#5eb0ff' : COLORS.go[0];
-  map.addLayer({ id: 'path', type: 'line', source: 'path', paint: { 'line-color': way, 'line-width': 2 }, layout: { 'line-join': 'round', 'line-cap': 'round' } });
+  map.addLayer({ id: 'route', type: 'line', source: 'path', paint: { 'line-color': way, 'line-width': 2 }, layout: { 'line-join': 'round', 'line-cap': 'round' } });
   map.addLayer({ id: 'order-asked', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'sent']], paint: { 'line-color': way, 'line-width': 3, 'line-dasharray': [1.5, 1.5] } });
   map.addLayer({ id: 'order-way', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'accepted']], paint: { 'line-color': way, 'line-width': 4 } });
   map.addLayer({ id: 'order-goal', type: 'circle', source: 'orders', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 8, 'circle-color': '#ffffff', 'circle-stroke-color': ['match', ['get', 'status'], 'accepted', way, COLORS.asked[dark ? 1 : 0]], 'circle-stroke-width': 5 } });
@@ -310,7 +310,7 @@ export function drawArea(kind, onChange) {
       }
     }
     setShape('draft', pts.length > 1 ? [polygon(pts)] : []);
-    onChange({ pts, km2: pts.length > 2 ? polygonKm2(pts) : 0, w, h, r });
+    onChange({ pts, km2: kind === 'rect' ? (w * h) / 1e6 : kind === 'circle' ? (Math.PI * r * r) / 1e6 : pts.length > 2 ? polygonKm2(pts) : 0, w, h, r });
   };
   const begin = (next) => {
     // A rectangle and a circle become each other where they are. Corners always start from nothing.

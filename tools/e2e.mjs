@@ -33,7 +33,7 @@ async function open(opts, url, cookie) {
   const page = await ctx.newPage();
   page.setDefaultTimeout(10_000);
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_FAILED|Failed to load resource|Failed to fetch|AJAXError|Fetch API cannot load|respondWith received an error: TypeError: Load failed|NetworkError|Cross-Origin Request Blocked|can’t establish a connection/.test(m.text())) errors.push(m.text()); });
+  page.on('console', (m) => { if (/already exists on this map/.test(m.text()) || m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_FAILED|Failed to load resource|Failed to fetch|AJAXError|Fetch API cannot load|respondWith received an error: TypeError: Load failed|NetworkError|Cross-Origin Request Blocked|can’t establish a connection/.test(m.text())) errors.push(m.text()); });
   await page.goto(base + url);
   return page;
 }
