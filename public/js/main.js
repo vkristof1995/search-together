@@ -102,7 +102,7 @@ const drawHelpers = () => M.drawOffers(showOffer, sendTo);
 M.onNeed(showNeed);
 
 // ---- data ----
-let es = null, lastPing = 0;
+let es = null, lastPing = 0, failed = false;
 async function loadOverview() {
   if (S.solo) return;
   const [list, config] = await Promise.all([api('GET', '/api/overview', undefined, S.lost).catch(() => null), api('GET', '/api/config').catch(() => S.config)]);
@@ -143,7 +143,11 @@ async function loadCase(now) {
   }
 }
 // The search may have been deleted in the meantime.
-const reload = () => loadCase(true).then(() => { if (!S.fitted && S.data) { S.fitted = true; M.fitCase(); } }).catch(async (e) => { if (e.code === 404) { toast(e.message, true); await openCase(null); } else { S.stale = true; draw(); } });
+const reload = () => loadCase(true).then(() => { if (!S.fitted && S.data) { S.fitted = true; M.fitCase(); } }).catch(async (e) => { if (e.code === 404) { toast(e.message, true); await openCase(null); } else { S.stale = true; draw(); } })
+  .then(() => { if (es?.readyState !== EventSource.OPEN) setOnline(!S.stale); }); // only an ordinary request tells whether the server can be reached
+// Some networks cut or block the live stream while everything else works. Then it is asked for now and then.
+let asking = null;
+const askInstead = (ms) => { asking ??= setTimeout(async () => { asking = null; if (!S.caseId || es?.readyState === EventSource.OPEN) return; await reload(); askInstead(20_000 + Math.random() * 10_000); }, ms); };
 // After an outage thousands of phones come back at once, so each waits a little longer every time, and none at the same moment.
 let tries = 0, nextTry = 0;
 const pause = () => Math.min(30_000, 4000 * 2 ** tries) * (0.5 + Math.random() / 2);
@@ -182,8 +186,8 @@ function connect() {
     if (!held || name === 'ping' || name === 'pins') run(); // a call for help is shown at once
   });
   let first = true;
-  src.onopen = () => { setOnline(true); if (!first) reload(); first = false; };
-  src.onerror = () => { setOnline(false); if (src.readyState === EventSource.CLOSED) setTimeout(() => { if (es === src) reconnect(); }, pause()); };
+  src.onopen = () => { clearTimeout(asking); asking = null; setOnline(true); if (!first || failed) reload(); first = failed = false; };
+  src.onerror = () => { failed = true; askInstead(pause()); if (src.readyState === EventSource.CLOSED) setTimeout(() => { if (es === src) connect(); }, 2 * pause()); };
   on('ping', () => { lastPing = Date.now(); setOnline(true); });
   on('cells', M.addMoved);
   on('moved', ({ t: at, set, gone, origin, at: list }) => {
@@ -240,7 +244,7 @@ function readTalk() {
   if (at && !document.hidden && at > (S.data.read[id] ?? 0)) { S.data.read[id] = at; api('POST', `${url()}/read`, { with: id, t: at }).then(() => freshInbox(0)).catch(() => {}); }
 }
 const reconnect = () => { if (!S.caseId) return; connect(); reload(); freshInbox(1000); };
-setInterval(() => { if (S.caseId && Date.now() - lastPing > 40_000) { setOnline(false); reconnect(); } }, 10_000);
+setInterval(() => { if (S.caseId && Date.now() - lastPing > 40_000) reconnect(); }, 10_000);
 setInterval(() => { if (document.hidden) return; if (S.caseId) draw(); else { loadOverview(); freshInbox(0); } }, 30_000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastPing > 20_000) reconnect(); });
 addEventListener('offline', () => setOnline(false));
