@@ -1,6 +1,7 @@
 package app
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.*
 import android.view.GestureDetector
 import android.view.Gravity
@@ -15,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -159,7 +161,10 @@ private class Held(val id: String, val at: LatLng)
     SideEffect { aim?.at = { map?.cameraPosition?.target } }
 
     val name = if (satellite) "map-photo" else if (isSystemInDarkTheme()) "map-dark" else "map-light"
-    LaunchedEffect(map, name) { style = null; map?.setStyle(Style.Builder().fromUri("asset://$name.json")) { layers(it, context); style = it } }
+    // A photo from above is dark by day too, so what is drawn on it has the colours of the night.
+    val night = LocalConfiguration.current.let { now -> remember(context, now) { context.createConfigurationContext(Configuration(now).apply { uiMode = uiMode and Configuration.UI_MODE_NIGHT_MASK.inv() or Configuration.UI_MODE_NIGHT_YES }) } }
+    val shades = if (satellite) night else context
+    LaunchedEffect(map, name) { style = null; map?.setStyle(Style.Builder().fromUri("asset://$name.json")) { layers(it, shades); style = it } }
     LaunchedEffect(map, bottom) {
         val m = map ?: return@LaunchedEffect
         val edge = with(density) { 12.dp.roundToPx() }
@@ -174,11 +179,14 @@ private class Held(val id: String, val at: LatLng)
         if (focus == null || focus === shown) return@LaunchedEffect
         shown = focus
         val edge = with(density) { 56.dp.roundToPx() }
-        if (focus.at.size > 1) m.animateCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(focus.at).build(), edge))
+        // Into the part that the sheet leaves free, which also stays the middle for everything that follows.
+        if (focus.at.size > 1) m.getCameraForLatLngBounds(LatLngBounds.Builder().includes(focus.at).build(), intArrayOf(edge, edge, edge, edge + bottom))?.let {
+            m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(it).zoom(min(it.zoom, 17.0)).padding(0.0, 0.0, 0.0, bottom.toDouble()).build()))
+        }
         else focus.at.firstOrNull()?.let { m.animateCamera(CameraUpdateFactory.newLatLngZoom(it, max(16.0, m.cameraPosition.zoom))) }
     }
     var jumped by remember { mutableIntStateOf(follow) }
-    LaunchedEffect(follow) {
+    LaunchedEffect(map, follow) {
         val m = map ?: return@LaunchedEffect
         if (follow != jumped && me != null) m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(me.lat, me.lng), max(16.0, m.cameraPosition.zoom)))
         jumped = follow
@@ -230,7 +238,7 @@ private class Held(val id: String, val at: LatLng)
         val at = part ?: map?.let { partOf(it, density.density) } ?: return@LaunchedEffect
         val since = System.currentTimeMillis() - 86_400_000.0
         val cells = when { live == null || !layers.heat -> emptyMap(); layers.recent -> live.cells.filter { (live.walked[it.key] ?: 0.0) >= since }; else -> live.cells }
-        val heat = withContext(Dispatchers.Default) { heat(cells, at, listOf(R.color.heat1, R.color.heat2, R.color.heat3, R.color.heat4).map(context::getColor)) }
+        val heat = withContext(Dispatchers.Default) { heat(cells, at, listOf(R.color.heat1, R.color.heat2, R.color.heat3, R.color.heat4).map(shades::getColor)) }
         if (!s.isFullyLoaded) return@LaunchedEffect
         s.removeLayer("heat"); s.removeSource("heat")
         if (heat != null) {
@@ -248,7 +256,7 @@ private fun layers(s: Style, context: Context) {
     below(FillLayer("ground-fill", "grounds").withProperties(fillColor(shade(R.color.ground)), fillOpacity(0.32f)).withFilter(eq(get("status"), literal("verified"))))
     below(LineLayer("ground-line", "grounds").withProperties(lineColor(shade(R.color.ground)), lineWidth(2f), lineDasharray(arrayOf(2f, 2f))))
     below(LineLayer("area-line", "areas").withProperties(
-        lineColor(switchCase(eq(get("status"), literal("done")), color(shade(R.color.live)), eq(get("status"), literal("taken")), color(shade(R.color.go)), color(shade(R.color.ink)))), lineWidth(2.5f)))
+        lineColor(switchCase(eq(get("status"), literal("done")), color(shade(R.color.live)), eq(get("status"), literal("taken")), color(shade(R.color.blue)), color(shade(R.color.ink)))), lineWidth(2.5f)))
     below(LineLayer("ring", "rings").withProperties(lineColor(shade(R.color.ink)), lineOpacity(0.5f), lineWidth(1.5f)))
     fun label(id: String, source: String, field: String, size: Float) = SymbolLayer(id, source).withProperties(textField(get(field)), textFont(arrayOf("Noto Sans Bold")), textSize(size), textColor(shade(R.color.ink)), textHaloColor(shade(R.color.solid)), textHaloWidth(2f))
     s.addLayer(label("ring-label", "rings", "label", 13f).withFilter(has("label")))

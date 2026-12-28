@@ -632,6 +632,9 @@ class Model(private val app: Application) {
         }
         for (e in withContext(Dispatchers.IO) { outbox.flush(server, who) }) toast = t("A saved report could not be sent: {error}", "error" to t(e))
         noticed()
+        // The search was loaded before this walk had a number, and nobody is somebody else on their own map.
+        val own = walks.current?.sid; val l = live
+        if (own != null && l != null && walk?.caseId == l.info.id && own !in l.mine) live = l.copy(mine = l.mine + own)
         val (w, u) = withContext(Dispatchers.IO) { walks.waiting(who) to outbox.count(who) }
         waiting = w; unsent = u
         left = withContext(Dispatchers.IO) { walks.left(who) || outbox.left(who) }

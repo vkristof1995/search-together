@@ -265,18 +265,17 @@ function drawAlert() {
 let placing = null;
 function place(text, from) {
   placing?.done(null);
-  if (from) M.jumpTo(from.lat, from.lng, 16);
   document.body.classList.add('placing');
   $('#placing').hidden = false; $('#cross').hidden = false;
+  if (from) M.jumpTo(from.lat, from.lng, 16, cross());
   put('#placing', html`<p>${text}</p><div><button class="btn" data-act="place-no">${t('Cancel')}</button><button class="btn solid" data-act="place-ok">${t('Here')}</button></div>`);
   return new Promise((ok) => {
     placing = { done: (v) => { placing = null; document.body.classList.remove('placing'); $('#placing').hidden = true; $('#cross').hidden = true; ok(v); } };
   });
 }
-const crossPos = () => {
-  const r = $('#cross').getBoundingClientRect();
-  return M.atPixel(r.x + r.width / 2, r.y + r.height / 2);
-};
+// It stands a little above the middle of the map, where the thumb does not cover it.
+const cross = () => { const r = $('#cross').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+const crossPos = () => { const { x, y } = cross(); return M.atPixel(x, y); };
 async function outline(save) {
   S.open = false; draw();
   const tool = M.drawArea((n) => put('#placing', html`<p>${n < 3 ? t('Tap the corners of the area on the map.') : t('{n} corners. Save when the outline is complete.', { n })}</p><div><button class="btn" data-act="place-no">${t('Cancel')}</button><button class="btn" data-act="area-undo" aria-label="${t('Undo')}">${icon('undo-2')}</button><button class="btn solid" data-act="place-ok" ${n < 3 ? html`disabled` : ''}>${t('Done')}</button></div>`));
@@ -314,6 +313,8 @@ const needAccount = async (why) => { if (S.me?.email || S.me?.admin) return need
 const busy = () => { if (!track.on && !waiting() && !outbox.count) return false; toast(t('Finish your search and wait until it is uploaded.'), true); return true; };
 const leave = async () => { S.me = null; await caches.delete(`search-together ${new URL(ROOT).pathname} data-1`).catch(() => {}); location.href = S.solo && S.caseId ? `${ROOT}s/${S.caseId}` : ROOT; };
 const afterMe = () => { flush(); flushOutbox(); put('#composer', ''); if (S.caseId) reconnect(); draw(); loadOverview(); };
+// Whether the browser tells the position without asking first.
+const mayLocate = async () => !gpsProblem() && !!await navigator.permissions?.query({ name: 'geolocation' }).then((p) => p.state === 'granted', () => false);
 const here = async (quick) => { if (track.pos) return track.pos; if (gpsProblem() === 'insecure') { D.insecure(); return null; } return locate(quick); };
 const sendPin = async (body, file, cid = S.caseId) => {
   if (await send(`/api/cases/${cid}/pins`, body, file)) toast(t('Sent, thank you'));
@@ -459,8 +460,12 @@ const ACT = {
   async report() {
     if (!await needMe(t('Join with your name or anonymously to report.'))) return;
     S.open = false; draw();
-    const pos = await place(t('Drag the map to the exact place.'), track.pos);
-    const r = pos && await D.report();
+    const asked = place(t('Drag the map to the exact place.'), track.pos), mine = placing;
+    // Most people report where they stand. Not over a place they are looking at closely, and without a question for permission.
+    let moved = !!track.pos || M.map.getZoom() >= 15;
+    M.map.once('movestart', () => { moved = true; });
+    if (!moved && await mayLocate()) locate(true).then((p) => { if (!moved && placing === mine && p.acc <= 100) M.jumpTo(p.lat, p.lng, 16, cross()); }, () => {});
+    const pos = await asked, r = pos && await D.report();
     if (r) await sendPin({ ...r.body, ...pos }, r.file);
   },
   photo: (id) => D.photo(id),
@@ -523,7 +528,7 @@ async function urgent(type) {
   // Finding the position can take 20 seconds, so it starts while they are still typing, unless the browser would ask for permission over the 112 button.
   // Someone may have walked on for an hour with the screen off since the last position.
   const known = track.pos, exact = known && Date.now() - known.t < 120_000 && known.acc <= 100;
-  const allowed = !exact && !gpsProblem() && await navigator.permissions?.query({ name: 'geolocation' }).then((p) => p.state === 'granted', () => false);
+  const allowed = !exact && await mayLocate();
   const cid = track.on?.caseId ?? S.caseId; // whoever is out searching needs their own team, whatever they are looking at
   const early = allowed ? locate(true).catch(() => null) : null;
   const r = await D.urgent(type);
