@@ -306,14 +306,16 @@ struct Search: View {
                 }.buttonStyle(.plain).allowsHitTesting(!wide).accessibilityHint(wide ? "" : t("Details"))
             }
             gpsWarning
-            DutyCard(live: live) { show([$0]) }
+            DutyCard(live: live, goTo: { show([$0]) }, search: { sheet = .start })
+            // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
+            let job = model.walk == nil ? live.duty?.job : nil
             if let walk = model.walk { recording(walk) }
-            else if live.info.status == "active" {
+            else if live.info.status == "active", job != .asked, job != .moving {
                 Button { if !model.joined { model.asking = .join } else if live.can.ground { sheet = .start } else { ask() } } label: {
                     Text(live.role == "pending" ? t("Waiting for approval") : live.can.ground ? t("Start searching") : t("Ask to join")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(live.role == "pending")
             }
-            if live.info.status == "active" {
+            if live.info.status == "active", job != .asked {
                 HStack(alignment: .top) {
                     action("plus", t("Report"), nil, .report)
                     if !(chat && roomy) { action("bubble.left", t("Chat"), nil, .chat) }

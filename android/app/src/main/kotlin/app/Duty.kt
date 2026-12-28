@@ -57,7 +57,10 @@ private fun doing(o: Help): String {
     Card(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), CardDefaults.cardColors(if (asked) c.tertiaryContainer else c.primaryContainer)) {
         Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
             Column {
-                Text(t(if (asked) "The team needs you" else "On your way") + " · " + km(Geo.distance(here?.lat ?: o.lat, here?.lng ?: o.lng, g.lat, g.lng)), style = MaterialTheme.typography.labelLarge)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(t(if (asked) "The team needs you" else "On your way") + " · " + km(Geo.distance(here?.lat ?: o.lat, here?.lng ?: o.lng, g.lat, g.lng)), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                    TextButton({ desk.look(LatLng(g.lat, g.lng)) }) { Text(t("On map")) }
+                }
                 Text(g.text, style = MaterialTheme.typography.titleLarge)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -65,9 +68,10 @@ private fun doing(o: Help): String {
                 if (asked) { Button({ answer("accepted") }, big, !busy) { Text(t("I’m going")) }; OutlinedButton({ answer("declined") }, big, !busy) { Text(t("I can’t")) } }
                 else { Button({ go(web("geo:${g.lat},${g.lng}?q=${g.lat},${g.lng}")) }, big) { Text(t("Directions")) }; OutlinedButton({ answer("done") }, big, !busy) { Text(t("Done")) } }
             }
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                TextButton({ desk.look(LatLng(g.lat, g.lng)) }) { Text(t("On map")) }
-                if (!asked) TextButton({ giving = true }) { Text(t("I can’t go after all")) }
+            if (!asked) Row(Modifier.fillMaxWidth()) {
+                if (model.walk == null && live.can.ground) TextButton({ desk.open("start") }) { Text(t("Search")) }
+                Spacer(Modifier.weight(1f))
+                TextButton({ giving = true }) { Text(t("I can’t go after all")) }
             }
         }
     }

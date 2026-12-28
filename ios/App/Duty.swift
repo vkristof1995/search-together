@@ -22,7 +22,7 @@ func doing(_ o: Help) -> String {
 /// For the helper, always in sight: that the team sees them, how to stop it, and where they are needed.
 struct DutyCard: View {
     @Environment(Model.self) private var model
-    let live: Live, goTo: (CLLocationCoordinate2D) -> Void
+    let live: Live, goTo: (CLLocationCoordinate2D) -> Void, search: () -> Void
     @State private var giving = false
     @State private var busy = false
     var body: some View {
@@ -35,7 +35,11 @@ struct DutyCard: View {
         let here = model.position, away = km(Geo.distance(here?.lat ?? o.lat, here?.lng ?? o.lng, g.lat, g.lng)), asked = o.job == .asked
         return VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(asked ? t("The team needs you") : t("On your way")) · \(away)").font(.subheadline.weight(.semibold)).foregroundStyle(asked ? Color(.asked) : Color(.blue))
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(asked ? t("The team needs you") : t("On your way")) · \(away)").font(.subheadline.weight(.semibold)).foregroundStyle(asked ? Color(.asked) : Color(.blue))
+                    Spacer(minLength: 8)
+                    Button { goTo(.init(latitude: g.lat, longitude: g.lng)) } label: { Text(t("On map")).font(.subheadline).padding(.vertical, 12).contentShape(.rect) }.buttonStyle(.borderless).fixedSize().padding(.vertical, -12)
+                }
                 Text(g.text).font(.title3.bold()).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
@@ -47,11 +51,13 @@ struct DutyCard: View {
                     Button { answer(g, "done") } label: { label(t("Done")) }.buttonStyle(.bordered)
                 }
             }.buttonBorderShape(.capsule).disabled(busy)
-            HStack {
-                Button(t("On map")) { goTo(.init(latitude: g.lat, longitude: g.lng)) }
-                Spacer()
-                if !asked { Button(t("I can’t go after all")) { giving = true } }
-            }.font(.subheadline).buttonStyle(.borderless).frame(minHeight: 32)
+            if !asked {
+                HStack {
+                    if model.walk == nil, live.can.ground { Button(t("Search"), action: search) }
+                    Spacer()
+                    Button(t("I can’t go after all")) { giving = true }
+                }.font(.subheadline).buttonStyle(.borderless).frame(minHeight: 32)
+            }
         }
         .confirmationDialog(t("I can’t go after all"), isPresented: $giving, titleVisibility: .visible) {
             Button(t("I can’t"), role: .destructive) { answer(g, "declined") }

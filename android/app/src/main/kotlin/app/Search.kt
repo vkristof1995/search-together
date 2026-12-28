@@ -373,12 +373,14 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         }
         DutyCard(live, desk)
         val walk = model.walk
+        // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
+        val job = if (walk == null) live.duty?.job else null
         if (walk != null) Recording(walk)
-        else if (active) {
+        else if (active && job != Help.Job.ASKED && job != Help.Job.MOVING) {
             val ground = live.can.ground || !model.joined; val pending = live.role == "pending"
             Big(t(if (pending) "Waiting for approval" else if (ground) "Start searching" else "Ask to join"), !pending) { if (ground) open("start") else model.launch { askToJoin() } }
         }
-        if (active) Row(Modifier.fillMaxWidth()) {
+        if (active && job != Help.Job.ASKED) Row(Modifier.fillMaxWidth()) {
             val c = MaterialTheme.colorScheme
             Action(Icons.Default.AddLocationAlt, t("Report"), c.secondaryContainer, c.onSecondaryContainer) { open("report") }
             if (chat) Action(Icons.AutoMirrored.Filled.Chat, t("Chat"), c.secondaryContainer, c.onSecondaryContainer) { open("chat") }
