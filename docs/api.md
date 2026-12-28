@@ -143,6 +143,8 @@ The person must see plainly that the team can see them, and be able to turn it o
 
 `GET /api/cases/:id/follow` → `{ topics: [{ id, on }] }`, `POST` with `{ topics: [ids] }` chooses. Only the topics somebody may choose are listed; hide the ones the client does not know. The topics and the usual choice for each role are in `server/notify.mjs`.
 
+Whoever has said yes to a request, or has taken an area or a task, gets no push about `tasks`, `progress`, `reports` and `chat` until they are done. The messages wait in the chat, the rest in the notification centre.
+
 A notification carries `url` (`/s/:id`): open that search when it is tapped. If it is about something, the url is `/s/:id?about=kind.id`; show that thing then. Kinds: `need`, `offer`, `pin`, `area`, `task`, `zone`, `ground`, `walk` (a session), `join` (a user), `notice`, `chat`, `team_chat`. New ones may come: ignore what you do not know. Android uses two channels, `urgent` and `news`; the app creates them.
 
 A request can be answered from the notification, without opening the app: `PATCH /api/cases/:case/orders/:order` with the chosen status. If that fails, open the search. The notification names its buttons with `category`: `accepted-declined` ("I’m going", "I can’t") or, for "Are you still on it?", `accepted-done` ("Still on it", "Done"). Whoever accepts there although somebody else was faster gets 409 and a new notification that asks whether to go too, with `also-declined` ("I’m going too", "I can’t"): on 409 do nothing else.

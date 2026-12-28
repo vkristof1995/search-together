@@ -7,6 +7,8 @@ import { caseView, seesNeeds } from './privacy.mjs';
 // can: the right somebody needs (see privacy.mjs). usual: on unless switched off. offered: who may choose it at all.
 // Relatives may follow everything, but are not told about a find or the end of the search unless they ask for it:
 // that news should come from a person.
+// Whoever has taken something on is not disturbed with these. They find messages in the chat, and the rest behind the bell.
+const CAN_WAIT = new Set(['tasks', 'progress', 'reports', 'chat']);
 export const TOPICS = {
   notice: { usual: ['volunteer', 'family', 'staff'] },
   mine: { usual: ['volunteer', 'family', 'staff'] },
@@ -35,6 +37,8 @@ export function createNotifier({ db, pusher, now, canSee, roleOf, arrived = () =
   // An announcement can give the place away, like in caseView. The other texts are ours.
   const tells = (m, can) => can.place || m.topic !== 'notice' || m.text !== '{text}';
   // The main admins answer for every search on the site, so what is for the team reaches them also where they have done nothing yet.
+  const busy = (cid, uid) => !!db.get(`SELECT 1 FROM orders o JOIN needs n ON n.id=o.need_id WHERE o.case_id=:c AND o.user_id=:u AND o.status='accepted' AND n.status<>'done'
+    UNION ALL SELECT 1 FROM areas WHERE case_id=:c AND user_id=:u AND status='taken' UNION ALL SELECT 1 FROM tasks WHERE case_id=:c AND user_id=:u AND status='taken'`, { c: cid, u: uid });
   const chosen = (role, row) => (row.topics !== null && row.topics !== undefined ? row.topics.split(',') : row.involved ? usual(role) : row.main ? ['team'] : []);
 
   // Everybody who has done something in this search, belongs to it or chose what to hear about, and the main admins.
@@ -147,7 +151,7 @@ export function createNotifier({ db, pusher, now, canSee, roleOf, arrived = () =
         return !!s && (m.near === true || distance(s, m.near) < NEAR);
       }).map((r) => r.id);
       keep(c, users, m);
-      return deliver(users, message(c, m));
+      return deliver(CAN_WAIT.has(m.topic) && !m.urgent && !m.to ? users.filter((id) => !busy(c.id, id)) : users, message(c, m));
     },
     notices,
     // Main admins hear of new searches; people who asked for it hear when somebody goes missing near them.

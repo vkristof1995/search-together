@@ -1145,6 +1145,24 @@ test('a request can be about an area; its middle is where people are asked to go
   assert.equal((await w.state(await w.need({ text: 'Creek' }))).polygon, undefined);
 });
 
+test('whoever is on their way is not disturbed with what can wait', async (t) => {
+  const w = await dispatchWorld(t), ann = await w.offer('Ann', east(500));
+  await w.invite(ann, 'family'); // they may hear of confirmed reports too
+  await ann.ok('POST', `${w.url}/follow`, { topics: ['chat', 'notice', 'mine', 'reports'] });
+  const chat = async (text) => { await w.news(); await w.anna.ok('POST', `${w.url}/messages`, { text }); return JSON.stringify(await w.news()); };
+  assert.match(await chat('first'), /first/);
+  await w.need(); await w.say(ann, 'accepted');
+  assert.doesNotMatch(await chat('second'), /second/);
+  assert.match(JSON.stringify((await ann.ok('GET', w.url)).messages), /second/, 'it waits in the chat');
+  await w.news(); await w.anna.ok('POST', `${w.url}/pins`, { type: 'clue', text: 'Scarf', ...HOME });
+  assert.doesNotMatch(JSON.stringify(await w.news()), /confirmed report/);
+  assert.match(JSON.stringify(await ann.ok('GET', '/api/me/notices')), /confirmed report/, 'and the rest behind the bell');
+  await w.news(); await w.anna.ok('PATCH', w.url, { notice: 'Come back, storm' });
+  assert.match(JSON.stringify(await w.news()), /storm/, 'what matters still comes');
+  await w.say(ann, 'done');
+  assert.match(await chat('third'), /third/);
+});
+
 test('when no volunteer is left, others with notifications on are asked too', async (t) => {
   const w = await dispatchWorld(t), ready = await w.offer('ready', east(20_000));
   const helper = async (name, topics) => { const c = await w.person(name), s = await w.start(c); await c.walk(s.id, east(15_000), 30); // too far to be told at once
