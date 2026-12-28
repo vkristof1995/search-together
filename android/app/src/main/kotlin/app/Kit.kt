@@ -219,8 +219,9 @@ fun web(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
 fun shared(text: String): Intent = Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null)
 fun texting(number: String) = Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null))
 /** Two buttons at the end of a person's row: a message, in the app or as SMS, and a call. */
-@Composable fun Call(number: String?, with: String? = null) {
-    val go = starter(); val model = LocalModel.current; val phone = number?.ifBlank { null }; var menu by remember { mutableStateOf(false) }
+@Composable fun Call(number: String?, person: String? = null) {
+    val go = starter(); val model = LocalModel.current; val with = person?.takeIf { it != model.me?.id }; // nobody writes to themselves
+    val phone = number?.ifBlank { null }; var menu by remember { mutableStateOf(false) }
     if (phone != null || with != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Box {
             FilledTonalIconButton({ if (phone != null && with != null) menu = true else if (with != null) model.wish = Model.Wish.Talk(with) else go(texting(phone!!)) }) { Icon(Icons.AutoMirrored.Filled.Message, t(if (with == null) "Text message" else "Message")) }

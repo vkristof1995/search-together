@@ -20,7 +20,7 @@ struct Reach: View {
     var body: some View {
         let phone = phone.flatMap { $0.contains(where: \.isNumber) ? $0 : nil }, sms = phone.flatMap { open($0, "sms") }
         HStack(spacing: 8) {
-            if with != nil {
+            if with != nil, with != model.me?.id { // nobody writes to themselves
                 if let sms {
                     Menu {
                         Button(t("Message in the app"), systemImage: "bubble.left.and.bubble.right") { writing = true }

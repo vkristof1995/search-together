@@ -140,7 +140,7 @@ import SwiftUI
     /// An answer to a request in the centre.
     func reply(_ n: Notice, _ status: String) async {
         guard let id = n.case, let order = n.order else { return }
-        if let news = await answer(case: id, order: order, status) { toast = news.text }
+        if let news = await answer(case: id, order: order, status == "accepted" && n.others ?? 0 > 0 ? "also" : status) { toast = news.text }
         await readNotices()
     }
     /// Asked once, right after the first start. Who says yes is signed up as soon as there is a profile.
@@ -304,7 +304,8 @@ import SwiftUI
                     if name == "alert" { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
                     try live?.apply(name, data)
                     if ["offers", "needs", "case"].contains(name) { await followDuty() }
-                    if ["notice", "direct", "read"].contains(name) { Task { await readNotices() } }
+                    if ["direct", "read"].contains(name) { Task { await readNotices() } }
+                    if name == "notice" { Task { try? await Task.sleep(for: .seconds(.random(in: 0...3))); await readNotices() } } // everybody gets it in the same moment
                 }
             } catch let e as APIError where e.code == 404 {
                 if walk?.caseId == id { try? await walks.finish(); stopped() } // no search, nothing to record for
@@ -329,6 +330,7 @@ import SwiftUI
     /// Something an organiser does to the open search. The change comes back through the event stream.
     @discardableResult func act(_ method: String, _ path: String, _ body: [String: any Sendable] = [:]) async -> Bool {
         guard let caseId else { return false }
+        Telemetry.used("team_" + (path.split(separator: "/").first ?? "details"))
         return await attempt { try await server.post("/api/cases/\(caseId)/\(path)", body, method: method) }
     }
     func change(_ kind: String, _ id: String, _ status: String) async {
@@ -338,6 +340,7 @@ import SwiftUI
     /// Reports, messages and offers. They are on disk when this returns, with or without signal.
     func send(_ kind: String, _ body: [String: any Sendable], photo: Data? = nil, in other: String? = nil) async {
         guard let id = other ?? caseId else { return }
+        Telemetry.used("send_" + kind)
         do { try await outbox.add("/api/cases/\(id)/\(kind)", body, photo: photo) } catch { say(error); return }
         await sync()
         guard unsent > 0 else { return }
@@ -357,6 +360,7 @@ import SwiftUI
         await sync()
     }
     func finish() async {
+        Telemetry.used("walk")
         try? await walks.finish()
         stopped()
         await sync()

@@ -29,7 +29,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 
 class App : Application() {
     lateinit var model: Model
-    override fun onCreate() { super.onCreate(); loadTexts(this); Push.channels(this); model = Model(this) }
+    override fun onCreate() { super.onCreate(); loadTexts(this); Telemetry.start(this); Push.channels(this); model = Model(this) }
 }
 
 /** The sign-in survives a restart. There is only one server, so cookies always belong to that address. */
@@ -186,7 +186,7 @@ class Model(private val app: Application) {
     suspend fun write(text: String, with: String?, case: String? = null) = send("direct", case = case) { put("text", text); if (with != null) put("with", with) }
     /** An answer to a request in the centre. */
     suspend fun reply(n: Notice, status: String) {
-        val news = answer(n.case ?: return, n.order ?: return, status)
+        val news = answer(n.case ?: return, n.order ?: return, if (status == "accepted" && n.others > 0) "also" else status)
         if (news != null) toast = news.second
         readNotices()
     }
@@ -331,7 +331,8 @@ class Model(private val app: Application) {
                     if (name == "alert") alerts++
                     live = live?.apply(name, data)
                     if (name == "offers" || name == "needs" || name == "case") followDuty()
-                    if (name == "notice" || name == "direct" || name == "read") launch { readNotices() }
+                    if (name == "direct" || name == "read") launch { readNotices() }
+                    if (name == "notice") launch { delay(Random.nextLong(3000)); readNotices() } // everybody gets it in the same moment
                 }
             } catch (e: CancellationException) { throw e }
             // a search that is gone takes its walk with it
@@ -346,6 +347,7 @@ class Model(private val app: Application) {
     /** Something an organiser does to the open search. The change comes back through the event stream. */
     suspend fun act(method: String, path: String, body: JsonObjectBuilder.() -> Unit = {}): Boolean {
         val id = caseId ?: return false
+        Telemetry.used("team_" + path.substringBefore('/').ifEmpty { "details" })
         return attempt { server.post("/api/cases/$id" + if (path.isEmpty()) "" else "/$path", method, body) }
     }
     suspend fun change(kind: String, id: String, status: String) {
@@ -355,6 +357,7 @@ class Model(private val app: Application) {
     /** Reports, messages and offers. They are on disk when this returns, with or without signal. */
     suspend fun send(kind: String, photo: ByteArray? = null, case: String? = null, body: JsonObjectBuilder.() -> Unit) {
         val id = case ?: caseId ?: return
+        Telemetry.used("send_$kind")
         if (!attempt { withContext(Dispatchers.IO) { outbox.add("/api/cases/$id/$kind", buildJsonObject(body), photo) } }) return
         launch { 
             sync(); if (unsent == 0) return@launch
@@ -374,6 +377,7 @@ class Model(private val app: Application) {
         sync()
     }
     suspend fun finish() {
+        Telemetry.used("walk")
         attempt { withContext(Dispatchers.IO) { walks.finish() } }
         stopped()
         sync()

@@ -114,6 +114,8 @@ public struct Talk: Decodable, Identifiable, Equatable, Sendable {
 public struct Notice: Decodable, Identifiable, Equatable, Sendable {
     public let id: String, `case`, case_name: String?, topic, title, text: String
     public let t: Double, read, urgent: Bool?, order, status, pin: String?
+    /// So many are going already.
+    public let others: Int?
 }
 /// What GET /api/me/notices answers.
 public struct Notices: Decodable, Equatable, Sendable {
