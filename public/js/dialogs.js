@@ -13,7 +13,9 @@ let current = null;
 export const closeDialog = (value = null) => { const c = current; current = null; if (el.open) el.close(); c?.(value); };
 // Dismissing the file picker also sends a cancel event, which must not close the form with everything typed in it.
 el.addEventListener('cancel', (e) => { if (e.target !== el) return; e.preventDefault(); closeDialog(); });
-el.addEventListener('mousedown', (e) => { if (e.target === el) closeDialog(); });
+// A tap beside the form must not throw away what was typed into it.
+const touched = () => [...el.querySelectorAll('input, textarea')].some((i) => (/radio|checkbox/.test(i.type) ? i.checked !== i.defaultChecked : i.value !== i.defaultValue));
+el.addEventListener('mousedown', (e) => { if (e.target === el && !touched()) closeDialog(); });
 addEventListener('popstate', () => closeDialog());
 
 // submit(data, form): if it throws, the dialog stays open and shows what went wrong.
@@ -57,8 +59,7 @@ export const confirmBox = (title, text, label, cls = 'solid', more = '') => dial
 const termsCheck = () => html`<label class="check terms"><input type="checkbox" name="terms"><span>${t('I am at least 16, I accept the [terms of use], and I have read the [privacy notice].').split(/\[|\]/).map((p, i) => (i % 2 ? html`<a href="${i === 1 ? 'terms' : 'privacy'}" target="_blank">${p}</a>` : p))}</span></label>`;
 const agreed = async (d) => {
   if (!d.terms) throw new Error(t('Accept the terms first'));
-  S.config.terms ??= (await api('GET', '/api/config')).terms;
-  return S.config.terms;
+  return (S.config.terms = (await api('GET', '/api/config')).terms); // they may have changed since the page was opened
 };
 export const terms = () => dialog(t('Terms and privacy'), html`<p>${t('Please read and accept them before you share anything.')}</p>${termsCheck()}${submitBtn(t('Continue'))}`,
   async (d) => { S.me = await api('POST', '/api/me/terms', { terms: await agreed(d) }); });
@@ -106,6 +107,7 @@ export async function account(mode = 'login', why = '') {
       await api('POST', '/api/forgot', { email: d.email });
       return { sent: true };
     }
+    if (d.mode !== 'register' && S.me && S.busy()) throw new Error(t('Finish your search and wait until it is uploaded.')); // it belongs to the profile used until now
     S.me = await api('POST', d.mode === 'register' ? '/api/register' : '/api/login', { name: d.name, email: d.email, password: d.password, ...(d.mode === 'register' && !S.me && { terms: await agreed(d) }) });
   });
   const form = $('form', el), sync = () => { form.elements.password.autocomplete = form.elements.mode.value === 'register' ? 'new-password' : 'current-password'; };
@@ -213,9 +215,10 @@ export function showLink(title, text, url) {
 }
 
 // ---- a search ----
+export const first112 = () => dialog(t('Call 112 first'), html`<p>${t('Don’t wait. This site supports the police search, it doesn’t replace it.')}</p><a class="btn big red" href="tel:112">${icon('phone')}<span>${t('Call 112')}</span></a>${submitBtn(t('Continue'), '')}`, () => true);
 const localTime = (at) => { const d = new Date(at - new Date(at).getTimezoneOffset() * 60_000); return d.toISOString().slice(0, 16); };
 export const caseForm = (c, pos) => dialog(c ? t('Edit details') : t('Someone is missing'), html`
-  ${c ? '' : html`<div class="banner red">${icon('phone')}<div><b>${t('Call 112 first')}</b><p>${t('Don’t wait. This site supports the police search, it doesn’t replace it.')}</p></div></div>`}
+  ${c ? '' : html`<a class="banner red" href="tel:112">${icon('phone')}<div><b>${t('Call 112 first')}</b><p>${t('Don’t wait. This site supports the police search, it doesn’t replace it.')}</p></div></a>`}
   <div class="named">${photoField(t('Picture'), c?.photo)}${field('name', t('Name'), { value: c?.name, max: 80, req: true })}</div>
   <div class="two-f">${field('age', t('Age'), { value: c?.age ?? '', type: 'number' })}${field('seen_at', t('Last seen'), { value: localTime(c?.seen_at ?? Date.now()), type: 'datetime-local', req: true })}</div>
   ${field('seen_place', t('Where were they last seen'), { value: c?.seen_place, ph: t('Town, street, landmark') })}
@@ -228,6 +231,10 @@ export const caseForm = (c, pos) => dialog(c ? t('Edit details') : t('Someone is
   if (!c && !d.ok) throw new Error(t('Tick the box to confirm you may start this search.'));
   const file = fileOf(d), body = { ...d, seen_at: new Date(d.seen_at).getTime(), ...pos };
   delete body.photo; delete body.ok;
+  if (c) { // only what was changed here, so that two people can edit at the same time
+    for (const [k, v] of Object.entries(body)) if (k === 'seen_at' ? d.seen_at === localTime(c.seen_at) : String(v) === String(c[k] ?? '')) delete body[k];
+    if (!file && !Object.keys(body).length) return true;
+  }
   if (file) body.photo = await uploadPhoto(file);
   return c ? api('PATCH', `/api/cases/${c.id}`, body) : api('POST', '/api/cases', body);
 });
@@ -248,7 +255,10 @@ export const report = () => dialog(t('What are you reporting?'), html`
   ${field('text', t('Description'), { max: 1500, rows: 3, req: true, ph: t('When, which way were they going, what were they wearing?') })}
   ${photoField(t('Add a photo'))}
   ${check('staff', t('Only visible to the team'), t('For sensitive details, such as someone’s home.'))}
-  ${submitBtn(t('Submit'))}`, async (d) => ({ body: { type: d.type, text: d.text, staff: !!d.staff }, file: fileOf(d) && await shrink(fileOf(d)) }));
+  ${submitBtn(t('Submit'))}`, async (d) => {
+  if (['sighting', 'clue', 'other'].includes(d.type) && !d.text.trim()) throw new Error(t('Missing field: {field}', { field: t('description') }));
+  return { body: { type: d.type, text: d.text, staff: !!d.staff }, file: fileOf(d) && await shrink(fileOf(d)) };
+});
 export const urgent = (type) => dialog(type === 'sos' ? t('Are you in trouble?') : t('Did you find them?'), html`
   <a class="btn big red" href="tel:112">${icon('phone')}<span>${t('Call 112')}</span></a>
   <p>${type === 'sos' ? t('Call 112 first. If you also report it here, other searchers can see where you are.') : t('Call 112 first and stay with them. Only the organisers see the exact place.')}</p>
@@ -267,6 +277,7 @@ export const layers = (change) => {
   $('form', el).onchange = (e) => change(e.target.name, e.target.type === 'checkbox' ? e.target.checked : e.target.value);
   return done;
 };
+const PHONE = /^[+\d][\d\s/()-]{5,}$/; // as on the server
 export function offerForm(old) {
   const done = dialog(old ? t('Your offer of help') : t('How can you help?'), html`
     <div class="chips">${HELP.map((h) => html`<button type="button" data-word="${h.label}">${icon(h.icon)}${h.label}</button>`)}</div>
@@ -277,6 +288,7 @@ export function offerForm(old) {
     ${old ? html`<button type="button" class="btn bad" data-act="offer-del" data-id="${old.id}">${t('Withdraw my offer')}</button>` : ''}`, (d) => {
     if (!d.text.trim()) throw new Error(t('Write down how you can help.'));
     if (!d.phone.trim()) throw new Error(t('Enter a phone number so the team can reach you.'));
+    if (!PHONE.test(d.phone.trim())) throw new Error(t('Invalid phone number'));
     return { text: d.text, phone: d.phone, ready: !!d.ready };
   });
   // Tapping an example only writes it into the text, so anything else can be added.

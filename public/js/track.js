@@ -26,7 +26,8 @@ const save = () => {
   if (!owner) return;
   try { localStorage.setItem(KEY, JSON.stringify(jobs)); } catch (e) { console.error('Does not fit on the phone:', e); }
 };
-export const waiting = () => jobs.reduce((n, j) => n + j.queue.length, 0);
+const mine = (j) => !j.user || j.user === S.me?.id;
+export const waiting = () => jobs.filter(mine).reduce((n, j) => n + j.queue.length, 0);
 export const gpsProblem = () => {
   if (!isSecureContext) return 'insecure';
   return 'geolocation' in navigator ? null : 'missing';
@@ -35,10 +36,11 @@ export const gpsProblem = () => {
 const gpsError = (e) => (e.code === 1
   ? t('Location access is blocked. Allow it for this site in your browser settings.')
   : t('No GPS signal. Move out under the open sky.'));
-export const locate = () => new Promise((ok, no) => {
+// quick: for a call for help, a place of two minutes ago is better than waiting for a better one
+export const locate = (quick = false) => new Promise((ok, no) => {
   navigator.geolocation.getCurrentPosition(
     ({ coords: c }) => ok({ lat: c.latitude, lng: c.longitude, acc: c.accuracy }), (e) => no(new Error(gpsError(e))),
-    { enableHighAccuracy: true, timeout: 20_000, maximumAge: 10_000 });
+    { enableHighAccuracy: true, timeout: quick ? 10_000 : 20_000, maximumAge: quick ? 120_000 : 10_000 });
 });
 
 async function wake() {
@@ -70,8 +72,9 @@ export async function flush() {
   if (sending || !owner) return;
   sending = true;
   try {
-    while (owner && jobs.length) {
-      const j = jobs[0];
+    for (;;) {
+      const j = owner && jobs.find(mine); // a walk of somebody else who used this phone waits until they are back
+      if (!j) break;
       try {
         if (!j.sid) j.sid = (await api('POST', `/api/cases/${j.caseId}/sessions`, { mode: j.mode, people: j.people, once: j.once, late: Date.now() - j.started })).id;
         while (owner && j.queue.length) {
@@ -84,12 +87,12 @@ export async function flush() {
         if (!owner || !j.done) break;
         await api('POST', `/api/sessions/${j.sid}/stop`);
       } catch (e) {
-        if (!owner || e.offline || e.code === 428 || e.code === 429 || e.code >= 500) break; // try again later
+        if (!owner || e.offline || e.code === 401 || e.code === 428 || e.code === 429 || e.code >= 500) break; // try again later
         console.error('The server rejected the search:', e.message);
         if (track.on === j) halt();
         track.dropped(e.message);
       }
-      jobs.shift();
+      jobs.splice(jobs.indexOf(j), 1);
       save();
     }
   } finally { sending = false; save(); track.change(); }
@@ -107,10 +110,10 @@ function halt() {
   lock = null; track.on = null; track.pos = null; track.awake = false;
 }
 
-export async function start(caseId, mode, people) {
+export async function start(caseId, name, mode, people) {
   if (!owner) await take();
   if (track.on) return; // it was already running in another tab
-  track.on = { sid: null, once: onceKey(), caseId, mode, people, started: Date.now(), queue: [], meters: 0, done: false };
+  track.on = { sid: null, user: S.me?.id, once: onceKey(), caseId, name, mode, people, started: Date.now(), queue: [], meters: 0, done: false };
   track.gap = 0;
   jobs.push(track.on);
   save(); run(); flush();

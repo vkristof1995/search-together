@@ -132,7 +132,7 @@ export function drawCase() {
 export function drawPins(onPick) {
   clear('pins');
   for (const p of S.data?.pins ?? []) {
-    const urgent = p.type === 'sos' && p.status === 'open';
+    const urgent = p.type === 'sos' && ['open', 'verified'].includes(p.status);
     if (p.hidden || p.status === 'rejected' || (!urgent && S.view !== 'pins' && !S.layers.pins)) continue;
     const k = PINS[p.type];
     groups.pins.push(mark(p.lat, p.lng, html`<div class="pin t-${k.tone} ${urgent ? 'sos' : ''}">${icon(k.icon)}</div>`, { title: k.long, z: urgent ? 20 : 6, pick: () => onPick(p.id) }));

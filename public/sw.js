@@ -18,10 +18,10 @@ self.addEventListener('activate', (e) => {
 // Only the first answer has a time limit: a slow download that has started may finish. After one timeout the saved copy
 // of the page itself comes first for a while, otherwise every single file would wait on a bad signal.
 let slowUntil = 0;
-async function fresh(req, name, key = req, wait = 6000) {
+async function fresh(req, name, key = req) {
   const cache = await caches.open(name), ctl = new AbortController();
   if (name === SHELL && Date.now() < slowUntil) { const hit = await cache.match(key); if (hit) return hit; }
-  const timer = setTimeout(() => { slowUntil = Date.now() + 30_000; ctl.abort(); }, wait);
+  const now = req.cache === 'no-store', timer = now ? 0 : setTimeout(() => { slowUntil = Date.now() + 30_000; ctl.abort(); }, 6000);
   try {
     const r = await fetch(req, { signal: ctl.signal });
     clearTimeout(timer);
@@ -29,9 +29,12 @@ async function fresh(req, name, key = req, wait = 6000) {
     return r;
   } catch (err) {
     clearTimeout(timer);
-    const hit = await cache.match(key);
-    if (hit) return hit;
-    throw err;
+    const hit = !now && await cache.match(key);
+    if (!hit) throw err;
+    if (name !== DATA) return hit;
+    const headers = new Headers(hit.headers);
+    headers.set('X-Saved', '1'); // the page must not take it for the present state
+    return new Response(hit.body, { status: hit.status, headers });
   }
 }
 // A picture never changes under the same name.

@@ -893,6 +893,31 @@ test('a closed search does not stay forever', async (t) => {
   assert.equal(w.app.db.get('SELECT 1 AS n FROM cases'), undefined);
 });
 
+test('a report that was ruled out stays with the team, and only the team gets the number of the sender', async (t) => {
+  const w = await world(t), eve = await w.person('Eve'), bob = await w.person('Bob');
+  await eve.ok('POST', '/api/me', { name: 'Eve', phone: '+36 30 123 4567' });
+  const { id } = await eve.ok('POST', `${w.url}/pins`, { type: 'sighting', text: 'at 5 Oak Street', ...HOME }), seen = async (c) => (await c.ok('GET', w.url)).pins.find((p) => p.id === id);
+  await w.anna.ok('PATCH', `${w.url}/pins/${id}`, { status: 'rejected' });
+  assert.equal(await seen(bob), undefined);
+  assert.equal((await seen(eve)).status, 'rejected');
+  assert.equal((await seen(w.anna)).phone, '+36 30 123 4567');
+  await w.anna.ok('PATCH', `${w.url}/pins/${id}`, { status: 'verified' });
+  assert.equal((await seen(bob)).phone, undefined);
+  assert.equal((await seen(eve)).phone, undefined);
+});
+test('new terms do not hold up a call for help', async (t) => {
+  const w = await world(t), eve = await w.person('Eve');
+  w.app.db.run('UPDATE users SET terms=?', 'old');
+  assert.equal((await eve.call('POST', `${w.url}/pins`, { type: 'clue', text: 'x', ...HOME })).status, 428);
+  await eve.ok('POST', `${w.url}/pins`, { type: 'sos', ...HOME });
+});
+test('a link with something stuck to its end still opens', async (t) => {
+  const w = await world(t), base = `http://127.0.0.1:${w.app.server.address().port}`;
+  for (const end of ['/', '.', ')', '%29.']) {
+    const r = await fetch(`${base}/s/${w.cid}${end}`);
+    assert.equal(r.url, `${base}/s/${w.cid}`); assert.match(r.headers.get('content-type'), /html/);
+  }
+});
 test('the site can live under a path of its own', async (t) => {
   const w = await world(t, { httpsUrl: 'https://example.org/search/' }), port = w.app.server.address().port;
   const page = (path, host) => new Promise((ok, no) => http.get({ port, path, headers: { host, 'x-forwarded-proto': 'https' } }, async (r) => ok(Buffer.concat(await r.toArray()).toString())).on('error', no));

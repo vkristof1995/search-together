@@ -26,7 +26,8 @@ export function head() {
   const c = S.data?.case;
   if (!c) return html`<h1>${S.solo ? t('Search Together') : t('Missing people')}</h1>`;
   let status = searching(live());
-  if (!S.online) status = html`<i class="off"></i>${t('No signal, your phone is recording')}`;
+  if (!S.online) status = html`<i class="off"></i>${track.on ? t('No signal, your phone is recording') : t('No signal')}`;
+  else if (S.stale) status = html`<i class="off"></i>${t('Weak signal, this is not up to date')}`;
   else if (c.status !== 'active') status = c.status === 'found' ? t('Found') : t('Closed');
   return html`${face(c, 'lg')}<div class="t"><h1>${c.name}</h1><small>${status}</small></div>${isStaff() ? circle('manage', 'settings', t('Coordination')) : ''}${S.solo ? '' : circle('home', 'x', t('All missing people'))}`;
 }
@@ -40,12 +41,15 @@ function onDuty() {
     <div class="links"><button class="lnk" data-act="order-map">${t('On map')}</button><button class="lnk" data-act="order-back" data-id="${g.id}">${t('I can’t go after all')}</button></div></div>`;
   return html`<div class="row duty"><div class="cell"><i class="on"></i><span class="t"><b>${t('You are available')}</b><small>${t('The team sees where you are while this page is open.')}</small></span></div><button class="btn sm" data-act="available-off">${t('Turn off')}</button></div>`;
 }
+// Somebody who is out searching must find the way back, and help, from everywhere.
+const elsewhere = () => html`<div class="notice"><p>${t('You are still searching for {name}.', { name: track.on.name ?? t('somebody') })}</p><div class="duo">${btn('open-case', t('Go back'), { id: track.on.caseId })}${btn('sos', t('Help'), { ic: 'siren', cls: 'red' })}</div></div>`;
 export function main() {
-  if (!S.data) return '';
+  if (!S.data) return track.on && !S.caseId ? elsewhere() : '';
   return html`${onDuty()}${mainAction()}`;
 }
 function mainAction() {
-  if (track.on) return tracking();
+  if (track.on?.caseId === S.caseId) return tracking();
+  if (track.on) return html`${elsewhere()}${active() ? btn('report', t('Report'), { cls: 'big' }) : ''}`;
   if (!active()) return '';
   if (!S.data.can.ground) return html`<div class="duo">${S.data.role === 'pending' ? html`<button class="btn go" disabled>${t('Waiting for approval')}</button>` : btn('join', t('Ask to join'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
   return html`<div class="duo">${btn('start', t('Search'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
@@ -58,9 +62,10 @@ function tracking() {
   else if (acc > 40) note = html`<p class="warn">${t('Weak GPS (±{acc} m), this doesn’t count as searched', { acc })}</p>`;
   else if (!S.online) note = html`<p class="hint">${t('No signal · {n} points waiting on your phone', { n: waiting() })}</p>`;
   if (track.gap) note = html`<button class="warn" data-act="gap-ok">${t('Tracking was off for {n} minutes because the screen was off. Keep this page open, or use pocket mode.', { n: track.gap })}</button>`;
-  return html`<div class="nums"><div><b>${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}</b><small>${t('time')}</small></div><div><b>${km(j.meters)}</b><small>${t('searched')}</small></div>${btn('stop', t('Finish'), { cls: 'stop' })}</div>
+  const { notice, notice_t: at } = S.data.case;
+  return html`${notice && at > j.started && !S.heard ? html`<button class="warn" data-act="notice-ok">${notice}</button>` : ''}<div class="nums"><div><b>${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}</b><small>${t('time')}</small></div><div><b>${km(j.meters)}</b><small>${t('searched')}</small></div>${btn('stop', t('Finish'), { cls: 'stop' })}</div>
     ${note}
-    <div class="quad">${[['report', 'plus', t('Report')], ['pocket', 'moon', t('Pocket')], ['found', 'heart', t('Found')], ['sos', 'siren', t('Help')]].map(([act, ic, label]) => html`<button data-act="${act}" class="${act}"><span>${icon(ic)}</span>${label}</button>`)}</div>`;
+    <div class="quad">${[['report', 'plus', t('Report')], ['pocket', 'moon', t('Pocket')], ['found', 'heart', t('I found them')], ['sos', 'siren', t('Help')]].map(([act, ic, label]) => html`<button data-act="${act}" class="${act}"><span>${icon(ic)}</span>${label}</button>`)}</div>`;
 }
 
 export const unread = () => {
@@ -77,13 +82,16 @@ export const tabs = () => (S.data ? TABS.filter(([id]) => (id !== 'chat' || !ult
 
 // ---- views ----
 const legal = () => html`<div class="links legal"><a class="lnk" href="terms" target="_blank">${t('Terms of use')}</a><a class="lnk" href="privacy" target="_blank">${t('Privacy notice')}</a>${S.config.operator?.email && html`<a class="lnk" href="mailto:${S.config.operator.email}?subject=${encodeURIComponent(`${t('Problem with this page')}: ${location.href}`)}">${t('Report a problem with this page')}</a>`}</div>`;
-export const home = () => (S.solo ? empty('search', t('This search is no longer available'), t('It may have been closed and deleted.')) : html`
+const help112 = () => html`<div class="row"><a href="tel:112"><span class="t"><b>112</b><small>${t('If you found them, or someone is in trouble')}</small></span><span class="tint">${icon('phone')}</span></a></div>`;
+export const home = () => (S.solo ? html`${empty('search', t('This search is no longer available'), t('It may have been closed and deleted.'))}<div class="group">${help112()}</div>` : html`
   ${S.config.found == null ? '' : html`<p class="total">${icon('heart')}${t('People found so far: {n}', { n: S.config.found })}</p>`}
+  ${S.lost ? html`<div class="notice"><b>${t('Can’t reach the server')}</b>${S.overview.length ? html`<p>${t('Your phone saved this list earlier.')}</p>` : ''}</div>` : ''}
   <div class="group">${S.overview.filter((c) => !c.deleted_t).map((c) => html`<div class="row"><button data-act="open-case" data-id="${c.id}">${face(c, 'lg')}
     <span class="t"><b>${caseTitle(c)}</b><small>${c.status === 'active' ? c.seen_place || t('unknown place') : c.status === 'found' ? t('Found') : t('Closed')}</small>
     <small>${!c.listed ? t('Waiting for approval') : c.status === 'active' ? c.live ? searching(c.live) : t('Last seen {when}', { when: ago(c.seen_at) }) : ''}</small></span>${icon('chevron-right')}</button></div>`)}</div>
-  ${S.overview.length ? '' : empty('heart', t('Nobody is missing right now'), '')}
-  ${btn('new-case', t('Someone is missing'), { cls: 'big' })}${legal()}
+  ${S.overview.length || S.lost ? '' : empty('heart', t('Nobody is missing right now'), '')}
+  ${btn('new-case', t('Someone is missing'), { cls: 'big' })}
+  <div class="group">${help112()}</div>${legal()}
   ${S.overview.some((c) => c.deleted_t) ? html`<h2>${t('Deleted, can be restored')}</h2><div class="group">${S.overview.filter((c) => c.deleted_t).map((c) => html`<div class="row"><div class="cell"><span class="t"><b>${c.name}</b><small>${t('until {date}', { date: new Date(c.deleted_t + 30 * 86400_000).toLocaleDateString(lang, { month: 'short', day: 'numeric' }) })}</small></span></div><button class="btn sm" data-act="restore" data-id="${c.id}">${t('Restore')}</button><button class="mini" data-act="purge" data-id="${c.id}" aria-label="${t('Delete for good')}">${icon('trash-2')}</button></div>`)}</div>` : ''}`);
 
 const row = (inner, act, id, side = '') => html`<div class="row"><button data-act="${act}" data-id="${id}">${inner}${icon('chevron-right')}</button>${side}</div>`;
@@ -101,9 +109,9 @@ function info() {
   const km2 = ((S.data.can.ground ? S.cells.size + [...S.manual].filter((k) => !S.cells.has(k)).length : stats.cells) * cellMeters(c.seen_lat) ** 2) / 1e6;
   const fact = (label, v) => v && html`<div class="fact"><small>${label}</small><p>${v}</p></div>`;
   return html`
-    ${c.status === 'found' ? html`<div class="notice good"><b>${t('Found')}</b><p>${t('Thank you to everyone who helped.')}</p></div>` : ''}
+    ${c.status === 'found' ? html`<div class="notice good"><b>${t('Found')}</b><p>${t('Thank you to everyone who helped.')}</p></div>` : c.status === 'closed' ? html`<div class="notice"><b>${t('This search is closed.')}</b><p>${t('Thank you to everyone who helped.')}</p></div>` : ''}
     ${!c.listed ? html`<div class="notice"><b>${t('Only reachable by link')}</b><p>${t('It appears on the public list once the site operator approves it. You can share the link in the meantime.')}</p>${S.me?.admin ? btn('approve', t('Approve'), { cls: 'go' }) : ''}</div>` : ''}
-    ${c.vague ? html`<div class="notice"><b>${t('Some details are protected')}</b><p>${t('For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.', { name: c.name })}</p></div>` : ''}
+    ${c.vague && active() ? html`<div class="notice"><b>${t('Some details are protected')}</b><p>${t('For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.', { name: c.name })}</p></div>` : ''}
     ${c.notice ? html`<div class="notice"><p>${c.notice}</p><small>${when(c.notice_t)}</small></div>` : ''}
     ${c.photo ? html`<button class="photo" data-act="photo" data-id="${c.photo}"><img src="photos/${c.photo}" alt="${t('Photo of {name}', { name: c.name })}"></button>` : ''}
     <div class="group">
@@ -120,7 +128,7 @@ function info() {
       ${active() ? row(html`<span class="t"><b>${offerTitle()}</b><small>${t('Dog, boat, transport, camera footage, anything')}</small></span>`, 'offer') : ''}
       ${w ? html`<div class="fact"><small>${t('Weather on site')}</small><p>${t('{temp}°, {min}° at night · dark from {sunset}', { temp: Math.round(w.temp), min: Math.round(w.min), sunset: w.sunset })}</p></div>` : ''}
     </div>
-    <div class="group"><div class="row"><a href="tel:112"><span class="t"><b>112</b><small>${t('If you found them, or someone is in trouble')}</small></span><span class="tint">${icon('phone')}</span></a></div>${resources.map(resource)}
+    <div class="group">${help112()}${resources.map(resource)}
       ${staff ? html`<div class="row"><button class="add" data-act="add-resource">${t('Add a link or phone number')}</button></div>` : ''}</div>
     ${btn('follow', t('Notifications'), { ic: 'bell', cls: 'big' })}
     <div class="duo">${btn('share', t('Share'))}<a class="btn" href="poster/${c.id}" target="_blank"><span>${t('Poster')}</span></a></div>
@@ -156,8 +164,9 @@ export function pinCard(p) {
     ${p.text ? html`<p class="big">${p.text}</p>` : ''}
     <p class="hint">${when(p.t)}${p.author && html` · ${who(p.author)}`} · ${PIN_STATUS[p.status]}</p>
     <div class="duo"><button type="button" class="btn" data-act="pin-goto" data-id="${p.id}">${t('On map')}</button><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}">${t('Directions')}</a></div>
+    ${p.phone ? html`<a class="btn big ${p.type === 'sos' ? 'red' : ''}" href="tel:${tel(p.phone)}">${icon('phone')}<span>${t('Call')} · ${p.phone}</span></a>` : ''}
     ${p.quiet ? html`<p class="hint">${icon('lock')} ${t('Only the organisers and the sender know about this.')}</p>${staff ? html`<button type="button" class="btn" data-act="pin-tell" data-id="${p.id}">${t('Tell everyone')}</button>` : ''}` : ''}
-    ${staff ? html`<div class="duo">${p.status !== 'verified' ? set('verified', t('Confirm')) : ''}${p.status !== 'rejected' ? set('rejected', t('Rule out')) : ''}</div>` : ''}
+    ${staff ? html`<div class="duo">${p.status !== 'verified' && p.type !== 'sos' ? set('verified', t('Confirm')) : ''}${p.status !== 'rejected' ? set('rejected', t('Rule out')) : ''}</div>` : ''}
     ${(staff || (p.mine && p.type === 'sos')) && p.status !== 'done' ? set('done', p.type === 'sos' ? t('Resolved') : t('Settled')) : ''}
     ${staff || p.mine ? html`<button type="button" class="btn bad" data-act="pin-del" data-id="${p.id}">${t('Delete')}</button>` : ''}`;
 }

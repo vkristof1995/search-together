@@ -1,5 +1,5 @@
 // A printed map of one area, for people who search without a phone. They hand it back, and the team marks the ground as searched.
-import { LngLatBounds, Map as GlMap, setWorkerUrl } from '../vendor/maplibre/maplibre-gl.mjs';
+import { LngLatBounds, Map as GlMap, ScaleControl, setWorkerUrl } from '../vendor/maplibre/maplibre-gl.mjs';
 import { $, ROOT, api, html } from './core.js';
 import { t } from './i18n.js';
 import { mapStyle } from './style.js';
@@ -22,6 +22,7 @@ else {
   const ring = [...area.polygon, area.polygon[0]].map(([lat, lng]) => [lng, lat]), bounds = new LngLatBounds();
   for (const p of ring) bounds.extend(p);
   const map = new GlMap({ container: 'map', style: mapStyle(false, false), bounds, fitBoundsOptions: { padding: 50 }, interactive: false, attributionControl: { compact: false }, canvasContextAttributes: { preserveDrawingBuffer: true }, pixelRatio: 2 });
+  map.addControl(new ScaleControl({ maxWidth: 160 }), 'bottom-left');
   map.on('load', () => {
     map.addSource('area', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } } });
     map.addLayer({ id: 'area', type: 'line', source: 'area', paint: { 'line-color': '#d70022', 'line-width': 4 } });

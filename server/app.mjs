@@ -110,17 +110,17 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const log = (cid, user, what, detail = '', target = null) => db.insert('log', { case_id: cid, user_id: user.id, target_id: target, text: what, detail, t: now() });
 
   // ---- what a given person may see ----
-  const PIN = 'SELECT p.*, u.name AS author, u.avatar FROM pins p JOIN people u ON u.id=p.user_id';
+  const PIN = 'SELECT p.*, u.name AS author, u.avatar, u.phone FROM pins p JOIN people u ON u.id=p.user_id';
   const MSG = 'SELECT m.*, u.name AS author, u.avatar FROM messages m JOIN people u ON u.id=m.user_id';
   // Place, text and photo of "found" and team-only reports go to the team and the author only.
   // staff: 0 = public, 1 = team only (others learn that somebody was found), QUIET = nobody else learns anything.
-  const pinView = ({ user_id, case_id, author, avatar, ...p }, user, staff, can) => {
+  const pinView = ({ user_id, case_id, author, avatar, phone, ...p }, user, staff, can) => {
     const mine = user?.id === user_id;
-    if (!staff && !mine && (!can.reports || (can.review && p.status === 'open' && p.type !== 'found' && !SAFETY.includes(p.type)))) return null;
+    if (!staff && !mine && (!can.reports || (can.review && ['open', 'rejected'].includes(p.status) && p.type !== 'found' && !SAFETY.includes(p.type)))) return null;
     if (p.staff && !staff && !mine) {
       return p.type === 'found' && p.staff !== QUIET ? { id: p.id, type: p.type, status: p.status, t: p.t, hidden: true } : null;
     }
-    return { ...p, staff: !!p.staff, quiet: p.staff === QUIET, mine, waiting: mine && !staff && can.review && p.status === 'open' && !SAFETY.includes(p.type) && p.type !== 'found', author: user ? author : null, avatar: user ? avatar : null };
+    return { ...p, staff: !!p.staff, quiet: p.staff === QUIET, mine, waiting: mine && !staff && can.review && p.status === 'open' && !SAFETY.includes(p.type) && p.type !== 'found', author: user ? author : null, avatar: user ? avatar : null, ...(staff ? { phone } : {}) };
   };
   const msgView = ({ case_id, user_id, ...m }, user, staff, roles) => ({
     ...m, staff: !!m.staff, mine: user_id === user.id, role: roles.get(user_id) ?? null, ...(staff ? { user_id } : {}),
@@ -729,7 +729,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
   // ---- backup, closing, deleting ----
   const gpx = (cid) => {
-    const x = (v) => String(v).replace(/[<>&"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
+    const x = (v) => String(v).replace(/[^\t\n\r -\uFFFD\u{10000}-\u{10FFFF}]/gu, '').replace(/[<>&"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
     const iso = (t) => new Date(t).toISOString();
     const pins = db.all('SELECT * FROM pins WHERE case_id=?', cid)
       .map((p) => `<wpt lat="${p.lat}" lon="${p.lng}"><time>${iso(p.t)}</time><name>${x(p.type)}</name><desc>${x(p.text)}</desc></wpt>`);
@@ -1051,6 +1051,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     if (db.get('SELECT 1 FROM pins WHERE id=?', key)) return { id: key };
     limit(`pin:${user.id}`, 30, 3600_000);
     const type = oneOf(body.type, PIN_TYPES, 'type'), pos = position(body);
+    need(user.terms === TERMS || type === 'sos' || type === 'found', 'Accept the terms first', 428); // new terms must not hold up a call for help
     const pin = {
       id: key, case_id: c.id, user_id: user.id, type, text: text(body.text, 1500, 'description', ['sighting', 'clue', 'other'].includes(type)),
       photo: photoOf(body.photo, user), ...pos, staff: type === 'found' ? (body.tell === true ? 1 : QUIET) : body.staff && type !== 'sos' ? 1 : 0, t: now() - lateness(body.late),
@@ -1138,7 +1139,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       const row = db.get(`SELECT * FROM ${kind} WHERE id=? AND case_id=?`, p.xid, c.id);
       need(row, 'It is already gone', 404);
       const status = oneOf(body.status, ['open', 'taken', 'done'], 'status');
-      if (status === 'taken') need(row.status === 'open', 'Someone else took it in the meantime', 409);
+      if (status === 'taken') need(row.status === 'open' || (row.status === 'taken' && row.user_id === user.id), 'Someone else took it in the meantime', 409);
       else need(staff || row.user_id === user.id, 'Someone else has taken this', 403);
       const who = { open: null, taken: user.id, done: row.user_id ?? user.id }[status];
       db.run(`UPDATE ${kind} SET status=?, user_id=? WHERE id=?`, status, who, row.id);
@@ -1316,7 +1317,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const { user, token } = signedIn(req);
     if (req.method !== 'GET') limit(`w:${user?.id ?? ip}`, 600, 60_000);
     // A walk that is already going on is still saved; leaving and signing in are always possible.
-    if (req.method !== 'GET' && user && user.terms !== TERMS && !(req.method === 'DELETE' && url.pathname === '/api/me') && !/^\/api\/(sessions|links)\/|^\/api\/(me\/terms|login|logout|forgot|admin)$/.test(url.pathname)) need(false, 'Accept the terms first', 428);
+    if (req.method !== 'GET' && user && user.terms !== TERMS && !(req.method === 'DELETE' && url.pathname === '/api/me') && !/^\/api\/(sessions|links)\/|^\/api\/(me\/terms|login|logout|forgot|admin)$|\/pins$/.test(url.pathname)) need(false, 'Accept the terms first', 428);
     const stream = req.method === 'GET' && /^\/api\/cases\/([\w-]+)\/stream$/.exec(url.pathname);
     if (stream) {
       getCase(stream[1], user);
@@ -1425,6 +1426,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         return;
       }
       const photo = /^\/photos\/([\w-]+\.(?:jpg|png|webp))$/.exec(url.pathname);
+      // Chat programs like to add a bracket or a full stop to the end of a link.
+      const link = /^\/(s|join)\/([\w-]+)[^\w-]/.exec(url.pathname);
+      if (link) { res.writeHead(302, { Location: `${siteOf(req, res)}/${link[1]}/${link[2]}` }).end(); return; }
       if (photo) await sendFile(req, res, path.join(photoDir, photo[1]), 'private, max-age=604800, immutable');
       else if (/^\/s\/[\w-]+$/.test(url.pathname) && db.get('SELECT 1 FROM cases WHERE id=? AND deleted_t IS NULL', url.pathname.slice(3))) {
         // Link previews (Facebook, Messenger, Viber…) are built from the tags in the page itself.

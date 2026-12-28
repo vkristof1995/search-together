@@ -1,5 +1,5 @@
 import { t } from './i18n.js';
-import { $, PINS, ROOT, S, api, html, icon, isStaff, km, matches, route, toast, uploadPhoto, ultra, who, wide } from './core.js';
+import { $, PINS, ROOT, S, api, html, icon, isStaff, km, matches, old, route, toast, uploadPhoto, ultra, who, wide } from './core.js';
 import * as V from './views.js';
 import * as D from './dialogs.js';
 import * as M from './map.js';
@@ -100,7 +100,9 @@ const drawHelpers = () => M.drawOffers(showOffer, sendTo);
 let es = null, lastPing = 0;
 async function loadOverview() {
   if (S.solo) return;
-  [S.overview, S.config] = await Promise.all([api('GET', '/api/overview').catch(() => S.overview), api('GET', '/api/config').catch(() => S.config)]);
+  const [list, config] = await Promise.all([api('GET', '/api/overview', undefined, S.lost).catch(() => null), api('GET', '/api/config').catch(() => S.config)]);
+  S.lost = !list || old.has(list); // no answer does not mean that nobody is missing
+  S.overview = list ?? S.overview; S.config = config;
   if (!S.caseId) M.drawOverview(openCase);
   if (!S.caseId) draw();
 }
@@ -119,12 +121,13 @@ async function ensureCard() {
 }
 // Live updates that arrive while the search is loading wait here, and are applied on top of what was loaded.
 let held = null, loading = 0;
-async function loadCase() {
+async function loadCase(now) {
   const id = S.caseId, url = `/api/cases/${id}`;
   held ??= []; loading++;
   try {
-    const [data, cells, searchers] = await Promise.all([api('GET', url), api('GET', `${url}/cells`), api('GET', `${url}/searchers`)]);
+    const [data, cells, searchers] = await Promise.all([url, `${url}/cells`, `${url}/searchers`].map((u) => api('GET', u, undefined, now)));
     if (S.caseId !== id) return;
+    S.stale = [data, cells, searchers].some((x) => old.has(x));
     S.data = Object.assign(data, { searchers }); named(data.case);
     S.cells.clear(); M.addCells(cells);
     drawMap(); draw(); drawAlert(); ensureCard();
@@ -133,11 +136,12 @@ async function loadCase() {
   }
 }
 // The search may have been deleted in the meantime.
-const reload = () => loadCase().catch(async (e) => { if (e.code === 404) { toast(e.message, true); await openCase(null); } });
+const reload = () => loadCase(true).catch(async (e) => { if (e.code === 404) { toast(e.message, true); await openCase(null); } else { S.stale = true; draw(); } });
+setInterval(() => { if (S.data && S.stale && !loading) reload(); }, 8000);
 async function openCase(id, push = true) {
   D.closeDialog(); placing?.done(null);
   es?.close(); es = null;
-  Object.assign(S, { caseId: id, data: null, weather: null, channel: 'all', view: 'info', open: !id, full: false, query: '' });
+  Object.assign(S, { caseId: id, data: null, stale: false, weather: null, channel: 'all', view: 'info', open: !id, full: false, query: '' });
   S.cells.clear();
   drawAlert(); // the bar of the previous search must not stay
   // Whoever came from the list can go back to it, also after a reload. From a shared link there is nothing to go back to.
@@ -161,7 +165,8 @@ function connect() {
   es = src; lastPing = Date.now();
   const on = (name, fn) => src.addEventListener(name, (e) => {
     const data = JSON.parse(e.data), run = () => { if (es === src && S.data) fn(data); };
-    if (held && name !== 'ping') held.push(run); else run();
+    if (held && name !== 'ping') held.push(run);
+    if (!held || name === 'ping' || name === 'pins') run(); // a call for help is shown at once
   });
   let first = true;
   src.onopen = () => { setOnline(true); if (!first) reload(); first = false; };
@@ -181,12 +186,15 @@ function connect() {
   });
   on('searchers', (d) => { S.data.searchers = d; M.drawPeople(showPerson); draw(); });
   for (const k of ['stats', 'resources', 'tasks', 'team']) on(k, (d) => { S.data[k] = d; draw(); });
-  on('case', (d) => { S.data.case = named(d); M.drawCase(); draw(); ensureCard(); });
+  on('case', (d) => { if (d.notice_t !== S.data.case.notice_t) S.heard = false; S.data.case = named(d); M.drawCase(); draw(); ensureCard(); });
   on('settings', (d) => { S.data.settings = d; });
   on('grounds', (d) => { S.data.grounds = d; M.drawGrounds(); draw(); });
   on('pins', (d) => { S.data.pins = d; M.drawPins(showPin); draw(); drawAlert(); });
   on('areas', (d) => { S.data.areas = d; M.drawAreas(showArea); draw(); });
-  on('offers', (d) => { S.data.offers = d; drawHelpers(); draw(); });
+  on('offers', (d) => {
+    const mine = (l) => ['sent', 'accepted'].includes(l.find((o) => o.mine)?.order?.status);
+    if (mine(S.data.offers) && d.some((o) => o.mine && !o.order)) toast(t('The team called it off. You are not needed there any more.'), true);
+    S.data.offers = d; drawHelpers(); draw(); });
   on('offer-at', ({ id, lat, lng, t: at }) => { const o = S.data.offers.find((x) => x.id === id); if (o) { Object.assign(o, { lat, lng, at_t: at }); drawHelpers(); draw(); } });
   on('message', (m) => { if (!S.data.messages.some((x) => x.id === m.id)) S.data.messages.push(m); draw(); });
   on('unmessage', ({ id }) => { S.data.messages = S.data.messages.filter((m) => m.id !== id); draw(); });
@@ -207,12 +215,12 @@ function drawAlert() {
     put('#alert', html`${icon('siren')}<b>${t('This has not been sent yet, so nobody knows about it. Call 112!')}</b><a class="btn sm" href="tel:112">${t('Call 112')}</a>`);
     return;
   }
-  const p = S.data?.pins.find((x) => (x.type === 'sos' || x.type === 'found') && x.status === 'open' && !muted.has(x.id) && Date.now() - x.t < 12 * 3600_000);
+  const p = S.data?.pins.find((x) => (x.status === 'open' ? x.type === 'sos' || x.type === 'found' : x.type === 'sos' && x.status === 'verified') && !muted.has(x.id) && Date.now() - x.t < 12 * 3600_000);
   $('#alert').hidden = !p;
   if (!p) return;
   $('#alert').className = p.type;
   put('#alert', html`${icon(PINS[p.type].icon)}<b>${p.type === 'sos' ? t('{who} needs help', { who: who(p.author) ?? t('A searcher') }) : p.quiet ? t('Found? Only the organisers know') : t('Someone reported finding them')}</b>
-    ${p.hidden ? '' : html`<button class="btn sm" data-act="pin-goto" data-id="${p.id}">${t('Show')}</button>`}<button class="mini" data-act="mute" data-id="${p.id}" aria-label="${t('Hide')}">${icon('x')}</button>`);
+    ${p.phone ? html`<a class="btn sm" href="tel:${p.phone.replace(/[^+\d]/g, '')}">${t('Call')}</a>` : ''}${p.hidden ? '' : html`<button class="btn sm" data-act="pin-goto" data-id="${p.id}">${t('Show')}</button>`}<button class="mini" data-act="mute" data-id="${p.id}" aria-label="${t('Hide')}">${icon('x')}</button>`);
 }
 
 // ---- picking a place on the map ----
@@ -261,12 +269,12 @@ const needTerms = async () => !!S.me.terms || !!await D.terms();
 const needMe = async (why) => { if (S.me) return needTerms(); const ok = await D.guest(why); if (ok) afterMe(); return ok; };
 const needAccount = async (why) => { if (S.me?.email || S.me?.admin) return needTerms(); const ok = await D.account('register', why); if (ok) afterMe(); return ok; };
 // Signing in as somebody else would orphan a track that is still on this phone.
-const busy = () => { if (!track.on && !waiting()) return false; toast(t('Finish your search and wait until it is uploaded.'), true); return true; };
+const busy = () => { if (!track.on && !waiting() && !outbox.count) return false; toast(t('Finish your search and wait until it is uploaded.'), true); return true; };
 const leave = async () => { await caches.delete('data-1').catch(() => {}); location.href = S.solo && S.caseId ? `${ROOT}s/${S.caseId}` : ROOT; };
 const afterMe = () => { put('#composer', ''); if (S.caseId) reconnect(); draw(); loadOverview(); };
-const here = async () => { if (track.pos) return track.pos; if (gpsProblem() === 'insecure') { D.insecure(); return null; } return locate(); };
-const sendPin = async (body, file) => {
-  if (await send(`/api/cases/${S.caseId}/pins`, body, file)) toast(t('Sent, thank you'));
+const here = async (quick) => { if (track.pos) return track.pos; if (gpsProblem() === 'insecure') { D.insecure(); return null; } return locate(quick); };
+const sendPin = async (body, file, cid = S.caseId) => {
+  if (await send(`/api/cases/${cid}/pins`, body, file)) toast(t('Sent, thank you'));
   else if (!vital(body)) toast(t('No signal. Saved, and it will be sent automatically.')); // otherwise the bar at the top says it, and stays
 };
 const url = () => `/api/cases/${S.caseId}`;
@@ -277,14 +285,14 @@ const ACT = {
   'open-case': (id) => openCase(id),
   home: () => openCase(null),
   async 'new-case'() {
-    D.closeDialog();
+    if (!await D.first112()) return;
     if (!await needAccount(t('Whoever starts a search is responsible for it, so it needs an account.'))) return;
     const pos = await place(t('Drag the map to where they were last seen.'), await (gpsProblem() ? null : locate().catch(() => null)));
     if (!pos) return;
     const r = await D.caseForm(null, { seen_lat: pos.lat, seen_lng: pos.lng });
     if (r?.id) { await openCase(r.id); toast(t('The search is live. Share the link!')); }
   },
-  async profile() { if (!S.me && busy()) return; if (await D.profile()) afterMe(); },
+  async profile() { if (await D.profile()) afterMe(); },
   async register() { if (await D.account('register')) afterMe(); },
   async logout() {
     if (busy()) return;
@@ -349,7 +357,7 @@ const ACT = {
     if (!await needMe(t('You can help with your name or anonymously.'))) return;
     const r = await D.startSearch();
     if (!r) return;
-    await start(S.caseId, r.mode, r.people);
+    await start(S.caseId, S.data.case.name, r.mode, r.people);
     navigator.storage?.persist?.();
     M.saveMapAround({ lat: S.data.case.seen_lat, lng: S.data.case.seen_lng });
     centered = false; S.open = false; draw();
@@ -361,6 +369,7 @@ const ACT = {
     toast(S.online ? t('Thank you! You searched {n} meters.', { n: Math.round(j.meters) }) : t('Thank you! Your track is on your phone and uploads once there is signal.'));
   },
   async pocket() { $('#pocket').hidden = false; put('#pocket', pocketView()); await document.documentElement.requestFullscreen?.().catch(() => {}); },
+  'notice-ok': () => { S.heard = true; drawMain(); layoutSheet(); },
   'gap-ok': () => { track.gap = 0; drawMain(); layoutSheet(); },
   sos: () => urgent('sos'), found: () => urgent('found'),
   async report() {
@@ -421,10 +430,16 @@ const ACT = {
 };
 const answer = (id, status) => api('PATCH', `${url()}/orders/${id}`, { status });
 async function urgent(type) {
+  // Finding the position can take 20 seconds, so it starts while they are still typing, unless the browser would ask for permission over the 112 button.
+  const allowed = !track.pos && !gpsProblem() && await navigator.permissions?.query({ name: 'geolocation' }).then((p) => p.state === 'granted', () => false);
+  const cid = track.on?.caseId ?? S.caseId; // whoever is out searching needs their own team, whatever they are looking at
+  const early = allowed ? locate(true).catch(() => null) : null;
   const r = await D.urgent(type);
   if (!r) return;
-  const pos = await here().catch(() => null) ?? await place(t('No GPS signal. Show on the map where you are.'));
-  if (pos) await sendPin({ ...r.body, lat: pos.lat, lng: pos.lng }, null);
+  if (!track.pos && !gpsProblem()) toast(t('Looking for GPS signal…'));
+  const pos = track.pos ?? await (early ?? here(true).catch(() => null)) ?? await place(t('No GPS signal. Show on the map where you are.'));
+  if (pos) await sendPin({ ...r.body, lat: pos.lat, lng: pos.lng }, null, cid);
+  else toast(t('Nothing was sent. Call 112!'), true);
 }
 const say = async (body, file) => { if (!await needMe()) return; if (!await send(`${url()}/messages`, { ...body, staff: S.channel === 'staff' }, file)) toast(t('No signal. Saved, and it will be sent automatically.')); };
 
@@ -494,6 +509,13 @@ track.cells = (cells, at) => { if (track.on?.caseId === S.caseId) M.addCells(cel
 track.taken = () => { M.showMe(null); draw(); toast(t('Tracking continues in your other tab.')); };
 track.dropped = (msg) => { M.showMe(null); draw(); toast(t('Tracking stopped: {error}', { error: msg }), true); };
 outbox.change = () => { draw(); drawAlert(); };
+let asking = false;
+outbox.terms = async () => {
+  if (asking || !S.me) return;
+  asking = true;
+  try { if (await D.terms()) flushOutbox(); } finally { asking = false; }
+};
+S.busy = busy;
 outbox.failed = (msg) => toast(t('A saved report could not be sent: {error}', { error: msg }), true);
 
 // ---- startup ----
