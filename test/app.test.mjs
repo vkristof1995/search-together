@@ -692,8 +692,13 @@ test('the notification centre keeps what somebody was told, also without a devic
   assert.equal((await texts(a, 'hu'))[0], 'Erre van szükség: Fuvar. Old mill. Tudsz menni?');
   const first = (await list(a))[0];
   assert.deepEqual([first.order, first.status, first.read, first.case, first.title], [(await w.mine(a)).id, 'sent', false, w.cid, 'Kiss Béla']);
+  const b = await w.offer('b', HOME, { text: 'Kocsival' });
+  w.app.sweep();
   await w.say(a, 'accepted');
   assert.equal((await list(a))[0].status, 'accepted');
+  const second = (await list(b)).find((n) => n.order);
+  assert.deepEqual([second.status, second.others], ['sent', 1]);
+  await b.ok('PATCH', `${w.url}/orders/${second.order}`, { status: 'also' });
   const live = await a.stream(w.cid);
   await a.ok('POST', '/api/me/notices/read', { until: w.clock.t });
   await live.next('notice');

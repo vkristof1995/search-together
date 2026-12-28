@@ -866,6 +866,7 @@ export default {
   "The team – {name}: {text}": "A stáb – {name}: {text}",
   "{name} to the team: {text}": "{name} a stábnak: {text}",
   "You said yes": "Elvállaltad",
+  "{n} going already": "{n} ember már megy",
   "You said no": "Nemet mondtál",
   "Expired": "Lejárt",
   "Called off": "Lemondva",

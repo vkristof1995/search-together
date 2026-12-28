@@ -61,9 +61,9 @@ export function createNotifier({ db, pusher, now, canSee, roleOf, arrived = () =
       const { c, role, can, topics, view } = of(n.case_id), pin = /^pin-(.+)$/.exec(n.tag ?? '')?.[1];
       if (c.deleted_t || role === 'blocked' || (pin && !db.get('SELECT 1 FROM pins WHERE id=?', pin))) continue;
       if (n.topic === 'site' ? !user.admin : n.topic === 'nearby' ? !c.listed || c.status !== 'active' : n.topic !== 'end' && (!can.details || !topics.includes(n.topic))) continue;
-      const o = n.order_id && db.get('SELECT o.status, n.status AS need FROM orders o JOIN needs n ON n.id=o.need_id WHERE o.id=? AND o.user_id=?', n.order_id, user.id);
+      const o = n.order_id && db.get("SELECT o.status, n.status AS need, (SELECT COUNT(*) FROM orders x WHERE x.need_id=o.need_id AND x.id<>o.id AND x.status='accepted') AS others FROM orders o JOIN needs n ON n.id=o.need_id WHERE o.id=? AND o.user_id=?", n.order_id, user.id);
       out.push({ id: String(n.id), case: c.id, case_name: view.name, topic: n.topic, title: view.name, text: render(tr, n.text, JSON.parse(n.params)), t: n.t, read: !!n.read, urgent: !!n.urgent, ...(pin ? { pin } : {}),
-        ...(n.order_id ? { order: n.order_id, status: !o ? 'gone' : o.status === 'missed' && o.need === 'open' ? 'sent' : o.status } : {}) });
+        ...(n.order_id ? { order: n.order_id, status: !o ? 'gone' : o.status === 'missed' && o.need === 'open' ? 'sent' : o.status, others: o?.others ?? 0 } : {}) });
       if (out.length === MOST) break;
     }
     return out;
