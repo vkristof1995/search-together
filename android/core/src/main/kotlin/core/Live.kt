@@ -14,11 +14,17 @@ import kotlinx.serialization.json.JsonElement
     val id: String, val name: String, val age: Int? = null, val photo: String? = null, val seen_at: Double, val seen_place: String = "", val status: String, val live: Int = 0,
     val listed: Boolean? = null, val deleted_t: Double? = null,
 )
+/** Anything the team wants to tell about somebody: a licence plate, a car, a bag. What it is about is not limited. */
+@Serializable data class Fact(val label: String = "", val value: String = "", val photo: String? = null, val staff: Boolean = false) {
+    val empty get() = label.isBlank() && value.isBlank() && photo == null
+    val ready get() = empty || (label.isNotBlank() && (value.isNotBlank() || photo != null))
+}
 @Serializable data class Case(
     val id: String, val name: String, val age: Int? = null, val photo: String? = null, val description: String = "", val clothing: String = "", val health: String = "",
     val seen_place: String = "", val police_ref: String = "", val seen_at: Double, val seen_lat: Double, val seen_lng: Double, val notice: String? = null, val vague: Boolean = false, val status: String, val listed: Boolean? = null, val card: String? = null,
     /** Found alive, and this person helped: there are numbers to show. */
     val thanks: Boolean = false,
+    val facts: List<Fact> = emptyList(),
 )
 /** What everybody did together. Anonymous helpers are only in the total. */
 @Serializable data class Thanks(val mine: Mine, val total: Total, val people: List<Person> = emptyList()) {

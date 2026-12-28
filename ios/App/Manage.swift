@@ -48,6 +48,42 @@ struct PhotoField: View {
     }
 }
 
+struct FactDraft: Identifiable { let id = UUID(); var fact = Fact() }
+/// As many as they like, about anything, each with a picture if there is one.
+struct FactFields: View {
+    @Environment(Model.self) private var model
+    @Binding var facts: [FactDraft]
+    var body: some View {
+        ForEach($facts) { $d in
+            Section {
+                TextField(t("Name, for example licence plate"), text: $d.fact.label)
+                TextField(t("Value"), text: $d.fact.value, axis: .vertical)
+                FactPhoto(photo: $d.fact.photo)
+                Toggle(t("Only the team sees it"), isOn: Binding { d.fact.staff == true } set: { d.fact.staff = $0 })
+                Button(t("Delete"), role: .destructive) { facts.removeAll { $0.id == d.id } }
+            } header: { if d.id == facts.first?.id { Text(t("Other details")) } }
+        }
+        Section { Button(t("Add a detail"), systemImage: "plus") { facts.append(FactDraft()) } } footer: { Text(t("Anything that can help, for example a licence plate with a photo of the car.")) }
+    }
+}
+/// The picture goes up as soon as it is chosen, so the form only remembers its name.
+private struct FactPhoto: View {
+    @Environment(Model.self) private var model
+    @Binding var photo: String?
+    @State private var picked: PhotosPickerItem?
+    @State private var busy = false
+    var body: some View {
+        if let photo { Picture(name: photo) { $0.resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 200) } placeholder: { ProgressView().frame(maxWidth: .infinity, minHeight: 80) } }
+        let (label, waiting) = (photo == nil ? t("Add a photo") : t("Another photo"), busy)
+        PhotosPicker(selection: $picked, matching: .images) { HStack { Label(label, systemImage: "photo"); if waiting { Spacer(); ProgressView() } } }.disabled(busy)
+            .onChange(of: picked) { _, item in
+                guard let item else { return }
+                picked = nil; busy = true
+                Task { if let d = await picture(item, model) { _ = await model.attempt { photo = try await model.upload(d) } }; busy = false }
+            }
+    }
+}
+
 /// It stands in a form that scrolls. A finger that only wants to go on must not move the place, by kilometres and without a word.
 struct PlaceField: View {
     @Environment(Model.self) private var model
@@ -85,13 +121,14 @@ struct CaseForm: View {
     @State private var health = ""
     @State private var police = ""
     @State private var photo: Data?
+    @State private var facts: [FactDraft] = []
     @State private var center = CLLocationCoordinate2D(latitude: 47.4979, longitude: 19.0402)
     @State private var allowed = false
     /// As it was when the form was opened: somebody else may change it in the meantime.
     @State private var first: Case?
     @State private var once = onceKey() // sent again after a lost answer, it is still one search
     var body: some View {
-        FormPage(title: old == nil ? t("Someone is missing") : t("Edit details"), button: old == nil ? t("Start the search") : t("Save"), ready: !name.trimmingCharacters(in: .whitespaces).isEmpty && (old != nil || allowed), submit: save) {
+        FormPage(title: old == nil ? t("Someone is missing") : t("Edit details"), button: old == nil ? t("Start the search") : t("Save"), ready: !name.trimmingCharacters(in: .whitespaces).isEmpty && (old != nil || allowed) && facts.allSatisfy(\.fact.ready), submit: save) {
             if old == nil { Section { Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets()) } footer: { Text(t("Don’t wait. This site supports the police search, it doesn’t replace it.")) } }
             Section {
                 PhotoField(label: t("Picture"), old: old?.photo, photo: $photo)
@@ -109,6 +146,7 @@ struct CaseForm: View {
                 TextField(t("Police case number"), text: $police)
             }
             Section { TextField(t("Health"), text: $health, axis: .vertical) } footer: { Text(t("Under “Who sees what” you decide who can read this. By default only the team.")) }
+            FactFields(facts: $facts)
             if old == nil {
                 Section { Toggle(t("I am a relative, or acting at their request"), isOn: $allowed) }
                     footer: { Text(t("I may share these details and the photo, and I know that they become public. We don’t look for people who are fleeing abuse. Misuse gets reported.")) }
@@ -121,6 +159,7 @@ struct CaseForm: View {
                 (name, age, seen, place) = (c.name, c.age.map(String.init) ?? "", Date(timeIntervalSince1970: c.seen_at / 1000), c.seen_place)
                 (clothing, text, health, police) = (c.clothing, c.description, c.health, c.police_ref)
                 center = .init(latitude: c.seen_lat, longitude: c.seen_lng)
+                facts = (c.facts ?? []).map { FactDraft(fact: $0) }
             } else if let p = CLLocationManager().location { center = p.coordinate }
         }
     }
@@ -135,6 +174,8 @@ struct CaseForm: View {
                 for (k, equal) in same where equal { b[k] = nil }
                 if Geo.distance(center.latitude, center.longitude, c.seen_lat, c.seen_lng) < 1 { b["seen_lat"] = nil; b["seen_lng"] = nil }
             } else { b["once"] = once }
+            let own = facts.map(\.fact).filter { !$0.empty }
+            if own != first?.facts ?? [] { b["facts"] = own.map { ["label": $0.label, "value": $0.value, "photo": $0.photo.map { $0 as any Sendable } ?? NSNull(), "staff": $0.staff == true] as [String: any Sendable] } }
             if let photo { b["photo"] = try await model.upload(photo) }
             if b.isEmpty { return }
             if let old { try await model.server.post("/api/cases/\(old.id)", b, method: "PATCH") }

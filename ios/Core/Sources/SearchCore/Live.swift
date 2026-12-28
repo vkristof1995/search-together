@@ -17,6 +17,13 @@ public struct Summary: Decodable, Identifiable, Equatable, Sendable {
     public let live: Int
     public let listed: Bool?, deleted_t: Double?
 }
+/// Anything the team wants to tell about somebody: a licence plate, a car, a bag. What it is about is not limited.
+public struct Fact: Codable, Equatable, Sendable {
+    public var label = "", value = "", photo: String?, staff: Bool? = false
+    public init() {}
+    public var empty: Bool { label.isEmpty && value.isEmpty && photo == nil }
+    public var ready: Bool { empty || (!label.isEmpty && (!value.isEmpty || photo != nil)) }
+}
 public struct Case: Decodable, Equatable, Sendable {
     public let id, name: String
     public let age: Int?, photo: String?
@@ -27,6 +34,8 @@ public struct Case: Decodable, Equatable, Sendable {
     public let listed: Bool?, card: String?
     /// Found alive, and this person helped: there are numbers to show.
     public let thanks: Bool?
+    /// Missing on an older server.
+    public let facts: [Fact]?
 }
 /// What everybody did together. Anonymous helpers are only in the total.
 public struct Thanks: Decodable, Equatable, Sendable {

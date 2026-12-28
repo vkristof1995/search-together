@@ -714,6 +714,13 @@ struct DetailRows: View {
             row(t("Health"), c.health)
             if !c.description.isEmpty { Text(c.description) }
             row(t("Police case number"), c.police_ref)
+            ForEach(Array((c.facts ?? []).enumerated()), id: \.offset) { _, f in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 4) { Text(f.label); if f.staff == true { Image(systemName: "lock.fill").accessibilityLabel(t("Only the team sees it")) } }.font(.footnote).foregroundStyle(.secondary)
+                    if !f.value.isEmpty { Text(f.value).textSelection(.enabled) }
+                    if let p = f.photo { Link(destination: model.server.url("/photos/\(p)")) { Picture(name: p) { $0.resizable().scaledToFit().clipShape(.rect(cornerRadius: 12)) } placeholder: { ProgressView().frame(maxWidth: .infinity, minHeight: 80) } }.accessibilityLabel(t("Large photo")) }
+                }
+            }
             if let w = weather { row(t("Weather on site"), t("{temp}°, {min}° at night · dark from {sunset}", ["temp": Int(w.temp.rounded()), "min": Int(w.min.rounded()), "sunset": w.sunset])) }
         }.task(id: c.id) {
             struct Answer: Decodable { let weather: Weather? }

@@ -35,6 +35,31 @@ import org.maplibre.android.geometry.LatLng
 
 @Serializable private data class New(val id: String)
 
+/** As many as they like, about anything, each with a picture if there is one. The picture goes up as soon as it is chosen, so the form only remembers its name. */
+@Composable private fun FactFields(facts: List<Fact>, change: (List<Fact>) -> Unit) {
+    val model = LocalModel.current; val now by rememberUpdatedState(facts)
+    Text(t("Other details"), style = MaterialTheme.typography.titleMedium)
+    Hint(t("Anything that can help, for example a licence plate with a photo of the car."))
+    facts.forEachIndexed { i, f -> key(i) {
+        fun set(x: Fact) = change(now.toMutableList().also { if (i < it.size) it[i] = x })
+        Card { Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+            Field(f.label, { set(now[i].copy(label = it)) }, t("Name, for example licence plate"))
+            Field(f.value, { set(now[i].copy(value = it)) }, t("Value"), lines = 2)
+            if (f.photo != null) Photo(f.photo)
+            var busy by remember { mutableStateOf(false) }
+            val (pick, camera) = photos { x -> busy = true; model.launch { attempt { val name = upload(x); if (i < now.size) set(now[i].copy(photo = name)) }; busy = false } }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(pick, enabled = !busy) { Text(t(if (f.photo == null) "Add a photo" else "Another photo")) }
+                if (camera != null) IconButton(camera, enabled = !busy) { Icon(Icons.Default.PhotoCamera, t("Camera")) }
+                if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+            }
+            Toggle(t("Only the team sees it"), f.staff) { set(now[i].copy(staff = it)) }
+            TextButton({ change(now.filterIndexed { k, _ -> k != i }) }, enabled = !busy) { Text(t("Delete"), color = MaterialTheme.colorScheme.error) }
+        } }
+    } }
+    OutlinedButton({ change(facts + Fact()) }, Modifier.fillMaxWidth()) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text(t("Add a detail")) }
+}
+
 /** Starts a new search (`old` is null) or changes the details of one. */
 @Composable fun CaseForm(now: Case?, close: () -> Unit) {
     // As it was when the form was opened: somebody else may change it in the meantime.
@@ -44,6 +69,7 @@ import org.maplibre.android.geometry.LatLng
     var seen by rememberSaveable { mutableLongStateOf(old?.seen_at?.toLong() ?: System.currentTimeMillis()) }; var place by rememberSaveable { mutableStateOf(old?.seen_place.orEmpty()) }
     var clothing by rememberSaveable { mutableStateOf(old?.clothing.orEmpty()) }; var text by rememberSaveable { mutableStateOf(old?.description.orEmpty()) }
     var health by rememberSaveable { mutableStateOf(old?.health.orEmpty()) }; var police by rememberSaveable { mutableStateOf(old?.police_ref.orEmpty()) }
+    var facts by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<List<Fact>, String>({ json.encodeToString(it) }, { json.decodeFromString<List<Fact>>(it) })) { mutableStateOf(old?.facts.orEmpty()) }
     var photo by rememberPhoto(); var allowed by rememberSaveable { mutableStateOf(false) }
     val start = remember {
         val here = if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) null
@@ -51,17 +77,18 @@ import org.maplibre.android.geometry.LatLng
         if (old != null) LatLng(old.seen_lat, old.seen_lng) else here?.let { LatLng(it.latitude, it.longitude) } ?: LatLng(47.4979, 19.0402)
     }
     var at by rememberSaveable { mutableStateOf(start) }; val once = rememberSaveable { onceKey() } // sent again after a lost answer, it is still one search
-    FormPage(t(if (old == null) "Someone is missing" else "Edit details"), t(if (old == null) "Start the search" else "Save"), close, name.isNotBlank() && (old != null || allowed), {
+    FormPage(t(if (old == null) "Someone is missing" else "Edit details"), t(if (old == null) "Start the search" else "Save"), close, name.isNotBlank() && (old != null || allowed) && facts.all { it.ready }, {
         model.attempt {
             val picture = photo?.let { model.upload(it) }
             val all = buildJsonObject {
                 put("name", name.trim()); put("age", age.trim().toIntOrNull()); put("seen_at", seen); put("seen_lat", at.latitude); put("seen_lng", at.longitude); put("seen_place", place)
                 put("clothing", clothing); put("description", text); put("health", health); put("police_ref", police); if (picture != null) put("photo", picture)
+                put("facts", json.encodeToJsonElement(facts.filter { !it.empty }))
             }
             // Only what was changed here, so that two people can edit at the same time.
             val same = if (old == null) emptySet() else buildSet {
                 if (name.trim() == old.name) add("name"); if (age.trim().toIntOrNull() == old.age) add("age"); if (seen == old.seen_at.toLong()) add("seen_at"); if (Geo.distance(at.latitude, at.longitude, old.seen_lat, old.seen_lng) < 1) { add("seen_lat"); add("seen_lng") }
-                if (place == old.seen_place.orEmpty()) add("seen_place"); if (clothing == old.clothing.orEmpty()) add("clothing"); if (text == old.description.orEmpty()) add("description"); if (health == old.health.orEmpty()) add("health"); if (police == old.police_ref.orEmpty()) add("police_ref")
+                if (place == old.seen_place.orEmpty()) add("seen_place"); if (clothing == old.clothing.orEmpty()) add("clothing"); if (text == old.description.orEmpty()) add("description"); if (health == old.health.orEmpty()) add("health"); if (police == old.police_ref.orEmpty()) add("police_ref"); if (facts.filter { !it.empty } == old.facts) add("facts")
             }
             val body: JsonObjectBuilder.() -> Unit = { for ((k, v) in all) if (k !in same) put(k, v); if (old == null) put("once", once) }
             if (old != null) { if (all.keys != same) model.server.post("/api/cases/${old.id}", "PATCH", body) }
@@ -79,6 +106,7 @@ import org.maplibre.android.geometry.LatLng
         Field(text, { text = it }, t("Height, hair, distinguishing marks, where they may be heading"), lines = 3)
         Field(police, { police = it }, t("Police case number"))
         Field(health, { health = it }, t("Health"), lines = 2, hint = t("Under “Who sees what” you decide who can read this. By default only the team."))
+        FactFields(facts) { facts = it }
         if (old == null) Toggle(t("I am a relative, or acting at their request"), allowed, t("I may share these details and the photo, and I know that they become public. We don’t look for people who are fleeing abuse. Misuse gets reported.")) { allowed = it }
     }
 }

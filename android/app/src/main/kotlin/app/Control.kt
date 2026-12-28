@@ -2,6 +2,7 @@ package app
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -43,6 +44,10 @@ fun LazyListScope.details(live: Live, desk: Desk) {
     item { Box(Modifier.fillMaxWidth().padding(8.dp), Alignment.Center) { Face(c.photo, 144.dp) } }
     val facts = listOf("Last seen" to listOf(time(c.seen_at), c.seen_place).filter { it.isNotEmpty() }.joinToString("\n"), "Clothing" to c.clothing, "Health" to c.health, "Description" to c.description, "Police case number" to c.police_ref)
     items(facts.filter { it.second.isNotEmpty() }) { (label, value) -> Item({ Text(value) }, overlineContent = { Text(t(label)) }) }
+    items(c.facts) { f -> val go = starter(); val model = LocalModel.current
+        Item({ Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { if (f.value.isNotEmpty()) SelectionContainer { Text(f.value) }; if (f.photo != null) Box(Modifier.clickable(onClickLabel = t("Large photo")) { go(web(model.server.url("/photos/${f.photo}"))) }) { Photo(f.photo) } } },
+            overlineContent = { Text(f.label) }, trailingContent = if (f.staff) { { Icon(Icons.Default.Lock, t("Only the team sees it"), Modifier.size(20.dp)) } } else null)
+    }
     item("weather") {
         val model = LocalModel.current
         val w by produceState<Weather?>(null, c.id) { value = try { model.read<Forecast>("/api/cases/${c.id}/weather", 6).weather } catch (_: ApiError) { null } }

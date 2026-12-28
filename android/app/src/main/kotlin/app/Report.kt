@@ -91,7 +91,7 @@ private fun lastPlace(context: Context): Fix? {
 }
 
 /** Two ways to get a photo: from the gallery, and with the camera where there is one. */
-@Composable private fun photos(use: (ByteArray) -> Unit): Pair<() -> Unit, (() -> Unit)?> {
+@Composable fun photos(use: (ByteArray) -> Unit): Pair<() -> Unit, (() -> Unit)?> {
     val model = LocalModel.current; val context = LocalContext.current; val scope = rememberCoroutineScope(); val file = remember { File(context.cacheDir, "camera/photo.jpg") }
     fun take(uri: Uri) = scope.launch { val x = shrink(context, uri); file.delete(); if (x == null) model.toast = t("This picture can’t be opened") else use(x) }
     val pick = rememberLauncherForActivityResult(PickVisualMedia()) { it?.let(::take) }

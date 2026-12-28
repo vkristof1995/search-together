@@ -402,7 +402,7 @@ class Model(private val app: Application) {
         val (a, b, c) = awaitAll(whole, cells, people)
         val l = withContext(Dispatchers.Default) { Live.load(a, b, c, grid) }
         withContext(Dispatchers.IO) { shelf.keep(id, a, b, c, grid) }
-        scope.launch { for (p in listOf(l.info.photo) + l.pins.takeLast(60).map { it.photo } + l.messages.takeLast(60).map { it.photo }) if (p != null) photo(p) } // so that they can be opened out there too
+        scope.launch { for (p in listOf(l.info.photo) + l.info.facts.map { it.photo } + l.pins.takeLast(60).map { it.photo } + l.messages.takeLast(60).map { it.photo }) if (p != null) photo(p) } // so that they can be opened out there too
         Tiles.save(app, l.info.seen_lat, l.info.seen_lng)
         withContext(Dispatchers.Default) { recolor(l) }
     }

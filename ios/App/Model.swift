@@ -386,7 +386,7 @@ import SwiftUI
         let (a, b, c) = try await (whole, cells, people)
         let l = try Live(whole: a, cells: b, searchers: c, grid: grid)
         shelf.keep(id, whole: a, cells: b, searchers: c, grid: grid)
-        let photos = [l.info.photo] + l.pins.suffix(60).map(\.photo) + l.messages.suffix(60).map(\.photo)
+        let photos = [l.info.photo] + (l.info.facts ?? []).map(\.photo) + l.pins.suffix(60).map(\.photo) + l.messages.suffix(60).map(\.photo)
         Task { for p in photos { if let p { _ = await photo(p) } } } // so that they can be opened out there too
         return l
     }
