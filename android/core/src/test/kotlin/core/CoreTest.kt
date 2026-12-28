@@ -97,6 +97,26 @@ class CoreTest {
         assertNull(store.current)
     }
 
+    @Test fun aBusyServerIsLeftInPeace() = runBlocking {
+        val busy = ApiError(503, "no")
+        assertEquals(listOf(5000L, 10_000, 20_000, 40_000, 80_000, 120_000, 120_000, 120_000), (1..8).map { pauseAfter(busy, it, 1.0) })
+        assertEquals(30_000, pauseAfter(ApiError(503, "no", wait = 30_000), 1, 1.0))
+        assertEquals(120_000, pauseAfter(ApiError(503, "no", wait = 9_000_000), 1, 1.0))
+        assertEquals(20_000, pauseAfter(ApiError(null, "Can’t reach the server"), 9, 1.0)) // the signal may be back at once
+        assertEquals(0, pauseAfter(ApiError(401, "no"), 3))
+
+        val server = Fake(); val store = WalkStore(folder())
+        store.start("c", Mode.foot, 1)
+        for (i in 0 until 50) store.add(fix(i))
+        server.fail = busy
+        assertEquals(WalkStore.Outcome.Later, store.upload(server, null))
+        assertTrue(store.pause > 4000)
+        server.fail = null
+        assertEquals(WalkStore.Outcome.Idle, store.upload(server, null))
+        assertEquals(0, store.pause)
+        assertEquals(50, server.times.size); assertEquals(2, server.calls.size) // all of them together
+    }
+
     @Test fun outboxKeepsWhatCouldNotBeSent() = runBlocking {
         val dir = folder(); val server = Fake(); val box = Outbox(dir)
         box.add("/x", buildJsonObject { put("text", "a") }, byteArrayOf(1))

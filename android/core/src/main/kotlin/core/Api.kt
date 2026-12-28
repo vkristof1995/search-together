@@ -25,7 +25,8 @@ import okhttp3.Response
 val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 /** code null: no answer at all. The message is an English text, the key of the dictionary. */
-class ApiError(val code: Int?, override val message: String, val params: Map<String, String> = emptyMap()) : Exception(message) {
+class ApiError(val code: Int?, override val message: String, val params: Map<String, String> = emptyMap(),
+    /** The server is busy and said when to come back, in milliseconds. */ val wait: Long? = null) : Exception(message) {
     /** Worth sending again later. Everything else in the 4xx range is final. */
     val temporary get() = code == null || code == 401 || code == 428 || code == 429 || code >= 500
 }
@@ -46,23 +47,23 @@ class HttpServer(val base: String, private val userAgent: String, cookies: Cooki
     fun url(path: String) = base.trimEnd('/') + path
 
     /** Unlike a blocking call, this one ends when whoever asked stops waiting: a slow photo is given up in time. */
-    private suspend fun OkHttpClient.answer(request: Request): Pair<Int, String> = suspendCancellableCoroutine { k ->
+    private suspend fun OkHttpClient.answer(request: Request): Triple<Int, String, Long?> = suspendCancellableCoroutine { k ->
         val call = newCall(request)
         k.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) = k.resumeWithException(e)
-            override fun onResponse(call: Call, response: Response) = k.resumeWith(runCatching { response.use { it.code to it.body.string() } })
+            override fun onResponse(call: Call, response: Response) = k.resumeWith(runCatching { response.use { Triple(it.code, it.body.string(), it.header("Retry-After")?.toDoubleOrNull()?.let { s -> (s * 1000).toLong() }) } })
         })
     }
 
     override suspend fun send(method: String, path: String, body: ByteArray?): String = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(url(path)).method(method, if (method == "GET") null else (body ?: ByteArray(0)).toRequestBody()).build()
-        val (code, text) = try { (if (path == "/api/photos") photos else client).answer(request) }
+        val (code, text, wait) = try { (if (path == "/api/photos") photos else client).answer(request) }
             catch (_: IOException) { throw ApiError(null, "Can’t reach the server") }
         if (code in 200..299) return@withContext text
         val o = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-        val message = o?.get("error")?.jsonPrimitive?.content ?: throw ApiError(code, "Error ({code})", mapOf("code" to "$code"))
-        throw ApiError(code, message, (o["params"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.content } ?: emptyMap())
+        val message = o?.get("error")?.jsonPrimitive?.content ?: throw ApiError(code, "Error ({code})", mapOf("code" to "$code"), wait)
+        throw ApiError(code, message, (o["params"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.content } ?: emptyMap(), wait)
     }
 
     /** A file of any size. It has no time limit as long as data keeps coming. */

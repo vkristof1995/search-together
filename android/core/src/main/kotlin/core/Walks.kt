@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
+import kotlin.random.Random
 
 @Serializable data class Walk(
     val once: String, val caseId: String, val mode: Mode, val people: Int, val started: Long,
@@ -28,6 +29,16 @@ fun File.replace(data: ByteArray) {
 }
 
 /**
+ * Longer after every refusal, and never the same for two phones, or thousands would come back in one moment. After two minutes a searcher
+ * would soon count as lost. Without any answer it is most likely the signal, which may be back at once.
+ */
+fun pauseAfter(e: ApiError, times: Int, luck: Double = Random.nextDouble(0.85, 1.15)): Long {
+    if (e.code == 401 || e.code == 428) return 0
+    val most = if (e.code == null) 20_000L else 120_000L
+    return ((e.wait ?: (5000L shl (minOf(times, 6) - 1))).coerceIn(1000, most) * luck).toLong()
+}
+
+/**
  * Walks on the phone's disk. Every point is appended to a file before anything else happens to it, so neither a
  * killed app nor an empty battery loses more than the last line. Each walk has a small `.json` and a `.points` file.
  */
@@ -38,6 +49,9 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
     private var out: FileOutputStream? = null
     private val sending = Mutex()
     @Volatile var every = 0L; private set
+    /** So long nothing is sent after the server did not take the points. They wait on the disk and go together. */
+    @Volatile var pause = 0L; private set
+    private var refused = 0
 
     init {
         dir.mkdirs()
@@ -131,7 +145,7 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
                         val a = decode<Answer>(server.post("/api/sessions/${w.sid}/points") {
                             put("now", now()); put("battery", battery); put("points", json.encodeToJsonElement(points))
                         })
-                        every = a.every
+                        every = minOf(a.every, 120_000); pause = 0; refused = 0
                         update(once) { it.copy(sent = end) }
                     }
                     val w = first(user)!!
@@ -141,7 +155,7 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
                     remove(once)
                 } catch (e: ApiError) {
                     if (e.code == 401) return Outcome.SignedOut
-                    if (e.temporary) return Outcome.Later
+                    if (e.temporary) { refused++; pause = pauseAfter(e, refused); return Outcome.Later }
                     remove(once)
                     return Outcome.Rejected(e.message)
                 } catch (e: java.io.IOException) { return Outcome.Later } // the disk is full, for example

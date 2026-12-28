@@ -5,7 +5,9 @@ public struct APIError: Error, Equatable, Sendable {
     public let code: Int?
     public let message: String
     public let params: [String: String]
-    public init(code: Int?, message: String, params: [String: String] = [:]) { self.code = code; self.message = message; self.params = params }
+    /// The server is busy and said when to come back, in milliseconds.
+    public let wait: Double?
+    public init(code: Int?, message: String, params: [String: String] = [:], wait: Double? = nil) { (self.code, self.message, self.params, self.wait) = (code, message, params, wait) }
     public static let offline = APIError(code: nil, message: "Can’t reach the server")
     /// Worth sending again later. Everything else in the 4xx range is final.
     public var temporary: Bool { guard let code else { return true }; return code == 401 || code == 428 || code == 429 || code >= 500 }
@@ -47,7 +49,8 @@ public final class HTTPServer: Server {
         guard (200..<300).contains(code) else {
             let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let params = (o?["params"] as? [String: Any])?.mapValues { "\($0)" } ?? [:]
-            throw APIError(code: code, message: o?["error"] as? String ?? "Error ({code})", params: o?["error"] == nil ? ["code": "\(code)"] : params)
+            throw APIError(code: code, message: o?["error"] as? String ?? "Error ({code})", params: o?["error"] == nil ? ["code": "\(code)"] : params,
+                           wait: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init).map { $0 * 1000 })
         }
         return data
     }

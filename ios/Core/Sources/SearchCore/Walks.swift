@@ -23,6 +23,17 @@ public actor WalkStore {
     private var handle: FileHandle?
     private var sending = false
     public private(set) var every = 0.0
+    /// So long nothing is sent after the server did not take the points. They wait on the disk and go together.
+    public private(set) var pause = 0.0
+    private var refused = 0
+
+    /// Longer after every refusal, and never the same for two phones, or thousands would come back in one moment. After two minutes a searcher
+    /// would soon count as lost. Without any answer it is most likely the signal, which may be back at once.
+    static func pause(after e: APIError, times: Int, luck: Double = .random(in: 0.85...1.15)) -> Double {
+        if e.code == 401 || e.code == 428 { return 0 }
+        let most = e.code == nil ? 20_000.0 : 120_000
+        return min(most, max(1000, e.wait ?? 5000 * pow(2, Double(min(times, 6) - 1)))) * luck
+    }
 
     public init(dir: URL) throws {
         self.dir = dir
@@ -125,7 +136,7 @@ public actor WalkStore {
                         "now": nowMs(), "battery": battery.map { $0 as any Sendable } ?? NSNull(),
                         "points": points.map { ["lat": $0.lat, "lng": $0.lng, "acc": $0.acc, "t": $0.t] as [String: Double] },
                     ]))
-                    every = a.every ?? 0
+                    (every, pause, refused) = (min(a.every ?? 0, 120_000), 0, 0)
                     try update(once) { $0.sent = end }
                 }
                 guard let w = first(user), w.done, let sid = w.sid else { return .idle }
@@ -134,7 +145,7 @@ public actor WalkStore {
                 remove(once)
             } catch let e as APIError {
                 if e.code == 401 { return .signedOut }
-                if e.temporary { return .later }
+                if e.temporary { refused += 1; pause = Self.pause(after: e, times: refused); return .later }
                 remove(once)
                 return .rejected(e.message)
             } catch { return .later } // the disk is full, for example

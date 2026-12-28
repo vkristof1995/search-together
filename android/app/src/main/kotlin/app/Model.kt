@@ -601,7 +601,7 @@ class Model(private val app: Application) {
         try { repeat(60) { delay(250); place?.let { return it } } } finally { measuring = false; runGps() }
         return null
     }
-    @Serializable private data class Every(val every: Long? = null)
+    @Serializable private data class Every(val every: Long? = null, val going: Boolean? = null)
     /** Only the newest place, and nothing is kept for later: an old one would be of no use to the team. Who only waits tells it seldom, and rounded. */
     private suspend fun tellTeam() {
         val p = position ?: return
@@ -615,10 +615,13 @@ class Model(private val app: Application) {
                 if (last != null && (now - last.at < last.pace || (exact && now - last.at < 60_000 && Geo.distance(last.fix, p) < 30))) continue // who stands still says so once a minute
                 val mine = Told(p, exact, now, if (exact) 15_000 else 60_000); told[id] = mine
                 try {
-                    val every = decode<Every>(server.post("/api/cases/$id/here") { put("lat", if (exact) p.lat else roughly(p.lat)); put("lng", if (exact) p.lng else roughly(p.lng)) }).every ?: continue
+                    val told = decode<Every>(server.post("/api/cases/$id/here") { put("lat", if (exact) p.lat else roughly(p.lat)); put("lng", if (exact) p.lng else roughly(p.lng)) }); val every = told.every ?: continue
                     mine.pace = every
-                    if (exact == (id in way) && exact != (every < 60_000)) askWay(id) // they answered on another device
-                } catch (e: ApiError) { if (!e.temporary) { keep(ready - id, way - id); toast = t(e.message, e.params) } }
+                    if (exact == (id in way) && exact != (told.going ?: (every < 60_000))) askWay(id) // they answered on another device
+                } catch (e: ApiError) {
+                    if (!e.temporary) { keep(ready - id, way - id); toast = t(e.message, e.params) }
+                    else if (e.code != null) mine.pace = (minOf(120_000, maxOf(e.wait ?: 0, (last?.pace ?: 15_000) * 2)) * Random.nextDouble(0.85, 1.15)).toLong() // it is busy
+                }
             }
         } finally { telling = false }
     }
@@ -649,7 +652,8 @@ class Model(private val app: Application) {
         keep(way = if (order == null) way - id else way + (id to order))
     }
     private suspend fun sync() {
-        if (System.currentTimeMillis() - lastUpload >= maxOf(walks.every - 2000, if (saving) 58_000L else 0L)) {
+        // A finished walk goes at once and whole, before the phone puts the app to sleep. Only a server that refused is left in peace.
+        if (System.currentTimeMillis() - lastUpload >= maxOf(walks.pause, if (walk == null) 0L else maxOf(walks.every - 2000, if (saving) 58_000L else 0L))) {
             lastUpload = System.currentTimeMillis()
             if (saving) Walking.now?.stay(10_000)
             val battery = app.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).takeIf { it in 0..100 }

@@ -155,3 +155,23 @@ private final class SlowPictures: Server, @unchecked Sendable {
     _ = await walks.upload(to: server, battery: nil, user: "anna")
     #expect(await walks.waiting("anna") == 0)
 }
+
+@Test func aBusyServerIsLeftInPeace() async throws {
+    let busy = APIError(code: 503, message: "no")
+    #expect((1...8).map { WalkStore.pause(after: busy, times: $0, luck: 1) } == [5000, 10_000, 20_000, 40_000, 80_000, 120_000, 120_000, 120_000])
+    #expect(WalkStore.pause(after: APIError(code: 503, message: "no", wait: 30_000), times: 1, luck: 1) == 30_000)
+    #expect(WalkStore.pause(after: APIError(code: 503, message: "no", wait: 9e9), times: 1, luck: 1) == 120_000)
+    #expect(WalkStore.pause(after: .offline, times: 9, luck: 1) == 20_000) // the signal may be back at once
+    #expect(WalkStore.pause(after: APIError(code: 401, message: "no"), times: 3) == 0)
+
+    let server = Fake(), store = try WalkStore(dir: folder())
+    _ = try await store.start(caseId: "c", mode: .foot, people: 1)
+    for i in 0..<50 { try await store.add(fix(i)) }
+    server.reject = 503
+    #expect(await store.upload(to: server, battery: nil) == .later)
+    #expect(await store.pause > 4000)
+    server.reject = nil
+    #expect(await store.upload(to: server, battery: nil) == .idle)
+    #expect(await store.pause == 0)
+    #expect(server.times.count == 50 && server.calls.count == 2) // all of them together
+}

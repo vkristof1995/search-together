@@ -599,7 +599,7 @@ import SwiftUI
         guard let p = position, !telling else { return }
         telling = true
         defer { telling = false }
-        struct Answer: Decodable { let every: Double? }
+        struct Answer: Decodable { let every: Double?, going: Bool? }
         for id in duty where id != walk?.caseId { // the points of a walk tell the same
             let exact = way[id] != nil, last = told[id].flatMap { $0.exact == exact ? $0 : nil }
             if exact, p.acc >= 1000, !gps.rough { continue } // a better one is coming
@@ -609,8 +609,10 @@ import SwiftUI
                 let a: Answer = try server.decode(await server.post("/api/cases/\(id)/here", exact ? ["lat": p.lat, "lng": p.lng] : ["lat": roughly(p.lat), "lng": roughly(p.lng)]))
                 guard let every = a.every, exact == (way[id] != nil) else { continue }
                 told[id]?.pace = every
-                if exact != (every < 60_000) { await askWay(id) } // they answered on another device
-            } catch let e as APIError where !e.temporary { ready.remove(id); way[id] = nil; runGPS(); toast = t(e.message, e.params) } catch {}
+                if exact != (a.going ?? (every < 60_000)) { await askWay(id) } // they answered on another device
+            } catch let e as APIError where !e.temporary { ready.remove(id); way[id] = nil; runGPS(); toast = t(e.message, e.params) }
+            catch let e as APIError where e.code != nil { told[id]?.pace = min(120_000, max(e.wait ?? 0, (last?.pace ?? 15_000) * 2)) * .random(in: 0.85...1.15) } // it is busy
+            catch {}
         }
     }
     private func askWay(_ id: String) async {
@@ -644,7 +646,8 @@ import SwiftUI
     func dismiss() async { await urgent.dismiss(who); await listen() }
     func forget() async { await walks.forget(who); await outbox.forget(who); left = false }
     private func sync() async {
-        if await nowMs() - lastUpload >= max(walks.every - 2000, saving ? 58_000 : 0) {
+        // A finished walk goes at once and whole, before the phone puts the app to sleep. Only a server that refused is left in peace.
+        if await nowMs() - lastUpload >= max(walks.pause, walk == nil ? 0 : max(walks.every - 2000, saving ? 58_000 : 0)) {
             lastUpload = nowMs()
             UIDevice.current.isBatteryMonitoringEnabled = true
             let level = UIDevice.current.batteryLevel
