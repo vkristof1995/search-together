@@ -9,7 +9,20 @@ import SwiftUI
     private let urgent: Outbox
     private let gps = GPS()
 
-    var me: Me? { didSet { UserDefaults.standard.set(me?.id, forKey: "who") } }
+    var me: Me? {
+        didSet {
+            let past = UserDefaults.standard.string(forKey: "who")
+            UserDefaults.standard.set(me?.id, forKey: "who")
+            if let past, past != me?.id { shelf.clear() } // what one person was allowed to see is not for the next one
+        }
+    }
+    /// What was loaded once, for when there is no signal.
+    let shelf: Shelf
+    /// When the server last said how things are, if what is on the screen may be older than that.
+    private(set) var savedAt: Double?
+    @ObservationIgnored private var heard: Double?
+    /// The list, the profile and the notices come from this start of the app, not from an earlier one.
+    private var fresh = false
     /// The profile this phone used last. Known without signal too.
     private var who: String? { me == nil ? UserDefaults.standard.string(forKey: "who") : me?.id }
     var known: Bool { who != nil }
@@ -92,7 +105,15 @@ import SwiftUI
             walks = try WalkStore(dir: dir.appending(path: "walks"))
             outbox = try Outbox(dir: dir.appending(path: "outbox"))
             urgent = try Outbox(dir: dir.appending(path: "urgent"), calls: true)
+            shelf = try Shelf(dir: dir.appending(path: "shelf"))
         } catch { fatalError("No writable storage: \(error)") }
+        if let c: Config = kept("config") { (terms, mail, found) = (c.terms, c.mail == true, c.found) }
+        if let m: Me = kept("me"), m.id == who {
+            me = m
+            if let l: [Summary] = kept("overview") { (list, loaded) = (l, true) }
+            if let n: Notices = kept("notices") { (notices, talks, unread) = (n.notices, n.talks ?? [], n.unread) }
+        }
+        Task.detached { [shelf] in shelf.prune() }
         gps.problem = { [weak self] text, blocked in if let self, walk != nil || (blocked && !duty.isEmpty) { gpsProblem = text } }
         Push.answer = { [weak self] in await self?.answer(case: $0, order: $1, $2) }
         Push.reply = { [weak self] in await self?.write($2, to: $1, in: $0) }
@@ -103,7 +124,7 @@ import SwiftUI
         Task { while true { await call(); try? await Task.sleep(for: .seconds(5)) } }
         Task {
             await resumeWalk()
-            while true { await sync(); await tellTeam(); if visible, me == nil || (!online && caseId == nil) { await refresh() }; try? await Task.sleep(for: .seconds(8)) }
+            while true { await sync(); await tellTeam(); if visible, !fresh || (!online && caseId == nil) { await refresh() }; try? await Task.sleep(for: .seconds(8)) }
         }
     }
 
@@ -122,11 +143,14 @@ import SwiftUI
 
     func refresh() async {
         do {
-            let c: Config = try await server.get("/api/config")
+            let c: Config = try await fetch("/api/config", as: "config")
             (terms, mail, found) = (c.terms, c.mail == true, c.found)
-            me = try await server.get("/api/me")
-            list = try await server.get("/api/overview")
-            (online, trouble) = (true, nil)
+            let now = try await server.send("GET", "/api/me", nil)
+            me = try server.decode(now); shelf.put("me", now) // in this order: another profile empties the shelf
+            list = try await fetch("/api/overview", as: "overview")
+            (online, trouble, fresh) = (true, nil, true)
+            let closed = list.filter { $0.status != "active" && $0.id != caseId }.map(\.id)
+            Task.detached { [shelf] in for id in closed where shelf.search(id)?.live.info.status == "active" { shelf.forget(id) } } // it holds what is deleted when a search closes
             if joined, me?.terms == false, asking == nil, walk == nil { asking = .terms } // nothing would be accepted from them until then
             canPush = c.push?.ios == true
             await readNotices()
@@ -134,9 +158,30 @@ import SwiftUI
         } catch { (online, trouble) = (false, (error as? APIError).map { $0.params["why"] ?? t($0.message, $0.params) }) }
         loaded = true
     }
+    private func fetch<T: Decodable>(_ path: String, as key: String) async throws -> T {
+        let d = try await server.send("GET", path, nil), value: T = try server.decode(d)
+        shelf.put(key, d)
+        return value
+    }
+    private func kept<T: Decodable>(_ key: String) -> T? { shelf.get(key).flatMap { try? server.decode($0) } }
+    /// The newest there is: from the server, or without signal what it said last, if that is not too old.
+    func read<T: Decodable>(_ path: String, hours: Double = 24 * 30) async throws -> T {
+        do { return try await fetch(path, as: path) } catch let e as APIError where e.code == nil {
+            guard let at = shelf.at(path), nowMs() - at < hours * 3_600_000, let old: T = kept(path) else { throw e }
+            return old
+        }
+    }
+    /// A picture never changes under the same name.
+    func photo(_ name: String) async -> Data? {
+        let key = "photos/\(name)"
+        if let d = await Task.detached(operation: { [shelf] in shelf.get(key) }).value { return d }
+        guard let d = try? await server.send("GET", "/\(key)", nil) else { return nil }
+        shelf.put(key, d)
+        return d
+    }
     func readNotices() async {
         guard joined else { (notices, talks, unread) = ([], [], .init()); return }
-        guard let n: Notices = try? await server.get("/api/me/notices?lang=\(Texts.hungarian ? "hu" : "en")") else { return } // an older server has none
+        guard let n: Notices = try? await fetch("/api/me/notices?lang=\(Texts.hungarian ? "hu" : "en")", as: "notices") else { return } // an older server has none
         (notices, talks, unread) = (n.notices, n.talks ?? [], n.unread)
     }
     /// They stay marked as new on the screen until the list is opened again.
@@ -225,7 +270,7 @@ import SwiftUI
     func signOut() async {
         if await busy() { return }
         for id in duty { await stopTelling(id) } // nobody could turn it off afterwards
-        await attempt { try await server.post("/api/logout") }
+        if await attempt({ try await server.post("/api/logout") }) { shelf.clear() }
         leave()
     }
     func upload(_ photo: Data) async throws -> String {
@@ -235,7 +280,7 @@ import SwiftUI
     func deleteProfile(password: String) async -> Bool {
         if await busy() { return false }
         let ok = await attempt { try await server.post("/api/me", ["password": password], method: "DELETE") }
-        if ok { (ready, way) = ([], [:]); runGPS(); await refresh() }
+        if ok { shelf.clear(); (ready, way) = ([], [:]); runGPS(); await refresh() }
         return ok
     }
 
@@ -243,11 +288,18 @@ import SwiftUI
 
     func open(_ id: String) {
         stream?.cancel()
-        if caseId != id { live = nil }
+        if caseId != id { (live, savedAt, heard) = (nil, nil, nil) }
         caseId = id
-        stream = Task { await follow(id) }
+        stream = Task {
+            if live == nil, let old = await Task.detached(operation: { [shelf] in shelf.search(id) }).value, !Task.isCancelled {
+                var l = old.live
+                await recolor(&l)
+                (live, savedAt, heard) = (l, old.at, old.at)
+            }
+            await follow(id)
+        }
     }
-    func leave() { stream?.cancel(); live = nil; caseId = nil; wish = nil; Task { await refresh() } }
+    func leave() { stream?.cancel(); live = nil; savedAt = nil; heard = nil; caseId = nil; wish = nil; Task { await refresh() } }
     func active(_ on: Bool) {
         visible = on
         if !on { stream?.cancel(); return }
@@ -320,7 +372,12 @@ import SwiftUI
         async let whole = server.send("GET", "/api/cases/\(id)", nil)
         async let cells = server.send("GET", "/api/cases/\(id)/cells", nil)
         async let people = server.send("GET", "/api/cases/\(id)/searchers", nil)
-        return try await Live(whole: whole, cells: cells, searchers: people, grid: grid)
+        let (a, b, c) = try await (whole, cells, people)
+        let l = try Live(whole: a, cells: b, searchers: c, grid: grid)
+        shelf.keep(id, whole: a, cells: b, searchers: c, grid: grid)
+        let photos = [l.info.photo] + l.pins.suffix(60).map(\.photo) + l.messages.suffix(60).map(\.photo)
+        Task { for p in photos { if let p { _ = await photo(p) } } } // so that they can be opened out there too
+        return l
     }
 
     /// Connects first and loads after the first ping. Events wait in the stream meanwhile, so nothing is missed.
@@ -335,10 +392,11 @@ import SwiftUI
                         var l = try await load(id)
                         if Task.isCancelled { return }
                         await recolor(&l)
-                        live = l; online = true; ready = true; tries = 0
+                        live = l; online = true; ready = true; tries = 0; savedAt = nil
                         await followDuty()
                     }
-                    if name == "reload" { break }
+                    heard = nowMs()
+                    if name == "reload" || !shelf.note(id, name, data) { break }
                     if name == "alert" { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
                     let going = live?.job?.mine
                     try live?.apply(name, data)
@@ -352,10 +410,10 @@ import SwiftUI
                 }
             } catch let e as APIError where e.code == 404 {
                 if walk?.caseId == id { try? await walks.finish(); stopped() } // no search, nothing to record for
-                say(e); leave(); return
-            } catch { online = false }
+                shelf.forget(id); say(e); leave(); return
+            } catch { online = false; savedAt = heard }
             if Task.isCancelled { return }
-            if live == nil, let l = try? await load(id) { live = l } // the stream may be blocked where the rest works
+            if live == nil || savedAt != nil, let l = try? await load(id), !Task.isCancelled { live = l; savedAt = nil; heard = nowMs() } // the stream may be blocked where the rest works
             // After an outage thousands of phones come back at once, so each waits a little longer every time, and none at the same moment.
             try? await Task.sleep(for: .seconds(Double.random(in: 2...min(30, 6 * pow(2, tries)))))
             tries = min(tries + 1, 3)

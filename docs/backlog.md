@@ -10,7 +10,6 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
-- **Everything that was loaded once is there without signal.** Profile, list, searches with map data, chat, reports, notices, weather and photos open from the phone, with the time of the copy. The map around an opened search is kept where the map allows it (Android, web; Apple's map only keeps what was looked at). Deleted at sign-out, when a search is gone, and after 30 days.
 - **Found alive, or not.** Whoever reports "I found them" can say alive, not alive, or not sure; only the team learns it, and no notification ever tells it.
   - *Alive*: everybody who helped gets a notification, and the app shows a thank-you with numbers: how far they walked, how far everybody walked together, hours, helpers, area, and who walked how much. Anonymous helpers stay anonymous.
   - *Not alive*: the team is asked first whether the family has been told in person. Everybody else only learns, in the same neutral words as for "closed without a reason", that the search has ended. No numbers, no celebration, not in the public counter. Only the team sees the outcome.
@@ -43,6 +42,8 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- Everything that was loaded once is there without signal in both apps, with the time of the copy: profile, list, searches with chat and reports, notices, weather, photos, and on Android the map 5 km around. Apple's map has no way to save an area, so there only what was looked at may be left. *On the web notices and the map at first opening are still to come.*
+- Searched ground is drawn whichever grid the server uses
 - **The team closes, and four more decisions**: "I found them" is only a signal; admins and moderators close the search, after one more question, and a moderator never without a backup. Moderators may make and remove moderators, only admins touch admins and relatives. Closed without a reason has its own words, without "found". In a protected search strangers see neither the announcement nor links and notes, only public phone numbers. The map says that searched only means somebody walked there.
 - iOS has all fixes of 28 December that Android got: only changed fields are saved, a scrolling finger does not move the place, a request for something else does not finish the area, the alarm shows over open pages too, protected details are explained, a ban says whom and what it ends
 - The strip of searched ground is only as wide as people see: 8 m to each side on foot, 15 m with a dog, 6 m by bike or car (server `42affbd`, apps with the entry below)

@@ -57,7 +57,18 @@ class Model(private val app: Application) {
     /** The profile this phone used last. Known without signal too. */
     private val who get() = me?.id ?: saved.getString("who", null)
     val known get() = who != null
-    private fun remember() = saved.edit().putString("who", me?.id).apply()
+    private fun remember() {
+        val past = saved.getString("who", null)
+        saved.edit().putString("who", me?.id).apply()
+        if (past != null && past != me?.id) shelf.clear() // what one person was allowed to see is not for the next one
+    }
+    /** What was loaded once, for when there is no signal. */
+    val shelf = Shelf(File(app.noBackupFilesDir, "shelf"))
+    /** When the server last said how things are, if what is on the screen may be older than that. */
+    var savedAt by mutableStateOf<Long?>(null); private set
+    private var heard: Long? = null
+    /** The list, the profile and the notices come from this start of the app, not from an earlier one. */
+    private var fresh = false
     private var terms = ""
     /** The server can send e-mail. */
     var mail by mutableStateOf(false); private set
@@ -138,11 +149,18 @@ class Model(private val app: Application) {
     init {
         // A message can start the process without a screen, so Google's part has to be ready before the server answers.
         saved.getString("google", null)?.let { g -> runCatching { Push.prepare(app, json.decodeFromString<Google>(g)) } }
+        kept<Config>("config")?.let { c -> terms = c.terms; mail = c.mail; found = c.found }
+        kept<Me>("me")?.takeIf { it.id == who }?.let { m ->
+            me = m
+            kept<List<Summary>>("overview")?.let { list = it; loaded = true }
+            kept<Notices>("notices")?.let { n -> notices = n.notices; talks = n.talks; unread = n.unread }
+        }
+        scope.launch(Dispatchers.IO) { shelf.prune() }
         scope.launch {
             resumeWalk()
             scope.launch { for (p in fixes) take(p) } // one consumer, so the points stay in order
             scope.launch { while (true) { call(); delay(5000) } }
-            while (true) { sync(); tellTeam(); if (visible && (me == null || (!online && caseId == null))) refresh(); delay(8000) }
+            while (true) { sync(); tellTeam(); if (visible && (!fresh || (!online && caseId == null))) refresh(); delay(8000) }
         }
     }
 
@@ -160,14 +178,34 @@ class Model(private val app: Application) {
     /** Runs something the user asked for and shows what went wrong. Returns whether it worked. */
     suspend fun attempt(work: suspend () -> Unit) = try { work(); true } catch (e: Exception) { say(e); false }
     suspend inline fun <reified T> get(path: String): T = decode(server.send("GET", path))
+    suspend inline fun <reified T> fetch(path: String, key: String = path): T {
+        val text = server.send("GET", path); val value = decode<T>(text)
+        withContext(Dispatchers.IO) { shelf.put(key, text) }
+        return value
+    }
+    inline fun <reified T> kept(key: String): T? = shelf.text(key)?.let { try { decode<T>(it) } catch (_: ApiError) { null } }
+    /** The newest there is: from the server, or without signal what it said last, if that is not too old. */
+    suspend inline fun <reified T> read(path: String, hours: Int = 24 * 30): T = try { fetch(path) } catch (e: ApiError) {
+        val at = shelf.at(path)
+        if (e.code != null || at == null || System.currentTimeMillis() - at > hours * 3_600_000L) throw e
+        withContext(Dispatchers.IO) { kept<T>(path) } ?: throw e
+    }
+    /** A picture never changes under the same name. */
+    suspend fun photo(name: String): ByteArray? = withContext(Dispatchers.IO) {
+        val key = "photos/$name"
+        shelf.get(key) ?: runCatching { java.io.ByteArrayOutputStream().also { server.download("/$key", it) }.toByteArray() }.getOrNull()?.also { shelf.put(key, it) }
+    }
     fun launch(work: suspend Model.() -> Unit) { scope.launch { work() } }
     fun <T> async(work: suspend () -> T) = scope.async { work() }
 
     suspend fun refresh() {
         online = try {
-            val c = get<Config>("/api/config"); terms = c.terms; mail = c.mail; found = c.found
-            me = get("/api/me"); remember()
-            list = get("/api/overview")
+            val c = fetch<Config>("/api/config", "config"); terms = c.terms; mail = c.mail; found = c.found
+            val now = server.send("GET", "/api/me")
+            me = decode(now); remember(); withContext(Dispatchers.IO) { shelf.put("me", now) } // in this order: another profile empties the shelf
+            list = fetch("/api/overview", "overview"); fresh = true
+            val closed = list.filter { it.status != "active" && it.id != caseId }.map { it.id }
+            scope.launch(Dispatchers.IO) { for (id in closed) if (shelf.search(id)?.first?.info?.status == "active") shelf.forget(id) } // it holds what is deleted when a search closes
             if (joined && me?.terms == false && asking == null && walk == null) asking = Ask.TERMS // nothing would be accepted from them until then
             canPush = c.push?.android?.let { g -> runCatching { Push.prepare(app, g); saved.edit().putString("google", json.encodeToString(g)).apply() }.isSuccess } == true
             if (pushOn && canPush && me?.id != null) launch { if (pushedFor != me?.id || !stillOn()) renewPush() } // every new sign-in, registering too, ends the subscription of the old one
@@ -179,7 +217,7 @@ class Model(private val app: Application) {
     /** Whether this has not been shown on this phone yet. */
     fun firstTime(what: String) = !saved.getBoolean(what, false).also { if (!it) saved.edit().putBoolean(what, true).apply() }
     suspend fun readNotices() {
-        val n = if (!joined) Notices() else try { get<Notices>("/api/me/notices?lang=$language") } catch (_: ApiError) { return } // an older server has none
+        val n = if (!joined) Notices() else try { fetch<Notices>("/api/me/notices?lang=$language", "notices") } catch (_: ApiError) { return } // an older server has none
         notices = n.notices; talks = n.talks; unread = n.unread
     }
     /** They stay marked as new on the screen until the list is opened again. */
@@ -241,7 +279,7 @@ class Model(private val app: Application) {
         toast = t("Finish your search and wait until it is uploaded.")
         return true
     }
-    suspend fun signOut() { if (busy()) return; stopTelling(); attempt { server.post("/api/logout") }; leave() }
+    suspend fun signOut() { if (busy()) return; stopTelling(); if (attempt { server.post("/api/logout") }) shelf.clear(); leave() }
     suspend fun upload(photo: ByteArray): String = json.parseToJsonElement(server.send("POST", "/api/photos", photo)).jsonObject["photo"]!!.jsonPrimitive.content
     suspend fun acceptTerms() = attempt {
         terms = get<Config>("/api/config").terms // they may have changed while the app was open
@@ -259,7 +297,7 @@ class Model(private val app: Application) {
     suspend fun deleteProfile(password: String): Boolean {
         if (busy()) return false
         val ok = attempt { server.post("/api/me", "DELETE") { put("password", password) } }
-        if (ok) { keep(emptySet(), emptyMap()); refresh() }
+        if (ok) { shelf.clear(); keep(emptySet(), emptyMap()); refresh() }
         return ok
     }
 
@@ -267,11 +305,14 @@ class Model(private val app: Application) {
 
     fun open(id: String) {
         stream?.cancel()
-        if (caseId != id) live = null
+        if (caseId != id) { live = null; savedAt = null; heard = null }
         caseId = id
-        stream = scope.launch { follow(id) }
+        stream = scope.launch {
+            if (live == null) withContext(Dispatchers.IO) { shelf.search(id)?.let { (l, at) -> recolor(l) to at } }?.let { (l, at) -> live = l; savedAt = at; heard = at }
+            follow(id)
+        }
     }
-    fun leave() { stream?.cancel(); live = null; caseId = null; wish = null; launch { refresh() } }
+    fun leave() { stream?.cancel(); live = null; savedAt = null; heard = null; caseId = null; wish = null; launch { refresh() } }
     fun active(on: Boolean) {
         visible = on
         if (!on) { stream?.cancel(); return }
@@ -340,7 +381,11 @@ class Model(private val app: Application) {
         val cells = async { server.send("GET", "/api/cases/$id/cells") }
         val people = async { server.send("GET", "/api/cases/$id/searchers") }
         val (a, b, c) = awaitAll(whole, cells, people)
-        withContext(Dispatchers.Default) { recolor(Live.load(a, b, c, grid)) }
+        val l = withContext(Dispatchers.Default) { Live.load(a, b, c, grid) }
+        withContext(Dispatchers.IO) { shelf.keep(id, a, b, c, grid) }
+        scope.launch { for (p in listOf(l.info.photo) + l.pins.takeLast(60).map { it.photo } + l.messages.takeLast(60).map { it.photo }) if (p != null) photo(p) } // so that they can be opened out there too
+        Tiles.save(app, l.info.seen_lat, l.info.seen_lng)
+        withContext(Dispatchers.Default) { recolor(l) }
     }
     /** The strip of the current walk may not have reached the server yet. */
     private fun recolor(l: Live): Live {
@@ -360,8 +405,9 @@ class Model(private val app: Application) {
             var ready = false
             try {
                 server.events(id).collect { (name, data) ->
-                    if (!ready) { live = load(id); online = true; ready = true; tries = 0; followDuty() }
-                    if (name == "reload") throw IOException("reload")
+                    if (!ready) { live = load(id); online = true; ready = true; tries = 0; savedAt = null; followDuty() }
+                    heard = System.currentTimeMillis()
+                    if (name == "reload" || !withContext(Dispatchers.IO) { shelf.note(id, name, data) }) throw IOException("reload")
                     if (name == "alert") alerts++
                     val going = live?.job?.mine
                     live = live?.apply(name, data)
@@ -373,9 +419,9 @@ class Model(private val app: Application) {
                 }
             } catch (e: CancellationException) { throw e }
             // a search that is gone takes its walk with it
-            catch (e: ApiError) { if (e.code == 404) { if (walk?.caseId == id) { withContext(Dispatchers.IO) { walks.finish() }; stopped() }; say(e); leave(); return }; if (e.code == null) online = false }
-            catch (e: IOException) { if (e.message != "reload") online = false }
-            if (live == null) try { live = load(id) } catch (_: ApiError) {} // the stream may be blocked where the rest works
+            catch (e: ApiError) { if (e.code == 404) { if (walk?.caseId == id) { withContext(Dispatchers.IO) { walks.finish() }; stopped() }; withContext(Dispatchers.IO) { shelf.forget(id) }; say(e); leave(); return }; if (e.code == null) { online = false; savedAt = heard } }
+            catch (e: IOException) { if (e.message != "reload") { online = false; savedAt = heard } }
+            if (live == null || savedAt != null) try { live = load(id); savedAt = null; heard = System.currentTimeMillis() } catch (_: ApiError) {} // the stream may be blocked where the rest works
             // After an outage thousands of phones come back at once, so each waits a little longer every time, and none at the same moment.
             delay(Random.nextLong(2000, minOf(30_000L, 6000L shl minOf(tries++, 3))))
         }

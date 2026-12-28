@@ -45,7 +45,7 @@ fun LazyListScope.details(live: Live, desk: Desk) {
     items(facts.filter { it.second.isNotEmpty() }) { (label, value) -> Item({ Text(value) }, overlineContent = { Text(t(label)) }) }
     item("weather") {
         val model = LocalModel.current
-        val w by produceState<Weather?>(null, c.id) { value = try { model.get<Forecast>("/api/cases/${c.id}/weather").weather } catch (_: ApiError) { null } }
+        val w by produceState<Weather?>(null, c.id) { value = try { model.read<Forecast>("/api/cases/${c.id}/weather", 6).weather } catch (_: ApiError) { null } }
         w?.let { Item({ Text(t("{temp}°, {min}° at night · dark from {sunset}", "temp" to Math.round(it.temp), "min" to Math.round(it.min), "sunset" to it.sunset)) }, overlineContent = { Text(t("Weather on site")) }) }
     }
     item { Emergency(Modifier.padding(16.dp)) }
@@ -273,7 +273,7 @@ private val hints = mapOf("volunteer" to "Anyone can use it, as often as needed.
 @Serializable private data class Entry(val text: String, val detail: String = "", val name: String = "", val t: Double, val target: String? = null)
 @Composable fun LogPage(close: () -> Unit) {
     val model = LocalModel.current; var list by remember { mutableStateOf(emptyList<Entry>()) }
-    LaunchedEffect(Unit) { model.attempt { list = model.get("/api/cases/${model.caseId}/log") } }
+    LaunchedEffect(Unit) { model.attempt { list = model.read("/api/cases/${model.caseId}/log") } }
     Page(t("Log"), close) { padding ->
         androidx.compose.foundation.lazy.LazyColumn(contentPadding = padding) {
             items(list) { e -> Item({ Text(who(e.name) + " " + t(e.text, "detail" to t(e.detail)) + (e.target?.let { ": " + who(it) } ?: "")) }, supportingContent = { Text(time(e.t)) }) }

@@ -338,7 +338,7 @@ struct Search: View {
         }
     }
     private func loadPhoto(_ name: String?) async {
-        guard let name, let d = try? await model.server.send("GET", "/photos/\(name)", nil) else { photo = nil; return }
+        guard let name, let d = await model.photo(name) else { photo = nil; return }
         photo = UIImage(data: d)
     }
 
@@ -418,7 +418,13 @@ struct Search: View {
             }.foregroundStyle(.red)
         }
     }
-    private var offline: some View { Label(model.walk == nil ? t("Can’t reach the server") : model.waiting > 0 ? t("No signal · {n} points waiting on your phone", ["n": model.waiting]) : t("No signal, your phone is recording"), systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary) }
+    private var offline: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            contact
+            if model.live != nil, let at = model.savedAt { Text(t("Last updated: {when}", ["when": when(at)])).font(.footnote).foregroundStyle(.secondary) }
+        }
+    }
+    private var contact: some View { Label(model.walk == nil ? t("Can’t reach the server") : model.waiting > 0 ? t("No signal · {n} points waiting on your phone", ["n": model.waiting]) : t("No signal, your phone is recording"), systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary) }
     private func ask() { Task { if let id = model.caseId { await model.attempt { try await model.server.post("/api/cases/\(id)/join"); model.toast = t("Sent. The team will let you in.") } } } }
 
     private func recording(_ w: Walk) -> some View {
@@ -668,7 +674,7 @@ struct DetailRows: View {
             if let w = weather { row(t("Weather on site"), t("{temp}°, {min}° at night · dark from {sunset}", ["temp": Int(w.temp.rounded()), "min": Int(w.min.rounded()), "sunset": w.sunset])) }
         }.task(id: c.id) {
             struct Answer: Decodable { let weather: Weather? }
-            weather = (try? await model.server.get("/api/cases/\(c.id)/weather", as: Answer.self))?.weather
+            weather = (try? await model.read("/api/cases/\(c.id)/weather", hours: 6) as Answer)?.weather
         }
         Section {
             if !c.name.isEmpty { // the name may not be public any more
@@ -705,7 +711,7 @@ struct DetailRows: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack { Text(t(PinLook.names[p.type] ?? "Other")).font(.headline); Spacer(); Text(t(PinLook.states[p.status] ?? "")).font(.footnote).foregroundStyle(.secondary) }
                         if let x = p.text, !x.isEmpty { Text(x) }
-                        if let f = p.photo { AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 220).clipShape(.rect(cornerRadius: 12)) }
+                        if let f = p.photo { Picture(name: f) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 220).clipShape(.rect(cornerRadius: 12)) }
                         Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "")).font(.footnote).foregroundStyle(.secondary)
                         if p.type == "sos", p.mine == true, ["open", "verified"].contains(p.status) { Button(t("Done")) { Task { await model.change("pins", p.id, "done") } }.buttonStyle(.bordered) }
                     }
@@ -746,7 +752,7 @@ struct ChatView: View {
                     ForEach(list) { m in
                         VStack(alignment: .leading, spacing: 3) {
                             if !m.mine { Text(who(m.author)).font(.footnote.bold()).foregroundStyle(m.role == nil ? Color.secondary : .accentColor) }
-                            if let f = m.photo { AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 240).clipShape(.rect(cornerRadius: 12)) }
+                            if let f = m.photo { Picture(name: f) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 240).clipShape(.rect(cornerRadius: 12)) }
                             if !m.text.isEmpty { Text(m.text) }
                             if let lat = m.lat, let lng = m.lng { Button(t("I am here"), systemImage: "mappin.and.ellipse") { goTo(.init(latitude: lat, longitude: lng)) }.buttonStyle(.bordered) }
                             Text(when(m.t)).font(.caption2).foregroundStyle(.secondary)

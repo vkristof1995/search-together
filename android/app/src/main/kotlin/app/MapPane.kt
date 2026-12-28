@@ -78,13 +78,15 @@ private class Held(val id: String, val at: LatLng)
     val picks = onCenter != null
     val report by rememberUpdatedState(onCenter); val tap by rememberUpdatedState(onTap); val pin by rememberUpdatedState(onPin); val drawing by rememberUpdatedState(draft != null)
     val helped by rememberUpdatedState(onHelp); val needed by rememberUpdatedState(onNeed); val drop by rememberUpdatedState(onDrop)
+    val online = LocalModel.current.online
+    LaunchedEffect(online) { if (online) Tiles.again() }
     var held by remember { mutableStateOf<Held?>(null) } // stays in the hand during live updates
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     var part by remember { mutableStateOf<Part?>(null) }
     val view = remember {
-        MapLibre.getInstance(context)
-        val at = start ?: if (me != null) LatLng(me.lat, me.lng) else LatLng(live?.info?.seen_lat ?: 0.0, live?.info?.seen_lng ?: 0.0)
+        MapLibre.getInstance(context); Tiles.start(context)
+        val at = start ?: if (live != null) LatLng(live.info.seen_lat, live.info.seen_lng) else LatLng(me?.lat ?: 0.0, me?.lng ?: 0.0)
         val options = MapLibreMapOptions.createFromAttributes(context).textureMode(true) // a surface of its own stays stretched when the phone is folded, and shines through a second map
             .camera(CameraPosition.Builder().target(at).zoom(if (live?.info?.vague == true) 11.0 else if (live == null) 12.0 else 14.0).build())
             .logoEnabled(false).compassEnabled(false).rotateGesturesEnabled(false).tiltGesturesEnabled(false).maxZoomPreference(19.0)

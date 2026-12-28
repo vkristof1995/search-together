@@ -70,4 +70,5 @@ Each line can be changed on its own. The operator can choose the preset for new 
 - "Forgotten password" answers the same whether or not the address is registered.
 - A new password signs out all other devices. People can see and sign out their devices themselves.
 - "Download my data" gives people everything stored about them in one file.
+- The apps keep a copy of what was opened, so that it is there without signal: searches with chat, reports and health details as far as this person may see them, the list, notices and photos. It stays out of backups of the phone. It is deleted when somebody signs out or another profile is used, when a search is gone, and after 30 days; the copy of a search that has closed since is deleted as soon as the app hears of it.
 - "Delete my profile" removes the name, picture, e-mail, phone number, offers and GPS tracks. Reports and messages stay under a number.

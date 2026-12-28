@@ -110,7 +110,7 @@ struct ReportDetail: View {
             } else if p.mine == true, p.type == "sos", p.status != "done" { Button(t("Resolved"), systemImage: "checkmark.circle") { set(p, "done") } }
             if let f = p.photo {
                 Section {
-                    Link(destination: model.server.url("/photos/\(f)")) { AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView().frame(maxWidth: .infinity, minHeight: 160) } }
+                    Link(destination: model.server.url("/photos/\(f)")) { Picture(name: f) { $0.resizable().scaledToFit() } placeholder: { ProgressView().frame(maxWidth: .infinity, minHeight: 160) } }
                         .listRowInsets(EdgeInsets()).accessibilityLabel(t("Large photo"))
                 }
             }
@@ -438,7 +438,7 @@ struct LogPage: View {
                     Text("**\(who(r.name))** \(t(r.text, ["detail": t(r.detail)]))\(r.target.map { ": \(who($0))" } ?? "")")
                     Text(when(r.t)).font(.footnote).foregroundStyle(.secondary)
                 }
-            }.task { if let id = model.caseId { await model.attempt { rows = try await model.server.get("/api/cases/\(id)/log") } } }
+            }.task { if let id = model.caseId { await model.attempt { rows = try await model.read("/api/cases/\(id)/log") } } }
         }
     }
 }

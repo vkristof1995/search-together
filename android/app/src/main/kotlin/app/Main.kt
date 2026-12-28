@@ -108,7 +108,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
         PullToRefreshBox(busy, { scope.launch { busy = true; model.refresh(); busy = false } }, Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             LazyVerticalGrid(GridCells.Adaptive(360.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = padding.calculateBottomPadding() + 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (!model.online) item(span = whole) { Panel { Item({ Text(t("Can’t reach the server")) }, supportingContent = { Text(t("The app keeps trying by itself.")) }, leadingContent = { Icon(Icons.Default.WifiOff, null, tint = MaterialTheme.colorScheme.error) }, trailingContent = { FilledTonalButton({ scope.launch { busy = true; model.refresh(); busy = false } }) { Text(t("Try again")) } }) } }
+                if (!model.online) item(span = whole) { Panel { Item({ Text(t("Can’t reach the server")) }, supportingContent = { Text(t("The app keeps trying by itself.") + if (model.list.isEmpty()) "" else "\n" + t("Your phone saved this list earlier.")) }, leadingContent = { Icon(Icons.Default.WifiOff, null, tint = MaterialTheme.colorScheme.error) }, trailingContent = { FilledTonalButton({ scope.launch { busy = true; model.refresh(); busy = false } }) { Text(t("Try again")) } }) } }
                 if (model.unheard) item(span = whole) { Unheard() }
                 if (model.left) item(span = whole) { Left() }
                 if (!model.loaded) item(span = whole) { Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { CircularProgressIndicator() } }

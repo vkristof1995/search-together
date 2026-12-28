@@ -242,7 +242,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walk
         }
         "notice" -> Prompt(t("Announcement"), t("Announcement"), live.info.notice.orEmpty(), t("Save"), 3, true, close) { x -> model.launch { act("PATCH", "") { put("notice", x) } } }
     }
-    if (desk.page != null && desk.page != "sos" && desk.page != "found") Box(Modifier.fillMaxSize()) { Alarm(live, desk, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp).padding(bottom = 72.dp)) }
+    if (desk.page != null && desk.page != "sos" && desk.page != "found") Box(Modifier.fillMaxSize()) { Alarm(live, desk, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp).padding(bottom = 104.dp)) }
 }
 
 private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean {
@@ -451,7 +451,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             Action(Icons.Default.Sos, t("Help"), c.error, c.onError) { open("sos") }
         }
         val note = when {
-            !model.online -> if (walk == null) t("Can’t reach the server") else t("No signal · {n} points waiting on your phone", "n" to model.waiting)
+            !model.online -> (if (walk == null) t("Can’t reach the server") else t("No signal · {n} points waiting on your phone", "n" to model.waiting)) + (model.savedAt?.let { "\n" + t("Last updated: {when}", "when" to time(it.toDouble())) } ?: "")
             walk == null && model.waiting + model.unsent > 0 -> t("Waiting to be sent: {n}", "n" to model.waiting + model.unsent)
             else -> null
         }

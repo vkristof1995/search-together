@@ -178,11 +178,11 @@ import okhttp3.Request
 
 private val pictures = LruCache<String, Bitmap>(40)
 @Composable fun picture(name: String?): Bitmap? {
-    val server = LocalModel.current.server
-    return produceState(name?.let(pictures::get), name) {
+    val model = LocalModel.current
+    return produceState(name?.let(pictures::get), name, model.online) { // tried again when the signal is back
         value = name?.let(pictures::get)
         if (name != null && value == null) value = withContext(Dispatchers.IO) {
-            runCatching { server.client.newCall(Request.Builder().url(server.url("/photos/$name")).build()).execute().use { r -> BitmapFactory.decodeStream(r.body.byteStream()) } }.getOrNull()
+            model.photo(name)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         }?.also { pictures.put(name, it) }
     }.value
 }

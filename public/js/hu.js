@@ -701,6 +701,7 @@ export default {
   "You are still searching for {name}.": "Még keresel: {name}",
   "somebody": "valaki",
   "Go back": "Vissza oda",
+  "Last updated: {when}": "Utoljára frissítve: {when}",
   "Your phone saved this list earlier.": "Ezt a listát korábban mentette a telefonod.",
   "The team called it off. You are not needed there any more.": "A csapat lefújta, oda már nem kell menned.",
   "Nothing was sent. Call 112!": "Semmi sem ment el. Hívd a 112-t!",

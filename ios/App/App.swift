@@ -59,11 +59,29 @@ struct Toast: View {
     }
 }
 
-struct Face: View {
+/// A photo from the server. What was loaded once is there without signal too.
+struct Picture<Shown: View, Empty: View>: View {
     @Environment(Model.self) private var model
+    let name: String?
+    @ViewBuilder let shown: (Image) -> Shown
+    @ViewBuilder let placeholder: () -> Empty
+    @State private var image: UIImage?
+    var body: some View {
+        Group { if let image { shown(Image(uiImage: image)) } else { placeholder() } }
+            .task(id: "\(name ?? "") \(model.online)") { // tried again when the signal is back
+                guard let name else { image = nil; return }
+                if let hit = pictures.object(forKey: name as NSString) { image = hit; return }
+                guard let d = await model.photo(name), let i = await UIImage(data: d)?.byPreparingForDisplay(), !Task.isCancelled else { return }
+                pictures.setObject(i, forKey: name as NSString); image = i
+            }
+    }
+}
+@MainActor private let pictures = { let c = NSCache<NSString, UIImage>(); c.countLimit = 40; return c }()
+
+struct Face: View {
     let photo: String?, size: CGFloat
     var body: some View {
-        AsyncImage(url: photo.map { model.server.url("/photos/\($0)") }) { $0.resizable().scaledToFill() } placeholder: {
+        Picture(name: photo) { $0.resizable().scaledToFill() } placeholder: {
             Image(systemName: "person.fill").font(.system(size: size * 0.42)).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity).background(.quaternary)
         }
         .frame(width: size, height: size).clipShape(.circle).accessibilityHidden(true)
@@ -127,7 +145,7 @@ struct Home: View {
                 if !model.online {
                     HStack(spacing: 14) {
                         Image(systemName: "wifi.slash").font(.title2).foregroundStyle(.orange).frame(width: 34).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 3) { Text(t("Can’t reach the server")).font(.headline); Text(t("The app keeps trying by itself.")).font(.subheadline).foregroundStyle(.secondary); if let why = model.trouble { Text(why).font(.footnote).foregroundStyle(.secondary) } }
+                        VStack(alignment: .leading, spacing: 3) { Text(t("Can’t reach the server")).font(.headline); Text(t("The app keeps trying by itself.")).font(.subheadline).foregroundStyle(.secondary); if !model.list.isEmpty { Text(t("Your phone saved this list earlier.")).font(.footnote).foregroundStyle(.secondary) }; if let why = model.trouble { Text(why).font(.footnote).foregroundStyle(.secondary) } }
                         Spacer()
                         Button(t("Try again")) { Task { await model.refresh() } }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                     }.padding(.vertical, 4)
