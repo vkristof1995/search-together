@@ -264,6 +264,17 @@ class CoreTest {
         assertTrue(n.unread.all == 3 && n.notices[0].status == "sent" && n.notices[0].pin == null && n.talks.isEmpty())
     }
 
+    @Test fun aFastStretchIsOnTheRouteButNotSearched() {
+        val r = Recorder(Mode.car)
+        fun take(lat: Double, t: Double) = Fix(lat, 19.0, 5.0, t.toLong()).let { p -> r.look(p)?.let { r.keep(p, it) } }
+        for (i in 0..4) take(47.5 + i * 0.0002, i * 1000.0) // 80 km/h
+        assertTrue(r.fast && r.meters == 0.0 && r.limit == 50 && r.path.map { it.size } == listOf(5))
+        take(47.5009, 6000.0)
+        assertTrue(!r.fast && r.meters > 0)
+        take(47.6, 600_000.0) // nobody knows the way over a gap
+        assertEquals(listOf(6, 1), r.path.map { it.size })
+    }
+
     @Test fun readsRecordedTracksAndBackups() {
         val file = """<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="47.5" lon="19.1"><time>2026-12-01T10:00:00Z</time></trkpt><trkpt lat="47.6" lon="19.2"><time>2026-12-01T10:00:01Z</time></trkpt><trkpt lat="47.7" lon="19.3"><time>2026-12-01T10:00:05.500Z</time></trkpt><trkpt lat="1" lon="1"/></trkseg></trk></gpx>"""
         val p = gpx(file.byteInputStream())

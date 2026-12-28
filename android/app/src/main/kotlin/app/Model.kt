@@ -110,6 +110,11 @@ class Model(private val app: Application) {
     var left by mutableStateOf(false); private set
     var gpsProblem by mutableStateOf<String?>(null)
     private var recorder: Recorder? = null
+    /** Where they went on this walk, fast or slow. */
+    var path by mutableStateOf(emptyList<List<Fix>>()); private set
+    /** Too fast to search: the limit in km/h. */
+    var fast by mutableStateOf<Int?>(null); private set
+    private fun shown(r: Recorder?) { meters = r?.meters ?: meters; path = r?.path.orEmpty(); fast = r?.takeIf { it.fast }?.limit }
     private var lastUpload = 0L
     private var stream: Job? = null
     /** Searches whose team may send this person somewhere, and so sees roughly where they are. Remembered, because it goes on until it is turned off. */
@@ -463,7 +468,7 @@ class Model(private val app: Application) {
     suspend fun start(mode: Mode, people: Int) {
         val id = caseId ?: return
         if (!attempt { walk = withContext(Dispatchers.IO) { walks.start(id, mode, people, who) } }) return
-        recorder = Recorder(mode); meters = 0.0; gap = 0; gpsProblem = null
+        recorder = Recorder(mode); shown(recorder); gap = 0; gpsProblem = null
         runGps()
         sync()
     }
@@ -475,7 +480,7 @@ class Model(private val app: Application) {
         sync()
         toast = if (waiting > 0) t("Thank you! Your track is on your phone and uploads once there is signal.") else t("Thank you! You searched {n} meters.", "n" to n)
     }
-    private fun stopped() { walk = null; recorder = null; gpsProblem = null; runGps() }
+    private fun stopped() { walk = null; recorder = null; shown(null); gpsProblem = null; runGps() }
 
     /** Android allows this only while the app is on screen, or right after a button in a notification. */
     private fun startService() = try { app.startForegroundService(Intent(app, Walking::class.java)); true } catch (_: IllegalStateException) { if (visible) gpsProblem = t("Location access is blocked. Allow it in Settings."); false }
@@ -489,7 +494,7 @@ class Model(private val app: Application) {
         gap = ((System.currentTimeMillis() - (points.lastOrNull()?.t ?: w.started)) / 60_000).toInt()
         if (gap > 12 * 60) { withContext(Dispatchers.IO) { walks.finish() }; return } // nobody walks on the next day without noticing
         val r = replay(w.mode, points).first
-        recorder = r; meters = r.meters; walk = w
+        recorder = r; shown(r); walk = w
         if (caseId != w.caseId) if (visible) open(w.caseId) else caseId = w.caseId // a link may have opened another one in the meantime
         if (visible) runGps()
     }
@@ -503,7 +508,7 @@ class Model(private val app: Application) {
         val cells = r.look(p) ?: return
         try { withContext(Dispatchers.IO) { walks.add(p) } } catch (_: IOException) { gpsProblem = t("Server error"); return } // not on disk, so it does not count
         r.keep(p, cells)
-        meters = r.meters
+        shown(r)
         if (walk?.caseId == caseId) live = live?.cover(cells)
         if (System.currentTimeMillis() - lastUpload > 8000) launch { sync() }
     }

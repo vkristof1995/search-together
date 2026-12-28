@@ -43,6 +43,8 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- During a walk the map goes along with you, and returns by itself 15 seconds after you looked elsewhere (apps; the web is asked for)
+- Your whole route is drawn during a walk. Above the speed limit of the way you search the app says that the ground does not count as searched (apps)
 - 22 map scenarios and the map fixes they led to, by László Szelenczey (pull request 2); the ones iOS needed are there too
 - The team has "I can help" and "I need help somewhere" on the main panel too (both apps; the web is asked for)
 - Everything that was loaded once is there without signal in both apps, with the time of the copy: profile, list, searches with chat and reports, notices, weather, photos, and on Android the map 5 km around. Apple's map has no way to save an area, so there only what was looked at may be left. *On the web notices and the map at first opening are still to come.*

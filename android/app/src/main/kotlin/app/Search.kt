@@ -270,7 +270,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     val model = LocalModel.current; val live = model.live ?: return
     MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.draft != null || model.walk != null || live.staff, bottom, model.layers, desk.focus, desk.draft,
         onTap = { desk.draft = desk.draft?.plus(it) }, onPin = { desk.pin = it; desk.sheet(false) },
-        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
+        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, path = if (model.walk?.caseId == live.info.id) model.path else emptyList(), tracks = model.walk?.caseId == live.info.id && desk.draft == null && desk.aiming == null, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
 }
 
 /** One hand on a phone: the map fills the screen, the rest is in a sheet at the bottom. */
@@ -518,6 +518,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     if (model.gpsProblem == null) if (at == null) Hint(t("Looking for GPS signal…"))
         else if (walk.started + seconds * 1000 - at.t > 25_000) Text(t("No GPS signal. Move out under the open sky."), color = MaterialTheme.colorScheme.error)
         else if (at.acc > 40) Text(t("Weak GPS (±{acc} m), this doesn’t count as searched", "acc" to at.acc.toInt()), color = MaterialTheme.colorScheme.error)
+        else if (model.fast != null) Text(t("Faster than {n} km/h: your route is recorded, but the ground does not count as searched.", "n" to model.fast), color = MaterialTheme.colorScheme.error)
         else Hint(t("Your walk is recorded even when the screen is off."))
     if (model.gap > 1) Text(t("Recording was interrupted for {n} min. That part is not on the map.", "n" to model.gap), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     if (asking) Confirm(t("Finish searching?"), t("Your location disappears from the map, the covered strip stays."), t("Finish"), close = { asking = false }) { model.launch { finish() } }

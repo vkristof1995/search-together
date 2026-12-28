@@ -7,9 +7,11 @@ import SwiftUI
 struct MapView: UIViewRepresentable {
     let live: Live?
     var me: Fix?
+    var path: [[Fix]] = [] // where I went on this walk
     var photo: UIImage?
     var satellite = false
     var follow = 0 // changes when the map should jump to my position
+    var tracks = false // during a walk the map goes along, except for a while after somebody has looked elsewhere
     var showJobs = false
     var layers = Layers()
     var covered = UIEdgeInsets.zero // by the panel; the center of the map is the middle of the rest
@@ -73,17 +75,21 @@ struct MapView: UIViewRepresentable {
         let middle = { [weak m, covered] in m.map { CGPoint(x: (covered.left + $0.bounds.width - covered.right) / 2, y: (covered.top + $0.bounds.height - covered.bottom) / 2) } ?? .zero }
         c.cross.center = middle()
         aim?.at = { [weak m] in m.map { $0.convert(middle(), toCoordinateFrom: $0) } }
-        if c.follow != follow, let me { go(m, CLLocationCoordinate2D(latitude: me.lat, longitude: me.lng)) }
+        if c.follow != follow, let me { go(m, CLLocationCoordinate2D(latitude: me.lat, longitude: me.lng)); c.look(for: 2, m) }
         c.follow = follow
         if let focus, focus != c.focus {
             if focus.at.count > 1 {
                 let all = focus.at.map(MKMapPoint.init).reduce(MKMapRect.null) { $0.union(MKMapRect(origin: $1, size: MKMapSize())) }
                 m.setVisibleMapRect(all, edgePadding: UIEdgeInsets(top: 70, left: 50, bottom: 50, right: 50), animated: true)
             } else if let p = focus.at.first { go(m, p) }
+            c.look(for: Self.pause, m)
         }
         c.focus = focus
         c.draw(m, dark: satellite || scheme == .dark)
+        c.track(m)
     }
+    /// Seconds to look around before the map returns to where you are.
+    static let pause = 15.0
     /// Moves there, and closer if the map shows more than the surroundings.
     private func go(_ m: MKMapView, _ to: CLLocationCoordinate2D) {
         let now = m.region.span.latitudeDelta * 111_195, metres = min(now, 600)
@@ -106,7 +112,7 @@ struct MapView: UIViewRepresentable {
     }
 
     /// From somebody on their way to where they are needed; dashed until they have accepted.
-    final class Way: MKPolyline { var id = "", dashed = false }
+    final class Way: MKPolyline { var id = "", dashed = false, own = false }
 
     @MainActor final class Coordinator: NSObject, MKMapViewDelegate {
         var view: MapView?, satellite: Bool?, follow = 0, focus: Focus?, tap: UITapGestureRecognizer?
@@ -147,7 +153,29 @@ struct MapView: UIViewRepresentable {
             default: break
             }
         }
-        func mapViewDidChangeVisibleRegion(_ m: MKMapView) { view?.center?.wrappedValue = m.centerCoordinate }
+        private var rest = Date.distantPast, back: Task<Void, Never>?, tracked: CLLocationCoordinate2D?
+        /// The map stays where it is for that long.
+        func look(for seconds: Double, _ m: MKMapView) {
+            rest = Date(timeIntervalSinceNow: seconds); tracked = nil
+            back?.cancel()
+            back = Task { [weak self, weak m] in
+                try? await Task.sleep(for: .seconds(seconds + 0.1))
+                if !Task.isCancelled, let self, let m { self.track(m) }
+            }
+        }
+        func track(_ m: MKMapView) {
+            guard let v = view, v.tracks, held == nil, let me = v.me, rest < .now else { return }
+            let to = CLLocationCoordinate2D(latitude: me.lat, longitude: me.lng)
+            if let t = tracked, t.latitude == to.latitude, t.longitude == to.longitude { return }
+            tracked = to
+            m.setCenter(to, animated: true)
+        }
+        private func touched(_ m: MKMapView) -> Bool { m.subviews.contains { ($0.gestureRecognizers ?? []).contains { [.began, .changed, .ended].contains($0.state) } } }
+        func mapView(_ m: MKMapView, regionWillChangeAnimated animated: Bool) { if view?.tracks == true, touched(m) { look(for: MapView.pause, m) } }
+        func mapViewDidChangeVisibleRegion(_ m: MKMapView) {
+            view?.center?.wrappedValue = m.centerCoordinate
+            if view?.tracks == true, touched(m) { look(for: MapView.pause, m) }
+        }
 
         func mapView(_ m: MKMapView, viewFor a: any MKAnnotation) -> MKAnnotationView? {
             guard let s = a as? Spot else { return nil }
@@ -164,7 +192,8 @@ struct MapView: UIViewRepresentable {
             if let w = o as? Way {
                 let r = MKPolylineRenderer(polyline: w)
                 r.strokeColor = UIColor(resource: w.dashed ? .asked : .blue)
-                r.lineWidth = w.dashed ? 3 : 4
+                r.lineWidth = w.dashed || w.own ? 3 : 4
+                r.lineJoin = .round; r.lineCap = w.dashed ? .butt : .round
                 if w.dashed { r.lineDashPattern = [4, 7] }
                 return r
             }
@@ -207,6 +236,15 @@ struct MapView: UIViewRepresentable {
                     guard let p = a.polygon.map(corners), p.count > 2 else { continue }
                     outline("area \(i) \(a.status)", p, rank: 2, line: a.status == "done" ? UIColor(resource: .live) : a.status == "taken" ? UIColor(resource: .go) : UIColor(resource: .ink), width: 2.5)
                     if let name = a.name, !name.isEmpty { spot("area \(i)", .area, at(p.map(\.latitude).reduce(0, +) / Double(p.count), p.map(\.longitude).reduce(0, +) / Double(p.count)), label: name) }
+                }
+            }
+            // In short pieces, so that only the last one is drawn again when it grows.
+            for line in v.path {
+                for i in stride(from: 0, to: line.count - 1, by: 100) {
+                    let part = line[i...min(i + 100, line.count - 1)].map { at($0.lat, $0.lng) }
+                    let w = Way(coordinates: part, count: part.count)
+                    (w.own, w.id) = (true, "path \(line[i].t) \(part.count)")
+                    routes.append(w)
                 }
             }
             let helpers = v.showJobs && on.offers && l.staff

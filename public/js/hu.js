@@ -291,6 +291,7 @@ export default {
   "With a dog": "Kutyával",
   "By bike": "Biciklivel",
   "By car": "Autóval",
+  "Faster than {n} km/h: your route is recorded, but the ground does not count as searched.": "{n} km/h felett csak az utadat rögzíti, a terület nem számít átnézettnek.",
   "Anonymous": "Névtelen",
   "Print": "Nyomtatás",
   "Language: English": "Nyelv: magyar",

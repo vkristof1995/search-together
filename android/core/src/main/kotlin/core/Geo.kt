@@ -95,5 +95,18 @@ class Recorder(val mode: Mode) {
         val l = last
         return if (l != null && p.t - l.t < 5000 && Geo.distance(l, p) < 8) null else Geo.searchedCells(l, p, mode)
     }
-    fun keep(p: Fix, cells: List<Cell>) { last?.let { if (cells.isNotEmpty()) meters += Geo.distance(it, p) }; last = p }
+    fun keep(p: Fix, cells: List<Cell>) {
+        last?.let {
+            if (cells.isNotEmpty()) meters += Geo.distance(it, p)
+            if (p.t > it.t) fast = Geo.distance(it, p) / (p.t - it.t) * 1000 > mode.maxSpeed && maxOf(it.acc, p.acc) <= 40
+        }
+        if (p.acc <= 100) { val end = path.lastOrNull()?.last(); path = if (end != null && p.t - end.t <= 120_000) path.dropLast(1).plusElement(path.last() + p) else path.plusElement(listOf(p)) }
+        last = p
+    }
+    /** Where they went, fast or slow, in pieces: nobody knows the way over a gap. */
+    var path = emptyList<List<Fix>>(); private set
+    /** The last stretch was travelling, not searching. */
+    var fast = false; private set
+    /** km/h */
+    val limit get() = Math.round(mode.maxSpeed * 3.6).toInt()
 }

@@ -64,7 +64,7 @@ import SwiftUI
     /// The request this person has just finished or given back.
     var ended: String?
     var gpsProblem: String?
-    private var recorder: Recorder?
+    private(set) var recorder: Recorder?
     /// Searches whose team may send this person somewhere, and so sees roughly where they are. Remembered, because it goes on until it is turned off.
     private(set) var ready = Set(UserDefaults.standard.stringArray(forKey: "duty") ?? []) { didSet { UserDefaults.standard.set(Array(ready), forKey: "duty") } }
     /// Where they said yes and are on the way: the request of each search. That team sees exactly where they are until they are done.
@@ -546,7 +546,7 @@ import SwiftUI
     private func runGPS(again: Bool = false) {
         let need: GPS.Care? = walk != nil ? .walk : !way.isEmpty || measuring ? .way : ready.isEmpty ? nil : .wait
         guard again || need != gps.care else { return }
-        gps.run(need)
+        gps.run(need, driving: walk?.mode == .car || walk?.mode == .bike)
         if need == nil { (position, gpsProblem, told) = (nil, nil, [:]) }
     }
     /// Close enough to stand in a report or a message. Whoever only waits is known just roughly.
@@ -659,7 +659,6 @@ import SwiftUI
         (fixes, out) = AsyncStream.makeStream()
         super.init()
         manager.delegate = self
-        manager.activityType = .fitness
         manager.pausesLocationUpdatesAutomatically = false
     }
     var last: Fix? { manager.location.map(Self.fix) }
@@ -676,11 +675,12 @@ import SwiftUI
         guard [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus) else { return t("Location access is blocked. Allow it in Settings.") }
         return !rough ? nil : t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.")
     }
-    func run(_ care: Care?) {
+    func run(_ care: Care?, driving: Bool = false) {
         self.care = care
         guard let care else { manager.stopUpdatingLocation(); manager.allowsBackgroundLocationUpdates = false; return }
         manager.desiredAccuracy = switch care { case .walk: kCLLocationAccuracyBest; case .way: kCLLocationAccuracyNearestTenMeters; case .wait: kCLLocationAccuracyKilometer }
         manager.allowsBackgroundLocationUpdates = true
+        manager.activityType = driving ? .automotiveNavigation : .fitness
         manager.showsBackgroundLocationIndicator = true
         manager.startUpdatingLocation()
     }

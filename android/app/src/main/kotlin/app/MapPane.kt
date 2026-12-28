@@ -3,6 +3,7 @@ package app
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.*
+import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -31,12 +32,14 @@ import core.Fix
 import core.Geo
 import core.Help
 import core.Live
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
@@ -73,6 +76,8 @@ private class Held(val id: String, val at: LatLng)
     onCenter: ((LatLng) -> Unit)? = null,
     /** A crosshair in the middle, to choose a place on the big map. */ aim: Aim? = null, onHelp: (String) -> Unit = {},
     /** For the team: something needed, or somebody on the way there without an offer. */ onNeed: ((String) -> Unit)? = null,
+    /** During a walk the map goes along, except for a while after somebody has looked elsewhere. */ tracks: Boolean = false,
+    /** Where I went on this walk. */ path: List<List<Fix>> = emptyList(),
     /** Somebody available was held and dragged there. */ onDrop: ((String, LatLng) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -85,6 +90,8 @@ private class Held(val id: String, val at: LatLng)
     var held by remember { mutableStateOf<Held?>(null) } // stays in the hand during live updates
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
+    var rest by remember { mutableLongStateOf(0) } // until then the map stays where it is
+    fun look(ms: Long) { val until = SystemClock.elapsedRealtime() + ms; if (abs(until - rest) > 500) rest = until }
     var part by remember { mutableStateOf<Part?>(null) }
     val view = remember {
         MapLibre.getInstance(context); Tiles.start(context)
@@ -123,6 +130,7 @@ private class Held(val id: String, val at: LatLng)
                     }
                 })
                 @Suppress("ClickableViewAccessibility") setOnTouchListener { _, e ->
+                    if (e.actionMasked != MotionEvent.ACTION_DOWN) look(15_000)
                     if (drawing) taps.onTouchEvent(e) else holds.onTouchEvent(e)
                     val h = held
                     if (h != null) when (e.actionMasked) {
@@ -177,7 +185,7 @@ private class Held(val id: String, val at: LatLng)
     LaunchedEffect(map, focus) {
         val m = map ?: return@LaunchedEffect
         if (focus == null || focus === shown) return@LaunchedEffect
-        shown = focus
+        shown = focus; look(15_000)
         val edge = with(density) { 56.dp.roundToPx() }
         // Into the part that the sheet leaves free, which also stays the middle for everything that follows.
         if (focus.at.size > 1) m.getCameraForLatLngBounds(LatLngBounds.Builder().includes(focus.at).build(), intArrayOf(edge, edge, edge, edge + bottom))?.let {
@@ -188,10 +196,20 @@ private class Held(val id: String, val at: LatLng)
     var jumped by remember { mutableIntStateOf(follow) }
     LaunchedEffect(map, follow) {
         val m = map ?: return@LaunchedEffect
+        if (follow != jumped) look(2000)
         if (follow != jumped && me != null) m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(me.lat, me.lng), max(16.0, m.cameraPosition.zoom)))
         jumped = follow
     }
+    LaunchedEffect(map, tracks, me?.lat, me?.lng, rest, held != null) {
+        val m = map ?: return@LaunchedEffect
+        if (!tracks || me == null || held != null) return@LaunchedEffect
+        delay(max(0L, rest - SystemClock.elapsedRealtime()))
+        m.easeCamera(CameraUpdateFactory.newLatLng(LatLng(me.lat, me.lng)), 800)
+    }
     LaunchedEffect(style, photo) { style?.addImage("face", round(photo, density.density, context.getColor(R.color.red))) }
+    LaunchedEffect(style, path) {
+        style?.getSourceAs<GeoJsonSource>("walked")?.setGeoJson(FeatureCollection.fromFeatures(path.filter { it.size > 1 }.map { l -> Feature.fromGeometry(LineString.fromLngLats(l.map { Point.fromLngLat(it.lng, it.lat) })) }))
+    }
     LaunchedEffect(style, live, me, showJobs, layers, draft, held) {
         val s = style ?: return@LaunchedEffect
         val l = live ?: return@LaunchedEffect
@@ -250,7 +268,7 @@ private class Held(val id: String, val at: LatLng)
 
 private fun layers(s: Style, context: Context) {
     fun shade(id: Int) = context.getColor(id)
-    for (id in listOf("grounds", "areas", "rings", "people", "draft", "corners", "ways", "goals", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
+    for (id in listOf("grounds", "areas", "walked", "rings", "people", "draft", "corners", "ways", "goals", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
     fun below(l: Layer) = if (s.getLayer("overlay-anchor") != null) s.addLayerBelow(l, "overlay-anchor") else s.addLayer(l)
     // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
     below(FillLayer("ground-fill", "grounds").withProperties(fillColor(shade(R.color.ground)), fillOpacity(0.32f)).withFilter(eq(get("status"), literal("verified"))))
@@ -262,6 +280,7 @@ private fun layers(s: Style, context: Context) {
     s.addLayer(label("ring-label", "rings", "label", 13f).withFilter(has("label")))
     fun dot(id: String, fill: PropertyValue<*>, radius: Float) =
         s.addLayer(CircleLayer(id, id).withProperties(fill, circleRadius(radius), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
+    s.addLayer(LineLayer("walked", "walked").withProperties(lineColor(shade(R.color.blue)), lineWidth(3f), lineCap("round"), lineJoin("round")))
     s.addLayer(LineLayer("way-asked", "ways").withProperties(lineColor(shade(R.color.asked)), lineWidth(3f), lineDasharray(arrayOf(1.5f, 1.5f))).withFilter(eq(get("asked"), literal(true))))
     s.addLayer(LineLayer("way", "ways").withProperties(lineColor(shade(R.color.blue)), lineWidth(4f)).withFilter(eq(get("asked"), literal(false))))
     s.addLayer(CircleLayer("goals", "goals").withProperties(circleColor(Color.WHITE), circleRadius(8f), circleStrokeColor(switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))), circleStrokeWidth(5f)))

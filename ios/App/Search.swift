@@ -162,13 +162,13 @@ struct Search: View {
                 case .layers: LayerForm()
                 case .ground: GroundForm(polygon: outline) { draft = nil }
                 }
-            }.environment(model).safeAreaInset(edge: .bottom) { if s != .sos, s != .found { over { sheet = nil } } }
+            }.environment(model).above { if s != .sos, s != .found { over { sheet = nil } } }
         }
         .sheet(item: Binding { on && !wide ? pin : nil } set: { pin = $0 }) { p in ReportCard(id: p.id) { show([$0]) }.environment(model).halfSheet() }
         .sheet(item: Binding { on ? help : nil } set: { help = $0 }) { o in HelpCard(id: o.id, goTo: { show([$0]) }, send: { o in show([.init(latitude: o.lat, longitude: o.lng)]); aiming = Aiming(who: o) }, show: { need = Shown(id: $0) }).environment(model).halfSheet() }
         .sheet(item: Binding { on ? need : nil } set: { need = $0 }) { n in NeedCard(id: n.id) { show([$0]) }.environment(model).halfSheet() }
-        .sheet(item: Binding { on ? talk : nil } set: { talk = $0 }) { TalkPage(with: $0.id, name: "").environment(model).safeAreaInset(edge: .bottom) { over { talk = nil } } }
-        .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { NeedForm(to: $0).environment(model).safeAreaInset(edge: .bottom) { over { order = nil } }.presentationDetents([.medium, .large]) }
+        .sheet(item: Binding { on ? talk : nil } set: { talk = $0 }) { TalkPage(with: $0.id, name: "").environment(model).above { over { talk = nil } } }
+        .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { NeedForm(to: $0).environment(model).above { over { order = nil } }.presentationDetents([.medium, .large]) }
         .alert(t("New area"), isPresented: Binding { on && naming } set: { naming = $0 }) {
             TextField(t("Area name"), text: $text)
             Button(t("Save")) {
@@ -226,7 +226,7 @@ struct Search: View {
     private var roomy: Bool { size.width >= 1000 }
 
     private func map(_ live: Live) -> some View {
-        MapView(live: live, me: model.position, photo: photo, satellite: satellite, follow: follow, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || draft != nil || live.staff, layers: model.layers,
+        MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, follow: follow, tracks: model.walk?.caseId == live.info.id && draft == nil && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || draft != nil || live.staff, layers: model.layers,
                 covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .low || busy ? low : size.height / 2, right: 0),
                 focus: focus, draft: draft ?? [], onTap: draft == nil ? nil : { draft?.append($0) }, onPin: { id in pin = live.pins.first { $0.id == id } },
                 aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
@@ -472,6 +472,7 @@ struct Search: View {
         if let at = model.position {
             if nowMs() - at.t > 25_000 { Text(t("No GPS signal. Move out under the open sky.")).font(.footnote).foregroundStyle(.red) }
             else if at.acc > 40 { Text(t("Weak GPS (±{acc} m), this doesn’t count as searched", ["acc": Int(at.acc)])).font(.footnote).foregroundStyle(.red) }
+            else if let r = model.recorder, r.fast { Text(t("Faster than {n} km/h: your route is recorded, but the ground does not count as searched.", ["n": r.limit])).font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             else { Text(t("Your walk is recorded even when the screen is off.")).font(.footnote).foregroundStyle(.secondary) }
         } else { Text(t("Looking for GPS signal…")).font(.footnote).foregroundStyle(.secondary) }
     }
@@ -880,4 +881,9 @@ struct Offer: View {
             }
         }
     }
+}
+
+private extension View {
+    /// An inset around a page does not reach the button at the bottom of that page, so this takes room of its own.
+    func above(@ViewBuilder _ bar: () -> some View) -> some View { VStack(spacing: 0) { self; bar() } }
 }
