@@ -8,7 +8,6 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 - **Filter the map with checkboxes that are always in sight on a big screen**: on the web and on tablets the kinds and their states stand beside the map as checkboxes, without opening the layers menu first. It can be folded away, and the phone remembers that. On a narrow screen the menu stays.
 - **Say why the map is empty for who has not joined.** A visitor reads "110 searching now" but gets no searchers, reports or requests from the server, so the map looks broken. Say on the page and on the map that they show after joining or signing in, with a button for it. The web first, then both apps the same way.
-- **Offer help when starting to search** on the web: the apps ask it once in each search, a moment after the recording starts, unless the person is in the team or has offered something (same texts in `shared/texts/hu.json`).
 - **Drawing an area stutters when there are hundreds of markers**: dragging the slider of a circle or rectangle, its corners, or the whole area. It has to follow the finger. Both apps have it; the web draws only the outline anyway, to be tried on a phone.
 1. **Guide**: a very short introduction for searchers at first use, and a hands-on one for the team that opens each function. Both can be opened again. The team's one is also the description of what a moderator does. *In both apps; the web comes later.*
 
@@ -45,7 +44,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
-- Whoever starts to search is asked whether they offer other help too, or only search now (both apps).
+- Whoever starts to search is asked whether they offer other help too, or only search now (both apps and the web).
 - Wrongly searched ground can be taken off the map by the team: one walk (this can be undone), or everything inside an outline (both apps and the web).
 - One search over everything in a case, and a map filter by every kind and state there is (both apps and the web; `find.js` on the web, `Find` in the core of the apps).
 - Tiny dots from far away, close by the marker with its icon; grouping with numbers only for those who switch it on (both apps and the web).

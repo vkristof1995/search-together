@@ -84,6 +84,9 @@ try {
     await shot(phone, 'phone-4-start');
     await submit(phone);
     await phone.locator('.me-dot').waitFor();
+    await phone.locator('dialog .btn[data-act=close]').waitFor(); // asked once, while it is being recorded
+    await shot(phone, 'phone-4-more');
+    await phone.locator('dialog .btn[data-act=close]').click();
     await go(4);
     await phone.waitForTimeout(8500);
     const mine = (await admin.call('GET', `${caseUrl}/searchers`)).find((s) => s.people === 3);

@@ -543,6 +543,7 @@ const ACT = {
     navigator.storage?.persist?.();
     M.saveMapAround({ lat: S.data.case.seen_lat, lng: S.data.case.seen_lng });
     centered = false; S.open = false; draw();
+    setTimeout(() => askMore(S.caseId).catch(fail), 1000);
   },
   async stop() {
     if (!await D.confirmBox(t('Finish searching?'), t('Your location disappears from the map, the covered strip stays.'), t('Finish'))) return;
@@ -676,6 +677,13 @@ async function urgent(type, at) {
 }
 const say = async (body, file) => { if (!await needMe()) return; if (!await send(`${url()}/messages`, { ...body, staff: channel() === 'staff' }, file)) toast(t('No signal. Saved, and it will be sent automatically.')); };
 
+// Whoever has just started to search is asked once in each search whether they offer other help too.
+async function askMore(id) {
+  const key = `offer ${id}`, asked = () => { try { return localStorage.getItem(key); } catch { return true; } };
+  if (!track.on || S.caseId !== id || !S.data || isStaff() || S.data.offers.some((o) => o.mine) || D.isOpen() || !$('#placing').hidden || asked()) return;
+  try { localStorage.setItem(key, 1); } catch {}
+  if (await D.askMore()) await ACT.offer();
+}
 const fail = (e) => { console.error(e); toast(e.message, true); };
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act]');

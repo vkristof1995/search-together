@@ -57,6 +57,7 @@ el.addEventListener('change', (e) => {
   box.querySelector('img, svg').outerHTML = `<img src="${URL.createObjectURL(e.target.files[0])}" alt="">`;
 });
 
+export const askMore = () => dialog(t('Do you offer other help too?'), html`<p>${t('Your search is being recorded already. If you have a dog, a drone or a car, or would go where you are needed, tell the team.')}</p>${submitBtn(t('Yes, I offer help'))}<button type="button" class="btn big" data-act="close">${t('Now I only search')}</button>`, () => true);
 export const confirmBox = (title, text, label, cls = 'solid', more = '') => dialog(title, html`<p>${text}</p>${submitBtn(label, cls)}${more}`, () => true);
 
 // ---- terms ----
