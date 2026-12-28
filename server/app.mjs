@@ -10,7 +10,7 @@ import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
 import { clear, count, mark, regrid } from './ground.mjs';
 import { helpers, keepHelpers, mayThank, thanks } from './thanks.mjs';
-import { LEVELS, FLAGS, LAYERS, LAYER_SETTING, PRESETS, SHOWN, access, caseView, layersOf, levelOf, settingsOf, seesNeeds } from './privacy.mjs';
+import { LEVELS, FLAGS, LAYERS, LAYER_SETTING, PRESETS, RULES, SHOWN, access, caseView, layersOf, levelOf, rulesOf, settingsOf, seesNeeds } from './privacy.mjs';
 import { createLoad } from './load.mjs';
 import { createDispatch } from './dispatch.mjs';
 import { createNotifier } from './notify.mjs';
@@ -117,17 +117,18 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const log = (cid, user, what, detail = '', target = null) => db.insert('log', { case_id: cid, user_id: user.id, target_id: target, text: what, detail, t: now() });
 
   // ---- what a given person may see ----
-  const PIN = 'SELECT p.*, u.name AS author, u.avatar, u.phone FROM pins p JOIN people u ON u.id=p.user_id';
+  const PIN = 'SELECT p.*, (SELECT COUNT(*) FROM pins x WHERE x.same_as=p.id) AS same, u.name AS author, u.avatar, u.phone FROM pins p JOIN people u ON u.id=p.user_id';
   const MSG = 'SELECT m.*, u.name AS author, u.avatar FROM messages m JOIN people u ON u.id=m.user_id';
   // Place, text and photo of "found" and team-only reports go to the team and the author only.
   // staff: 0 = public, 1 = team only (others learn that somebody was found), QUIET = nobody else learns anything.
-  const pinView = ({ user_id, case_id, author, avatar, phone, checked, state, ...p }, user, staff, can) => {
+  const pinView = ({ user_id, case_id, author, avatar, phone, checked, state, same_as, ...p }, user, staff, can) => {
     const mine = user?.id === user_id;
+    if (same_as && !staff && !mine) return null; // the report it was merged into says it
     if (!staff && !mine && (!can.reports || (can.review && (p.status === 'done' ? !checked : p.status !== 'verified') && p.type !== 'found' && !SAFETY.includes(p.type)))) return null;
     if (p.staff && !staff && !mine) {
       return p.type === 'found' && p.staff !== QUIET ? { id: p.id, type: p.type, status: p.status, t: p.t, hidden: true } : null;
     }
-    return { ...p, staff: !!p.staff, quiet: p.staff === QUIET, mine, waiting: mine && !staff && can.review && p.status === 'open' && !SAFETY.includes(p.type) && p.type !== 'found', author: can.names ? author : null, avatar: can.names ? avatar : null, ...(state && (staff || mine) ? { state } : {}), ...(staff ? { phone } : {}) };
+    return { ...p, staff: !!p.staff, quiet: p.staff === QUIET, mine, waiting: mine && !staff && can.review && p.status === 'open' && !SAFETY.includes(p.type) && p.type !== 'found', author: can.names ? author : null, avatar: can.names ? avatar : null, ...(state && (staff || mine) ? { state } : {}), ...(staff ? { phone, user_id, same_as } : {}) };
   };
   const msgView = ({ case_id, user_id, ...m }, user, staff, roles) => ({
     ...m, staff: !!m.staff, mine: user_id === user.id, role: roles.get(user_id) ?? null, ...(staff ? { user_id } : {}),
@@ -153,6 +154,13 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const views = {
     case: (cid, user, staff, can) => { const c = getCase(cid, user); return { ...caseView(c, can, staff), layers: layersOf(c, privacy), ...(mayThank(db, c, user, staff) ? { thanks: true } : {}) }; },
     settings: (cid, user, staff) => { if (!staff) return null; const c = getCase(cid, user); return { ...settingsOf(c, privacy), ...(c.outcome ? { outcome: c.outcome } : {}) }; },
+    // Without who the author is to me, because people with the same rights share it.
+    rules: (cid, user, staff, can) => {
+      const { pinned, ...r } = rulesOf(getCase(cid, user)), m = can.chat && pinned && db.get(`${MSG} WHERE m.id=? AND m.case_id=? AND m.staff=0`, pinned, cid);
+      return { ...r, pinned: m ? { id: m.id, author: m.author, text: m.text, photo: m.photo, lat: m.lat, lng: m.lng, t: m.t } : null };
+    },
+    // Who may not write or report for a while: the team sees all of them, everybody else only themselves.
+    mutes: (cid, user, staff) => (!user ? [] : db.all('SELECT q.user_id, u.name, q.chat, q.pins FROM mutes q JOIN people u ON u.id=q.user_id WHERE q.case_id=? AND (q.chat>? OR q.pins>?) AND (? OR q.user_id=?) ORDER BY u.name', cid, now(), now(), staff ? 1 : 0, user.id)),
     pins: (cid, user, staff, can) => db.all(`${PIN} WHERE p.case_id=? ORDER BY p.t DESC`, cid).map((p) => pinView(p, user, staff, can)).filter(Boolean),
     // Links and notes can give the place away. A phone number stays: strangers need somebody to call.
     resources: (cid, user, staff, can) => (!can.details ? [] : db.all('SELECT id,kind,title,value,staff,t FROM resources WHERE case_id=? AND (staff=0 OR ?) ORDER BY t', cid, staff ? 1 : 0).filter((r) => can.place || r.kind === 'phone')
@@ -220,7 +228,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const watching = (cid) => rooms.get(cid)?.streams ?? new Set();
   const eachStream = (cid, fn) => { for (const s of [...watching(cid)]) { const { user, staff, role, can } = audience(s); fn(s, user, staff, role, can); } };
   // These lists mark what belongs to the viewer; people without anything in them share the same copy.
-  const PERSONAL = ['pins', 'areas', 'tasks', 'grounds', 'offers', 'needs'];
+  const PERSONAL = ['pins', 'areas', 'tasks', 'grounds', 'offers', 'needs', 'mutes'];
   const changed = (cid, ...kinds) => {
     if (!watching(cid).size) return;
     for (const k of kinds) {
@@ -608,7 +616,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.tx(() => {
       db.run('DELETE FROM points WHERE session_id IN (SELECT id FROM sessions WHERE user_id=?)', user.id);
       db.run('UPDATE sessions SET ended=COALESCE(ended,?), lat=NULL, lng=NULL, anchor=NULL WHERE user_id=?', now(), user.id);
-      for (const table of ['cell_users', 'roles', 'orders', 'offers', 'links', 'follows', 'nearby', 'notices', 'reads', 'helped']) db.run(`DELETE FROM ${table} WHERE user_id=?`, user.id);
+      for (const table of ['cell_users', 'roles', 'orders', 'offers', 'links', 'follows', 'nearby', 'notices', 'reads', 'helped', 'mutes']) db.run(`DELETE FROM ${table} WHERE user_id=?`, user.id);
       db.run('DELETE FROM direct WHERE with_id=?', user.id);
       db.run("UPDATE users SET name='', anon=1, avatar=NULL, phone='', admin=0, email=NULL, pass=NULL, verified=0 WHERE id=?", user.id);
     });
@@ -1217,6 +1225,12 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const type = oneOf(body.type, PIN_TYPES, 'type'), pos = position(body), urgent = type === 'sos' || type === 'found';
     // These are never refused for something that does not matter now: a phone with a wrong clock, too long a text.
     if (urgent) Object.assign(body, { late: Math.min(MAX_LATE, Number(body.late) || 0), text: String(body.text ?? '').trim().slice(0, 1500) });
+    if (!urgent && !staff) {
+      quiet(c, user, 'pins', 'The team stopped your reports for a while. Calls for help and “found” still go through.');
+      // By when it happened, so that what was collected without signal is not lost all at once.
+      const max = rulesOf(c).reports, at = now() - lateness(body.late);
+      need(!max || db.get("SELECT COUNT(*) n FROM pins WHERE case_id=? AND user_id=? AND type NOT IN ('sos','found') AND t>? AND t<=?", c.id, user.id, at - 3600_000, at).n < max, 'One person can send {n} reports in an hour here. If somebody is in danger, call for help.', 403, { n: max });
+    }
     need(user.terms === TERMS || urgent, 'Accept the terms first', 428); // new terms must not hold up a call for help
     // Whether they are alive goes to the team only. Unless they surely are, nobody else is told anything.
     const state = type === 'found' && ['alive', 'dead', 'unsure'].includes(body.state) ? body.state : null, tell = body.tell === true && (!state || state === 'alive');
@@ -1232,6 +1246,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     aboutPin(c, pin, user);
     return { id: pin.id };
   });
+  const quiet = (c, user, what, say) => need(!((db.get('SELECT * FROM mutes WHERE case_id=? AND user_id=?', c.id, user.id)?.[what] ?? 0) > now()), say, 403);
   const shown = (user) => db.get('SELECT name FROM people WHERE id=?', user.id).name;
   // Text and place of a report can be hidden from some of those who are told, so notifications only say what kind it is.
   const aboutPin = (c, { type, status, staff, user_id: but, ...pin }) => {
@@ -1264,19 +1279,57 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   on('PATCH', '/api/cases/:cid/pins/:xid', { user: true }, ({ c, p, user, staff, body }) => {
     const pin = getPin(c, p.xid), status = oneOf(body.status, ['open', 'verified', 'rejected', 'done'], 'status');
     need(staff || (pin.user_id === user.id && pin.type === 'sos' && status === 'done'), 'You are not allowed to do this', 403);
+    settle(c, user, staff, pin, status);
+    changed(c.id, 'pins');
+  });
+  // told: whether the others hear of it too.
+  const settle = (c, user, staff, pin, status, told = true) => {
     // Settling a report must not publish what the team never confirmed, or ruled out.
     const checked = status === 'verified' || (status === 'done' && (pin.status === 'verified' || (pin.status === 'done' && !!pin.checked)));
     db.run('UPDATE pins SET status=?, checked=? WHERE id=?', status, checked ? 1 : 0, pin.id);
-    if (staff) log(c.id, user, 'set a report to: {detail}', status);
+    if (staff && !pin.same_as) log(c.id, user, 'set a report to: {detail}', status);
     if (staff && status === 'verified' && pin.status === 'open' && !SAFETY.includes(pin.type) && pin.type !== 'found') {
-      if (!pin.staff) notify.tell(c, { topic: 'reports', text: 'New confirmed report: {type}', params: { type: { tr: PIN_NAME[pin.type] } }, but: pin.user_id, tag: `pin-${pin.id}` });
+      if (!pin.staff && told) notify.tell(c, { topic: 'reports', text: 'New confirmed report: {type}', params: { type: { tr: PIN_NAME[pin.type] } }, but: pin.user_id, tag: `pin-${pin.id}` });
       if (pin.user_id !== user.id) notify.tell(c, { topic: 'mine', to: pin.user_id, text: 'The team confirmed your report. Thank you!', tag: `pin-${pin.id}` });
     }
+    for (const x of db.all('SELECT * FROM pins WHERE same_as=?', pin.id)) settle(c, user, staff, x, status, false);
+  };
+  // Many at once: the same answer to all of them, or one of them for all. Calls for help and "found" are looked at one by one.
+  const several = (c, ids) => {
+    need(Array.isArray(ids) && ids.length && ids.length <= 200, 'Invalid data');
+    const all = [...new Set(ids.map(String))].map((x) => getPin(c, x));
+    need(!all.some((x) => x.type === 'sos' || x.type === 'found'), 'Calls for help and “found” have to be handled one by one', 409);
+    return all;
+  };
+  on('PATCH', '/api/cases/:cid/pins', { staff: true }, ({ c, user, body }) => {
+    const all = several(c, body.ids), status = oneOf(body.status, ['open', 'verified', 'rejected', 'done'], 'status');
+    // One notification is enough to look at the map.
+    db.tx(() => all.forEach((pin, i) => settle(c, user, true, pin, status, i === 0)));
+    changed(c.id, 'pins');
+  });
+  // into: the report that stays on the map. null: they stand on their own again.
+  on('POST', '/api/cases/:cid/pins/merge', { staff: true }, ({ c, user, body }) => {
+    const all = several(c, body.ids), into = body.into == null ? null : getPin(c, String(body.into));
+    if (into) {
+      need(!into.same_as && into.type !== 'sos' && into.type !== 'found', 'This report cannot stand for others', 409);
+      need(all.some((x) => x.id !== into.id), 'Choose at least two reports');
+    }
+    db.tx(() => {
+      for (const x of all) {
+        if (x.id === into?.id) continue;
+        db.run('UPDATE pins SET same_as=? WHERE id=?', into?.id ?? null, x.id);
+        if (!into) continue;
+        db.run('UPDATE pins SET same_as=? WHERE same_as=?', into.id, x.id);
+        db.run('UPDATE pins SET status=?, checked=? WHERE same_as=?', into.status, into.checked, into.id);
+      }
+    });
+    log(c.id, user, into ? 'merged reports: {detail}' : 'separated reports: {detail}', String(all.length));
     changed(c.id, 'pins');
   });
   on('DELETE', '/api/cases/:cid/pins/:xid', { user: true }, ({ c, p, user, staff }) => {
     const pin = getPin(c, p.xid);
     need(staff || pin.user_id === user.id, 'You are not allowed to do this', 403);
+    db.run('UPDATE pins SET same_as=NULL WHERE same_as=?', pin.id);
     db.run('DELETE FROM pins WHERE id=?', pin.id);
     dropPhoto(pin.photo);
     if (staff) log(c.id, user, 'deleted a report');
@@ -1366,6 +1419,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   on('POST', '/api/cases/:cid/grounds', { user: true, open: true }, ({ c, user, staff, can, body }) => {
     limit(`ground:${user.id}`, 20, 3600_000);
     need(can.ground, 'The team has to approve you first', 403);
+    if (!staff) quiet(c, user, 'pins', 'The team stopped your reports for a while. Calls for help and “found” still go through.');
     const gid = id();
     db.insert('grounds', { id: gid, case_id: c.id, user_id: user.id, polygon: outline(body.polygon), people: headcount(body.people), note: text(body.note, 300, 'description', true), status: staff ? 'verified' : 'open', t: now() - lateness(body.late, 60 * DAY) });
     changed(c.id, 'grounds', 'stats');
@@ -1502,6 +1556,14 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     if (db.get('SELECT 1 FROM messages WHERE id=?', key)) return { id: key };
     limit(`msg:${user.id}`, 30, 60_000);
     need(!body.staff || staff, 'This is the team’s channel', 403);
+    if (!staff) {
+      const { team, slow } = rulesOf(c);
+      need(!team, 'Only the team writes here now.', 403);
+      quiet(c, user, 'chat', 'The team stopped your messages for a while.');
+      // What was written without signal arrives together, and later than it was written.
+      const last = slow && lateness(body.late) < 60_000 ? db.get('SELECT MAX(t) t FROM messages WHERE case_id=? AND user_id=? AND staff=0', c.id, user.id).t ?? 0 : 0;
+      need(!slow || last + slow * 1000 <= now(), 'Wait {n} seconds before your next message.', 403, { n: Math.ceil((last + slow * 1000 - now()) / 1000) });
+    }
     const photo = photoOf(body.photo, user), pos = body.lat === undefined ? { lat: null, lng: null } : position(body);
     const m = { id: key, case_id: c.id, user_id: user.id, staff: body.staff ? 1 : 0, text: text(body.text, 2000, 'message', !photo && pos.lat === null), photo, ...pos, t: now() - lateness(body.late) };
     db.insert('messages', m);
@@ -1515,9 +1577,61 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const m = db.get('SELECT * FROM messages WHERE id=? AND case_id=?', p.xid, c.id);
     need(m, 'It is already gone', 404);
     need(staff || m.user_id === user.id, 'You are not allowed to do this', 403);
-    db.run('DELETE FROM messages WHERE id=?', m.id);
-    dropPhoto(m.photo);
-    eachStream(c.id, (s) => push(s, 'unmessage', { id: m.id }));
+    unsay(c, [m]);
+  });
+  const unsay = (c, list) => {
+    for (const m of list) { db.run('DELETE FROM messages WHERE id=?', m.id); dropPhoto(m.photo); }
+    const ids = list.map((m) => m.id), rules = rulesOf(c);
+    eachStream(c.id, (s) => { for (const id of ids) push(s, 'unmessage', { id }); });
+    if (ids.includes(rules.pinned)) { db.run('UPDATE cases SET rules=? WHERE id=?', JSON.stringify({ ...rules, pinned: null }), c.id); changed(c.id, 'rules'); }
+  };
+
+  // against noise
+  const HOUR = 3600_000;
+  // The team, and whoever takes part, but nobody from the team: their rights have to be taken away first.
+  const noisy = (c, uid) => {
+    const target = db.get('SELECT id, admin FROM users WHERE id=?', String(uid));
+    need(target, 'No such person', 404);
+    need(!isStaff(roleOf(target, c.id)), 'They are in the team. Take their rights away first.', 409);
+    return target;
+  };
+  // Hours from now, 0 to end it. What is left out stays.
+  on('POST', '/api/cases/:cid/mutes', { staff: true }, ({ c, user, body }) => {
+    const target = noisy(c, body.user_id), old = db.get('SELECT chat, pins FROM mutes WHERE case_id=? AND user_id=?', c.id, target.id) ?? { chat: 0, pins: 0 }, next = { ...old };
+    for (const k of ['chat', 'pins']) {
+      if (body[k] === undefined) continue;
+      need(Number.isFinite(body[k]) && body[k] >= 0 && body[k] <= 30 * 24, 'Invalid value: {field}', 400, { field: k });
+      next[k] = body[k] ? Math.round(now() + body[k] * HOUR) : 0;
+      if (body[k] || old[k] > now()) log(c.id, user, body[k] ? { chat: 'muted in the chat for {detail} hours', pins: 'stopped the reports of somebody for {detail} hours' }[k] : { chat: 'may write in the chat again', pins: 'may send reports again' }[k], body[k] ? String(body[k]) : '', target.id);
+    }
+    db.run('INSERT OR REPLACE INTO mutes VALUES(?,?,?,?)', c.id, target.id, next.chat, next.pins);
+    changed(c.id, 'mutes');
+  });
+  // Everything they wrote in the common chat, and what they reported and the team has not confirmed.
+  on('DELETE', '/api/cases/:cid/people/:uid/posts', { staff: true }, ({ c, p, user }) => {
+    const target = noisy(c, p.uid), said = db.all('SELECT * FROM messages WHERE case_id=? AND user_id=? AND staff=0', c.id, target.id);
+    const pins = db.all("SELECT * FROM pins WHERE case_id=? AND user_id=? AND type NOT IN ('sos','found') AND checked=0", c.id, target.id);
+    let grounds = 0;
+    db.tx(() => {
+      for (const x of pins) { db.run('UPDATE pins SET same_as=NULL WHERE same_as=?', x.id); db.run('DELETE FROM pins WHERE id=?', x.id); }
+      grounds = db.run("DELETE FROM grounds WHERE case_id=? AND user_id=? AND status='open'", c.id, target.id).changes;
+    });
+    for (const x of pins) dropPhoto(x.photo);
+    unsay(c, said);
+    log(c.id, user, 'deleted the messages and reports of somebody: {detail}', String(said.length + pins.length + Number(grounds)), target.id);
+    changed(c.id, 'pins', 'grounds');
+    return { messages: said.length, pins: pins.length, grounds: Number(grounds) };
+  });
+  on('POST', '/api/cases/:cid/rules', { staff: true }, ({ c, user, body }) => {
+    const rules = rulesOf(c);
+    for (const k of Object.keys(RULES).filter((x) => body[x] !== undefined)) rules[k] = oneOf(body[k], RULES[k], k);
+    if (body.pinned !== undefined) {
+      need(body.pinned === null || db.get('SELECT 1 FROM messages WHERE id=? AND case_id=? AND staff=0', String(body.pinned), c.id), 'It is already gone', 404);
+      rules.pinned = body.pinned;
+    }
+    db.run('UPDATE cases SET rules=? WHERE id=?', JSON.stringify(rules), c.id);
+    log(c.id, user, body.pinned === undefined ? 'changed the rules of the chat and the reports' : body.pinned ? 'pinned a message' : 'unpinned a message');
+    changed(c.id, 'rules');
   });
 
   // ---- HTTP ----

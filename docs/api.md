@@ -150,6 +150,26 @@ A request can be answered from the notification, without opening the app: `PATCH
 - iOS: `aps.category`, with `case` and `order` beside `url`. The app registers the three categories. None of the buttons needs to open the app.
 - Android: only a notification made by the app can have buttons. An app that can do it says `actions: true` in `POST /api/me/push`, and then gets such a request as data only: `{ url, title, body, tag, case, order, category }`. Everything else still arrives as before.
 
+## Against noise
+
+For the team only. Calls for help and `found` are never held back by any of this, nor is the private conversation with the team.
+
+| | |
+|---|---|
+| `POST /api/cases/:id/mutes` `{ user_id, chat?, pins? }` | Hours from now for the common chat and for reports (`pins` and `grounds`), 0 ends it, at most 720. What is left out stays. 409: they are in the team |
+| `DELETE /api/cases/:id/people/:user/posts` | Deletes all they wrote in the common chat, and what they reported and the team has not confirmed. Answers `{ messages, pins, grounds }`, how many. It cannot be undone |
+| `POST /api/cases/:id/rules` `{ team?, slow?, reports?, pinned? }` | Only what is sent changes. `team`: only the team writes in the common chat; `slow`: seconds between two messages of one person (0, 30, 60, 300, 900); `reports`: from one person in an hour (0: no limit, 1, 3, 10); `pinned`: the id of a message of the common chat, or `null` |
+| `PATCH /api/cases/:id/pins` `{ ids, status }` | The same as for one report, for up to 200 |
+| `POST /api/cases/:id/pins/merge` `{ ids, into }` | Similar reports become one: `into` stays, the others (`ids` may hold `into` too) belong to it and follow its status. `into: null` separates them. 409 for `sos` and `found`, here and in the line above |
+
+What is new in `GET /api/cases/:id`, each also an event with the complete new value:
+
+- `rules: { team, slow, reports, pinned }`; `pinned`: `null` or `{ id, author, text, photo, lat, lng, t }`, also when the message is older than the last 300.
+- `mutes: [{ user_id, name, chat, pins }]`: until when, 0 or a time in the past: not muted. The team gets everybody, others only themselves. Nothing is sent when the time is over: compare it with the clock.
+- `pins`: `same` is how many others were merged into it. The team also gets `user_id` and `same_as`, the id of the report it was merged into: leave those out of the list, the map and the counts, and show them inside the other one. Everybody else gets only the one that stayed, and their own.
+
+Whoever may not write gets 403 with a text to show. Do not keep such a message and send it again. Hide the field for writing while `rules.team` or my own `chat` in `mutes` says so. What was written without signal (`late` of at least a minute) is not held back by `slow`.
+
 ## Private messages, read times, notification centre
 
 The whole team is on one side, one helper on the other. Nobody else ever sees it, and it is deleted when the search ends.
@@ -169,7 +189,7 @@ Photos: `POST /api/photos` with the raw JPEG as body → `{ photo }`, shown at `
 
 | Event | |
 |---|---|
-| `case settings pins resources areas grounds zones tasks offers needs team stats` | The new value of that key, complete |
+| `case settings pins resources areas grounds zones tasks offers needs team stats rules mutes` | The new value of that key, complete |
 | `searchers` | Complete list |
 | `moved` | `{ t, set, gone, origin, at }`: `set` are complete rows, `gone` is a list of `n`. `at` is flat, four numbers for each person: `n, dLat, dLng, meters`; position = (`origin` + d) / 100000 |
 | `offer-at` | `{ id, lat, lng, t }`: where somebody available is now. Team only |

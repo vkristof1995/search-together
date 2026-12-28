@@ -89,6 +89,10 @@ CREATE INDEX IF NOT EXISTS orders_user ON orders(case_id, user_id);
 CREATE TABLE IF NOT EXISTS grounds(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
   polygon TEXT NOT NULL, people INTEGER NOT NULL, note TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', t INTEGER NOT NULL);
+-- Until when somebody may not write in the common chat, or send reports; 0: they may.
+CREATE TABLE IF NOT EXISTS mutes(
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
+  chat INTEGER NOT NULL DEFAULT 0, pins INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(case_id, user_id));
 CREATE TABLE IF NOT EXISTS messages(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
   staff INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL, photo TEXT, lat REAL, lng REAL, t INTEGER NOT NULL);
@@ -142,7 +146,8 @@ const ADDED = [
   ['pins', 'checked', 'INTEGER NOT NULL DEFAULT 1'],
   // Found alive or not. Only the team ever learns it, and of a report also whoever sent it.
   ['cases', 'layers', "TEXT NOT NULL DEFAULT '{}'"], // what the map shows, see layersOf() in privacy.mjs
-  ['cases', 'outcome', 'TEXT'], ['pins', 'state', 'TEXT'],
+  ['cases', 'rules', "TEXT NOT NULL DEFAULT '{}'"], // of the common chat and the reports, see RULES in privacy.mjs
+  ['cases', 'outcome', 'TEXT'], ['pins', 'state', 'TEXT'], ['pins', 'same_as', 'TEXT'], // the report it was merged into
   ['sessions', 'anchor', 'TEXT'], // the point distance is counted from, see walked() in public/geo.js
   ['sessions', 'track', 'INTEGER NOT NULL DEFAULT 0'], // from another device, added by the team
   ['sessions', 'off', 'INTEGER NOT NULL DEFAULT 0'], // the team said that it does not count as searched

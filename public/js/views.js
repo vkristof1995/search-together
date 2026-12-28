@@ -1,7 +1,7 @@
 // What we show: the side sheet (header, main action, tabs, views) and the chat.
 import { cellMeters, polygonCoverage, GRID } from '../geo.js';
 import { lang, t } from './i18n.js';
-import { ZONES, PINS, PIN_STATUS, S, HELP, ago, areaState, face, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, channel, commonChat, hasChat, ultra, when, who, JOB_ICON, jobOf, needIcon } from './core.js';
+import { ZONES, PINS, PIN_STATUS, S, HELP, ago, areaState, face, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, channel, commonChat, hasChat, muted, ultra, when, who, JOB_ICON, jobOf, needIcon } from './core.js';
 import { isMine, track, waiting } from './track.js';
 import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
@@ -165,7 +165,7 @@ export const manage = (c) => html`<div class="group">
   ${tool('notice', t('Announcement'))}${tool('invite', t('Invite'))}${tool('settings', t('Settings'))}${active() ? tool('close-case', t('Close the search')) : isAdmin() ? tool('close-case', t('Reopen')) : ''}</div>`;
 // What is set once, or needed seldom.
 export const settings = (c) => html`<div class="group">
-  ${tool('edit-case', t('Edit details'))}${isAdmin() ? tool('privacy', t('Who sees what')) : tool('layers-team', t('What others see'))}${tool('team', t('Team'))}${active() ? tool('add-track', t('Add a recorded track')) : ''}${tool('log', t('Log'))}
+  ${tool('edit-case', t('Edit details'))}${isAdmin() ? tool('privacy', t('Who sees what')) : tool('layers-team', t('What others see'))}${tool('team', t('Team'))}${tool('rules', t('Chat and reports'))}${active() ? tool('add-track', t('Add a recorded track')) : ''}${tool('log', t('Log'))}
   <div class="row"><a href="api/cases/${c.id}/gpx" download><span class="t"><b>${t('GPX for rescue teams')}</b></span>${icon('download')}</a></div>
   ${isAdmin() && !active() ? tool('backups', t('Backup and deletion')) : ''}${S.me?.admin && c.listed ? tool('unlist', t('Remove from list')) : ''}</div>`;
 
@@ -174,14 +174,15 @@ const few = (key, list, n, row) => {
   const short = !S.more.has(key) && list.length > n + 2;
   return html`${(short ? list.slice(0, n) : list).map(row)}${short ? html`<div class="row"><button class="add" data-act="more" data-id="${key}">${t('Show all {n}', { n: list.length })}</button></div>` : ''}`;
 };
+const canPick = (p) => !p.hidden && !['sos', 'found'].includes(p.type);
 function pins() {
-  const waits = (p) => (p.status !== 'open' ? 2 : ['sos', 'found'].includes(p.type) ? 0 : 1), list = [...S.data.pins].sort((a, b) => waits(a) - waits(b));
+  const waits = (p) => (p.status !== 'open' ? 2 : ['sos', 'found'].includes(p.type) ? 0 : 1), list = S.data.pins.filter((p) => !p.same_as).sort((a, b) => waits(a) - waits(b)), some = isStaff() && list.filter(canPick).length > 1, pick = some && S.pick;
   if (!S.data.can.reports && !list.length) return empty('lock', t('Only the team sees the reports'), t('Did you see them? Found something? Put it on the map with the Report button.'));
   if (!list.length) return empty('flag', t('No reports yet'), t('Did you see them? Found something? Put it on the map with the Report button.'));
-  return html`<div class="group">${few('pins', list, 10, (p) => (p.hidden
+  return html`${some ? html`<div class="picking">${pick ? html`<b>${t('{n} selected', { n: pick.size })}</b><button class="btn sm" data-act="pick">${t('Cancel')}</button>` : html`<button class="lnk" data-act="pick">${t('Select several')}</button>`}</div>` : ''}<div class="group">${few('pins', pick ? list.filter(canPick) : list, pick ? 1e4 : 10, (p) => (pick ? html`<label class="row pick-row"><input type="checkbox" data-act="pick-one" data-id="${p.id}" ${pick.has(p.id) ? html`checked` : ''}><span class="ic t-${PINS[p.type].tone}">${icon(PINS[p.type].icon)}</span><span class="t two"><b>${p.text || PINS[p.type].long}</b><small>${[who(p.author), ago(p.t), p.same && t('{n} similar', { n: p.same })].filter(Boolean).join(' · ')}</small></span></label>` : p.hidden
     ? html`<div class="row"><div class="cell"><span class="ic t-green">${icon('heart')}</span><span class="t"><b>${t('Someone reported finding them')}</b><small>${p.status === 'open' ? t('{when} · the team is checking', { when: ago(p.t) }) : `${ago(p.t)} · ${PIN_STATUS[p.status]}`}</small></span></div></div>`
     : row(html`${p.photo ? html`<img class="thumb" src="photos/${p.photo}" alt="" loading="lazy">` : html`<span class="ic t-${PINS[p.type].tone}">${icon(PINS[p.type].icon)}</span>`}
-      <span class="t two"><b>${p.text || PINS[p.type].long}</b><small class="st ${p.status}">${p.staff ? icon('lock') : ''}${ago(p.t)}${p.waiting ? ` · ${t('the team is checking')}` : p.status === 'open' ? isStaff() ? ` · ${PIN_STATUS.open}` : '' : ` · ${PIN_STATUS[p.status]}`}</small></span>`, 'pin-open', p.id)))}</div>`;
+      <span class="t two"><b>${p.text || PINS[p.type].long}</b><small class="st ${p.status}">${p.staff ? icon('lock') : ''}${ago(p.t)}${p.waiting ? ` · ${t('the team is checking')}` : p.status === 'open' ? isStaff() ? ` · ${PIN_STATUS.open}` : '' : ` · ${PIN_STATUS[p.status]}`}${p.same ? ` · ${t('{n} similar', { n: p.same })}` : ''}</small></span>`, 'pin-open', p.id)))}</div>${pick?.size ? html`<div class="picked">${pick.size > 1 ? html`<button class="btn go" data-act="pick-merge">${t('Merge')}</button>` : ''}<button class="btn" data-act="pick-set" data-v="verified">${t('Confirm')}</button><button class="btn" data-act="pick-set" data-v="rejected">${t('Rule out')}</button></div>` : ''}`;
 }
 // The full report, shown in a dialog.
 export function pinCard(p) {
@@ -189,7 +190,8 @@ export function pinCard(p) {
   const set = (status, label) => html`<button type="button" class="btn" data-act="pin-status" data-id="${p.id}" data-v="${status}">${label}</button>`;
   return html`${p.photo ? html`<button type="button" class="photo" data-act="photo" data-id="${p.photo}"><img src="photos/${p.photo}" alt="${t('Photo attached to the report')}"></button>` : ''}
     ${p.state ? html`<p class="big"><b>${{ alive: t('Alive'), dead: t('Not alive'), unsure: t('Not sure') }[p.state]}</b></p>` : ''}${p.text ? html`<p class="big">${p.text}</p>` : ''}
-    <p class="hint">${when(p.t)}${p.author && html` · ${who(p.author)}`} · ${PIN_STATUS[p.status]}</p>
+    <p class="hint">${when(p.t)}${p.author && html` · ${staff && p.user_id && !p.mine ? html`<button type="button" class="lnk" data-act="author" data-id="${p.user_id}" data-name="${p.author}">${who(p.author)}</button>` : who(p.author)}`} · ${PIN_STATUS[p.status]}</p>
+    ${staff && p.same ? html`<h2>${t('{n} similar', { n: p.same })}</h2><div class="group">${S.data.pins.filter((x) => x.same_as === p.id).map((x) => html`<div class="row"><button type="button" data-act="pin-open" data-id="${x.id}"><span class="t two"><b>${x.text || PINS[x.type].long}</b><small>${[who(x.author), when(x.t)].filter(Boolean).join(' · ')}</small></span></button><button type="button" class="btn sm" data-act="pin-apart" data-id="${x.id}">${t('Separate')}</button></div>`)}</div>` : ''}
     <div class="duo"><button type="button" class="btn" data-act="pin-goto" data-id="${p.id}">${t('On map')}</button><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}">${t('Directions')}</a></div>
     ${p.phone ? html`<a class="btn big ${p.type === 'sos' ? 'red' : ''}" href="tel:${tel(p.phone)}">${icon('phone')}<span>${t('Call')} · ${p.phone}</span></a>` : ''}
     ${p.quiet ? html`<p class="hint">${icon('lock')} ${t('Only the organisers and the sender know about this.')}</p>${staff && (!p.state || p.state === 'alive') ? html`<button type="button" class="btn" data-act="pin-tell" data-id="${p.id}">${t('Tell everyone')}</button>` : ''}` : ''}
@@ -264,7 +266,7 @@ const offerRow = (o, at, end) => html`<div class="row ${!o.ready && o.status ===
 // On the first screen of a search the team sees only what waits for it: reports, people at the door, requests nobody took, and who could be sent.
 function waitingForTeam() {
   if (!isStaff() || !active()) return '';
-  const pins = S.data.pins.filter((p) => p.status === 'open' && !p.hidden), needs = S.data.needs.filter((n) => n.status === 'open'), grounds = S.data.grounds.filter((g) => g.status === 'open');
+  const pins = S.data.pins.filter((p) => p.status === 'open' && !p.hidden && !p.same_as), needs = S.data.needs.filter((n) => n.status === 'open'), grounds = S.data.grounds.filter((g) => g.status === 'open');
   const decide = (n, ic, label, act, id, tone = '') => (n ? html`<div class="row"><button data-act="${act}" data-id="${id}"><span class="ic ${tone}">${icon(ic)}</span><span class="t"><b>${label}</b></span><b class="count">${n}</b>${icon('chevron-right')}</button></div>` : '');
   const rows = [decide(pins.length, 'flag', t('Reports to check'), 'tab', 'pins', 't-violet'), decide(requests().length, 'user-plus', t('Asking to join'), 'tab', 'people', 't-blue'), decide(needs.length, 'users-round', t('Nobody has taken it yet'), 'all-helpers', '', 'job asked'), decide(grounds.length, 'footprints', t('Searched without the app'), 'tab', 'areas'), decide(S.data.offers.length, 'heart-handshake', t('Who offered help'), 'all-helpers', '', 'job free')].filter(Boolean);
   if (!rows.length) return html`<p class="hint pad" id="decide">${t('Nothing is waiting for you right now.')}</p>`;
@@ -344,26 +346,36 @@ export const channels = () => {
   return html`${isStaff() && commonChat() ? html`<div class="seg">${[['all', t('Everyone')], ['staff', t('Team')]].map(([id, l]) => html`<button data-act="channel" data-id="${id}" aria-pressed="${String(S.channel === id)}">${l}</button>`)}</div>` : isStaff() ? html`<b>${t('Chat of the team')}</b>` : ultra.matches ? html`<b>${t('Chat')}</b>` : ''}
     ${fb ? html`<a class="lnk" href="${fb.value}" target="_blank" rel="noopener noreferrer">${t('Facebook group')}</a>` : ''}`;
 };
+export const pinned = () => {
+  const m = channel() === 'all' && S.data.can.chat && S.data.rules?.pinned;
+  return m ? html`<div class="pinned"><button data-act="${m.photo ? 'photo' : m.lat != null ? 'msg-goto' : 'pinned'}" data-id="${m.photo ?? ''}" data-lat="${m.lat ?? ''}" data-lng="${m.lng ?? ''}">${icon('pin')}<span><b>${who(m.author)}</b> ${m.text || (m.photo ? t('Photo') : t('I am here'))}</span></button>${isStaff() ? html`<button class="mini" data-act="msg-unpin" aria-label="${t('Unpin')}">${icon('x')}</button>` : ''}</div>` : '';
+};
 export function messages() {
   if (S.me && !S.data.can.chat) return empty('lock', t('Only for approved volunteers'), t('Ask to join, and the team will let you in.'));
   if (!S.me) return html`<div class="empty">${icon('message-circle')}<b>${t('Agree on who goes where')}</b><p>${t('Join with your name or anonymously to use the chat.')}</p>${btn('profile', t('Join'), { cls: 'go' })}</div>`;
   const list = S.data.messages.filter((m) => m.staff === (channel() === 'staff'));
   if (!list.length) return empty('message-circle', channel() === 'staff' ? t('Only the team can see this') : t('No messages yet'), channel() === 'staff' ? t('Discuss sensitive details here.') : t('Say where you are heading, or ask a question.'));
-  return bubbles(list, 'del-msg');
+  return bubbles(list, 'del-msg', isStaff() && channel() === 'all');
 }
-export function bubbles(list, del) {
+// tools: the team can pin a message and open its author.
+export function bubbles(list, del, tools) {
   let prev = null;
   return list.map((m) => {
     const same = prev?.author === m.author && m.t - prev.t < 10 * 60_000, gap = !prev || m.t - prev.t > 30 * 60_000;
     prev = m;
     return html`${gap ? html`<time>${when(m.t)}</time>` : ''}<div class="msg ${m.mine ? 'mine' : ''} ${same ? 'same' : ''}">${same || m.mine ? '' : face({ name: m.author, avatar: m.avatar }, 'sm')}
-      <div>${same || m.mine ? '' : html`<small>${who(m.author)}${m.role ? ` · ${m.role === 'admin' ? 'admin' : t('moderator')}` : ''}</small>`}
+      <div>${same || m.mine ? '' : html`<small>${tools && !m.role ? html`<button data-act="author" data-id="${m.user_id}" data-name="${m.author}">${who(m.author)}</button>` : who(m.author)}${m.role ? ` · ${m.role === 'admin' ? 'admin' : t('moderator')}` : ''}</small>`}
       <div class="bub">${m.photo ? html`<button class="photo" data-act="photo" data-id="${m.photo}"><img src="photos/${m.photo}" alt="${t('Photo')}" loading="lazy"></button>` : ''}${m.text ? html`<p>${linkify(m.text)}</p>` : ''}
       ${m.lat != null ? html`<button class="lnk" data-act="msg-goto" data-lat="${m.lat}" data-lng="${m.lng}">${icon('map-pin')}${t('I am here')}</button>` : ''}
-      ${m.mine || isStaff() ? html`<button type="button" class="del" data-act="${del}" data-id="${m.id}" aria-label="${t('Delete message')}">${icon('trash-2')}</button>` : ''}</div></div></div>`;
+      ${tools && S.data.rules?.pinned?.id !== m.id ? html`<button type="button" class="del up" data-act="msg-pin" data-id="${m.id}" aria-label="${t('Pin')}">${icon('pin')}</button>` : ''}${m.mine || isStaff() ? html`<button type="button" class="del" data-act="${del}" data-id="${m.id}" aria-label="${t('Delete message')}">${icon('trash-2')}</button>` : ''}</div></div></div>`;
   });
 }
 const linkify = (text) => text.split(/(https?:\/\/[^\s<>"]+)/g).map((p, i) => (i % 2 ? html`<a href="${p}" target="_blank" rel="noopener noreferrer">${p}</a>` : p));
+// Why I can’t write in the common chat now, or nothing.
+export const silenced = () => {
+  const why = isStaff() ? '' : S.data.rules?.team ? t('Only the team writes here now.') : muted('chat') ? t('The team stopped your messages until {when}.', { when: when(muted('chat')) }) : '';
+  return why && html`${why}${S.data.can.direct ? html` <button class="lnk" data-act="talk" data-id="${S.me.id}" data-cid="${S.caseId}">${t('Write to the team')}</button>` : ''}`;
+};
 export const composer = () => html`<form data-form="message">
   <label class="mini" aria-label="${t('Send a photo')}">${icon('camera')}<input type="file" name="photo" accept="image/*" hidden></label>
   <button type="button" class="mini" data-act="msg-here" aria-label="${t('Send my location')}">${icon('map-pin')}</button>

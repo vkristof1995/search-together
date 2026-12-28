@@ -19,6 +19,7 @@ export const S = {
   overview: [], caseId: null, data: null, cells: new Map(), manual: new Set(), weather: null,
   view: 'info', open: false, channel: 'all', full: false, online: true, stale: false, lost: false, heard: false, busy: () => false, query: '', crew: 'ground', more: new Set(), // more: the long lists that were opened
   layers: {}, // what the map shows now, see layers.js
+  pick: null, // Set of the reports that are selected, while several can be
   only: null, // { ids: Set of 'sort id', name }: the map shows only these, for instance what was just found
 };
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -81,6 +82,8 @@ export const wide = matchMedia('(min-width: 900px)');
 // The common chat is off unless the team turned it on. The team always has a channel of its own.
 export const commonChat = () => !!S.data?.can.chat && (!isStaff() || S.data.settings.chat < 3);
 export const hasChat = () => commonChat() || (!!S.data && isStaff());
+// Until when I may not write in the common chat (chat) or send reports (pins); 0: I may.
+export const muted = (what) => { const at = S.data?.mutes?.find((m) => m.user_id === S.me?.id)?.[what] ?? 0; return at > Date.now() ? at : 0; };
 export const channel = () => (commonChat() ? S.channel : 'staff');
 export const ultra = matchMedia('(min-width: 1280px)');
 
