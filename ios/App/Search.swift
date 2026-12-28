@@ -23,7 +23,9 @@ struct Search: View {
     /// Enough room for the panel beside the map: iPad, Mac, an unfolded Duo, a phone on its side. Decided by the window, not the device.
     private var wide: Bool { size.width >= 600 }
     /// A half-open Duo stands like a book: the panel ends at the fold.
-    private var side: Double { halfOpen && size.width > size.height ? size.width / 2 - 20 : min(400, max(340, size.width * 0.32)) }
+    /// Beside the map, for as long as the person wants it there. Whatever needs an answer brings it back.
+    @AppStorage("panel") private var paneled = true
+    private var side: Double { !paneled ? 0 : halfOpen && size.width > size.height ? size.width / 2 - 20 : min(400, max(340, size.width * 0.32)) }
 
     @State private var section = Section_.details
     @State private var chat = false
@@ -55,7 +57,7 @@ struct Search: View {
     @State private var text = ""
     @State private var halfOpen = false
 
-    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, manage, what, edit, privacy, contact, close, layers, ground, center, guide, thanks, find; var id: Self { self } }
+    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, manage, what, edit, privacy, contact, close, layers, ground, center, guide, thanks, find, rules; var id: Self { self } }
 
     var body: some View {
         pages(page, !narrow)
@@ -90,10 +92,10 @@ struct Search: View {
     /// Shows it on the map and opens it. What is gone, or has no place, leads to the list it belongs to.
     private func point(_ x: About, _ live: Live) {
         func at(_ lat: Double, _ lng: Double) { show([.init(latitude: lat, longitude: lng)]) }
-        func list(_ s: Section_) { pin = nil; section = s; if !wide { stop = .full } }
+        func list(_ s: Section_) { pin = nil; section = s; paneled = true; if !wide { stop = .full } }
         switch x.kind {
         case "pin":
-            guard let p = live.pins.first(where: { $0.id == x.id }) else { return list(.reports) }
+            guard let p = live.report(x.id) else { return list(.reports) }
             if let lat = p.lat, let lng = p.lng { at(lat, lng) }
             pin = p
         case "need", "order":
@@ -140,8 +142,8 @@ struct Search: View {
         Task {
             try? await Task.sleep(for: .seconds(0.6)) // the guide is still closing
             switch what {
-            case .reports: section = .reports; if !wide { stop = .full }
-            case .people: section = .people; if !wide { stop = .full }
+            case .reports: section = .reports; paneled = true; if !wide { stop = .full }
+            case .people: section = .people; paneled = true; if !wide { stop = .full }
             case .area: mark(false)
             case .call: aiming = Aiming(who: nil)
             case .notice: text = model.live?.info.notice ?? ""; noticing = true
@@ -206,6 +208,7 @@ struct Search: View {
                 case .thanks: Together()
                 case .guide: Guide(team: staff, both: staff, start: staff ? { lead($0) } : nil, admin: model.live?.role == "admin")
                 case .privacy: Privacy()
+                case .rules: RulesForm()
                 case .contact: ContactForm()
                 case .close: CloseForm()
                 case .layers: LayerForm()
@@ -318,7 +321,8 @@ struct Search: View {
             .overlay(alignment: .bottom) {
                 if wide, let aiming { targeting(aiming, live).padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10 + beside).padding(.leading, side + 20).padding(.bottom, 10) }
             }
-            .overlay(alignment: .leading) { if wide { sidePanel(live) } }
+            .overlay(alignment: .leading) { if wide, paneled { sidePanel(live).transition(.move(edge: .leading).combined(with: .opacity)) } }
+            .onChange(of: [pin?.id, live.job?.mine?.id, model.walk.map { _ in "walk" }]) { old, new in if zip(old, new).contains(where: { $1 != nil && $0 != $1 }) { paneled = true } }
             .overlay(alignment: .topTrailing) { if beside > 0 { Filters { withAnimation { filters = false } }.padding(.trailing, 10).padding(.vertical, 6) } }
             .overlay(alignment: .top) { VStack(spacing: 8) { alarm(live); OnlyThese() }.padding(.horizontal, 10).padding(.leading, wide ? side + 10 : 0).padding(.trailing, beside).padding(.top, 6) }
             .task(id: "\(live.info.id) \(live.info.card ?? "")") { await model.drawCard() }
@@ -327,6 +331,9 @@ struct Search: View {
     @ToolbarContentBuilder private var tools: some ToolbarContent {
         if model.walk == nil {
             ToolbarItem(placement: .topBarLeading) { Button(t("Back"), systemImage: "chevron.backward") { model.leave() } }
+        }
+        if wide, model.live != nil {
+            ToolbarItem(placement: .topBarLeading) { Button(paneled ? t("Hide") : t("Details"), systemImage: "sidebar.left") { withAnimation { paneled.toggle() } }.keyboardShortcut("s", modifiers: [.command, .control]) }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu(t("Map layers"), systemImage: model.layers.less ? "line.3.horizontal.decrease.circle.fill" : "square.3.layers.3d") {
@@ -505,7 +512,10 @@ struct Search: View {
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(live.role == "pending")
             }
             if live.staff, live.info.status == "active", asked == nil, model.walk == nil {
-                quietly("New task", "plus") { aiming = Aiming(who: nil) }
+                ViewThatFits(in: .horizontal) { // side by side, unless the text is large
+                    HStack { staffButtons(live) }
+                    VStack { staffButtons(live) }
+                }
             }
             // Somebody in trouble, or beside the missing person, must not have to answer a request first.
             if live.info.status == "active" {
@@ -524,6 +534,10 @@ struct Search: View {
             HStack(spacing: 10) { Image(systemName: "magnifyingglass").accessibilityHidden(true); Text(t("Find a person, request, report…")).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0) }
                 .foregroundStyle(.secondary).padding(.horizontal, 16).frame(minHeight: 46).background(.quaternary, in: .capsule).contentShape(.capsule)
         }.buttonStyle(.plain).keyboardShortcut("f")
+    }
+    @ViewBuilder private func staffButtons(_ live: Live) -> some View {
+        quietly("New task", "plus") { aiming = Aiming(who: nil) }
+        quietly("Announcement", "megaphone") { text = live.info.notice ?? ""; noticing = true }
     }
     private func quietly(_ text: String, _ icon: String, _ go: @escaping () -> Void) -> some View {
         Button(action: go) { Label(t(text), systemImage: icon).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
@@ -917,6 +931,9 @@ struct ChatView: View {
     @State private var picking = false
     @State private var picked: PhotosPickerItem?
     @State private var camera = false
+    @State private var muting: Message?
+    /// Counts the mutes that have ended while this was open.
+    @State private var ended = 0
     let goTo: (CLLocationCoordinate2D) -> Void
     init(team: Bool = false, goTo: @escaping (CLLocationCoordinate2D) -> Void) { (_team, self.goTo) = (State(initialValue: team), goTo) }
     private func say(_ body: [String: any Sendable], photo: Data? = nil) {
@@ -927,6 +944,7 @@ struct ChatView: View {
     var body: some View {
         if let live = model.live, team ? live.staff : live.chats {
             let list = live.messages.filter { $0.staff == (team && live.staff) }
+            let common = live.chats && !(team && live.staff), until = live.staff ? nil : live.muted(model.me?.id, \.chat), silent = !live.staff && (live.rules?.team == true || until != nil)
             ScrollView {
                 LazyVStack(spacing: 10) {
                     ForEach(list) { m in
@@ -940,6 +958,10 @@ struct ChatView: View {
                         .padding(12).background(m.mine ? Color.accentColor.opacity(0.18) : Color.gray.opacity(0.15), in: .rect(cornerRadius: 18))
                         .contextMenu {
                             if !m.text.isEmpty { Button(t("Copy text"), systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text } }
+                            if common, live.staff {
+                                if live.rules?.pinned?.id != m.id { Button(t("Pin"), systemImage: "pin") { Task { await model.act("POST", "rules", ["pinned": m.id]) } } }
+                                if !m.mine, m.role == nil, m.user_id != nil { Button(t("Mute"), systemImage: "speaker.slash") { muting = m } }
+                            }
                             if m.mine || live.staff { Button(t("Delete message"), systemImage: "trash", role: .destructive) { Task { await model.act("DELETE", "messages/\(m.id)") } } }
                         }
                         .frame(maxWidth: .infinity, alignment: m.mine ? .trailing : .leading)
@@ -950,10 +972,16 @@ struct ChatView: View {
             .task(id: list.last?.id) { if let m = list.last { await model.saw(m.staff ? "staff" : "chat", until: m.t) } }
             .overlay { if list.isEmpty { Text(team ? t("Only the team can see this") : t("No messages yet")).foregroundStyle(.secondary) } }
             .safeAreaInset(edge: .top) {
-                if live.staff, live.chats { Picker("", selection: $team) { Text(t("Everyone")).tag(false); Text(t("Team")).tag(true) }.pickerStyle(.segmented).labelsHidden().padding(10).background(.bar) }
+                VStack(spacing: 0) {
+                    if live.staff, live.chats { Picker("", selection: $team) { Text(t("Everyone")).tag(false); Text(t("Team")).tag(true) }.pickerStyle(.segmented).labelsHidden().padding(10) }
+                    if common, let m = live.rules?.pinned { PinnedMessage(m: m, staff: live.staff, goTo: goTo).id(m.id) }
+                }.background(.bar)
             }
+            .sheet(item: $muting) { m in MuteForm(user: m.user_id ?? "", name: m.author ?? "").environment(model) }
+            .task(id: until) { if let until { try? await Task.sleep(for: .milliseconds(max(0, until - nowMs()) + 500)); ended += 1 } }
+            .id(ended)
             .safeAreaInset(edge: .bottom) {
-                HStack {
+                if silent { Silenced(live: live, until: until) } else { HStack {
                     Menu {
                         Button(t("Add a photo"), systemImage: "photo") { picking = true }
                         if UIImagePickerController.isSourceTypeAvailable(.camera) { Button(t("Camera"), systemImage: "camera") { camera = true } }
@@ -966,7 +994,7 @@ struct ChatView: View {
                         text = ""
                     } label: { Image(systemName: "arrow.up.circle.fill").font(.largeTitle) }
                         .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityLabel(t("Send")).keyboardShortcut(.return)
-                }.padding(10).background(.bar)
+                }.padding(10).background(.bar) }
             }
             .photosPicker(isPresented: $picking, selection: $picked, matching: .images)
             .onChange(of: picked) { _, item in Task { if let d = await picture(item, model) { say([:], photo: d) }; picked = nil } }

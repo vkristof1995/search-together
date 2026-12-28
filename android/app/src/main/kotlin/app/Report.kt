@@ -189,6 +189,7 @@ val states = mapOf("alive" to "Alive", "dead" to "Not alive", "unsure" to "Not s
             SegmentedButton(!team, { team = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text(t("Everyone")) }
             SegmentedButton(team, { team = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text(t("Team")) }
         }
+        live.rules?.pinned?.takeIf { !staff }?.let { PinnedMessage(it, live.staff, look) }
         val list = rememberLazyListState()
         LaunchedEffect(messages.size, staff) { list.animateScrollToItem(0) }
         LaunchedEffect(messages.lastOrNull()?.id) { messages.lastOrNull()?.let { model.saw(if (it.staff) "staff" else "chat", it.t) } }
@@ -196,7 +197,10 @@ val states = mapOf("alive" to "Alive", "dead" to "Not alive", "unsure" to "Not s
             items(messages.asReversed(), { it.id }) { Bubble(it, live, look) }
             if (messages.isEmpty()) item { Text(t(if (staff) "Only the team can see this" else "No messages yet"), Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center) }
         }
-        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        var ended by remember { mutableIntStateOf(0) }; val until = remember(live.mutes, ended) { if (live.staff) null else live.muted(model.me?.id, { it.chat }) }
+        LaunchedEffect(until) { if (until != null) { delay(maxOf(0L, until.toLong() - System.currentTimeMillis()) + 500); ended++ } }
+        if (!live.staff && (live.rules?.team == true || until != null)) Silenced(live, until)
+        else Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Box {
                 var menu by remember { mutableStateOf(false) }
                 val (pick, camera) = photos { x -> model.launch { send("messages", x) { if (staff) put("staff", true) } } }
@@ -214,7 +218,8 @@ val states = mapOf("alive" to "Alive", "dead" to "Not alive", "unsure" to "Not s
 }
 @OptIn(ExperimentalFoundationApi::class)
 @Composable private fun Bubble(m: Message, live: Live, look: (LatLng) -> Unit) {
-    val model = LocalModel.current; val context = LocalContext.current; val c = MaterialTheme.colorScheme; var menu by remember { mutableStateOf(false) }
+    val model = LocalModel.current; val context = LocalContext.current; val c = MaterialTheme.colorScheme; var menu by remember { mutableStateOf(false) }; var muting by remember { mutableStateOf(false) }
+    val user = m.user_id; if (muting && user != null) MuteForm(live, user, m.author.orEmpty()) { muting = false }
     Box(Modifier.fillMaxWidth(), if (m.mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(20.dp)).combinedClickable(onLongClickLabel = t("Copy text"), onLongClick = { menu = true }) {}, color = if (m.mine) c.primaryContainer else c.surfaceContainerHigh) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), Arrangement.spacedBy(2.dp)) {
@@ -227,6 +232,8 @@ val states = mapOf("alive" to "Alive", "dead" to "Not alive", "unsure" to "Not s
             }
             DropdownMenu(menu, { menu = false }) {
                 if (m.text.isNotEmpty()) DropdownMenuItem({ Text(t("Copy text")) }, { menu = false; copy(context, m.text) }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) })
+                if (live.staff && !m.staff && live.rules?.pinned?.id != m.id) DropdownMenuItem({ Text(t("Pin")) }, { menu = false; model.launch { act("POST", "rules") { put("pinned", m.id) } } }, leadingIcon = { Icon(Icons.Default.PushPin, null) })
+                if (live.staff && !m.staff && !m.mine && m.role == null && m.user_id != null) DropdownMenuItem({ Text(t("Mute")) }, { menu = false; muting = true }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeOff, null) })
                 if (m.mine || live.staff) DropdownMenuItem({ Text(t("Delete message")) }, { menu = false; model.launch { act("DELETE", "messages/${m.id}") } }, leadingIcon = { Icon(Icons.Default.Delete, null) })
             }
         }

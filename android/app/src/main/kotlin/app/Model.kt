@@ -102,12 +102,15 @@ class Model(private val app: Application) {
     var found by mutableStateOf<Int?>(null); private set // people found so far, on the whole site
     /** Whether the server can reach Android phones, and whether this one is signed up. */
     var canPush by mutableStateOf(false); private set
-    private var together by mutableStateOf(saved.getBoolean("grouped", false))
+    private var together by mutableStateOf(saved.getBoolean("together", false))
     /** Markers close together as one with their number. Everybody as they like it. */
     private var beside by mutableStateOf(saved.getBoolean("filters", true))
+    private var aside by mutableStateOf(saved.getBoolean("panel", true))
+    /** The lists beside the map, for as long as the person wants them there. Whatever needs an answer brings them back. */
+    var paneled get() = aside; set(on) { if (on != aside) { aside = on; saved.edit().putBoolean("panel", on).apply() } }
     /** The filter stands beside the map on a big screen. */
     var filters get() = beside; set(on) { beside = on; saved.edit().putBoolean("filters", on).apply() }
-    var grouped get() = together; set(on) { together = on; saved.edit().putBoolean("grouped", on).apply() }
+    var grouped get() = together; set(on) { together = on; saved.edit().putBoolean("together", on).apply() }
     var pushOn by mutableStateOf(saved.getBoolean("push", false)); private set
     private var pushedFor: String? = null
     var live by mutableStateOf<Live?>(null); private set

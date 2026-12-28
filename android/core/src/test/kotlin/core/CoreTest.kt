@@ -327,6 +327,17 @@ class CoreTest {
         assertTrue(Layers(own = no, only = emptySet()).shows(sos)) // nothing hides a call for help
     }
 
+    @Test fun similarReportsAreOneAndWhoeverIsMutedKnows() {
+        val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[{"id":"a","type":"clue","status":"open","t":1,"same":1,"user_id":"u"},{"id":"b","type":"clue","status":"open","t":2,"same":0,"same_as":"a"}],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0}}"""
+        var l = Live.load(whole, "[]", "[]")
+        assertTrue(l.rules == null && l.mutes.isEmpty()) // an older server sends neither
+        assertTrue(l.pins.map { it.id } == listOf("a") && l.merged["a"]?.map { it.id } == listOf("b") && l.report("b")?.id == "a" && l.report("x") == null)
+        l = l.apply("mutes", """[{"user_id":"u","name":"A","chat":1000,"pins":0}]""")
+        assertTrue(l.muted("u", { it.chat }, 999.0) == 1000.0 && l.muted("u", { it.chat }, 1000.0) == null && l.muted("u", { it.pins }, 1.0) == null && l.muted("v", { it.chat }, 1.0) == null)
+        l = l.apply("rules", """{"team":true,"slow":30,"reports":3,"pinned":{"id":"m","author":"A","text":"Hi","photo":null,"lat":null,"lng":null,"t":1}}""")
+        assertTrue(l.rules!!.team && l.rules!!.pinned?.text == "Hi")
+    }
+
     @Test fun zonesWarnWhoeverWalksIn() {
         val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0}}"""
         val l = Live.load(whole, "[]", "[]")

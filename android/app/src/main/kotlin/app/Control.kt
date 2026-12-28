@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import core.*
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.put
 import org.maplibre.android.geometry.LatLng
 
@@ -99,15 +101,38 @@ fun <T> LazyListScope.few(desk: Desk, name: String, all: List<T>, first: Int, id
 fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
     if (title) item { Heading(t("Reports")) }
     if (live.pins.isEmpty()) item { Text(t("No reports yet"), Modifier.padding(16.dp)) }
+    val several = live.pins.filter { !it.hidden && it.type != "sos" && it.type != "found" }; val picked = desk.picked
+    if (live.staff && picked != null) {
+        item("picked") { Picked(several.filter { it.id in picked }, desk) }
+        return items(several, { it.id }) { p -> val on = p.id in picked
+            Row(Modifier.toggleable(on, role = Role.Checkbox) { desk.picked = if (on) picked - p.id else picked + p.id }.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(on, null); PinLine(p) }
+        }
+    }
+    if (live.staff && several.size > 1) item("pick") { TextButton({ desk.picked = emptySet() }, Modifier.padding(horizontal = 4.dp).heightIn(min = 48.dp)) { Icon(Icons.Default.Checklist, null); Spacer(Modifier.width(8.dp)); Text(t("Select several")) } }
     val (open, rest) = live.pins.partition { it.status == "open" }; val waiting = open.sortedByDescending { it.type == "sos" || it.type == "found" }
     if (live.staff && waiting.isNotEmpty()) item { Heading(t("To be checked") + " · " + waiting.size) }
-    @Composable fun row(p: Pin) = Item({ Text(p.text?.ifEmpty { null } ?: t(pinNames[p.type] ?: "Other"), maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.show(p); desk.sheet(false) },
-        supportingContent = { Text(time(p.t) + (pinStates[p.status]?.let { " · " + t(it) } ?: "")) },
-        leadingContent = { Icon(pinIcons[p.type] ?: Icons.Default.Info, t(pinNames[p.type] ?: "Other"), tint = if (p.type == "sos" && p.status in listOf("open", "verified")) MaterialTheme.colorScheme.error else LocalContentColor.current) },
-        trailingContent = { if (p.photo != null) Icon(Icons.Default.Image, t("Photo")) })
+    @Composable fun row(p: Pin) = PinLine(p, Modifier.clickable { desk.show(p); desk.sheet(false) })
     few(desk, "waiting", waiting, 10, { it.id }) { row(it) }
     if (live.staff && waiting.isNotEmpty() && rest.isNotEmpty()) item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
     few(desk, "checked", rest, 10, { it.id }) { row(it) }
+}
+
+@Composable fun PinLine(p: Pin, modifier: Modifier = Modifier) = Item({ Text(p.text?.ifEmpty { null } ?: t(pinNames[p.type] ?: "Other"), maxLines = 2, overflow = TextOverflow.Ellipsis) }, modifier,
+    supportingContent = { Text(listOfNotNull(time(p.t), pinStates[p.status]?.let { t(it) }, if (p.same > 0) t("{n} similar", "n" to p.same) else null).joinToString(" · ")) },
+    leadingContent = { Icon(pinIcons[p.type] ?: Icons.Default.Info, t(pinNames[p.type] ?: "Other"), tint = if (p.type == "sos" && p.status in listOf("open", "verified")) MaterialTheme.colorScheme.error else LocalContentColor.current) },
+    trailingContent = { if (p.photo != null) Icon(Icons.Default.Image, t("Photo")) })
+/** What can be done with several reports at once. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun Picked(all: List<Pin>, desk: Desk) = Column(Modifier.padding(horizontal = 16.dp)) {
+    val model = LocalModel.current; var merging by remember { mutableStateOf(false) }
+    fun set(status: String) = model.launch { if (act("PATCH", "pins") { put("ids", ids(all.map { it.id })); put("status", status) }) desk.picked = null }
+    Row(verticalAlignment = Alignment.CenterVertically) { Text(t("{n} selected", "n" to all.size), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); TextButton({ desk.picked = null }) { Text(t("Cancel")) } }
+    if (all.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button({ set("verified") }) { Text(t("Confirm")) }
+        OutlinedButton({ set("rejected") }) { Text(t("Rule out")) }
+        if (all.size > 1) FilledTonalButton({ merging = true }) { Text(t("Merge")) }
+    }
+    if (merging) MergeForm(all, { merging = false }) { desk.picked = null }
 }
 
 /** One report with everything that can be decided about it. The decision comes before the picture. */
@@ -118,7 +143,11 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
         Row(verticalAlignment = Alignment.CenterVertically) { IconButton({ desk.pin = null }, Modifier.padding(horizontal = 4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) }; Text(t(pinNames[p.type] ?: "Other"), style = MaterialTheme.typography.titleLarge) }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
             if (!p.text.isNullOrEmpty()) Text(p.text!!, style = MaterialTheme.typography.bodyLarge)
-            Hint(time(p.t) + (p.author?.let { " · " + who(it) } ?: "") + (pinStates[p.status]?.let { " · " + t(it) } ?: ""))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Hint(time(p.t) + (p.author?.let { " · " + who(it) } ?: "") + (pinStates[p.status]?.let { " · " + t(it) } ?: ""), Modifier.weight(1f))
+                val user = p.user_id // whoever sends too much can be dealt with from here
+                if (live.staff && !p.mine && user != null) { val m = live.team.firstOrNull { it.user_id == user }; RoleMenu(live, user, m?.role, m?.account == 1, desk, p.author) }
+            }
             states[p.state]?.let { Text(t("How are they?") + " " + t(it), style = MaterialTheme.typography.titleMedium) }
             if (p.quiet) Hint(t("Only the organisers and the sender know about this."))
             p.phone?.takeIf { it.isNotBlank() }?.let { n -> Button({ go(dial(n)) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Default.Call, null); Spacer(Modifier.width(8.dp)); Text(t("Call") + " · " + n) } }
@@ -130,6 +159,15 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
                 if (p.status != "done" && p.status != "rejected") FilledTonalButton({ set("done") }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(t(if (p.type == "sos") "Resolved" else "Settled")) }
             } else if (p.mine && p.type == "sos" && p.status != "done") Big(t("Resolved")) { set("done") }
             Photo(p.photo, 420.dp)
+        }
+        val similar = live.merged[p.id].orEmpty()
+        if (similar.isNotEmpty()) Heading(t("{n} similar", "n" to similar.size))
+        for (x in similar) Column {
+            PinLine(x); Box(Modifier.padding(horizontal = 16.dp)) { Photo(x.photo) }
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Hint(x.author?.let(::who).orEmpty(), Modifier.weight(1f))
+                OutlinedButton({ model.launch { act("POST", "pins/merge") { put("ids", ids(listOf(x.id))); put("into", JsonNull) } } }) { Text(t("Separate")) }
+            }
         }
         if (live.staff && p.quiet && p.state in listOf(null, "alive")) Go(t("Tell everyone"), Icons.Default.Campaign) { asking = "tell" }
         val lat = p.lat; val lng = p.lng
@@ -311,9 +349,11 @@ fun LazyListScope.people(live: Live, desk: Desk) {
 }
 
 /** Gives somebody who is already here another role in this search. Moderators also make moderators; admins and relatives belong to the admins. */
-@Composable private fun RoleMenu(live: Live, id: String, current: String?, account: Boolean, desk: Desk) {
+@Composable private fun RoleMenu(live: Live, id: String, current: String?, account: Boolean, desk: Desk, name: String? = null) {
     val model = LocalModel.current; val admin = live.role == "admin"; val team = current == "admin" || current == "moderator"
     var open by remember { mutableStateOf(false) }; var banning by remember { mutableStateOf(false) }
+    var muting by remember { mutableStateOf(false) }; var deleting by remember { mutableStateOf(false) }
+    val called = name ?: live.team.firstOrNull { it.user_id == id }?.name ?: live.searchers.firstOrNull { it.user_id == id }?.name.orEmpty()
     if (!admin && (current == "admin" || current == "family")) return
     Box {
         IconButton({ open = true }) { Icon(Icons.Default.MoreVert, t("Change role")) }
@@ -326,9 +366,15 @@ fun LazyListScope.people(live: Live, desk: Desk) {
             if (current != "trusted" && !team) line("Approve as volunteer", "trusted")
             if (current != null) line(if (current == "blocked") "Lift the ban" else "Make regular volunteer", null)
             if (live.info.status == "active") DropdownMenuItem({ Text(t("Walks")) }, { open = false; desk.walker = id; desk.open("walks") })
+            if (!team) {
+                DropdownMenuItem({ Text(t(if (live.muted(id, { it.chat }) != null || live.muted(id, { it.pins }) != null) "Muted, change" else "Mute")) }, { open = false; muting = true })
+                DropdownMenuItem({ Text(t("Delete all they wrote")) }, { open = false; deleting = true })
+            }
             if (current != "blocked") line("Ban from this search", "blocked")
         }
     }
+    if (muting) MuteForm(live, id, called) { muting = false }
+    if (deleting) DeletePosts(id, called) { deleting = false }
     if (banning) Confirm(t("Ban from this search"), listOfNotNull((live.team.firstOrNull { it.user_id == id }?.name ?: live.searchers.firstOrNull { it.user_id == id }?.name)?.let(::who), if (current == "trusted") t("A ban also ends the invitation link of the approved volunteers. Make a new one for the others.") else null).joinToString("\n").ifEmpty { null }, t("Ban from this search"), true, { banning = false }) { model.role(id, "blocked") }
 }
 

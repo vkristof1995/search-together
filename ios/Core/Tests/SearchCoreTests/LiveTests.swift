@@ -179,3 +179,14 @@ private final class Refusing: Server, @unchecked Sendable {
     #expect(Layers(own: ["pins": false], only: ["pins a"]).shows(a) && !Layers(only: ["pins a"]).shows(b))
     #expect(Layers(own: ["pins": false], only: []).shows(sos)) // nothing hides a call for help
 }
+
+@Test func similarReportsAreOneAndWhoeverIsMutedKnows() throws {
+    var l = try live()
+    #expect(l.rules == nil && l.mutes.isEmpty) // an older server sends neither
+    try l.apply("pins", Data(#"[{"id":"a","type":"clue","status":"open","t":1,"same":1,"user_id":"u"},{"id":"b","type":"clue","status":"open","t":2,"same":0,"same_as":"a"}]"#.utf8))
+    #expect(l.pins.map(\.id) == ["a"] && l.merged["a"]?.map(\.id) == ["b"] && l.report("b")?.id == "a" && l.report("x") == nil)
+    try l.apply("mutes", Data(#"[{"user_id":"u","name":"A","chat":1000,"pins":0}]"#.utf8))
+    #expect(l.muted("u", \.chat, at: 999) == 1000 && l.muted("u", \.chat, at: 1000) == nil && l.muted("u", \.pins, at: 1) == nil && l.muted("v", \.chat, at: 1) == nil)
+    try l.apply("rules", Data(#"{"team":true,"slow":30,"reports":3,"pinned":{"id":"m","author":"A","text":"Hi","photo":null,"lat":null,"lng":null,"t":1}}"#.utf8))
+    #expect(l.rules?.team == true && l.rules?.pinned?.text == "Hi")
+}

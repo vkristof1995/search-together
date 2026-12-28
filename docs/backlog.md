@@ -6,6 +6,10 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
+- **Side panels can be folded away.** On the web both the chat and the panel on the left; the choice is remembered. Then the panel on the left in the apps on tablets too (the chat can be hidden there already).
+- **Announcements in plain sight.** They were only in the menu behind the gear. Now a button beside "New task" on the first screen of the team, in both apps; the web comes next.
+- **Markers are not grouped at first.** That is the default everywhere; the apps forget an older choice once.
+- **Moderation in the apps:** muting, deleting all somebody wrote, rules of the chat and the reports, a pinned message, several reports at once, merging similar ones.
 - **One request for several things.** At "What is needed there?" more than one chip can be chosen (dog and drone and transport), each with how many people. It is sent as one request.
    - One person may only be able to do one of them, another person another. The dispatcher puts the people together: for each thing the nearest who offer it, nobody asked twice at once, and it goes on asking for what is still missing. The card shows for each thing how many are found.
    - Whoever is asked sees what they are asked for, and what else is needed there.

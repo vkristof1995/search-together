@@ -196,6 +196,7 @@ struct Manage: View {
                         row("Edit details", "pencil", .edit)
                         row("Add a link or phone number", "phone.badge.plus", .contact)
                         if live.role == "admin" { row("Who sees what", "eye", .privacy) }
+                        row("Chat and reports", "bubble.left.and.exclamationmark.bubble.right", .rules)
                         row("How it works", "questionmark.circle", .guide)
                     }
                     if model.me?.admin == true { Section { Button(live.info.listed == true ? t("Remove from list") : t("Approve"), systemImage: "list.bullet.rectangle") { Task { await model.act("POST", "listed", ["listed": live.info.listed != true]) } } } }

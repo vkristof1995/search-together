@@ -54,7 +54,15 @@ import kotlinx.serialization.json.JsonElement
     val state: String? = null,
     /** Of the sender, for the organisers. */
     val phone: String? = null,
+    /** How many similar ones were merged into it. For the team also who sent it, and the one it was merged into. */
+    val same: Int = 0, val user_id: String? = null, val same_as: String? = null,
 )
+/** How the team keeps the noise down. `slow`: seconds between two messages of one person; `reports`: from one person in an hour, 0 without a limit. */
+@Serializable data class Rules(val team: Boolean = false, val slow: Int = 0, val reports: Int = 0, val pinned: Pinned? = null) {
+    @Serializable data class Pinned(val id: String, val author: String? = null, val text: String? = null, val photo: String? = null, val lat: Double? = null, val lng: Double? = null, val t: Double)
+}
+/** Until when somebody may not write in the common chat, or send reports. The team gets everybody, others only themselves. */
+@Serializable data class Mute(val user_id: String, val name: String? = null, val chat: Double = 0.0, val pins: Double = 0.0)
 @Serializable data class Resource(val id: String, val kind: String, val title: String, val value: String, val staff: Boolean = false)
 /** An area or a task: something one can take, finish or give back. */
 @Serializable data class Job(val id: String, val status: String, val name: String? = null, val text: String? = null, val who: String? = null, val polygon: List<List<Double>>? = null, val mine: Boolean = false)
@@ -92,7 +100,7 @@ import kotlinx.serialization.json.JsonElement
 }
 /** A place as somebody who only waits tells it: to about a kilometre. */
 fun roughly(x: Double) = Math.round(x * 100) / 100.0
-@Serializable data class Message(val id: String, val text: String = "", val t: Double, val author: String? = null, val photo: String? = null, val role: String? = null, val mine: Boolean = false, val staff: Boolean = false, val lat: Double? = null, val lng: Double? = null)
+@Serializable data class Message(val id: String, val text: String = "", val t: Double, val author: String? = null, val photo: String? = null, val role: String? = null, val mine: Boolean = false, val staff: Boolean = false, val lat: Double? = null, val lng: Double? = null, val user_id: String? = null)
 /** A private message between the team and one helper. `with` is the conversation, `name` and `avatar` are the helper's, whoever wrote it. */
 @Serializable data class Direct(val id: String, val with: String, val name: String = "", val avatar: String? = null, val mine: Boolean = false, val team: Boolean = false, val author: String? = null, val text: String, val t: Double)
 /** A private conversation, with its newest message. */
@@ -128,7 +136,15 @@ data class Live(
     /** Into how many of ours, along one side, a square of the server is cut. 0: its grid does not fit on ours, so its ground is left out. */
     val split: Int = 1,
     val zones: List<Zone> = emptyList(),
+    val rules: Rules? = null, val mutes: List<Mute> = emptyList(),
+    /** The similar reports that were merged into another one, by its id. They are neither in `pins` nor on the map. */
+    val merged: Map<String, List<Pin>> = emptyMap(),
 ) {
+    private fun take(all: List<Pin>) = copy(pins = all.filter { it.same_as == null }, merged = all.filter { it.same_as != null }.groupBy { it.same_as!! })
+    /** The report with this id, or the one it was merged into. */
+    fun report(id: String?) = pins.firstOrNull { it.id == id } ?: merged.entries.firstOrNull { (_, l) -> l.any { it.id == id } }?.let { (into) -> pins.firstOrNull { it.id == into } }
+    /** Until when this person is muted, if they are now. */
+    fun muted(user: String?, what: (Mute) -> Double, at: Double = System.currentTimeMillis().toDouble()) = mutes.firstOrNull { it.user_id == user }?.let(what)?.takeIf { it > at }
     /** The private conversations, the newest first. The team has one with every helper, a helper only their own. */
     val talks get() = direct.groupBy { it.with }.map { (with, list) ->
         val last = list.maxBy { it.t }
@@ -156,7 +172,7 @@ data class Live(
     @Serializable private data class Whole(
         val case: Case, val can: Can, val role: String? = null, val mine: List<String>, val pins: List<Pin>, val resources: List<Resource>, val areas: List<Job>,
         val tasks: List<Job>, val grounds: List<Ground>, val messages: List<Message>, val stats: Stats,
-        val team: List<Member>? = null, val offers: List<Help>? = null, val needs: List<Need>? = null, val settings: Settings? = null, val direct: List<Direct>? = null, val read: Map<String, Double>? = null, val zones: List<Zone>? = null,
+        val team: List<Member>? = null, val offers: List<Help>? = null, val needs: List<Need>? = null, val settings: Settings? = null, val direct: List<Direct>? = null, val read: Map<String, Double>? = null, val zones: List<Zone>? = null, val rules: Rules? = null, val mutes: List<Mute>? = null,
     )
     @Serializable private data class Moved(val t: Double, val set: List<Searcher>, val gone: List<Int>, val origin: List<Double>? = null, val at: List<Double>)
     @Serializable private data class Squares(val c: List<Int>)
@@ -167,7 +183,9 @@ data class Live(
     /** Events of an unknown kind are ignored: a newer server may send more. */
     fun apply(event: String, data: String, at: Double = System.currentTimeMillis().toDouble()): Live = when (event) {
         "case" -> copy(info = decode(data))
-        "pins" -> copy(pins = decode(data))
+        "pins" -> take(decode(data))
+        "rules" -> copy(rules = decode(data))
+        "mutes" -> copy(mutes = decode(data))
         "resources" -> copy(resources = decode(data))
         "areas" -> copy(areas = decode(data))
         "tasks" -> copy(tasks = decode(data))
@@ -214,7 +232,7 @@ data class Live(
             val list = decode<List<List<Double>>>(cells).filter { it.size >= 3 }.flatMap { c -> ours(c[0].toInt(), c[1].toInt(), split).map { it to c } }
             return Live(w.case, w.can, w.role, w.mine, w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats, decode(searchers),
                 list.associate { (at, c) -> at to c[2].toInt() }, w.team.orEmpty(), w.offers.orEmpty(), w.settings,
-                list.filter { it.second.size > 3 }.associate { (at, c) -> at to c[3] }, w.needs.orEmpty(), w.direct.orEmpty(), w.read.orEmpty(), split, w.zones.orEmpty())
+                list.filter { it.second.size > 3 }.associate { (at, c) -> at to c[3] }, w.needs.orEmpty(), w.direct.orEmpty(), w.read.orEmpty(), split, w.zones.orEmpty(), w.rules, w.mutes.orEmpty()).take(w.pins)
         }
         private fun ours(x: Int, y: Int, split: Int) = if (split == 1) listOf(Cell(x, y)) else (0 until split).flatMap { a -> (0 until split).map { b -> Cell(x * split + a, y * split + b) } }
     }

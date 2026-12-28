@@ -119,6 +119,7 @@ import org.maplibre.android.geometry.LatLng
         Go(t("Edit details"), Icons.Default.Edit) { open("edit") }
         Go(t("Add a link or phone number"), Icons.Default.AddLink) { open("contact") }
         if (live.role == "admin") Go(t("Who sees what"), Icons.Default.Visibility) { open("privacy") }
+        Go(t("Chat and reports"), Icons.Default.Forum) { open("rules") }
         Go(t("How it works"), Icons.AutoMirrored.Filled.Help) { open("guide") }
         if (model.me?.admin == true) { val listed = live.info.listed == true; Go(t(if (listed) "Remove from list" else "Approve"), Icons.Default.Checklist) { model.launch { act("POST", "listed") { put("listed", !listed) } } } }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))

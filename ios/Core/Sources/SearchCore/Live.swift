@@ -68,7 +68,16 @@ public struct Pin: Decodable, Identifiable, Equatable, Sendable {
     public let mine, waiting, hidden, staff, quiet: Bool?
     /// Of a find: `alive`, `dead` or `unsure`. Only the team and the sender get it.
     public let state: String?
+    /// How many similar ones were merged into it. For the team also who sent it, and the one it was merged into.
+    public let same: Int?, user_id, same_as: String?
 }
+/// How the team keeps the noise down. `slow`: seconds between two messages of one person; `reports`: from one person in an hour, 0 without a limit.
+public struct Rules: Decodable, Equatable, Sendable {
+    public struct Pinned: Decodable, Equatable, Sendable { public let id: String, author, text, photo: String?, lat, lng: Double?, t: Double }
+    public let team: Bool, slow, reports: Int, pinned: Pinned?
+}
+/// Until when somebody may not write in the common chat, or send reports. The team gets everybody, others only themselves.
+public struct Mute: Decodable, Equatable, Sendable { public let user_id: String, name: String?, chat, pins: Double }
 public struct Resource: Decodable, Identifiable, Equatable, Sendable { public let id, kind, title, value: String; public let staff: Bool? }
 /// An area or a task: something one can take, finish or give back.
 public struct Job: Decodable, Identifiable, Equatable, Sendable {
@@ -134,7 +143,7 @@ public struct Need: Decodable, Identifiable, Equatable, Sendable {
 public func roughly(_ x: Double) -> Double { (x * 100).rounded() / 100 }
 public struct Message: Decodable, Identifiable, Equatable, Sendable {
     public let id, text: String
-    public let t: Double, author, photo, role: String?, mine, staff: Bool, lat, lng: Double?
+    public let t: Double, author, photo, role, user_id: String?, mine, staff: Bool, lat, lng: Double?
 }
 /// A private message between the team and one helper. `with` is the conversation, `name` and `avatar` are the helper's, whoever wrote it.
 public struct Direct: Decodable, Identifiable, Equatable, Sendable {
@@ -202,6 +211,21 @@ public struct Live: Sendable {
     public private(set) var pins: [Pin], resources: [Resource], areas: [Job], tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
     public private(set) var team: [Member], offers: [Help], needs: [Need], settings: Settings?
     public private(set) var direct: [Direct], read: [String: Double], zones: [Zone]
+    public private(set) var rules: Rules?, mutes: [Mute]
+    /// The similar reports that were merged into another one, by its id. They are neither in `pins` nor on the map.
+    public private(set) var merged: [String: [Pin]] = [:]
+    private mutating func take(_ all: [Pin]) {
+        pins = all.filter { $0.same_as == nil }
+        merged = Dictionary(grouping: all.filter { $0.same_as != nil }) { $0.same_as! }
+    }
+    /// The report with this id, or the one it was merged into.
+    public func report(_ id: String?) -> Pin? {
+        pins.first { $0.id == id } ?? merged.first { $0.value.contains { $0.id == id } }.flatMap { into, _ in pins.first { $0.id == into } }
+    }
+    /// Until when this person is muted, if they are now.
+    public func muted(_ user: String?, _ what: KeyPath<Mute, Double>, at now: Double = nowMs()) -> Double? {
+        mutes.first { $0.user_id == user }.map { $0[keyPath: what] }.flatMap { $0 > now ? $0 : nil }
+    }
     /// The private conversations, the newest first. The team has one with every helper, a helper only their own.
     public var talks: [Talk] {
         Dictionary(grouping: direct, by: \.with).map { with, list in
@@ -250,7 +274,7 @@ public struct Live: Sendable {
     struct Whole: Decodable {
         let `case`: Case, can: Can, role: String?, mine: [String]
         let pins: [Pin], resources: [Resource], areas, tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
-        let team: [Member]?, offers: [Help]?, needs: [Need]?, settings: Settings?, direct: [Direct]?, read: [String: Double]?, zones: [Zone]?
+        let team: [Member]?, offers: [Help]?, needs: [Need]?, settings: Settings?, direct: [Direct]?, read: [String: Double]?, zones: [Zone]?, rules: Rules?, mutes: [Mute]?
     }
 
     public init(whole: Data, cells list: Data, searchers: Data, grid: Double? = Geo.grid) throws {
@@ -260,8 +284,9 @@ public struct Live: Sendable {
         (info, can, role, mine) = (w.case, w.can, w.role, w.mine)
         (pins, resources, areas, tasks, grounds, messages, stats) = (w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats)
         (team, offers, needs, settings, direct, read) = (w.team ?? [], w.offers ?? [], w.needs ?? [], w.settings, w.direct ?? [], w.read ?? [:])
-        zones = w.zones ?? []
+        (zones, rules, mutes) = (w.zones ?? [], w.rules, w.mutes ?? [])
         self.searchers = try d.decode([Searcher].self, from: searchers)
+        take(w.pins)
         for c in try d.decode([[Double]].self, from: list) where c.count >= 3 {
             for at in ours(Int(c[0]), Int(c[1])) {
                 cells[at] = Int(c[2])
@@ -281,7 +306,9 @@ public struct Live: Sendable {
         func value<T: Decodable>() throws -> T { try JSONDecoder().decode(T.self, from: data) }
         switch event {
         case "case": info = try value()
-        case "pins": pins = try value()
+        case "pins": take(try value())
+        case "rules": rules = try value()
+        case "mutes": mutes = try value()
         case "resources": resources = try value()
         case "areas": areas = try value()
         case "tasks": tasks = try value()

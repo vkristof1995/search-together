@@ -56,25 +56,48 @@ struct Few<T: Identifiable, Row: View>: View {
 
 /// Reports for the organisers: what waits for a decision comes first.
 struct ReportRows: View {
+    @Environment(Model.self) private var model
     let live: Live, show: (Pin) -> Void
+    /// The reports that are selected, while several can be.
+    @State private var picked: Set<String>?
+    @State private var merging = false
+    private func can(_ p: Pin) -> Bool { p.hidden != true && p.type != "sos" && p.type != "found" }
     var body: some View {
+        if live.staff, live.pins.count(where: can) > 1 || picked != nil { picking }
+        if picked != nil { Section { ForEach(live.pins.filter(can)) { row($0) } } } else { lists }
+    }
+    private var picking: some View {
+        let chosen = live.pins.filter { picked?.contains($0.id) == true }
+        return Section {
+            if picked == nil { Button(t("Select several"), systemImage: "checklist") { picked = [] } }
+            else {
+                HStack { Text(t("{n} selected", ["n": chosen.count])).font(.headline); Spacer(); Button(t("Cancel")) { picked = nil }.buttonStyle(.borderless) }
+                if !chosen.isEmpty {
+                    Button(t("Confirm"), systemImage: "checkmark") { set("verified") }
+                    Button(t("Rule out"), systemImage: "xmark") { set("rejected") }
+                    if chosen.count > 1 { Button(t("Merge"), systemImage: "arrow.triangle.merge") { merging = true } }
+                }
+            }
+        }.sheet(isPresented: $merging) { MergeForm(pins: chosen) { picked = nil }.environment(model) }
+    }
+    private func set(_ status: String) {
+        let ids = live.pins.map(\.id).filter { picked?.contains($0) == true }
+        Task { if await model.act("PATCH", "pins", ["ids": ids, "status": status]) { picked = nil } }
+    }
+    @ViewBuilder private var lists: some View {
         let open = live.pins.filter { $0.status == "open" }, first = { (p: Pin) in p.type == "sos" || p.type == "found" }, waiting = open.filter(first) + open.filter { !first($0) }, rest = live.pins.filter { $0.status != "open" }
         if live.pins.isEmpty { ContentUnavailableView(t("No reports yet"), systemImage: "flag") }
         if !waiting.isEmpty { Section("\(t("To be checked")) · \(waiting.count)") { Few(waiting, 10) { row($0) } } }
         if !rest.isEmpty { Section { Few(rest, 10) { row($0) } } }
     }
     private func row(_ p: Pin) -> some View {
-        Button { show(p) } label: {
+        let on = picked?.contains(p.id) == true
+        return Button { if picked == nil { show(p) } else if on { picked?.remove(p.id) } else { picked?.insert(p.id) } } label: {
             HStack(spacing: 12) {
-                Image(systemName: PinLook.icons[p.type] ?? "info.circle").font(.title3).foregroundStyle(p.type == "sos" && ["open", "verified"].contains(p.status) ? Color(.red) : Color(.violet)).frame(width: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(p.text.flatMap { $0.isEmpty ? nil : $0 } ?? t(PinLook.names[p.type] ?? "Other")).lineLimit(2)
-                    Text("\(when(p.t)) · \(t(PinLook.states[p.status] ?? ""))").font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                if p.photo != nil { Image(systemName: "photo").foregroundStyle(.secondary).accessibilityLabel(t("Photo")) }
-            }.contentShape(.rect)
-        }.buttonStyle(.plain).hoverEffect()
+                if picked != nil { Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(on ? Color.accentColor : .secondary) }
+                PinLine(p: p)
+            }
+        }.buttonStyle(.plain).hoverEffect().accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -83,7 +106,7 @@ struct ReportCard: View {
     @Environment(\.dismiss) private var dismiss
     let id: String, goTo: (CLLocationCoordinate2D) -> Void
     var body: some View {
-        Page(title: model.live?.pins.first { $0.id == id }.map { t(PinLook.names[$0.type] ?? "Other") } ?? "") { List { ReportDetail(id: id, goTo: { goTo($0); dismiss() }, close: { dismiss() }) } }
+        Page(title: model.live?.report(id).map { t(PinLook.names[$0.type] ?? "Other") } ?? "") { List { ReportDetail(id: id, goTo: { goTo($0); dismiss() }, close: { dismiss() }) } }
     }
 }
 
@@ -102,10 +125,16 @@ struct ReportDetail: View {
     @State private var asking: Ask?
     private enum Ask { case delete, tell }
     var body: some View {
-        if let live = model.live, let p = live.pins.first(where: { $0.id == id }) {
+        if let live = model.live, let p = live.report(id) {
             Section {
                 if let x = p.text, !x.isEmpty { Text(x).font(.title3).textSelection(.enabled) }
-                Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "") + " · \(t(PinLook.states[p.status] ?? ""))").foregroundStyle(.secondary)
+                HStack {
+                    Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "") + " · \(t(PinLook.states[p.status] ?? ""))").foregroundStyle(.secondary)
+                    if live.staff, p.mine != true, let user = p.user_id { // whoever sends too much can be dealt with from here
+                        let m = live.team.first { $0.id == user }
+                        Spacer(); RoleMenu(live: live, id: user, current: m?.role, account: m?.account == 1, name: p.author) { u, r in Task { await model.act("POST", "roles", ["user_id": u, "role": r as (any Sendable)? ?? NSNull()]) } }
+                    }
+                }
                 if let s = Report.states.first(where: { $0.0 == p.state }) { LabeledContent(t("How are they?"), value: t(s.1)).font(.headline) }
                 if p.quiet == true { Label(t("Only the organisers and the sender know about this."), systemImage: "lock").font(.subheadline) }
             }
@@ -125,6 +154,21 @@ struct ReportDetail: View {
                     if p.quiet == true, p.state == nil || p.state == "alive" { Button(t("Tell everyone"), systemImage: "megaphone") { asking = .tell } }
                 }
             } else if p.mine == true, p.type == "sos", p.status != "done" { Button(t("Resolved"), systemImage: "checkmark.circle") { set(p, "done") } }
+            if let similar = live.merged[p.id], !similar.isEmpty {
+                Section(t("{n} similar", ["n": similar.count])) {
+                    ForEach(similar) { x in
+                        VStack(alignment: .leading, spacing: 8) {
+                            PinLine(p: x)
+                            if let f = x.photo { Picture(name: f) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 220).clipShape(.rect(cornerRadius: 12)) }
+                            HStack {
+                                if let a = x.author { Text(who(a)).font(.footnote).foregroundStyle(.secondary) }
+                                Spacer()
+                                Button(t("Separate")) { Task { await model.act("POST", "pins/merge", ["ids": [x.id], "into": NSNull()]) } }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                            }
+                        }
+                    }
+                }
+            }
             if let f = p.photo {
                 Section {
                     Link(destination: model.server.url("/photos/\(f)")) { Picture(name: f) { $0.resizable().scaledToFit() } placeholder: { ProgressView().frame(maxWidth: .infinity, minHeight: 160) } }
@@ -485,8 +529,14 @@ struct Walks: View {
 
 /// Gives somebody who is already here another role in this search. Moderators also make moderators; admins and relatives belong to the admins.
 struct RoleMenu: View {
-    let live: Live, id: String, current: String?, account: Bool, set: (String, String?) -> Void
+    let live: Live, id: String, current: String?, account: Bool
+    var name: String?
+    let set: (String, String?) -> Void
     @State private var banning = false
+    @State private var muting = false
+    @State private var deleting = false
+    private struct Deleted: Decodable { let messages, pins, grounds: Int }
+    private var called: String { name ?? live.team.first { $0.id == id }?.name ?? live.searchers.first { $0.user_id == id }?.name ?? "" }
     @State private var walks = false
     @Environment(Model.self) private var model
     var body: some View {
@@ -501,10 +551,22 @@ struct RoleMenu: View {
                 if current != "trusted", !team { Button(t("Approve as volunteer"), systemImage: "checkmark") { set(id, "trusted") } }
                 if current != nil { Button(current == "blocked" ? t("Lift the ban") : t("Make regular volunteer"), systemImage: "person") { set(id, nil) } }
                 if live.info.status == "active" { Button(t("Walks"), systemImage: "point.topleft.down.to.point.bottomright.curvepath") { walks = true } }
+                if !team {
+                    Button(live.muted(id, \.chat) != nil || live.muted(id, \.pins) != nil ? t("Muted, change") : t("Mute"), systemImage: "speaker.slash") { muting = true }
+                    Button(t("Delete all they wrote"), systemImage: "trash", role: .destructive) { deleting = true }
+                }
                 if current != "blocked" { Button(t("Ban from this search"), systemImage: "nosign", role: .destructive) { banning = true } }
             } label: { Image(systemName: "ellipsis.circle").font(.title3) }
                 .accessibilityLabel(t("Change role"))
                 .sheet(isPresented: $walks) { Walks(user: id).environment(model) }
+                .sheet(isPresented: $muting) { MuteForm(user: id, name: called).environment(model) }
+                .alert(t("Delete all they wrote?"), isPresented: $deleting) {
+                    Button(t("Delete"), role: .destructive) { Task { await model.attempt {
+                        let d: Deleted = try model.server.decode(await model.server.post("/api/cases/\(live.info.id)/people/\(id)/posts", method: "DELETE"))
+                        model.toast = t("Deleted: {n}", ["n": d.messages + d.pins + d.grounds])
+                    } } }
+                    Button(t("Cancel"), role: .cancel) {}
+                } message: { Text(t("Every message of {name} in the common chat, and every report the team has not confirmed. Calls for help and “found” stay. This can’t be undone.", ["name": who(called)])) }
                 .confirmationDialog(t("Ban from this search"), isPresented: $banning, titleVisibility: .visible) { Button(t("Ban from this search"), role: .destructive) { set(id, "blocked") } } message: {
                     let name = live.team.first { $0.id == id }?.name ?? live.searchers.first { $0.user_id == id }?.name
                     Text([name.map { who($0) }, current == "trusted" ? t("A ban also ends the invitation link of the approved volunteers. Make a new one for the others.") : nil].compactMap { $0 }.joined(separator: "\n"))
