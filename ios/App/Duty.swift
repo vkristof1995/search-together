@@ -14,6 +14,10 @@ struct Kind { let label, icon: String
 extension Help.Job {
     var color: Color { switch self { case .free: Color(.green); case .asked: Color(.asked); case .moving: Color(.blue) } }
 }
+extension Help {
+    /// The same sign on the map and in the lists: free, asked, on the way, or somebody who may only be called.
+    var icon: String { switch job { case .free: "person.fill"; case .asked: "hourglass"; case .moving: "figure.run"; case nil: "phone.fill" } }
+}
 /// What somebody available is doing, in words.
 func doing(_ o: Help) -> String {
     let seen = o.at_t.map { nowMs() - $0 > 5 * 60_000 ? " · " + t("last seen {when}", ["when": when($0)]) : "" } ?? ""

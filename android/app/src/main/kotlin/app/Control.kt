@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,7 +28,7 @@ import org.maplibre.android.geometry.LatLng
 
 private val pinNames = mapOf("sighting" to "Sighting", "clue" to "Clue, object", "camera" to "Camera", "building" to "Checked building", "danger" to "Danger", "meeting" to "Meeting point", "other" to "Other", "sos" to "Needs help", "found" to "Found?")
 private val pinStates = mapOf("open" to "To be checked", "verified" to "Confirmed", "rejected" to "Ruled out", "done" to "Settled")
-private val pinIcons = mapOf("sighting" to Icons.Default.Visibility, "clue" to Icons.Default.Search, "camera" to Icons.Default.Videocam, "building" to Icons.Default.Home, "danger" to Icons.Default.Warning, "meeting" to Icons.Default.Flag, "sos" to Icons.Default.Sos, "found" to Icons.Default.Favorite)
+val pinIcons = mapOf("sighting" to Icons.Default.Visibility, "clue" to Icons.Default.Search, "camera" to Icons.Default.Videocam, "building" to Icons.Default.Home, "danger" to Icons.Default.Warning, "meeting" to Icons.Default.Flag, "sos" to Icons.Default.Sos, "found" to Icons.Default.Favorite)
 private val roleNames = mapOf("admin" to "Admin", "moderator" to "Moderator", "family" to "Close relative", "trusted" to "Approved volunteer", "pending" to "Asking to join", "blocked" to "Banned")
 
 @Serializable private data class Weather(val temp: Double, val min: Double, val sunset: String)
@@ -272,7 +273,7 @@ fun LazyListScope.people(live: Live, desk: Desk) {
                     if (battery != null && battery <= 20) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.BatteryAlert, null, Modifier.size(16.dp), MaterialTheme.colorScheme.error); Text("$battery%", color = MaterialTheme.colorScheme.error) }
                 }
             },
-            leadingContent = { Icon(Icons.Default.Circle, null, Modifier.size(14.dp), androidx.compose.ui.res.colorResource(if (s.live) R.color.live else R.color.gone)) },
+            leadingContent = { Icon(if (s.live) Icons.AutoMirrored.Filled.DirectionsWalk else Icons.Default.WifiOff, null, Modifier.size(22.dp), androidx.compose.ui.res.colorResource(if (s.live) R.color.live else R.color.gone)) },
             trailingContent = { Row { Call(s.phone); s.user_id?.let { RoleMenu(live, it, member?.role, member?.account == 1) } } })
     }
     item { Heading(t("Team")) }

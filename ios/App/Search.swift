@@ -502,15 +502,15 @@ struct Search: View {
     /// The first screen of the team: only what somebody has to decide.
     @ViewBuilder private func waiting(_ live: Live) -> some View {
         let pins = live.pins.filter { $0.status == "open" }, asking = live.team.filter { $0.role == "pending" }, needs = live.needs.filter { $0.status == "open" }
-        let free = live.free(near: live.info.seen_lat, live.info.seen_lng) + live.helpers.filter { $0.job == nil && $0.status != "contacted" }
-        if pins.isEmpty, asking.isEmpty, needs.isEmpty, free.isEmpty { Label(t("Nothing is waiting for you right now."), systemImage: "checkmark.circle").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+        let helpers = live.offers.count { $0.status != "contacted" }
+        if pins.isEmpty, asking.isEmpty, needs.isEmpty, helpers == 0 { Label(t("Nothing is waiting for you right now."), systemImage: "checkmark.circle").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
         else {
             VStack(spacing: 8) {
                 if !pins.isEmpty { decide("flag.fill", Color(.violet), t("Reports to check"), pins.count, .reports) }
                 if !asking.isEmpty { decide("person.fill.questionmark", .accentColor, t("Asking to join"), asking.count, .people) }
                 if !needs.isEmpty { decide("person.wave.2.fill", Color(.asked), t("Nobody has taken it yet"), needs.count, .jobs) }
+                if helpers > 0 { decide("person.fill", Color(.green), t("Who offered help"), helpers, .people) }
             }
-            if !free.isEmpty { helpers(live, free) }
         }
     }
     private func decide(_ icon: String, _ tint: Color, _ text: String, _ n: Int, _ to: Section_) -> some View {
@@ -523,29 +523,6 @@ struct Search: View {
                 Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary).accessibilityHidden(true)
             }.padding(.horizontal, 14).frame(minHeight: 48).background(.quaternary, in: .rect(cornerRadius: 16)).contentShape(.rect)
         }.buttonStyle(.plain)
-    }
-    /// Who could be sent somewhere, right on the first screen.
-    private func helpers(_ live: Live, _ free: [Help]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { pin = nil; section = .people; if !wide { stop = .full } } label: {
-                HStack { Text("\(t("Who offered help")) · \(live.offers.count)").font(.subheadline.weight(.semibold)); Spacer(); Text(t("All")).font(.subheadline); Image(systemName: "chevron.right").font(.footnote).accessibilityHidden(true) }.contentShape(.rect)
-            }.buttonStyle(.plain)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(free.prefix(12)) { o in
-                        Button { help = o } label: {
-                            HStack(spacing: 8) {
-                                Circle().fill(o.job?.color ?? Color(.gone)).frame(width: 10, height: 10).accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 0) {
-                                    Text(who(o.name)).font(.subheadline.weight(.medium))
-                                    Text(o.job == nil || o.job == .free ? o.text : doing(o)).font(.caption).foregroundStyle(.secondary)
-                                }.lineLimit(1).frame(maxWidth: 170, alignment: .leading)
-                            }.padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 44).background(.quaternary, in: .rect(cornerRadius: 16))
-                        }.buttonStyle(.plain).accessibilityHint(t("Send somewhere"))
-                    }
-                }
-            }.scrollClipDisabled()
-        }
     }
     private func big(_ text: String, _ icon: String, _ tint: Color, _ go: @escaping () -> Void) -> some View {
         Button(action: go) { Label(text, systemImage: icon).font(.headline).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(tint == .accentColor ? Color.white : Color(.solid)).frame(maxWidth: .infinity).padding(.vertical, 8) }

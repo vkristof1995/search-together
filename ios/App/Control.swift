@@ -379,7 +379,7 @@ struct PeopleRows: View {
                 HStack(spacing: 12) {
                     Button { goTo(.init(latitude: s.lat, longitude: s.lng)) } label: {
                         HStack(spacing: 12) {
-                            Circle().fill(s.live ? Color(.live) : Color(.gone)).frame(width: 12, height: 12)
+                            Image(systemName: s.live ? "figure.walk" : "wifi.slash").foregroundStyle(s.live ? Color(.live) : Color(.gone)).frame(width: 24)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.name.map { who($0) } ?? t("Volunteer"))
                                 HStack(spacing: 6) {
@@ -424,7 +424,7 @@ struct PeopleRows: View {
                 HStack(spacing: 12) {
                     Button { help(o) } label: {
                         HStack(spacing: 12) {
-                            Circle().fill(o.job?.color ?? Color(.gone)).opacity(o.job == nil && o.status == "contacted" ? 0.4 : 1).frame(width: 12, height: 12)
+                            Image(systemName: o.icon).foregroundStyle(o.job?.color ?? Color(.gone)).opacity(o.job == nil && o.status == "contacted" ? 0.4 : 1).frame(width: 24)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(o.text).lineLimit(2)
                                 Text("\(who(o.name)) · " + (o.job != nil ? doing(o) : km(away(o)) + (o.status == "contacted" ? " · \(t("contacted"))" : ""))).font(.footnote).foregroundStyle(.secondary)

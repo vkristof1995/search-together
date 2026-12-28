@@ -6,7 +6,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
-- **Markers on the map told apart by icons, not only by colour**, in both apps and on the web: what kind of report it is, what is needed, whether a helper is free, asked or on the way, who is searching. The same icons in the lists, so that they are learned by themselves.
+- **Markers on the map told apart by icons, not only by colour** (done in both apps, the web is left): what kind of report it is, what is needed, whether a helper is free, asked or on the way, who is searching. The same icons in the lists, so that they are learned by themselves.
 - **Very many people, on the web and the server**: the same search field, short lists and groups on the map as in the apps; one request should not ask everybody at once, and the same person not for several requests at a time.
 1. **Guide**: a very short introduction for searchers at first use, and a hands-on one for the team that opens each function. Both can be opened again. The team's one is also the description of what a moderator does. *In both apps; the web comes later.*
 

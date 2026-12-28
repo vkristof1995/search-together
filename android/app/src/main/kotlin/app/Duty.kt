@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.*
@@ -44,6 +45,8 @@ fun iconOf(kind: String) = kinds.firstOrNull { it.first == kind }?.second ?: Ico
 
 const val AVAILABLE = "You get a request each time, and you decide. Until you turn it off, the team sees roughly where you are, and exactly only while you are on the way. You can still search on your own."
 
+/** The same sign on the map and in the lists: free, asked, on the way, or somebody who may only be called. */
+fun iconOf(job: Help.Job?) = when (job) { Help.Job.FREE -> Icons.Default.Person; Help.Job.ASKED -> Icons.Default.HourglassTop; Help.Job.MOVING -> Icons.AutoMirrored.Filled.DirectionsRun; null -> Icons.Default.Call }
 @Composable fun shade(job: Help.Job?) = colorResource(when (job) { Help.Job.FREE -> R.color.green; Help.Job.ASKED -> R.color.asked; Help.Job.MOVING -> R.color.blue; null -> R.color.gone })
 
 /** What somebody available is doing, in words. */
@@ -177,7 +180,7 @@ fun LazyListScope.resources(live: Live, desk: Desk) {
     few(desk, "offers", offers, 8, { it.id }) { o ->
         Item({ Text(o.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.help = o.id },
             supportingContent = { Text(who(o.name) + " · " + if (o.job != null) doing(o) else km(away(live, o)) + if (o.status == "contacted") " · " + t("contacted") else "") },
-            leadingContent = { Icon(Icons.Default.Circle, null, Modifier.size(14.dp), shade(o.job)) }, trailingContent = { Call(o.phone, o.with) })
+            leadingContent = { Icon(iconOf(o.job), null, Modifier.size(22.dp), shade(o.job)) }, trailingContent = { Call(o.phone, o.with) })
     }
 }
 private fun away(live: Live, o: Help) = Geo.distance(live.info.seen_lat, live.info.seen_lng, o.lat, o.lng)
@@ -194,7 +197,7 @@ private fun away(live: Live, o: Help) = Geo.distance(live.info.seen_lat, live.in
                 Text(who(o.name), style = MaterialTheme.typography.headlineSmall)
                 Text(o.text, style = MaterialTheme.typography.bodyLarge)
                 Hint(o.phone + " · " + t("{km} away", "km" to km(away(live, o))) + " · " + time(o.t))
-                if (job != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Circle, null, Modifier.size(12.dp), shade(job)); Text(doing(o)) }
+                if (job != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(iconOf(job), null, Modifier.size(20.dp), shade(job)); Text(doing(o)) }
                 if (job == Help.Job.ASKED || job == Help.Job.MOVING) g?.need_id?.let { need -> Big(t("Show the request")) { close(); desk.need = need } }
                 else if (job != null && live.info.status == "active") Big(t("Send somewhere")) { close(); desk.look(LatLng(o.lat, o.lng)); desk.aiming = Aiming(o) }
                 else if (job == null) Hint(t("They did not ask to be sent by the app. Call or write to them."))

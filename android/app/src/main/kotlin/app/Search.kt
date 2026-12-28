@@ -531,8 +531,8 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
 /** The first screen of the team: only what somebody has to decide. */
 @Composable private fun Waiting(live: Live, desk: Desk) {
     val pins = live.pins.count { it.status == "open" }; val asking = live.team.count { it.role == "pending" }; val needs = live.needs.count { it.status == "open" }
-    val free = live.free(live.info.seen_lat, live.info.seen_lng) + live.helpers.filter { it.job == null && it.status != "contacted" }
-    if (pins + asking + needs + free.size == 0) return Hint(t("Nothing is waiting for you right now."))
+    val helpers = live.offers.count { it.status != "contacted" }
+    if (pins + asking + needs + helpers == 0) return Hint(t("Nothing is waiting for you right now."))
     @Composable fun line(icon: ImageVector, tint: Color, text: String, n: Int, to: Tab) {
         if (n > 0) Surface({ desk.pin = null; desk.tab = to; desk.sheet(false) }, Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -544,25 +544,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         line(Icons.Default.Flag, colorResource(R.color.violet), "Reports to check", pins, Tab.REPORTS)
         line(Icons.Default.PersonAdd, MaterialTheme.colorScheme.primary, "Asking to join", asking, Tab.PEOPLE)
         line(Icons.Default.PersonPinCircle, colorResource(R.color.asked), "Nobody has taken it yet", needs, Tab.JOBS)
-    }
-    if (free.isNotEmpty()) Helpers(live, free, desk)
-}
-/** Who could be sent somewhere, right on the first screen. */
-@Composable private fun Helpers(live: Live, free: List<Help>, desk: Desk) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button) { desk.pin = null; desk.tab = Tab.PEOPLE; desk.sheet(false) }, verticalAlignment = Alignment.CenterVertically) {
-        Text(t("Who offered help") + " · " + live.offers.size, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-        Text(t("All"), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-    }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-        for (o in free.take(12)) Surface({ desk.help = o.id }, Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                Icon(Icons.Default.Circle, null, Modifier.size(12.dp), shade(o.job))
-                Column(Modifier.widthIn(max = 180.dp)) {
-                    Text(who(o.name), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-                    Text(if (o.job == null || o.job == Help.Job.FREE) o.text else doing(o), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
+        line(Icons.Default.Person, colorResource(R.color.green), "Who offered help", helpers, Tab.PEOPLE)
     }
 }
 /** Stays until it is sent: nobody may believe that help is on the way when it is not. */

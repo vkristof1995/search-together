@@ -12,17 +12,25 @@ import android.view.MotionEvent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -231,6 +239,8 @@ private class Held(val id: String, val at: LatLng)
         delay(max(0L, rest - SystemClock.elapsedRealtime()))
         m.easeCamera(CameraUpdateFactory.newLatLng(LatLng(me.lat, me.lng)), 800)
     }
+    val signs = signs()
+    LaunchedEffect(style, signs) { signs.forEach { (name, sign) -> style?.addImage(name, sign) } }
     LaunchedEffect(style, photo) { style?.addImage("face", round(photo, density.density, context.getColor(R.color.red))) }
     LaunchedEffect(style, path) {
         style?.getSourceAs<GeoJsonSource>("walked")?.setGeoJson(FeatureCollection.fromFeatures(path.filter { it.size > 1 }.map { l -> Feature.fromGeometry(LineString.fromLngLats(l.map { Point.fromLngLat(it.lng, it.lat) })) }))
@@ -257,9 +267,9 @@ private class Held(val id: String, val at: LatLng)
         fun apart(at: Pair<Double, Double>): LatLng { val n = taken.getOrDefault(at, 0); taken[at] = n + 1; return LatLng(at.first - 0.0015 * (n / 5), at.second + 0.002 * (n % 5)) }
         val places = if (!helpers) emptyMap() else l.offers.associate { o -> o.id to (held?.takeIf { it.id == o.id }?.at ?: apart(o.lat to o.lng)) }
         val spots = if (!helpers) mutableListOf() else l.offers.map { o -> point(places.getValue(o.id).latitude, places.getValue(o.id).longitude)
-            .apply { addStringProperty("id", o.id); addStringProperty("job", o.job?.name.orEmpty()); addBooleanProperty("movable", o.job != null && l.info.status == "active") } }.toMutableList()
+            .apply { addStringProperty("id", o.id); addStringProperty("job", o.job?.name.orEmpty()); addStringProperty("icon", o.job?.name ?: "CALL"); addBooleanProperty("movable", o.job != null && l.info.status == "active") } }.toMutableList()
         val needs = if (picks) emptyList() else l.needs.filter { showJobs && it.status != "done" && (layers.needs || !l.staff && it.mine?.status == "accepted") } // every searcher may take one on
-        set("goals", needs.map { n -> point(n.lat, n.lng).apply { addStringProperty("need", n.id); addBooleanProperty("taken", n.status == "taken") } })
+        set("goals", needs.map { n -> point(n.lat, n.lng).apply { addStringProperty("need", n.id); addBooleanProperty("taken", n.status == "taken"); addStringProperty("icon", "need ${if (kinds.any { it.first == n.kind }) n.kind else ""} ${n.status == "taken"}") } })
         set("wanted", needs.mapNotNull { n -> n.polygon?.takeIf { it.size > 2 }?.let(::polygon)?.apply { addBooleanProperty("taken", n.status == "taken") } })
         val ways = mutableListOf<Feature>()
         // With many people the lines to everybody who was only asked would cover the whole map.
@@ -267,13 +277,13 @@ private class Held(val id: String, val at: LatLng)
         if (l.staff) for (n in needs) for (p in n.people) {
             val going = p.status == "accepted"
             if (!going && (p.status != "sent" || !asked)) continue
-            val from = places[p.offer] ?: l.place(p)?.takeIf { going }?.let { at -> apart(at).also { spots += point(it.latitude, it.longitude).apply { addStringProperty("need", n.id); addStringProperty("job", "MOVING"); addBooleanProperty("movable", false) } } } ?: continue
+            val from = places[p.offer] ?: l.place(p)?.takeIf { going }?.let { at -> apart(at).also { spots += point(it.latitude, it.longitude).apply { addStringProperty("need", n.id); addStringProperty("job", "MOVING"); addStringProperty("icon", "MOVING"); addBooleanProperty("movable", false) } } } ?: continue
             ways += Feature.fromGeometry(LineString.fromLngLats(listOf(Point.fromLngLat(from.longitude, from.latitude), Point.fromLngLat(n.lng, n.lat)))).apply { addBooleanProperty("asked", !going) }
         }
         set("offers", spots); set("ways", ways)
-        set("people", if (!layers.people) emptyList() else l.searchers.filter { me == null || it.id !in l.mine }.map { p -> point(p.lat, p.lng).apply { addBooleanProperty("live", p.live) } })
+        set("people", if (!layers.people) emptyList() else l.searchers.filter { me == null || it.id !in l.mine }.map { p -> point(p.lat, p.lng).apply { addBooleanProperty("live", p.live); addStringProperty("icon", if (p.live) "walk" else "lost") } })
         val (sos, pins) = (if (!layers.pins) emptyList() else l.pins.filter { it.lat != null && it.lng != null && !it.hidden && it.status != "rejected" }).partition { it.type == "sos" && it.status in listOf("open", "verified") }
-        for ((id, all) in listOf("sos" to sos, "pins" to pins)) set(id, all.map { p -> point(p.lat!!, p.lng!!).apply { addStringProperty("id", p.id) } })
+        for ((id, all) in listOf("sos" to sos, "pins" to pins)) set(id, all.map { p -> point(p.lat!!, p.lng!!).apply { addStringProperty("id", p.id); addStringProperty("icon", "pin ${if (p.type in pinIcons) p.type else ""}") } })
         val c = l.info
         set("seen", if (picks) emptyList() else listOf(point(c.seen_lat, c.seen_lng).apply { addStringProperty("label", t(if (c.vague) "Somewhere around here" else "Last seen here")) }))
         set("draft", draft?.polygon?.takeIf { it.size > 2 }?.let { listOf(polygon(it)) }.orEmpty())
@@ -294,12 +304,30 @@ private class Held(val id: String, val at: LatLng)
     }
 }
 
+/** What the markers carry, so that they can be told apart without their colour. The same icons as in the lists. */
+@Composable private fun signs(): Map<String, Bitmap> {
+    val density = LocalDensity.current; val white = androidx.compose.ui.graphics.Color.White
+    val all = buildList {
+        for ((type, icon) in pinIcons) add(Triple("pin $type", icon, white)); add(Triple("pin ", Icons.Default.Info, white))
+        for (job in Help.Job.entries) add(Triple(job.name, iconOf(job), white)); add(Triple("CALL", iconOf(null), white))
+        add(Triple("walk", Icons.AutoMirrored.Filled.DirectionsWalk, white)); add(Triple("lost", Icons.Default.WifiOff, white)); add(Triple("place", Icons.Default.LocationOn, white))
+        for ((kind, icon) in kinds + ("" to iconOf(""))) for (taken in listOf(true, false)) add(Triple("need $kind $taken", icon, colorResource(if (taken) R.color.go else R.color.asked)))
+    }
+    val painters = all.map { (_, icon, _) -> rememberVectorPainter(icon) }
+    return remember(density, white) {
+        all.withIndex().associate { (i, sign) ->
+            val size = with(density) { (if (sign.first.startsWith("need")) 18.dp else 15.dp).toPx() }; val out = ImageBitmap(size.toInt(), size.toInt())
+            CanvasDrawScope().draw(density, LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(out), Size(size, size)) { with(painters[i]) { draw(Size(size, size), colorFilter = ColorFilter.tint(sign.third)) } }
+            sign.first to out.asAndroidBitmap()
+        }
+    }
+}
 private val crowds = listOf("people", "goals", "offers", "pins")
 private fun layers(s: Style, context: Context) {
     fun shade(id: Int) = context.getColor(id)
     for (id in listOf("grounds", "zones", "areas", "zone-name", "area-name", "walked", "draft", "corners", "ways", "wanted", "sos", "seen", "me")) s.addSource(GeoJsonSource(id))
     // Close together they are drawn as one with their number, until the map is near enough. A call for help never disappears in a crowd.
-    for (id in crowds) s.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList()), GeoJsonOptions().withCluster(true).withClusterRadius(32).withClusterMaxZoom(13)))
+    for (id in crowds) s.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList()), GeoJsonOptions().withCluster(true).withClusterRadius(48).withClusterMaxZoom(13)))
     fun below(l: Layer) = if (s.getLayer("overlay-anchor") != null) s.addLayerBelow(l, "overlay-anchor") else s.addLayer(l)
     // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
     below(FillLayer("ground-fill", "grounds").withProperties(fillColor(shade(R.color.ground)), fillOpacity(0.32f)).withFilter(eq(get("status"), literal("verified"))))
@@ -314,17 +342,19 @@ private fun layers(s: Style, context: Context) {
     fun label(id: String, source: String, field: String, size: Float) = SymbolLayer(id, source).withProperties(textField(get(field)), textFont(arrayOf("Noto Sans Bold")), textSize(size), textColor(shade(R.color.ink)), textHaloColor(shade(R.color.solid)), textHaloWidth(2f))
     fun dot(id: String, fill: PropertyValue<*>, radius: Float) =
         s.addLayer(CircleLayer(id, id).withProperties(fill, circleRadius(radius), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)).withFilter(not(has("point_count"))))
-    fun crowd(id: String, shade: Int) {
-        s.addLayer(CircleLayer("$id-crowd", id).withProperties(circleColor(shade(shade)), circleRadius(step(get("point_count"), literal(15f), stop(10, 18f), stop(100, 22f))), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)).withFilter(has("point_count")))
-        s.addLayer(SymbolLayer("$id-count", id).withProperties(textField(get("point_count_abbreviated")), textFont(arrayOf("Noto Sans Bold")), textSize(14f), textColor(Color.WHITE), textAllowOverlap(true), textIgnorePlacement(true)).withFilter(has("point_count")))
+    fun sign(id: String) = s.addLayer(SymbolLayer("$id-sign", id).withProperties(iconImage(get("icon")), iconAllowOverlap(true), iconIgnorePlacement(true)).withFilter(not(has("point_count"))))
+    fun crowd(id: String, shade: Int, icon: String) {
+        sign(id)
+        s.addLayer(CircleLayer("$id-crowd", id).withProperties(circleColor(shade(shade)), circleRadius(step(get("point_count"), literal(20f), stop(100, 24f))), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)).withFilter(has("point_count")))
+        s.addLayer(SymbolLayer("$id-count", id).withProperties(textField(get("point_count_abbreviated")), textFont(arrayOf("Noto Sans Bold")), textSize(13f), textColor(Color.WHITE), textAllowOverlap(true), textIgnorePlacement(true), textOffset(arrayOf(0f, 0.55f)), iconImage(icon), iconOffset(arrayOf(0f, -8f)), iconAllowOverlap(true), iconIgnorePlacement(true)).withFilter(has("point_count")))
     }
     s.addLayer(LineLayer("walked", "walked").withProperties(lineColor(shade(R.color.blue)), lineWidth(2f), lineCap("round"), lineJoin("round")))
     s.addLayer(LineLayer("way-asked", "ways").withProperties(lineColor(shade(R.color.asked)), lineWidth(3f), lineDasharray(arrayOf(1.5f, 1.5f))).withFilter(eq(get("asked"), literal(true))))
     s.addLayer(LineLayer("way", "ways").withProperties(lineColor(shade(R.color.blue)), lineWidth(4f)).withFilter(eq(get("asked"), literal(false))))
-    s.addLayer(CircleLayer("goals", "goals").withProperties(circleColor(Color.WHITE), circleRadius(8f), circleStrokeColor(switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))), circleStrokeWidth(5f)).withFilter(not(has("point_count"))))
-    dot("people", circleColor(switchCase(eq(get("live"), literal(true)), color(shade(R.color.live)), color(shade(R.color.gone)))), 7f)
-    s.addLayer(label("area-name", "area-name", "name", 14f))
-    s.addLayer(label("zone-name", "zone-name", "name", 13f).withProperties(textAnchor("bottom")))
+    s.addLayer(CircleLayer("goals", "goals").withProperties(circleColor(Color.WHITE), circleRadius(13f), circleStrokeColor(switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))), circleStrokeWidth(3f)).withFilter(not(has("point_count"))))
+    dot("people", circleColor(switchCase(eq(get("live"), literal(true)), color(shade(R.color.live)), color(shade(R.color.gone)))), 11f)
+    s.addLayer(label("area-name", "area-name", "name", 14f).apply { setMinZoom(12.5f) }) // from far away the names would cover each other
+    s.addLayer(label("zone-name", "zone-name", "name", 13f).withProperties(textAnchor("bottom")).apply { setMinZoom(11f) })
     val wanted = switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))
     s.addLayer(FillLayer("wanted", "wanted").withProperties(fillColor(wanted), fillOpacity(0.12f)))
     s.addLayer(LineLayer("wanted-line", "wanted").withProperties(lineColor(wanted), lineWidth(2f)))
@@ -332,10 +362,10 @@ private fun layers(s: Style, context: Context) {
     s.addLayer(LineLayer("draft-line", "draft").withProperties(lineColor(shade(R.color.go)), lineWidth(2f)))
     s.addLayer(CircleLayer("offers", "offers").withProperties(
         circleColor(match(get("job"), color(shade(R.color.teal)), stop("FREE", color(shade(R.color.green))), stop("ASKED", color(shade(R.color.asked))), stop("MOVING", color(shade(R.color.blue))))),
-        circleRadius(switchCase(eq(get("movable"), literal(true)), literal(11f), literal(7f))), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)).withFilter(not(has("point_count"))))
-    dot("pins", circleColor(shade(R.color.violet)), 8f)
-    crowd("people", R.color.live); crowd("goals", R.color.asked); crowd("offers", R.color.green); crowd("pins", R.color.violet)
-    dot("sos", circleColor(shade(R.color.red)), 9f)
+        circleRadius(switchCase(eq(get("movable"), literal(true)), literal(13f), literal(11f))), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)).withFilter(not(has("point_count"))))
+    dot("pins", circleColor(shade(R.color.violet)), 12f)
+    crowd("people", R.color.live, "walk"); crowd("goals", R.color.asked, "place"); crowd("offers", R.color.green, "FREE"); crowd("pins", R.color.violet, "pin meeting")
+    dot("sos", circleColor(shade(R.color.red)), 13f); sign("sos")
     s.addLayer(SymbolLayer("seen", "seen").withProperties(
         iconImage("face"), iconAllowOverlap(true), textField(get("label")), textFont(arrayOf("Noto Sans Bold")), textSize(14f), textAnchor(Property.TEXT_ANCHOR_TOP),
         textOffset(arrayOf(0f, 2f)), textColor(shade(R.color.ink)), textHaloColor(shade(R.color.solid)), textHaloWidth(2f), textAllowOverlap(true),

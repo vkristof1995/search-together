@@ -403,6 +403,8 @@ struct Together: View {
 /// What the map shows. What the team forces comes first, then what this person chose, then what the team suggests.
 struct Layers: Equatable {
     static let all = [("heat", "Searched ground"), ("people", "Searchers"), ("pins", "Reports"), ("jobs", "Tasks"), ("zones", "Zones"), ("needs", "Requests and who goes where"), ("offers", "Offers of help")]
+    /// As the markers look on the map.
+    static let icons = ["heat": "shoeprints.fill", "people": "figure.walk", "pins": "flag", "jobs": "checklist", "zones": "hexagon", "needs": "mappin.and.ellipse", "offers": "person"]
     private var on: [String: Bool] = [:]
     init(team: [String: String] = [:], own: [String: Bool] = [:]) {
         for (key, _) in Self.all { on[key] = team[key] == "must" || (own[key] ?? (team[key] != "off")) }
@@ -420,7 +422,7 @@ struct LayerForm: View {
                 Section {
                     ForEach(Layers.all.filter { staff || $0.0 != "offers" && team[$0.0] != "team" }, id: \.0) { key, name in
                         Toggle(isOn: Binding { model.layers[key] } set: { model.show(key, $0) }) {
-                            Text(t(name))
+                            Label(t(name), systemImage: Layers.icons[key] ?? "map")
                             if team[key] == "must" { Text(t("The team always shows it.")) } else if team[key] == "team" { Text(t("Only the team sees it")) }
                         }.disabled(team[key] == "must")
                     }

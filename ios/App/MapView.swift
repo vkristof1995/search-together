@@ -241,8 +241,11 @@ struct MapView: UIViewRepresentable {
             m.setCenter(to, animated: true)
         }
         private func touched(_ m: MKMapView) -> Bool { m.subviews.contains { ($0.gestureRecognizers ?? []).contains { [.began, .changed, .ended].contains($0.state) } } }
+        /// From far away the names of the areas would cover each other.
+        private func far(_ m: MKMapView) -> Bool { m.region.span.latitudeDelta > 0.12 }
+        private func names(_ m: MKMapView) { let far = far(m); for s in spots.values where s.kind == .area { if let v = m.view(for: s), v.isHidden != far { v.isHidden = far } } }
         func mapView(_ m: MKMapView, regionWillChangeAnimated animated: Bool) { if view?.tracks == true, touched(m) { look(for: MapView.pause, m) } }
-        func mapViewDidChangeVisibleRegion(_ m: MKMapView) {
+        func mapViewDidChangeVisibleRegion(_ m: MKMapView) { names(m);
             view?.center?.wrappedValue = m.centerCoordinate
             if view?.tracks == true, touched(m) { look(for: MapView.pause, m) }
         }
@@ -256,6 +259,7 @@ struct MapView: UIViewRepresentable {
             v.onTap = { [weak self, weak m] s in if self?.isDrawing == true { return }; if let m { self?.look(for: MapView.pause, m) }; if let need = s.look.need { self?.view?.onNeed?(need) } else { self?.view?.onHelp?(String(s.id.dropFirst(6))) } }
             v.show(s, view?.photo)
             v.isEnabled = s.kind == .pin && isDrawing != true
+            v.isHidden = s.kind == .area && far(m)
             return v
         }
         func mapView(_ m: MKMapView, rendererFor o: any MKOverlay) -> MKOverlayRenderer {
@@ -287,7 +291,7 @@ struct MapView: UIViewRepresentable {
             let on = v.layers
             var points: [Spot] = [], outlines: [Shape] = [], routes: [Way] = []
             func at(_ lat: Double, _ lng: Double) -> CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lng) }
-            func spot(_ id: String, _ kind: Kind, _ p: CLLocationCoordinate2D, _ color: UIColor? = nil, label: String? = nil, name: String? = nil, movable: Bool = false, need: String? = nil) { points.append(Spot(id, kind, p, Look(color: color, label: label, name: name, movable: movable, need: need))) }
+            func spot(_ id: String, _ kind: Kind, _ p: CLLocationCoordinate2D, _ color: UIColor? = nil, label: String? = nil, name: String? = nil, movable: Bool = false, need: String? = nil, icon: String? = nil) { points.append(Spot(id, kind, p, Look(color: color, label: label, name: name, movable: movable, need: need, icon: icon))) }
             func outline(_ id: String, _ p: [CLLocationCoordinate2D], rank: Int, fill: UIColor? = nil, line: UIColor? = nil, width: Double = 0, dashed: Bool = false) {
                 guard p.count > 2 else { return }
                 let s = Shape(coordinates: p, count: p.count)
@@ -343,17 +347,17 @@ struct MapView: UIViewRepresentable {
                 for o in l.offers where helpers {
                     let p = apart(o.lat, o.lng)
                     places[o.id] = p
-                    spot("offer \(o.id)", .offer, p, o.job.map { UIColor($0.color) } ?? UIColor(resource: .teal), name: who(o.name), movable: o.job != nil && l.info.status == "active")
+                    spot("offer \(o.id)", .offer, p, o.job.map { UIColor($0.color) } ?? UIColor(resource: .teal), name: who(o.name), movable: o.job != nil && l.info.status == "active", icon: o.icon)
                 }
                 for n in l.needs where v.showJobs && n.status != "done" && (on.needs || !l.staff && n.mine?.status == "accepted") { // every searcher may take one on
                     if let p = n.polygon { let c = UIColor(resource: n.status == "taken" ? .go : .asked); outline("need \(n.id) \(n.status)", corners(p), rank: 3, fill: c.withAlphaComponent(0.12), line: c, width: 2) }
-                    spot("goal \(n.id)", .goal, at(n.lat, n.lng), UIColor(resource: n.status == "taken" ? .go : .asked), name: n.text, need: v.onNeed == nil ? nil : n.id)
+                    spot("goal \(n.id)", .goal, at(n.lat, n.lng), UIColor(resource: n.status == "taken" ? .go : .asked), name: n.text, need: v.onNeed == nil ? nil : n.id, icon: SearchTogether.Kind.icon(n.kind))
                     guard l.staff else { continue }
                     for p in n.people ?? [] where p.status == "sent" || p.status == "accepted" {
                         let going = p.status == "accepted"
                         guard going || asked else { continue }
                         var from = p.offer.flatMap { places[$0] }
-                        if from == nil, going, let q = l.place(p) { from = apart(q.lat, q.lng); spot("guest \(p.id)", .offer, from!, UIColor(resource: .blue), name: who(p.name), need: n.id) }
+                        if from == nil, going, let q = l.place(p) { from = apart(q.lat, q.lng); spot("guest \(p.id)", .offer, from!, UIColor(resource: .blue), name: who(p.name), need: n.id, icon: "figure.run") }
                         guard let from else { continue }
                         let w = Way(coordinates: [from, at(n.lat, n.lng)], count: 2)
                         w.dashed = !going
@@ -368,14 +372,14 @@ struct MapView: UIViewRepresentable {
                 points.append(Spot("corner \(h.id)", .corner, at(h.lat, h.lng), Look(color: UIColor(resource: .go), name: h.id == "middle" ? t("Move") : h.id == "turn" ? t("Turn") : t("Size"),
                                    icon: h.id == "middle" ? "arrow.up.and.down.and.arrow.left.and.right" : h.id == "turn" ? "arrow.clockwise" : nil)))
             }
-            for s in l.searchers where on.people && !(v.me != nil && l.mine.contains(s.id)) { spot("person \(s.id)", .person, at(s.lat, s.lng), s.live ? UIColor(resource: .live) : UIColor(resource: .gone), name: t("Searchers")) }
+            for s in l.searchers where on.people && !(v.me != nil && l.mine.contains(s.id)) { spot("person \(s.id)", .person, at(s.lat, s.lng), s.live ? UIColor(resource: .live) : UIColor(resource: .gone), name: t("Searchers"), icon: s.live ? "figure.walk" : "wifi.slash") }
             for p in l.pins where on.pins && p.hidden != true && p.status != "rejected" {
-                if let lat = p.lat, let lng = p.lng { spot(p.id, .pin, at(lat, lng), p.type == "sos" && ["open", "verified"].contains(p.status) ? UIColor(resource: .red) : UIColor(resource: .violet), name: t("Reports")) }
+                if let lat = p.lat, let lng = p.lng { spot(p.id, .pin, at(lat, lng), p.type == "sos" && ["open", "verified"].contains(p.status) ? UIColor(resource: .red) : UIColor(resource: .violet), name: t(PinLook.names[p.type] ?? "Other"), icon: PinLook.icons[p.type] ?? "info") }
             }
             if v.center == nil { spot("seen", .seen, at(l.info.seen_lat, l.info.seen_lng), label: l.info.vague == true ? t("Somewhere around here") : t("Last seen here")) }
             if let me = v.me { spot("me", .me, at(me.lat, me.lng), UIColor(resource: .go), name: t("My position")) }
             // Many of a kind are drawn as one with their number until the map is close enough. A call for help never disappears in a crowd.
-            for (kind, all) in Dictionary(grouping: points.filter { [.offer, .person, .pin, .goal].contains($0.kind) && $0.look.color != UIColor(resource: .red) }, by: \.kind) where all.count > 30 { for s in all { s.look.crowd = "\(kind)" } }
+            for (kind, all) in Dictionary(grouping: points.filter { [.offer, .person, .pin, .goal].contains($0.kind) && $0.look.color != UIColor(resource: .red) }, by: \.kind) where all.count > 12 { for s in all { s.look.crowd = "\(kind)" } }
             place(points, m)
 
             // What has not changed stays, so that nothing flickers.
@@ -420,23 +424,28 @@ struct MapView: UIViewRepresentable {
 
 /// A dot, a photo or a short text on the map.
 private final class CrowdView: MKAnnotationView {
-    private let count = UILabel()
+    private let count = UILabel(), sign = UIImageView()
     override init(annotation: (any MKAnnotation)?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
-        addSubview(count)
-        count.textAlignment = .center; count.textColor = .white; count.font = .systemFont(ofSize: 14, weight: .bold); count.adjustsFontSizeToFitWidth = true
+        addSubview(count); addSubview(sign)
+        sign.tintColor = .white; sign.contentMode = .center
+        count.textAlignment = .center; count.textColor = .white; count.font = .systemFont(ofSize: 13, weight: .bold); count.adjustsFontSizeToFitWidth = true
         count.layer.borderColor = UIColor.white.cgColor; count.layer.borderWidth = 2.5; count.clipsToBounds = true
         displayPriority = .required; collisionMode = .circle
     }
     required init?(coder: NSCoder) { fatalError("not used") }
     func show(_ c: MKClusterAnnotation) {
-        let n = c.memberAnnotations.count, size: CGFloat = n < 10 ? 32 : n < 100 ? 38 : 46, one = c.memberAnnotations.first as? MapView.Spot
+        let n = c.memberAnnotations.count, size: CGFloat = n < 100 ? 40 : 48, one = c.memberAnnotations.first as? MapView.Spot
         bounds = CGRect(x: 0, y: 0, width: max(size, 44), height: max(size, 44))
         count.frame = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
         count.layer.cornerRadius = size / 2
-        count.backgroundColor = one?.look.color ?? .systemGray
-        count.text = "\(n)"
-        accessibilityLabel = [one?.kind == .offer ? t("Who offered help") : one?.kind == .goal ? t("What is needed") : one?.look.name, "\(n)"].compactMap { $0 }.joined(separator: ", ")
+        count.backgroundColor = switch one?.kind { case .offer: UIColor(resource: .green); case .goal: UIColor(resource: .asked); case .pin: UIColor(resource: .violet); default: UIColor(resource: .live) } // whoever is in it
+        count.text = "\n\(n)" // the number stands under the sign
+        count.numberOfLines = 2
+        let icon = switch one?.kind { case .offer: "person.fill"; case .goal: "mappin.and.ellipse"; case .pin: "flag.fill"; default: "figure.walk" }
+        sign.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
+        sign.frame = CGRect(x: count.frame.minX, y: count.frame.minY + 3, width: size, height: size / 2 - 3)
+        accessibilityLabel = [one?.kind == .offer ? t("Who offered help") : one?.kind == .goal ? t("What is needed") : one?.kind == .pin ? t("Reports") : one?.look.name, "\(n)"].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
@@ -460,25 +469,26 @@ private final class SpotView: MKAnnotationView {
 
     func show(_ s: MapView.Spot, _ photo: UIImage?) {
         clusteringIdentifier = s.look.crowd; collisionMode = s.look.crowd == nil ? .none : .circle
-        let size: CGFloat = switch s.kind { case .me: 22; case .pin, .goal: 20; case .offer: s.look.movable ? 26 : 18; case .person: 18; case .corner: s.look.icon == nil ? 22 : 32; case .seen: 52; case .ring, .area: 0 }
+        let size: CGFloat = switch s.kind { case .me: 22; case .pin: 26; case .goal: 30; case .offer: s.look.movable ? 28 : 24; case .person: 24; case .corner: s.look.icon == nil ? 22 : 32; case .seen: 52; case .ring, .area: 0 }
         bounds = CGRect(x: 0, y: 0, width: max(size, 44), height: max(size, 44)) // big enough for a finger
+        dot.transform = .identity; face.transform = .identity // a frame means nothing on a scaled view
         let middle = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
         dot.isHidden = s.kind == .seen || size == 0
         dot.frame = middle
         dot.layer.cornerRadius = size / 2
         dot.backgroundColor = s.kind == .goal ? .white : s.look.color
         dot.layer.borderColor = s.kind == .goal ? s.look.color?.cgColor : UIColor.white.cgColor
-        dot.layer.borderWidth = s.kind == .goal ? 5 : 2.5
+        dot.layer.borderWidth = s.kind == .goal ? 3 : 2
         hold.isEnabled = s.look.movable
         tap.isEnabled = s.kind == .offer || s.look.need != nil
         dot.layer.shadowOpacity = 0.25; dot.layer.shadowRadius = 2; dot.layer.shadowOffset = CGSize(width: 0, height: 1)
         face.isHidden = s.kind != .seen && s.look.icon == nil
         face.frame = middle
         face.layer.cornerRadius = size / 2
-        face.image = s.look.icon.map { UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)) } ?? photo
+        face.image = s.look.icon.map { UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: s.kind == .corner ? 15 : s.kind == .goal ? 13 : 11.5, weight: .bold)) } ?? photo
         face.contentMode = s.look.icon == nil ? .scaleAspectFill : .center
         face.backgroundColor = s.look.icon == nil ? .systemRed : .clear
-        face.tintColor = UIColor(resource: .solid)
+        face.tintColor = s.kind == .goal ? s.look.color : s.kind == .corner ? UIColor(resource: .solid) : .white
         face.layer.borderWidth = s.look.icon == nil ? 3 : 0
         label.isHidden = s.look.label == nil
         label.text = s.look.label
@@ -499,7 +509,7 @@ private final class SpotView: MKAnnotationView {
     @objc private func held(_ g: UILongPressGestureRecognizer) { onHold?(g, self) }
     var lifted = false { didSet {
         if lifted { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-        UIView.animate(withDuration: 0.15) { self.dot.transform = self.lifted ? CGAffineTransform(scaleX: 1.5, y: 1.5) : .identity }
+        UIView.animate(withDuration: 0.15) { for v in [self.dot, self.face] { v.transform = self.lifted ? CGAffineTransform(scaleX: 1.5, y: 1.5) : .identity } }
     } }
 }
 private final class Tag: UILabel {
