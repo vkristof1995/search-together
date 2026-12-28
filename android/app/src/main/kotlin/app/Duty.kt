@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import core.*
+import java.text.Normalizer
 import kotlinx.serialization.json.put
 import org.maplibre.android.geometry.LatLng
 
@@ -79,7 +80,7 @@ private fun doing(n: Need, live: Live): String {
     if (n == null || mine == null) { if (live.duty != null) Available(live.info.id, t("You are available")); return }
     val asked = mine.status == "sent"; val c = MaterialTheme.colorScheme
     val here = model.position?.let { it.lat to it.lng } ?: live.duty?.let { it.lat to it.lng }
-    fun answer(status: String) { busy = true; model.launch { if (act("PATCH", "orders/${mine.id}") { put("status", status) } && status == "done") toast = t("Thank you!"); busy = false } }
+    fun answer(status: String) { busy = true; if (status == "declined" || status == "done") model.ended = mine.id; model.launch { if (act("PATCH", "orders/${mine.id}") { put("status", status) } && status == "done") toast = t("Thank you!"); busy = false } }
     // Who else goes. Several may, but nobody should set out without knowing it.
     val company = when {
         !asked -> if (mine.others > 0) t("{n} more on the way", "n" to mine.others) else null
@@ -173,12 +174,14 @@ fun LazyListScope.resources(live: Live, desk: Desk) {
     item { Heading(t("Who offered help") + " · " + live.offers.size) }
     if (ready) item { Hint(t("Drag somebody on the map to where they are needed, or onto an area."), Modifier.padding(horizontal = 16.dp)) }
     item("query") { if (live.offers.isEmpty()) Text(t("Offers appear here as people volunteer."), Modifier.padding(16.dp)) else Box(Modifier.padding(horizontal = 16.dp)) { Field(desk.query, { desk.query = it }, t("What do you need?")) } }
-    items(live.offers.filter { it.text.contains(desk.query.trim(), true) }.sortedWith(compareBy<Help> { if (it.job != null) 0 else if (it.status == "contacted") 2 else 1 }.thenBy { away(live, it) }), { "offer" + it.id }) { o ->
+    items(live.offers.filter { desk.query.trim().fold() in it.text.fold() }.sortedWith(compareBy<Help> { if (it.job != null) 0 else if (it.status == "contacted") 2 else 1 }.thenBy { away(live, it) }), { "offer" + it.id }) { o ->
         Item({ Text(o.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.help = o.id },
             supportingContent = { Text(who(o.name) + " · " + if (o.job != null) doing(o) else km(away(live, o)) + if (o.status == "contacted") " · " + t("contacted") else "") },
             leadingContent = { Icon(Icons.Default.Circle, null, Modifier.size(14.dp), shade(o.job)) }, trailingContent = { Call(o.phone, o.with) })
     }
 }
+/** Without accents: "dron" also finds "drón". */
+private fun String.fold() = Normalizer.normalize(this, Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").lowercase()
 private fun away(live: Live, o: Help) = Geo.distance(live.info.seen_lat, live.info.seen_lng, o.lat, o.lng)
 
 /** Somebody who offered help, with everything the team can do about it. */
@@ -256,15 +259,17 @@ class Sending(val who: Help?, val at: LatLng)
 @Composable fun NeedForm(live: Live, desk: Desk) {
     val to = desk.order ?: return; val model = LocalModel.current; val o = to.who; val at = to.at
     val area = remember(to) { live.areas.firstOrNull { a -> a.status == "open" && a.polygon?.let { p -> p.all { it.size == 2 } && Geo.inside(at.latitude, at.longitude, p) } == true } }
-    var text by remember(to) { mutableStateOf(area?.name.orEmpty()) }; var kind by remember(to) { mutableStateOf("") }; var count by remember(to) { mutableIntStateOf(1) }
+    var text by remember(to) { mutableStateOf(area?.name.orEmpty()) }; var whole by remember(to) { mutableStateOf(area != null) }; var kind by remember(to) { mutableStateOf("") }; var count by remember(to) { mutableIntStateOf(1) }
     FormPage(if (o == null) t("What do you need there?") else t("Send {name}", "name" to who(o.name)), t(if (o == null) "Find somebody" else "Send request"), { desk.order = null }, text.isNotBlank(), {
-        model.act("POST", "needs") { put("kind", kind); put("text", text); put("count", count); put("lat", at.latitude); put("lng", at.longitude); if (area != null) put("area", area.id); if (o != null) put("offer", o.id) }
+        model.act("POST", "needs") { put("kind", kind); put("text", text); put("count", count); put("lat", at.latitude); put("lng", at.longitude); if (area != null && whole) put("area", area.id); if (o != null) put("offer", o.id) }
             .also { if (it) model.toast = t("We are looking for somebody. You can follow it here.") }
     }) {
         if (o == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((label, icon) in listOf("" to Icons.Default.Group) + kinds) FilterChip(kind == label, { kind = label }, { Text(t(label.ifEmpty { "Anybody" })) }, leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) })
         } else Hint(o.text + " · " + t("{km} away", "km" to km(Geo.distance(o.lat, o.lng, at.latitude, at.longitude))))
-        Field(text, { text = it }, t("What should they do there?"), lines = 2, hint = if (o == null) t("Look around the old mill") else t("If they cannot go or do not answer in 10 minutes, somebody else is asked."))
+        // Another text is another errand: "look into the well" doesn't finish the area.
+        Field(text, { text = it; whole = area != null && it.trim() == area.name }, t("What should they do there?"), lines = 2, hint = if (o == null) t("Look around the old mill") else t("If they cannot go or do not answer in 10 minutes, somebody else is asked."))
+        if (area != null) Toggle(t("Search the whole area “{name}”", "name" to area.name.orEmpty()), whole, t("When they are done, the area counts as done.")) { whole = it }
         if (o == null) Stepper(t("How many people are needed?"), t("The 20 nearest are asked at once, and 20 more every 3 minutes until enough have accepted."), count) { count = it.coerceIn(1, 50) }
     }
 }

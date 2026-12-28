@@ -68,5 +68,5 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging:26.0.3")
     implementation("com.google.firebase:firebase-analytics:24.0.0")
     implementation("com.google.firebase:firebase-crashlytics:21.1.1")
-    implementation("org.maplibre.gl:android-sdk:13.8.1")
+    implementation("org.maplibre.gl:android-sdk-opengl:13.8.1") // the other build needs Vulkan, which older phones do not have
 }

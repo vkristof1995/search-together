@@ -44,14 +44,20 @@ private class Cookies(context: Context, private val base: HttpUrl) : CookieJar {
 
 /** Lives as long as the process: a walk goes on when no screen is open. All state is changed on the main thread. */
 class Model(private val app: Application) {
-    enum class Ask { JOIN, TERMS, REGISTER, RESET }
+    enum class Ask { JOIN, TERMS, REGISTER, START, SIGN_IN, RESET }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val server = HttpServer(BuildConfig.SERVER, "SearchTogether (Android ${Build.VERSION.RELEASE}; ${Build.MODEL.filter { it.code in 32..126 }})", Cookies(app, BuildConfig.SERVER.toHttpUrl()))
     private val walks = WalkStore(File(app.filesDir, "walks"))
     private val outbox = Outbox(File(app.filesDir, "outbox"))
+    /** Calls for help and finds. They must not wait behind a long walk or a big photo on a weak signal. */
+    private val urgent = Outbox(File(app.filesDir, "urgent"), calls = true)
 
     var me by mutableStateOf<Me?>(null); private set
+    /** The profile this phone used last. Known without signal too. */
+    private val who get() = me?.id ?: saved.getString("who", null)
+    val known get() = who != null
+    private fun remember() = saved.edit().putString("who", me?.id).apply()
     private var terms = ""
     /** The server can send e-mail. */
     var mail by mutableStateOf(false); private set
@@ -83,6 +89,14 @@ class Model(private val app: Application) {
     var gap by mutableIntStateOf(0); private set
     var waiting by mutableIntStateOf(0); private set
     var unsent by mutableIntStateOf(0); private set
+    /** A call for help, or a find, that nobody has received yet. */
+    var unheard by mutableStateOf(false); private set
+    /** It will not go out by itself any more. */
+    var stuck by mutableStateOf(false); private set
+    /** Who has to sign in, or join, so that it goes: JOIN when anybody will do. */
+    var asleep by mutableStateOf<Ask?>(null); private set
+    /** Something of somebody who is not signed in here now. */
+    var left by mutableStateOf(false); private set
     var gpsProblem by mutableStateOf<String?>(null)
     private var recorder: Recorder? = null
     private var lastUpload = 0L
@@ -127,7 +141,8 @@ class Model(private val app: Application) {
         scope.launch {
             resumeWalk()
             scope.launch { for (p in fixes) take(p) } // one consumer, so the points stay in order
-            while (true) { sync(); tellTeam(); if (!online && caseId == null && visible) refresh(); delay(8000) }
+            scope.launch { while (true) { call(); delay(5000) } }
+            while (true) { sync(); tellTeam(); if (visible && (me == null || (!online && caseId == null))) refresh(); delay(8000) }
         }
     }
 
@@ -151,7 +166,7 @@ class Model(private val app: Application) {
     suspend fun refresh() {
         online = try {
             val c = get<Config>("/api/config"); terms = c.terms; mail = c.mail; found = c.found
-            me = get("/api/me")
+            me = get("/api/me"); remember()
             list = get("/api/overview")
             if (joined && me?.terms == false && asking == null && walk == null) asking = Ask.TERMS // nothing would be accepted from them until then
             canPush = c.push?.android?.let { g -> runCatching { Push.prepare(app, g); saved.edit().putString("google", json.encodeToString(g)).apply() }.isSuccess } == true
@@ -220,7 +235,13 @@ class Model(private val app: Application) {
     }
     /** Changes the profile. The answer is always the new profile. */
     suspend fun update(path: String, body: JsonObjectBuilder.() -> Unit) = attempt { me = decode(server.post(path, body = body)) }
-    suspend fun signOut() { stopTelling(); attempt { server.post("/api/logout") }; leave() }
+    /** What waits on this phone belongs to the profile used until now. */
+    private suspend fun busy(): Boolean {
+        if (walk == null && withContext(Dispatchers.IO) { walks.waiting(who) + outbox.count(who) + urgent.count(who) } == 0) return false
+        toast = t("Finish your search and wait until it is uploaded.")
+        return true
+    }
+    suspend fun signOut() { if (busy()) return; stopTelling(); attempt { server.post("/api/logout") }; leave() }
     suspend fun upload(photo: ByteArray): String = json.parseToJsonElement(server.send("POST", "/api/photos", photo)).jsonObject["photo"]!!.jsonPrimitive.content
     suspend fun acceptTerms() = attempt {
         terms = get<Config>("/api/config").terms // they may have changed while the app was open
@@ -228,6 +249,7 @@ class Model(private val app: Application) {
         told.clear(); launch { sync(); tellTeam() } // what has been waiting for this
     }
     suspend fun account(register: Boolean, name: String, email: String, password: String): Boolean {
+        if (!register && joined && busy()) return false
         val ok = attempt {
             me = decode(server.post(if (register) "/api/register" else "/api/login") { put("email", email); put("password", password); put("terms", terms); if (register) put("name", name) })
         }
@@ -235,6 +257,7 @@ class Model(private val app: Application) {
         return ok
     }
     suspend fun deleteProfile(password: String): Boolean {
+        if (busy()) return false
         val ok = attempt { server.post("/api/me", "DELETE") { put("password", password) } }
         if (ok) { keep(emptySet(), emptyMap()); refresh() }
         return ok
@@ -259,15 +282,23 @@ class Model(private val app: Application) {
     fun opened(link: Uri) {
         val parts = (if (link.scheme == "searchtogether") listOfNotNull(link.host) else emptyList()) + link.pathSegments
         if (parts.size != 2) return
-        if (parts[0] == "s") { wish = link.getQueryParameter("with")?.let { Wish.Talk(it) }; open(parts[1]) }
+        if (parts[0] == "s") { if (visit(parts[1])) wish = link.getQueryParameter("with")?.let { Wish.Talk(it) } }
         if (parts[0] == "join") launch { useLink(parts[1]) }
     }
     /** Accepts the address of a search or an invitation, as it was copied from a message. */
     fun use(text: String): Boolean {
         val (kind, code) = Regex("/(s|join)/([\\w-]+)").find(text)?.destructured ?: return false
-        if (kind == "s") { open(code) } else launch { useLink(code) }
+        if (kind == "s") visit(code) else launch { useLink(code) }
         return true
     }
+    /** Whoever is out searching stays in their own search, so that their reports and calls for help reach the right team. */
+    /** Whoever is out searching must find the way back, so another search does not open. */
+    fun visit(id: String): Boolean {
+        if (walk == null || walk?.caseId == id) { open(id); return true }
+        toast = t("You are still searching for {name}.", "name" to (live?.info?.name ?: t("somebody"))); return false
+    }
+    /** The request this person has just finished or given back. */
+    var ended: String? = null
     @Serializable private data class Link(val kind: String, val role: String? = null, val case_name: String? = null)
     @Serializable private data class Used(val case_id: String? = null)
     /** A link that needs a yes, because it changes who this person is or what they may do. */
@@ -278,8 +309,8 @@ class Model(private val app: Application) {
         attempt {
             val link = get<Link>("/api/links/$code")
             offer = when (link.kind) {
-                "reset" -> { reset = code; asking = Ask.RESET; return@attempt }
-                "device" -> if (walk != null) return@attempt else Offer(code, t("Sign in on this device"), t("You’ll use the same profile that created the link."), t("Join"))
+                "reset" -> { if (busy()) return@attempt; reset = code; asking = Ask.RESET; return@attempt }
+                "device" -> if (busy()) return@attempt else Offer(code, t("Sign in on this device"), t("You’ll use the same profile that created the link."), t("Join"))
                 "operator" -> Offer(code, t("Invitation"), t("You will be an operator of this site, with access to every search."), t("Accept"), true)
                 "invite" -> Offer(code, t("Invitation"), t("You will be {role} in the search for {name}.", "role" to t(when (link.role) { "trusted" -> "approved volunteer"; "family" -> "close relative"; "moderator" -> "moderator"; else -> "admin" }), "name" to link.case_name), t("Accept"), link.role != "trusted" && link.role != "family")
                 else -> { accept(code); return@attempt }
@@ -295,7 +326,7 @@ class Model(private val app: Application) {
             val used = decode<Used>(server.post("/api/links/$code"))
             refresh()
             toast = t("You’re in")
-            used.case_id?.let { open(it) }
+            used.case_id?.let { visit(it) }
         } catch (e: ApiError) {
             if (e.code == 401 || (e.code == 403 && e.message == "Create an account first")) { invitation = code; asking = if (e.code == 401) Ask.JOIN else Ask.REGISTER } else say(e)
         }
@@ -322,14 +353,18 @@ class Model(private val app: Application) {
 
     /** Connects first and loads after the first ping. Events wait in the stream meanwhile, so nothing is missed. */
     private suspend fun follow(id: String) {
+        var tries = 0
         while (true) {
             var ready = false
             try {
                 server.events(id).collect { (name, data) ->
-                    if (!ready) { live = load(id); online = true; ready = true; followDuty() }
+                    if (!ready) { live = load(id); online = true; ready = true; tries = 0; followDuty() }
                     if (name == "reload") throw IOException("reload")
                     if (name == "alert") alerts++
+                    val going = live?.job?.mine
                     live = live?.apply(name, data)
+                    // Whoever is on the way has to hear that they can turn round, unless they said so themselves.
+                    if (name == "needs" && going?.status == "accepted" && !going.checking && going.id != ended && live?.needs.orEmpty().none { it.mine?.id == going.id && it.mine?.status == "accepted" }) toast = t("The team called it off. You are not needed there any more.")
                     if (name == "offers" || name == "needs" || name == "case") followDuty()
                     if (name == "direct" || name == "read") launch { readNotices() }
                     if (name == "notice") launch { delay(Random.nextLong(3000)); readNotices() } // everybody gets it in the same moment
@@ -339,7 +374,8 @@ class Model(private val app: Application) {
             catch (e: ApiError) { if (e.code == 404) { if (walk?.caseId == id) { withContext(Dispatchers.IO) { walks.finish() }; stopped() }; say(e); leave(); return }; if (e.code == null) online = false }
             catch (e: IOException) { if (e.message != "reload") online = false }
             if (live == null) try { live = load(id) } catch (_: ApiError) {} // the stream may be blocked where the rest works
-            delay(Random.nextLong(2000, 6000))
+            // After an outage thousands of phones come back at once, so each waits a little longer every time, and none at the same moment.
+            delay(Random.nextLong(2000, minOf(30_000L, 6000L shl minOf(tries++, 3))))
         }
     }
 
@@ -356,13 +392,20 @@ class Model(private val app: Application) {
     }
     /** Reports, messages and offers. They are on disk when this returns, with or without signal. */
     suspend fun send(kind: String, photo: ByteArray? = null, case: String? = null, body: JsonObjectBuilder.() -> Unit) {
-        val id = case ?: caseId ?: return
+        val what = buildJsonObject(body); val now = kind == "pins" && what["type"]?.jsonPrimitive?.content in listOf("sos", "found")
+        val id = case ?: (if (now) walk?.caseId else null) ?: caseId ?: return
         Telemetry.used("send_$kind")
-        if (!attempt { withContext(Dispatchers.IO) { outbox.add("/api/cases/$id/$kind", buildJsonObject(body), photo) } }) return
+        if (!attempt { withContext(Dispatchers.IO) { (if (now) urgent else outbox).add("/api/cases/$id/$kind", what, photo, who) } }) return
+        if (now) {
+            launch { if (call()) toast = t("Sent, thank you") }
+            launch { delay(1500); listen() } // says so while it is still trying
+            return
+        }
         launch { 
             sync(); if (unsent == 0) return@launch
             val now = runCatching { get<Me>("/api/me") }.getOrNull()
-            if (now?.id != null && !now.terms) { me = now; asking = Ask.TERMS } else toast = t("Saved. It will be sent when there is signal.")
+            if (now != null && now.id == null) { me = now; remember(); asking = Ask.JOIN }
+            else if (now != null && !now.terms) { me = now; asking = Ask.TERMS } else toast = t("Saved. It will be sent when there is signal.")
         }
     }
 
@@ -371,7 +414,7 @@ class Model(private val app: Application) {
     /** Location permission has been granted by now. */
     suspend fun start(mode: Mode, people: Int) {
         val id = caseId ?: return
-        if (!attempt { walk = withContext(Dispatchers.IO) { walks.start(id, mode, people) } }) return
+        if (!attempt { walk = withContext(Dispatchers.IO) { walks.start(id, mode, people, who) } }) return
         recorder = Recorder(mode); meters = 0.0; gap = 0; gpsProblem = null
         runGps()
         sync()
@@ -379,9 +422,10 @@ class Model(private val app: Application) {
     suspend fun finish() {
         Telemetry.used("walk")
         attempt { withContext(Dispatchers.IO) { walks.finish() } }
+        val n = meters.toInt()
         stopped()
         sync()
-        toast = if (waiting > 0) t("Thank you! Your track is on your phone and uploads once there is signal.") else t("Thank you to everyone who helped.")
+        toast = if (waiting > 0) t("Thank you! Your track is on your phone and uploads once there is signal.") else t("Thank you! You searched {n} meters.", "n" to n)
     }
     private fun stopped() { walk = null; recorder = null; gpsProblem = null; runGps() }
 
@@ -398,13 +442,13 @@ class Model(private val app: Application) {
         if (gap > 12 * 60) { withContext(Dispatchers.IO) { walks.finish() }; return } // nobody walks on the next day without noticing
         val r = replay(w.mode, points).first
         recorder = r; meters = r.meters; walk = w
-        if (caseId == null) if (visible) open(w.caseId) else caseId = w.caseId
+        if (caseId != w.caseId) if (visible) open(w.caseId) else caseId = w.caseId // a link may have opened another one in the meantime
         if (visible) runGps()
     }
     private suspend fun take(p: Fix) {
         if (walk == null && duty.isEmpty()) return
         position = p
-        gpsProblem = null
+        gpsProblem = if (has(Manifest.permission.ACCESS_FINE_LOCATION)) null else t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.")
         launch { tellTeam() }
         if (walk == null) return
         val r = recorder ?: return
@@ -442,7 +486,7 @@ class Model(private val app: Application) {
     suspend fun available(on: Boolean, id: String): Boolean {
         try { server.post("/api/cases/$id/available") { put("on", on) } }
         catch (e: ApiError) { if (on || e.temporary) { say(e); return false } } // otherwise the search or the offer is gone, so nobody sees it
-        if (!on) keep(ready - id, way - id)
+        if (!on) { ended = way[id] ?: ended; keep(ready - id, way - id) }
         return true
     }
     /** Nobody is told any more where this person is, in any search. */
@@ -450,7 +494,7 @@ class Model(private val app: Application) {
         for ((id, order) in way) try { answerOrder(id, order, "declined"); keep(way = way - id) } catch (e: ApiError) { if (!e.temporary) keep(way = way - id) else say(e) }
         for (id in ready) available(false, id)
     }
-    private suspend fun answerOrder(id: String, order: String, status: String) = server.post("/api/cases/$id/orders/$order", "PATCH") { put("status", status) }
+    private suspend fun answerOrder(id: String, order: String, status: String) { if (status == "declined" || status == "done") ended = order; server.post("/api/cases/$id/orders/$order", "PATCH") { put("status", status) } }
     /** The answer given in a notification, without opening the app. Returns what the person has to know, if anything. */
     suspend fun answer(id: String, order: String, status: String): Pair<String, String>? {
         val yes = status == "accepted" || status == "also"; val before = way
@@ -501,6 +545,27 @@ class Model(private val app: Application) {
             }
         } finally { telling = false }
     }
+    /** Sends what is urgent. Returns whether all of it has arrived. */
+    private suspend fun call(): Boolean {
+        val refused = withContext(Dispatchers.IO) { urgent.flush(server, who) }
+        for (e in refused) toast = t("A saved report could not be sent: {error}", "error" to t(e))
+        noticed()
+        return listen() == 0 && refused.isEmpty()
+    }
+    /** Signed out from another device. What waits here stays, and the screen says who has to sign in. */
+    private suspend fun noticed() {
+        if (!urgent.signedOut && !outbox.signedOut) return
+        try { me = get("/api/me"); remember(); urgent.signedOut = false; outbox.signedOut = false } catch (_: ApiError) {}
+    }
+    /** Looks what is still on the phone. Returns how many calls are still on their way. */
+    private suspend fun listen(): Int {
+        val (all, going) = withContext(Dispatchers.IO) { urgent.all() to urgent.count(who) }
+        unheard = all > 0; stuck = all > 0 && going == 0
+        asleep = if (withContext(Dispatchers.IO) { urgent.asleep(who) }) Ask.SIGN_IN else if (going > 0 && online && !known) Ask.JOIN else null
+        return going
+    }
+    fun dismiss() = launch { withContext(Dispatchers.IO) { urgent.dismiss(who) }; listen() }
+    fun forget() = launch { withContext(Dispatchers.IO) { walks.forget(who); outbox.forget(who) }; left = false }
     @Serializable private data class Needs(val needs: List<Need> = emptyList())
     private suspend fun askWay(id: String) {
         val order = try { get<Needs>("/api/cases/$id").needs.firstOrNull { it.mine?.status == "accepted" }?.mine?.id } catch (_: ApiError) { return }
@@ -510,15 +575,18 @@ class Model(private val app: Application) {
         if (System.currentTimeMillis() - lastUpload >= walks.every - 2000) {
             lastUpload = System.currentTimeMillis()
             val battery = app.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).takeIf { it in 0..100 }
-            val result = withContext(Dispatchers.IO) { walks.upload(server, battery) }
+            val result = withContext(Dispatchers.IO) { walks.upload(server, battery, who) }
+            if (result is WalkStore.Outcome.SignedOut) try { me = get("/api/me"); remember() } catch (_: ApiError) {} // from another device
             if (result is WalkStore.Outcome.Rejected) {
                 if (walks.current == null && walk != null) stopped()
                 toast = t("Tracking stopped: {error}", "error" to t(result.why))
             }
         }
-        for (e in withContext(Dispatchers.IO) { outbox.flush(server) }) toast = t("A saved report could not be sent: {error}", "error" to t(e))
-        val (w, u) = withContext(Dispatchers.IO) { walks.waiting() to outbox.count }
+        for (e in withContext(Dispatchers.IO) { outbox.flush(server, who) }) toast = t("A saved report could not be sent: {error}", "error" to t(e))
+        noticed()
+        val (w, u) = withContext(Dispatchers.IO) { walks.waiting(who) to outbox.count(who) }
         waiting = w; unsent = u
+        left = withContext(Dispatchers.IO) { walks.left(who) || outbox.left(who) }
     }
 }
 

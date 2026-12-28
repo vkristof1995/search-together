@@ -1,7 +1,7 @@
 // GPS tracking from the browser. It only works in the foreground with the screen on, so we keep the screen
 // awake and tell the user about gaps. No signal needed: every search is a "job" on the phone that uploads
 // later, even if it was finished in the meantime.
-import { distance, searchedCells } from '/geo.js';
+import { distance, searchedCells } from '../geo.js';
 import { S, api, onceKey } from './core.js';
 import { t } from './i18n.js';
 
@@ -15,6 +15,7 @@ export const track = {
   cells: () => {}, // squares covered just now, even offline
   dropped: () => {}, // the server rejected it for good
   taken: () => {}, // another tab of this browser continues it
+  terms: () => {}, signedOut: () => {}, // why nothing is accepted for now
 };
 export const isMine = (s) => s.id === track.on?.sid || !!S.data?.mine?.includes(s.id);
 let every = 0, sentAt = 0; // the server asks for fewer uploads when very many people are searching
@@ -26,7 +27,10 @@ const save = () => {
   if (!owner) return;
   try { localStorage.setItem(KEY, JSON.stringify(jobs)); } catch (e) { console.error('Does not fit on the phone:', e); }
 };
-export const waiting = () => jobs.reduce((n, j) => n + j.queue.length, 0);
+const mine = (j) => !j.user || j.user === S.me?.id;
+export const waiting = () => jobs.filter(mine).reduce((n, j) => n + j.queue.length, 0);
+export const left = () => jobs.some((j) => !mine(j)); // a walk of somebody who is not signed in here now
+export const forgetLeft = () => { jobs = jobs.filter(mine); save(); };
 export const gpsProblem = () => {
   if (!isSecureContext) return 'insecure';
   return 'geolocation' in navigator ? null : 'missing';
@@ -35,10 +39,11 @@ export const gpsProblem = () => {
 const gpsError = (e) => (e.code === 1
   ? t('Location access is blocked. Allow it for this site in your browser settings.')
   : t('No GPS signal. Move out under the open sky.'));
-export const locate = () => new Promise((ok, no) => {
+// quick: for a call for help, a place of two minutes ago is better than waiting for a better one
+export const locate = (quick = false) => new Promise((ok, no) => {
   navigator.geolocation.getCurrentPosition(
-    ({ coords: c }) => ok({ lat: c.latitude, lng: c.longitude, acc: c.accuracy }), (e) => no(new Error(gpsError(e))),
-    { enableHighAccuracy: true, timeout: 20_000, maximumAge: 10_000 });
+    ({ coords: c, timestamp }) => ok({ lat: c.latitude, lng: c.longitude, acc: c.accuracy, t: timestamp }), (e) => no(new Error(gpsError(e))),
+    { enableHighAccuracy: true, timeout: quick ? 10_000 : 20_000, maximumAge: quick ? 120_000 : 10_000 });
 });
 
 async function wake() {
@@ -53,7 +58,7 @@ async function wake() {
 function keep({ coords: c, timestamp }) {
   if (!track.on) return;
   const p = { lat: c.latitude, lng: c.longitude, acc: Math.round(c.accuracy), t: Math.round(timestamp) };
-  track.pos = p; track.error = '';
+  track.pos = p; track.error = ''; track.on.seen = Date.now();
   // Thinning: one point every 5 seconds or 8 meters is enough.
   if (!last || p.t - last.t >= 5000 || distance(last, p) >= 8) {
     const cells = searchedCells(last, p, track.on.mode);
@@ -66,12 +71,14 @@ function keep({ coords: c, timestamp }) {
 }
 
 // Uploads jobs in order: finishes the old one before starting the next.
-export async function flush() {
+// ask: even if there is nothing to upload, to hear whether the walk was ended by closing the search or by a ban.
+export async function flush(ask) {
   if (sending || !owner) return;
   sending = true;
   try {
-    while (owner && jobs.length) {
-      const j = jobs[0];
+    for (;;) {
+      const j = owner && jobs.find(mine); // a walk of somebody else who used this phone waits until they are back
+      if (!j) break;
       try {
         if (!j.sid) j.sid = (await api('POST', `/api/cases/${j.caseId}/sessions`, { mode: j.mode, people: j.people, once: j.once, late: Date.now() - j.started })).id;
         while (owner && j.queue.length) {
@@ -81,15 +88,19 @@ export async function flush() {
           j.queue.splice(0, points.length);
           save();
         }
+        if (ask === true && j === track.on) await api('POST', `/api/sessions/${j.sid}/points`, { now: Date.now(), points: [] });
         if (!owner || !j.done) break;
         await api('POST', `/api/sessions/${j.sid}/stop`);
       } catch (e) {
-        if (!owner || e.offline || e.code === 428 || e.code === 429 || e.code >= 500) break; // try again later
+        if (e.code === 401) track.signedOut();
+        if (e.code === 428) track.terms();
+        if (!owner || e.offline || e.code === 401 || e.code === 428 || e.code === 429 || e.code >= 500) break; // try again later
         console.error('The server rejected the search:', e.message);
-        if (track.on === j) halt();
+        if (track.on?.once === j.once) halt();
         track.dropped(e.message);
       }
-      jobs.shift();
+      const i = jobs.findIndex((x) => x.once === j.once); // the list may have been read again in the meantime
+      if (i >= 0) jobs.splice(i, 1);
       save();
     }
   } finally { sending = false; save(); track.change(); }
@@ -107,10 +118,10 @@ function halt() {
   lock = null; track.on = null; track.pos = null; track.awake = false;
 }
 
-export async function start(caseId, mode, people) {
+export async function start(caseId, name, mode, people) {
   if (!owner) await take();
   if (track.on) return; // it was already running in another tab
-  track.on = { sid: null, once: onceKey(), caseId, mode, people, started: Date.now(), queue: [], meters: 0, done: false };
+  track.on = { sid: null, user: S.me?.id, once: onceKey(), caseId, name, mode, people, started: Date.now(), queue: [], meters: 0, done: false };
   track.gap = 0;
   jobs.push(track.on);
   save(); run(); flush();
@@ -137,7 +148,11 @@ async function take() {
   try { jobs = JSON.parse(localStorage.getItem(KEY)) ?? []; } catch { jobs = []; }
   track.on = jobs.find((j) => !j.done) ?? null;
   if (track.on && gpsProblem()) { track.on.done = true; track.on = null; }
-  if (track.on) run();
+  if (!track.on) return;
+  // The page was closed in the meantime, and the browser records nothing then.
+  const off = Date.now() - (track.on.seen ?? track.on.started);
+  if (off > 60_000) track.gap = Math.round(off / 60_000);
+  run();
 }
 export async function resume() {
   if (!document.hidden) await take();

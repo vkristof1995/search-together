@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { createDecipheriv, createECDH, createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -11,7 +12,7 @@ import { TERMS, createApp } from '../server/app.mjs';
 import { openDb } from '../server/db.mjs';
 import { encrypt, isPushService } from '../server/push.mjs';
 import { createMailer } from '../server/mail.mjs';
-import { cellCenter, distance, polygonCoverage, searchedCells, toCell } from '../public/geo.js';
+import { cellCenter, crosses, distance, polygonCoverage, searchedCells, toCell } from '../public/geo.js';
 
 const HOME = { lat: 47.7, lng: 18.95 };
 const east = (m, from = HOME) => ({ lat: from.lat, lng: from.lng + m / 74900 });
@@ -50,14 +51,14 @@ async function world(t, opts = {}) {
       for (let d = 0; d <= meters; d += speed * 6) { points.push({ ...east(d, from), acc, t: clock.t }); clock.t += 6000; }
       return ok('POST', `/api/sessions/${sid}/points`, { now: clock.t, points });
     };
-    return { call, ok, walk, file, stream: (cid) => listen(`${base}/api/cases/${cid}/stream`, cookie, ctl.signal) };
+    return { call, ok, walk, file, cookie: () => cookie, stream: (cid) => listen(`${base}/api/cases/${cid}/stream`, cookie, ctl.signal) };
   };
   let n = 0;
   const person = async (name) => { const c = client(); c.email = `p${++n}@example.com`; c.me = await c.ok('POST', '/api/register', { name, email: c.email, password: PASS }); return c; };
   const anna = await person('Anna');
   const { id: cid } = await anna.ok('POST', '/api/cases', { name: 'Kiss Béla', age: 74, seen_at: clock.t - 3600_000, seen_lat: HOME.lat, seen_lng: HOME.lng });
   const url = `/api/cases/${cid}`;
-  return { app, dataDir, clock, client, person, anna, cid, url, start: (c, mode = 'foot') => c.ok('POST', `${url}/sessions`, { mode }) };
+  return { app, base, dataDir, clock, client, person, anna, cid, url, start: (c, mode = 'foot') => c.ok('POST', `${url}/sessions`, { mode }) };
 }
 
 async function listen(url, cookie, signal) {
@@ -1195,6 +1196,41 @@ test('a closed search does not stay forever', async (t) => {
   assert.equal(w.app.db.get('SELECT 1 AS n FROM cases'), undefined);
 });
 
+test('a report that was ruled out stays with the team, and only the team gets the number of the sender', async (t) => {
+  const w = await world(t), eve = await w.person('Eve'), bob = await w.person('Bob');
+  await eve.ok('POST', '/api/me', { name: 'Eve', phone: '+36 30 123 4567' });
+  const { id } = await eve.ok('POST', `${w.url}/pins`, { type: 'sighting', text: 'at 5 Oak Street', ...HOME }), seen = async (c) => (await c.ok('GET', w.url)).pins.find((p) => p.id === id);
+  await w.anna.ok('PATCH', `${w.url}/pins/${id}`, { status: 'rejected' });
+  assert.equal(await seen(bob), undefined);
+  assert.equal((await seen(eve)).status, 'rejected');
+  assert.equal((await seen(w.anna)).phone, '+36 30 123 4567');
+  await w.anna.ok('PATCH', `${w.url}/pins/${id}`, { status: 'verified' });
+  assert.equal((await seen(bob)).phone, undefined);
+  assert.equal((await seen(eve)).phone, undefined);
+});
+test('new terms do not hold up a call for help', async (t) => {
+  const w = await world(t), eve = await w.person('Eve');
+  w.app.db.run('UPDATE users SET terms=?', 'old');
+  assert.equal((await eve.call('POST', `${w.url}/pins`, { type: 'clue', text: 'x', ...HOME })).status, 428);
+  await eve.ok('POST', `${w.url}/pins`, { type: 'sos', ...HOME });
+});
+test('a link with something stuck to its end still opens', async (t) => {
+  const w = await world(t), base = `http://127.0.0.1:${w.app.server.address().port}`;
+  for (const end of ['/', '.', ')', '%29.']) {
+    const r = await fetch(`${base}/s/${w.cid}${end}`);
+    assert.equal(r.url, `${base}/s/${w.cid}`); assert.match(r.headers.get('content-type'), /html/);
+  }
+});
+test('the site can live under a path of its own', async (t) => {
+  const w = await world(t, { httpsUrl: 'https://example.org/search/' }), port = w.app.server.address().port;
+  const page = (path, host) => new Promise((ok, no) => http.get({ port, path, headers: { host, 'x-forwarded-proto': 'https' } }, async (r) => ok(Buffer.concat(await r.toArray()).toString())).on('error', no));
+  for (const at of ['/', '/join/x', `/s/${w.cid}`, '/terms', `/poster/${w.cid}`]) {
+    assert.match(await page(at, 'example.org'), /<base href="\/search\/">/, at);
+    assert.match(await page(at, 'localhost:8470'), /<base href="\/">/, at); // on the computer itself there is no proxy
+  }
+  assert.match(await page(`/s/${w.cid}`, 'example.org'), new RegExp(`og:url" content="https://example.org/search/s/${w.cid}"`));
+  assert.match(await page(`/s/${w.cid}`, 'other.example'), new RegExp(`og:url" content="https://other.example/s/${w.cid}"`));
+});
 test('the big lists arrive unpacked for a client that does not accept gzip', async (t) => {
   const w = await world(t, { privacy: 'open' }), { id: sid } = await w.start(w.anna);
   await w.anna.walk(sid, HOME, 60);
@@ -1276,7 +1312,7 @@ test('searchers only hear what concerns them, the team hears what it has to do',
   await w.anna.ok('PATCH', w.url, { notice: 'We meet at 14:00' });
   assert.deepEqual(await w.news(), [], 'the same announcement is not repeated');
 
-  await idle.ok('POST', `${w.url}/pins`, { type: 'sos', ...HOME });
+  const sos = await idle.ok('POST', `${w.url}/pins`, { type: 'sos', ...HOME });
   assert.deepEqual(await w.news(), ['anna: Call for help! Somebody needs you.', 'near: Call for help near you!']);
   const { id } = await near.ok('POST', `${w.url}/pins`, { type: 'sighting', text: 'secret place', ...HOME });
   assert.deepEqual(await w.news(), ['anna: New report to check: Sighting']);
@@ -1289,6 +1325,8 @@ test('searchers only hear what concerns them, the team hears what it has to do',
 
   await near.ok('POST', `${w.url}/pins`, { type: 'found', ...HOME, text: 'by the river' });
   assert.deepEqual(await w.news(), ['anna: Somebody reports: found. Check it at once.'], 'the others do not learn it from the phone');
+  await w.anna.ok('PATCH', `${w.url}/pins/${sos.id}`, { status: 'done' });
+  await w.news();
   await w.anna.ok('POST', `${w.url}/status`, { status: 'closed' });
   assert.equal((await w.news()).length, 3);
 });
@@ -1353,4 +1391,123 @@ test('silence from somebody who went out is noticed once', async (t) => {
   w.clock.t += 32 * 60_000;
   w.app.silent(); w.app.silent();
   assert.deepEqual(await w.news(), ['anna: No signal from Vili for half an hour. Are they all right?', 'vol: We have not heard from you for half an hour. If you are done, finish the search in the app.']);
+  await w.start(await w.person('Olga')); // no position ever arrives from this one
+  w.clock.t += 32 * 60_000;
+  w.app.silent();
+  assert.deepEqual(await w.news(), ['anna: No signal from Olga for half an hour. Are they all right?']);
+});
+
+test('a call for help is never refused for a formal reason, and nobody closes the search over it', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), sos = (o) => vol.ok('POST', `${w.url}/pins`, { type: 'sos', ...HOME, ...o });
+  await sos({ late: 9 * 86400_000, text: 'x'.repeat(4000), photo: 'gone.jpg' });
+  const [pin] = (await w.anna.ok('GET', w.url)).pins;
+  assert.equal(pin.text.length, 1500);
+  assert.equal(pin.photo, null);
+  assert.equal((await vol.call('POST', `${w.url}/pins`, { type: 'clue', ...HOME, text: 'glove', late: 9 * 86400_000 })).status, 400);
+  const r = await w.anna.call('POST', `${w.url}/status`, { status: 'found' });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.error, 'Somebody is still calling for help. Settle that first.');
+  await w.anna.ok('PATCH', `${w.url}/pins/${pin.id}`, { status: 'done' });
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'found' });
+});
+
+test('a walk that went on elsewhere keeps what the first phone recorded before that', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), s = await w.start(vol), points = [];
+  for (let d = 0; d <= 60; d += 6) { points.push({ ...east(d), acc: 8, t: w.clock.t }); w.clock.t += 6000; }
+  await w.start(vol); // on a tablet, while the first phone has no signal
+  const late = { ...east(66), acc: 8, t: w.clock.t + 5000 };
+  w.clock.t += 60_000;
+  const send = (list) => vol.call('POST', `/api/sessions/${s.id}/points`, { now: w.clock.t, points: list });
+  assert.ok((await send([...points, late])).data.meters >= 50);
+  assert.ok((await w.anna.ok('GET', `${w.url}/cells`)).length > 0);
+  const r = await send([late]);
+  assert.deepEqual([r.status, r.data.error], [410, 'You started searching on another device']);
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: vol.me.id, role: 'blocked' });
+  assert.equal((await send(points)).data.error, 'You are banned from this search');
+});
+
+test('a banned person sees no names, and the link of the approved volunteers ends with them', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga');
+  const { code } = await w.anna.ok('POST', `${w.url}/invites`, { role: 'trusted' });
+  for (const p of [vol, other]) await p.ok('POST', `/api/links/${code}`, {});
+  await w.anna.ok('POST', `${w.url}/areas`, { name: 'North', polygon: [[47.7, 18.95], [47.701, 18.95], [47.701, 18.951]] });
+  const [a] = (await other.ok('GET', w.url)).areas;
+  await other.ok('PATCH', `${w.url}/areas/${a.id}`, { status: 'taken' });
+  assert.equal((await vol.ok('GET', w.url)).areas[0].who, 'Olga');
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: vol.me.id, role: 'blocked' });
+  assert.equal((await vol.ok('GET', w.url)).areas[0].who, null);
+  assert.equal((await w.client().call('GET', `/api/links/${code}`)).status, 404);
+});
+
+test('once closed, strangers do not get the contacts either', async (t) => {
+  const w = await world(t);
+  await w.anna.ok('POST', `${w.url}/resources`, { kind: 'phone', title: 'Mother', value: '+36 30 123 4567' });
+  assert.equal((await w.client().ok('GET', `${w.url}/public`)).resources.length, 1);
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'closed' });
+  assert.deepEqual((await w.client().ok('GET', `${w.url}/public`)).resources, []);
+  assert.deepEqual((await w.client().ok('GET', w.url)).resources, []);
+  assert.equal((await w.anna.ok('GET', w.url)).resources.length, 1);
+});
+
+test('rights are checked again when a slow request is complete', async (t) => {
+  const w = await world(t), vol = await w.person('Vili');
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: vol.me.id, role: 'admin' });
+  const { status } = await new Promise((ok, no) => {
+    const u = new URL(w.base + `${w.url}/roles`), body = JSON.stringify({ user_id: w.anna.me.id, role: null });
+    const r = http.request({ host: u.hostname, port: u.port, path: u.pathname, method: 'POST', headers: { cookie: vol.cookie(), 'content-length': body.length } }, (res) => { res.resume(); ok({ status: res.statusCode }); });
+    r.on('error', no);
+    r.write(body.slice(0, 5));
+    setTimeout(async () => { await w.anna.ok('POST', `${w.url}/roles`, { user_id: vol.me.id, role: null }); r.end(body.slice(5)); }, 100);
+  });
+  assert.equal(status, 403);
+});
+
+test('a sign-in link ends with the password it was made with', async (t) => {
+  const w = await world(t), { code } = await w.anna.ok('POST', '/api/me/link', {});
+  await w.anna.ok('POST', '/api/me/password', { old: PASS, password: 'another long one' });
+  assert.equal((await w.client().call('POST', `/api/links/${code}`, {})).status, 404);
+});
+
+test('starting a search twice after a lost answer makes one search; an area must not cross itself', async (t) => {
+  const w = await world(t), c = { name: 'Nagy Éva', seen_at: w.clock.t, seen_lat: HOME.lat, seen_lng: HOME.lng, once: 'abcdefghijklmnop' };
+  assert.equal((await w.anna.ok('POST', '/api/cases', c)).id, (await w.anna.ok('POST', '/api/cases', c)).id);
+  const area = (polygon) => w.anna.call('POST', `${w.url}/areas`, { name: 'North', polygon });
+  assert.equal((await area([[47, 18], [48, 19], [48, 18], [47, 19]])).data.error, 'The lines cross each other. Draw it again.');
+  assert.equal(crosses([[0, 0], [0, 2], [1, 1], [2, 2], [2, 0]]), false);
+});
+
+test('changing one setting leaves what another admin has just protected', async (t) => {
+  const w = await world(t), all = { place: 2, health: 3, people: 3, ground: 2, reports: 2, chat: 2, review: true, hide_closed: true };
+  await w.anna.ok('POST', `${w.url}/settings`, all);
+  await w.anna.ok('POST', `${w.url}/settings`, { review: false });
+  assert.deepEqual((await w.anna.ok('GET', w.url)).settings, { ...all, review: false });
+  assert.equal((await w.client().ok('GET', w.url)).case.vague, true);
+  assert.equal((await w.anna.call('POST', `${w.url}/settings`, { place: 9 })).status, 400);
+});
+
+test('settling a report does not publish it, unless the team had confirmed it', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga');
+  const seen = async () => (await other.ok('GET', w.url)).pins.map((p) => p.status), { id } = await vol.ok('POST', `${w.url}/pins`, { type: 'sighting', ...HOME, text: 'at the well' });
+  const set = (status) => w.anna.ok('PATCH', `${w.url}/pins/${id}`, { status });
+  for (const status of ['done', 'rejected', 'done']) { await set(status); assert.deepEqual(await seen(), []); }
+  await set('verified'); assert.deepEqual(await seen(), ['verified']);
+  await set('done'); assert.deepEqual(await seen(), ['done']);
+  assert.equal('checked' in (await w.anna.ok('GET', w.url)).pins[0], false);
+});
+
+test('who is not available any more is not followed any more, and a ban frees what they took', async (t) => {
+  const w = await world(t), vol = await w.person('Vili');
+  await vol.ok('POST', `${w.url}/offers`, { text: 'on foot', phone: '+36 30 123 4567', ...HOME, ready: true });
+  const mine = async () => (await w.anna.ok('GET', w.url)).offers[0], far = east(4000), here = () => vol.ok('POST', `${w.url}/here`, far);
+  const about = (p) => Math.round(p.lng * 100) / 100; // whoever only waits is known roughly
+  await here(); assert.equal((await mine()).lng, about(far));
+  await vol.ok('POST', `${w.url}/available`, { on: false });
+  assert.deepEqual([(await mine()).lng, (await mine()).at_t], [about(HOME), null]);
+  await vol.ok('POST', `${w.url}/available`, { on: true }); await here();
+  await w.anna.ok('POST', `${w.url}/tasks`, { text: 'Bring torches' });
+  const [task] = (await vol.ok('GET', w.url)).tasks;
+  await vol.ok('PATCH', `${w.url}/tasks/${task.id}`, { status: 'taken' });
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: vol.me.id, role: 'blocked' });
+  const all = await w.anna.ok('GET', w.url);
+  assert.deepEqual([all.offers[0].at_t, all.offers[0].lng, all.tasks[0].status, all.tasks[0].who], [null, about(HOME), 'open', null]);
 });

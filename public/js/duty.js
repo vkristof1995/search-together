@@ -2,7 +2,7 @@
 // a running search tells it by itself. The apps do the same with the screen off.
 import { S, api } from './core.js';
 import { gpsProblem, track } from './track.js';
-import { roughly } from '/geo.js';
+import { roughly } from '../geo.js';
 
 export const duty = { pos: null, moved: () => {} };
 let watch = null, exact = false, sent = 0, every = 15_000, sending = false;

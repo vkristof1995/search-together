@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import core.Summary
 import kotlinx.coroutines.launch
@@ -40,9 +41,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(state)
         enableEdgeToEdge()
         loadTexts(this) // the language may have changed since the process started
-        if (state == null) link(intent)
+        if (state == null) link(intent) else state.getString("search")?.let { if (model.caseId == null) model.open(it) } // the system had ended the app, for example while the camera was open
         setContent { CompositionLocalProvider(LocalModel provides model) { Theme { Root(); AskForNotifications(); AskForPlace() } } }
     }
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("search", model.caseId) }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); link(intent) }
     /** From a link, or from a notification that was tapped. */
     private fun link(i: Intent) { (i.data ?: i.getStringExtra("url")?.takeIf { it.startsWith("/") }?.let(Uri::parse)?.let { u -> i.getStringExtra("with")?.let { u.buildUpon().appendQueryParameter("with", it).build() } ?: u })?.let(model::opened) }
@@ -75,12 +77,15 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
     var page by rememberSaveable { mutableStateOf<String?>(null) }
     val close = { page = null }; val answered = { model.asking = null }
     Box(Modifier.fillMaxSize()) {
-        if (model.caseId == null) Home { page = it } else Search()
+        // A screen reader must not wander into what a page covers.
+        Box(if (page == null && model.asking in listOf(null, Model.Ask.TERMS)) Modifier else Modifier.clearAndSetSemantics {}) { if (model.caseId == null) Home { page = it } else Search() }
         when (page) { "profile" -> Profile(close); "center" -> Center(close); "improve" -> Improve(close); "new" -> CaseForm(null, close) }
         when (model.asking) {
             Model.Ask.JOIN -> Join(answered)
             Model.Ask.TERMS -> Terms(answered)
             Model.Ask.REGISTER -> Account(true, answered, answered, t("Create an account first, then the invitation is used by itself."))
+            Model.Ask.START -> Account(true, answered, { answered(); page = "new" }, t("Whoever starts a search is responsible for it, so it needs an account."), police = true)
+            Model.Ask.SIGN_IN -> Account(false, answered, answered)
             Model.Ask.RESET -> Secret("reset", answered)
             null -> {}
         }
@@ -98,12 +103,14 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
     Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {
         LargeTopAppBar({ Text(t("Search Together")) }, actions = { IconButton({ if (model.joined) open("center") else model.asking = Model.Ask.JOIN }) { Bell() }; IconButton({ open("profile") }) { Icon(Icons.Outlined.AccountCircle, t("Profile")) } }, scrollBehavior = scroll)
     }, floatingActionButton = {
-        ExtendedFloatingActionButton({ Text(t("Someone is missing")) }, { Icon(Icons.Default.Add, t("Someone is missing")) }, { if (model.me?.email != null || model.me?.admin == true) open("new") else model.asking = Model.Ask.REGISTER })
+        ExtendedFloatingActionButton({ Text(t("Someone is missing")) }, { Icon(Icons.Default.Add, t("Someone is missing")) }, { if (model.me?.email != null || model.me?.admin == true) open("new") else model.asking = Model.Ask.START })
     }) { padding ->
         PullToRefreshBox(busy, { scope.launch { busy = true; model.refresh(); busy = false } }, Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             LazyVerticalGrid(GridCells.Adaptive(360.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = padding.calculateBottomPadding() + 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (!model.online) item(span = whole) { Panel { Item({ Text(t("Can’t reach the server")) }, supportingContent = { Text(t("The app keeps trying by itself.")) }, leadingContent = { Icon(Icons.Default.WifiOff, null, tint = MaterialTheme.colorScheme.error) }, trailingContent = { FilledTonalButton({ scope.launch { busy = true; model.refresh(); busy = false } }) { Text(t("Try again")) } }) } }
+                if (model.unheard) item(span = whole) { Unheard() }
+                if (model.left) item(span = whole) { Left() }
                 if (!model.loaded) item(span = whole) { Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { CircularProgressIndicator() } }
                 items(model.way.keys.sorted(), { "way$it" }, { GridItemSpan(maxLineSpan) }) { OnTheWay(it) }
                 items((model.ready - model.way.keys).sorted(), { "duty$it" }, { GridItemSpan(maxLineSpan) }) { id -> Available(id, model.list.firstOrNull { it.id == id }?.let { t("You are available in the search for {name}", "name" to it.name) } ?: t("You are available")) }

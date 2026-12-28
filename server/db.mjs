@@ -129,6 +129,8 @@ const ADDED = [
   ['tokens', 'device', "TEXT NOT NULL DEFAULT ''"], ['tokens', 'last_t', 'INTEGER NOT NULL DEFAULT 0'],
   ['cases', 'deleted_t', 'INTEGER'], ['links', 'email', 'TEXT'], ['links', 't', 'INTEGER NOT NULL DEFAULT 0'],
   ['offers', 'ready', 'INTEGER NOT NULL DEFAULT 0'], ['offers', 'at_t', 'INTEGER'],
+  // The team confirmed it at some time, so it stays public when it is settled.
+  ['pins', 'checked', 'INTEGER NOT NULL DEFAULT 1'],
   ['offers', 'base_lat', 'REAL'], ['offers', 'base_lng', 'REAL'], ['offers', 'km', 'INTEGER'], ['orders', 'times', 'INTEGER NOT NULL DEFAULT 1'],
 ];
 

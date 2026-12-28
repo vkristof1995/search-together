@@ -6,7 +6,7 @@ One Node process, one `data/` folder. Settings are environment variables; they c
 |---|---|---|
 | `PORT` | `8470` | |
 | `DATA_DIR` | `./data` | database, photos, operator key |
-| `HTTPS_URL` | – | https address of the site, offered to visitors who arrive over http |
+| `HTTPS_URL` | – | https address of the site, offered to visitors who arrive over http. It may have a path, see below |
 | `SMTP_URL` | – | mail server, `smtps://user:password@host`; needs `MAIL_FROM` and `HTTPS_URL` too |
 | `MAIL_FROM` | – | sender address of the e-mails |
 | `LAN_HTTPS_PORT` | `PORT` + 2 | local https for testing, see below |
@@ -18,7 +18,9 @@ One Node process, one `data/` folder. Settings are environment variables; they c
 | `FCM_KEY_FILE`, `FCM_PROJECT_ID`, `FCM_APP_ID`, `FCM_API_KEY`, `FCM_SENDER_ID` | – | notifications to Android phones, see below |
 | `PRIVACY` | `balanced` | preset for searches that were not changed: `open`, `balanced`, `protected` |
 
-The app trusts `X-Forwarded-For` and `X-Forwarded-Proto` only from the same machine, so run the https proxy there.
+**Sharing a host with something else:** `HTTPS_URL` may have a path, such as `https://example.org/search`. The proxy has to take the path off and pass the `Host` header on; `tailscale serve --set-path=/search` and Caddy's `handle_path` do both. The home page is then `https://example.org/search/`, with the slash.
+
+The app trusts `X-Forwarded-For` and `X-Forwarded-Proto` only from the same machine, so run the https proxy there. Of several addresses in `X-Forwarded-For` it takes the last one, which is what the proxy itself saw; the others can be made up by the visitor.
 
 Without a mail server everything works except address confirmation and "Forgotten password"; e-mail invitations then open in the inviter's own mail app. The operator can give somebody a new password with `node tools/reset-password.mjs`.
 

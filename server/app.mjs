@@ -12,11 +12,11 @@ import { LEVELS, FLAGS, PRESETS, access, caseView, levelOf, settingsOf } from '.
 import { createDispatch } from './dispatch.mjs';
 import { createNotifier } from './notify.mjs';
 import { isPushService } from './push.mjs';
-import { sharePage } from './share.mjs';
+import { baseOf, sharePage, withBase } from './share.mjs';
 import { translator } from './text.mjs';
 import { fetchWeather } from './weather.mjs';
 import { KINDS } from '../public/help.js';
-import { GRID, MODES, REPASS_S, distance, roughly, polygonKm2, searchedCells } from '../public/geo.js';
+import { GRID, MODES, REPASS_S, crosses, distance, roughly, polygonKm2, searchedCells } from '../public/geo.js';
 
 const PUBLIC = path.join(import.meta.dirname, '..', 'public');
 const MIME = {
@@ -26,7 +26,7 @@ const MIME = {
 };
 const TILES = 'https://tiles.openfreemap.org https://server.arcgisonline.com';
 const CSP = `default-src 'self'; img-src 'self' data: blob: ${TILES}; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob: ${TILES}; worker-src 'self' blob:; `
-  + "frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+  + "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 export const PIN_TYPES = ['sighting', 'clue', 'danger', 'camera', 'building', 'meeting', 'other', 'sos', 'found'];
 const SAFETY = ['danger', 'meeting', 'sos']; // shown at once, without waiting for the team
@@ -91,6 +91,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const streams = new Set(); // { res, caseId, userId, token }
   const rooms = new Map(); // case id → the streams watching it, and what they were told last
   const tr = translator(lang);
+  // The site may live under a path of its own, such as https://example.org/search. The proxy in front takes the path off.
+  const site = httpsUrl ? { host: new URL(httpsUrl).host, url: httpsUrl.replace(/\/+$/, '') } : null;
+  const siteOf = (req, res) => (site?.host === req.headers.host ? site.url : `${res.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`);
   if (mail && !httpsUrl) throw new Error('Set HTTPS_URL too: links in e-mails need the address of the site');
 
   // ---- permissions ----
@@ -109,23 +112,23 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const log = (cid, user, what, detail = '', target = null) => db.insert('log', { case_id: cid, user_id: user.id, target_id: target, text: what, detail, t: now() });
 
   // ---- what a given person may see ----
-  const PIN = 'SELECT p.*, u.name AS author, u.avatar FROM pins p JOIN people u ON u.id=p.user_id';
+  const PIN = 'SELECT p.*, u.name AS author, u.avatar, u.phone FROM pins p JOIN people u ON u.id=p.user_id';
   const MSG = 'SELECT m.*, u.name AS author, u.avatar FROM messages m JOIN people u ON u.id=m.user_id';
   // Place, text and photo of "found" and team-only reports go to the team and the author only.
   // staff: 0 = public, 1 = team only (others learn that somebody was found), QUIET = nobody else learns anything.
-  const pinView = ({ user_id, case_id, author, avatar, ...p }, user, staff, can) => {
+  const pinView = ({ user_id, case_id, author, avatar, phone, checked, ...p }, user, staff, can) => {
     const mine = user?.id === user_id;
-    if (!staff && !mine && (!can.reports || (can.review && p.status === 'open' && p.type !== 'found' && !SAFETY.includes(p.type)))) return null;
+    if (!staff && !mine && (!can.reports || (can.review && (p.status === 'done' ? !checked : p.status !== 'verified') && p.type !== 'found' && !SAFETY.includes(p.type)))) return null;
     if (p.staff && !staff && !mine) {
       return p.type === 'found' && p.staff !== QUIET ? { id: p.id, type: p.type, status: p.status, t: p.t, hidden: true } : null;
     }
-    return { ...p, staff: !!p.staff, quiet: p.staff === QUIET, mine, waiting: mine && !staff && can.review && p.status === 'open' && !SAFETY.includes(p.type) && p.type !== 'found', author: user ? author : null, avatar: user ? avatar : null };
+    return { ...p, staff: !!p.staff, quiet: p.staff === QUIET, mine, waiting: mine && !staff && can.review && p.status === 'open' && !SAFETY.includes(p.type) && p.type !== 'found', author: can.names ? author : null, avatar: can.names ? avatar : null, ...(staff ? { phone } : {}) };
   };
   const msgView = ({ case_id, user_id, ...m }, user, staff, roles) => ({
     ...m, staff: !!m.staff, mine: user_id === user.id, role: roles.get(user_id) ?? null, ...(staff ? { user_id } : {}),
   });
   const roleMap = (cid) => new Map(db.all("SELECT user_id, role FROM roles WHERE case_id=? AND role IN ('admin','moderator')", cid).map((r) => [r.user_id, r.role]));
-  const claimView = (user) => ({ user_id, who, ...row }) => ({ ...row, who: user ? who : null, mine: !!user && user_id === user.id });
+  const claimView = (user, can) => ({ user_id, who, ...row }) => ({ ...row, who: can.names ? who : null, mine: !!user && user_id === user.id });
   const liveCount = (cid) => db.get('SELECT COALESCE(SUM(people),0) n FROM sessions WHERE case_id=? AND ended IS NULL AND last_t>?', cid, now() - LIVE_MS).n;
 
   // What a request looks like to the person who got it: one they missed still stands until somebody takes it. others: so many are going already.
@@ -146,14 +149,14 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     case: (cid, user, staff, can) => caseView(getCase(cid, user), can, staff),
     settings: (cid, user, staff) => (staff ? settingsOf(getCase(cid, user), privacy) : null),
     pins: (cid, user, staff, can) => db.all(`${PIN} WHERE p.case_id=? ORDER BY p.t DESC`, cid).map((p) => pinView(p, user, staff, can)).filter(Boolean),
-    resources: (cid, user, staff) => db.all('SELECT id,kind,title,value,staff,t FROM resources WHERE case_id=? AND (staff=0 OR ?) ORDER BY t', cid, staff ? 1 : 0)
-      .map((r) => ({ ...r, staff: !!r.staff })),
+    resources: (cid, user, staff, can) => (!can.details ? [] : db.all('SELECT id,kind,title,value,staff,t FROM resources WHERE case_id=? AND (staff=0 OR ?) ORDER BY t', cid, staff ? 1 : 0)
+      .map((r) => ({ ...r, staff: !!r.staff }))),
     areas: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT a.id,a.name,a.polygon,a.status,a.user_id,u.name AS who FROM areas a LEFT JOIN people u ON u.id=a.user_id WHERE a.case_id=? ORDER BY a.t', cid)
-      .map((a) => ({ ...a, polygon: JSON.parse(a.polygon) })).map(claimView(user))),
+      .map((a) => ({ ...a, polygon: JSON.parse(a.polygon) })).map(claimView(user, can))),
     grounds: (cid, user, staff, can) => (!can.ground ? [] : db.all("SELECT id,user_id,polygon,people,note,status,t FROM grounds WHERE case_id=? AND (status='verified' OR ? OR user_id=?) ORDER BY t DESC", cid, staff ? 1 : 0, user?.id ?? ''))
       .map(({ user_id, ...g }) => ({ ...g, polygon: JSON.parse(g.polygon), mine: user_id === user?.id })),
     tasks: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT k.id,k.text,k.status,k.user_id,u.name AS who FROM tasks k LEFT JOIN people u ON u.id=k.user_id WHERE k.case_id=? ORDER BY k.t', cid)
-      .map(claimView(user))),
+      .map(claimView(user, can))),
     // Offers contain contact details: the team sees all of them, everyone else only their own.
     offers: (cid, user, staff) => (user ? db.all(`SELECT o.*, u.name, u.avatar FROM offers o JOIN people u ON u.id=o.user_id WHERE o.case_id=:c ${staff ? '' : 'AND o.user_id=:u'} ORDER BY o.t DESC`, staff ? { c: cid } : { c: cid, u: user.id })
       .map(({ case_id, user_id, ...o }) => ({ ...o, ...(staff ? { with: user_id } : {}), ready: !!o.ready, mine: user_id === user.id, order: orderOf(cid, user_id, user_id === user.id) })) : []),
@@ -184,7 +187,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     ...(kind === 'team' ? { user_id: s.user_id, account: s.account, phone: s.phone, battery: s.battery } : {}),
   });
   // Viewers of one kind get the same bytes, so these are only made once however many are watching.
-  const kindOf = (user, staff, can) => { if (staff) return 'team'; if (!can.people) return 'own'; return user ? 'joined' : 'visitor'; };
+  const kindOf = (user, staff, can) => { if (staff) return 'team'; if (!can.people) return 'own'; return can.names ? 'joined' : 'visitor'; };
 
   // ---- live stream ----
   const MAX_BACKLOG = 2_000_000; // a phone that cannot keep up is cut off; it reconnects and loads everything again
@@ -310,7 +313,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // Somebody went out and has not been heard of for half an hour: an empty battery, or an accident. Told once for each silence.
   const SILENT = 30 * 60_000, missed = new Map();
   const silent = () => {
-    const rows = db.all('SELECT id, case_id, user_id, last_t FROM sessions WHERE ended IS NULL AND last_t<? AND last_t>?', now() - SILENT, now() - SILENT - 10 * 60_000);
+    const rows = db.all('SELECT id, case_id, user_id, COALESCE(last_t, started) AS last_t FROM sessions WHERE ended IS NULL AND COALESCE(last_t, started)<? AND COALESCE(last_t, started)>?', now() - SILENT, now() - SILENT - 10 * 60_000);
     for (const s of rows) {
       if (missed.get(s.id) === s.last_t) continue;
       missed.set(s.id, s.last_t);
@@ -372,6 +375,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   };
   const freeEmail = (email, me) => need(!db.get('SELECT 1 FROM users WHERE email=? AND id<>?', email, me), 'This e-mail address already has an account. Sign in.', 409);
   const meView = (u) => ({ id: u.id, num: u.num, email: u.email ?? null, verified: !!u.verified, name: u.name, anon: !!u.anon, avatar: u.avatar, phone: u.phone, admin: !!u.admin, terms: u.terms === TERMS });
+  // Links that sign somebody in, or let somebody in, must not outlive the password they were made with.
+  const dropLinks = (userId) => db.run("DELETE FROM links WHERE user_id=? AND kind IN ('device','operator')", userId);
   const stopSessions = (cid, userId = null) => db.run('UPDATE sessions SET ended=? WHERE case_id=? AND ended IS NULL AND (? IS NULL OR user_id=?)', now(), cid, userId, userId);
   // A picture can be used once, by the person who uploaded it. Otherwise somebody could attach another person's
   // picture to something of their own, and delete it together with that. `old`: what is there already.
@@ -546,6 +551,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const next = passwordOf(body.password);
     await confirmed(user, body.old);
     db.run('UPDATE users SET pass=? WHERE id=?', await hashPassword(next), user.id);
+    dropLinks(user.id);
     dropTokens(tokensOf(user.id, token));
   });
   on('POST', '/api/me/email', { user: true }, async ({ user, body }) => {
@@ -630,6 +636,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       need(db.run('DELETE FROM links WHERE code=?', l.code).changes, 'This link has expired or was already used. Ask for a new one.', 404);
       // Whoever opened it owns the address, and everybody else is signed out.
       db.run('UPDATE users SET pass=?, verified=MAX(verified, email IS ?) WHERE id=?', pass, l.email, l.user_id);
+      dropLinks(l.user_id);
       dropTokens(tokensOf(l.user_id));
       if (token) dropTokens([token]);
       giveToken(res, l.user_id, req);
@@ -684,7 +691,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // searches
   on('POST', '/api/cases', { user: true }, ({ user, body }) => {
     need(user.email || user.admin, 'Create an account first', 403);
-    const c = { id: id(), ...caseFields(body, user), listed: user.admin ? 1 : 0, demo: user.admin && body.demo ? 1 : 0, t: now() };
+    const key = idOf(user, body.once);
+    if (db.get('SELECT 1 FROM cases WHERE id=?', key)) return { id: key }; // sent again: two searches for one person would split the helpers
+    const c = { id: key, ...caseFields(body, user), listed: user.admin ? 1 : 0, demo: user.admin && body.demo ? 1 : 0, t: now() };
     if (!user.admin) limit(`case:${user.id}`, 3, 86400_000);
     db.tx(() => {
       db.insert('cases', c);
@@ -697,7 +706,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // What a stranger sees: the poster and the pictures made for sharing contain nothing else.
   on('GET', '/api/cases/:cid/public', {}, ({ c }) => {
     const can = canSee(c, null, null);
-    return { case: views.case(c.id, null, false, can), resources: views.resources(c.id, null, false) };
+    return { case: views.case(c.id, null, false, can), resources: views.resources(c.id, null, false, can) };
   });
   // Private conversations: the whole team on one side, one helper on the other.
   const talkView = ({ nr, with_id, user_id, case_id, team, ...m }, user) => ({ ...m, with: with_id, team: !!team, mine: user_id === user.id });
@@ -786,9 +795,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     changed(c.id, 'case');
   });
   on('POST', '/api/cases/:cid/settings', { caseAdmin: true }, ({ c, user, body }) => {
-    const s = {};
-    for (const k of LEVELS) { need([0, 1, 2, 3].includes(body[k]), 'Invalid value: {field}', 400, { field: k }); s[k] = body[k]; }
-    for (const k of FLAGS) { need(typeof body[k] === 'boolean', 'Invalid value: {field}', 400, { field: k }); s[k] = body[k]; }
+    // Only what was changed: another admin may have protected the place while this form was open.
+    const s = settingsOf(c, privacy), given = (k) => body[k] !== undefined;
+    for (const k of LEVELS.filter(given)) { need([0, 1, 2, 3].includes(body[k]), 'Invalid value: {field}', 400, { field: k }); s[k] = body[k]; }
+    for (const k of FLAGS.filter(given)) { need(typeof body[k] === 'boolean', 'Invalid value: {field}', 400, { field: k }); s[k] = body[k]; }
     db.run('UPDATE cases SET settings=? WHERE id=?', JSON.stringify(s), c.id);
     dropCard(c);
     log(c.id, user, 'changed who can see what');
@@ -821,7 +831,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
   // ---- backup, closing, deleting ----
   const gpx = (cid) => {
-    const x = (v) => String(v).replace(/[<>&"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
+    const x = (v) => String(v).replace(/[^\t\n\r -\uFFFD\u{10000}-\u{10FFFF}]/gu, '').replace(/[<>&"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
     const iso = (t) => new Date(t).toISOString();
     const pins = db.all('SELECT * FROM pins WHERE case_id=?', cid)
       .map((p) => `<wpt lat="${p.lat}" lon="${p.lng}"><time>${iso(p.t)}</time><name>${x(p.type)}</name><desc>${x(p.text)}</desc></wpt>`);
@@ -862,6 +872,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
 
   on('POST', '/api/cases/:cid/status', { caseAdmin: true }, async ({ c, user, body }) => {
     const status = oneOf(body.status, ['active', 'found', 'closed'], 'status');
+    // Closing settles every report and stops everyone, so nobody would look for whoever is in trouble.
+    need(status === 'active' || !db.get("SELECT 1 FROM pins WHERE case_id=? AND type='sos' AND status IN ('open','verified')", c.id), 'Somebody is still calling for help. Settle that first.', 409);
     const apply = () => {
       db.run('UPDATE cases SET status=?, closed_t=? WHERE id=?', status, status === 'active' ? null : now(), c.id);
       if (status !== 'active') {
@@ -1024,9 +1036,13 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     if (!isStaff(next)) db.run('DELETE FROM links WHERE case_id=? AND user_id=?', c.id, target.id); // their invitations go too
     if (next === 'blocked') {
       stopSessions(c.id, target.id);
-      db.run('UPDATE offers SET ready=0 WHERE case_id=? AND user_id=?', c.id, target.id);
-      changed(c.id, 'offers');
+      unavailable(c.id, target.id);
       dispatch.drop(c, target);
+      // What they took is free again, or everybody would think that somebody is on it.
+      for (const kind of ['areas', 'tasks']) if (db.run(`UPDATE ${kind} SET status='open', user_id=NULL WHERE case_id=? AND user_id=? AND status='taken'`, c.id, target.id).changes) changed(c.id, kind);
+      changed(c.id, 'offers');
+      // They know the link of the approved volunteers, and could come back with it under another name.
+      if (cur === 'trusted' && db.run("DELETE FROM links WHERE case_id=? AND kind='invite' AND role='trusted'", c.id).changes) log(c.id, user, 'withdrew an invitation: {detail}', 'trusted');
     }
     log(c.id, user, { admin: 'made admin', moderator: 'made moderator', family: 'marked as close relative', trusted: 'approved as volunteer', blocked: 'banned' }[next] ?? 'made regular volunteer', '', target.id);
     changed(c.id, 'team');
@@ -1072,13 +1088,17 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     return s;
   };
   on('POST', '/api/sessions/:sid/points', { user: true }, ({ p, user, body }) => {
-    const s = mySession(p.sid, user);
-    need(!s.ended, 'The search session has ended', 410);
+    const s = mySession(p.sid, user), c = getCase(s.case_id, user);
+    need(c.status === 'active', 'This search is closed', 410);
+    need(roleOf(user, c.id) !== 'blocked', 'You are banned from this search', 410);
     need(Array.isArray(body.points) && body.points.length <= 500 && Number.isFinite(body.now), 'Invalid data');
     for (const q of body.points) { position(q); need(Number.isFinite(q.t) && Number.isFinite(q.acc) && q.acc >= 0, 'Invalid data'); }
     const skew = now() - body.now; // the phone’s clock may be wrong
     const battery = Number.isInteger(body.battery) && body.battery >= 0 && body.battery <= 100 ? body.battery : null;
-    return { meters: record(s, body.points.map((q) => ({ ...q, client: q.t, t: Math.min(now(), Math.round(q.t + skew)) })), { battery, walker: user.id }), every: pace(rooms.get(s.case_id)) }; // sending more often than the others are told would be a waste
+    // What was walked before another device took over still counts: that phone may have been without signal for hours.
+    const points = body.points.map((q) => ({ ...q, client: q.t, t: Math.min(now(), Math.round(q.t + skew)) })).filter((q) => !s.ended || q.t <= s.ended);
+    need(!s.ended || points.length, 'You started searching on another device', 410);
+    return { meters: record(s, points, { battery, walker: user.id }), every: pace(rooms.get(s.case_id)) }; // sending more often than the others are told would be a waste
   });
   // Stores the points of a walk and marks the ground they cover. walker: passes of the same walker count once per half an hour.
   const record = (s, points, { battery = null, walker }) => {
@@ -1143,15 +1163,19 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const key = idOf(user, body.once);
     if (db.get('SELECT 1 FROM pins WHERE id=?', key)) return { id: key };
     limit(`pin:${user.id}`, 30, 3600_000);
-    const type = oneOf(body.type, PIN_TYPES, 'type'), pos = position(body);
+    const type = oneOf(body.type, PIN_TYPES, 'type'), pos = position(body), urgent = type === 'sos' || type === 'found';
+    // These are never refused for something that does not matter now: a phone with a wrong clock, too long a text.
+    if (urgent) Object.assign(body, { late: Math.min(MAX_LATE, Number(body.late) || 0), text: String(body.text ?? '').trim().slice(0, 1500) });
+    need(user.terms === TERMS || urgent, 'Accept the terms first', 428); // new terms must not hold up a call for help
     const pin = {
       id: key, case_id: c.id, user_id: user.id, type, text: text(body.text, 1500, 'description', ['sighting', 'clue', 'other'].includes(type)),
-      photo: photoOf(body.photo, user), ...pos, staff: type === 'found' ? (body.tell === true ? 1 : QUIET) : body.staff && type !== 'sos' ? 1 : 0, t: now() - lateness(body.late),
+      photo: urgent && !db.get('SELECT 1 FROM uploads WHERE photo=? AND user_id=?', String(body.photo), user.id) ? null : photoOf(body.photo, user), ...pos, staff: type === 'found' ? (body.tell === true ? 1 : QUIET) : body.staff && type !== 'sos' ? 1 : 0, t: now() - lateness(body.late),
     };
     if (staff && !pin.staff && !SAFETY.includes(type)) pin.status = 'verified'; // the team’s own reports need no check
+    pin.checked = pin.status === 'verified' ? 1 : 0;
     db.insert('pins', pin);
     changed(c.id, 'pins');
-    if (type === 'sos' || type === 'found') alertAbout(c.id, pin, (st) => st || pin.staff !== QUIET);
+    if (urgent) alertAbout(c.id, pin, (st) => st || pin.staff !== QUIET);
     aboutPin(c, pin, user);
     return { id: pin.id };
   });
@@ -1186,7 +1210,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   on('PATCH', '/api/cases/:cid/pins/:xid', { user: true }, ({ c, p, user, staff, body }) => {
     const pin = getPin(c, p.xid), status = oneOf(body.status, ['open', 'verified', 'rejected', 'done'], 'status');
     need(staff || (pin.user_id === user.id && pin.type === 'sos' && status === 'done'), 'You are not allowed to do this', 403);
-    db.run('UPDATE pins SET status=? WHERE id=?', status, pin.id);
+    // Settling a report must not publish what the team never confirmed, or ruled out.
+    const checked = status === 'verified' || (status === 'done' && (pin.status === 'verified' || (pin.status === 'done' && !!pin.checked)));
+    db.run('UPDATE pins SET status=?, checked=? WHERE id=?', status, checked ? 1 : 0, pin.id);
     if (staff) log(c.id, user, 'set a report to: {detail}', status);
     if (staff && status === 'verified' && pin.status === 'open' && !SAFETY.includes(pin.type) && pin.type !== 'found') {
       if (!pin.staff) notify.tell(c, { topic: 'reports', text: 'New confirmed report: {type}', params: { type: { tr: PIN_NAME[pin.type] } }, but: pin.user_id, tag: `pin-${pin.id}` });
@@ -1207,6 +1233,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const outline = (poly) => {
     need(Array.isArray(poly) && poly.length >= 3 && poly.length <= 100, 'At least 3 points are needed');
     const clean = poly.map((q) => { const o = position({ lat: q?.[0], lng: q?.[1] }); return [o.lat, o.lng]; });
+    need(!crosses(clean), 'The lines cross each other. Draw it again.');
     need(polygonKm2(clean) <= 10, 'The area is too large (max. 10 km²). Split it up so people can take parts of it.');
     return JSON.stringify(clean);
   };
@@ -1231,7 +1258,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       const row = db.get(`SELECT * FROM ${kind} WHERE id=? AND case_id=?`, p.xid, c.id);
       need(row, 'It is already gone', 404);
       const status = oneOf(body.status, ['open', 'taken', 'done'], 'status');
-      if (status === 'taken') need(row.status === 'open', 'Someone else took it in the meantime', 409);
+      if (status === 'taken') need(row.status === 'open' || (row.status === 'taken' && row.user_id === user.id), 'Someone else took it in the meantime', 409);
       else need(staff || row.user_id === user.id, 'Someone else has taken this', 403);
       const who = { open: null, taken: user.id, done: row.user_id ?? user.id }[status];
       db.run(`UPDATE ${kind} SET status=?, user_id=? WHERE id=?`, status, who, row.id);
@@ -1276,8 +1303,10 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     notify.tell(c, { topic: 'team', text: '{name} offers help.', params: { name: shown(user) }, but: user.id, tag: 'offers' });
     if (body.ready) dispatch.seekAll(c.id); else dispatch.drop(c, user);
   });
+  // "The team no longer sees where you are": the last place their phone told goes too.
+  const unavailable = (cid, userId) => db.run('UPDATE offers SET ready=0, at_t=NULL, lat=COALESCE(base_lat, lat), lng=COALESCE(base_lng, lng) WHERE case_id=? AND user_id=?', cid, userId).changes;
   on('POST', '/api/cases/:cid/available', { user: true, open: true }, ({ c, user, body }) => {
-    need(db.run('UPDATE offers SET ready=? WHERE case_id=? AND user_id=?', body.on ? 1 : 0, c.id, user.id).changes, 'It is already gone', 404);
+    need(body.on ? db.run('UPDATE offers SET ready=1 WHERE case_id=? AND user_id=?', c.id, user.id).changes : unavailable(c.id, user.id), 'It is already gone', 404);
     changed(c.id, 'offers');
     if (body.on) dispatch.seekAll(c.id); else dispatch.drop(c, user);
   });
@@ -1399,7 +1428,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const { user, token } = signedIn(req);
     if (req.method !== 'GET') limit(`w:${user?.id ?? ip}`, 600, 60_000);
     // A walk that is already going on is still saved; leaving and signing in are always possible.
-    if (req.method !== 'GET' && user && user.terms !== TERMS && !(req.method === 'DELETE' && url.pathname === '/api/me') && !/^\/api\/(sessions|links)\/|^\/api\/(me\/terms|login|logout|forgot|admin)$/.test(url.pathname)) need(false, 'Accept the terms first', 428);
+    if (req.method !== 'GET' && user && user.terms !== TERMS && !(req.method === 'DELETE' && url.pathname === '/api/me') && !/^\/api\/(sessions|links)\/|^\/api\/(me\/terms|login|logout|forgot|admin)$|\/pins$/.test(url.pathname)) need(false, 'Accept the terms first', 428);
     const stream = req.method === 'GET' && /^\/api\/cases\/([\w-]+)\/stream$/.exec(url.pathname);
     if (stream) {
       getCase(stream[1], user);
@@ -1415,17 +1444,19 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       const m = r.method === req.method && r.re.exec(url.pathname);
       if (!m) continue;
       const { opts } = r, p = m.groups ?? {}, ctx = { req, res, user, token, p, ip, body: {} };
-      need(!(opts.user || opts.staff || opts.caseAdmin) || user, 'Join first', 401);
-      if (p.cid) {
-        ctx.c = getCase(p.cid, user);
-        ctx.role = roleOf(user, p.cid);
+      const admit = () => {
+        need(!(opts.user || opts.staff || opts.caseAdmin) || ctx.user, 'Join first', 401);
+        if (!p.cid) return;
+        ctx.c = getCase(p.cid, ctx.user);
+        ctx.role = roleOf(ctx.user, p.cid);
         ctx.staff = isStaff(ctx.role);
-        ctx.can = canSee(ctx.c, user, ctx.role);
+        ctx.can = canSee(ctx.c, ctx.user, ctx.role);
         need(req.method === 'GET' || ctx.role !== 'blocked', 'You are banned from this search', 403);
         need(!opts.staff || ctx.staff, 'Moderator rights needed', 403);
         need(!opts.caseAdmin || ctx.role === 'admin', 'Admin rights needed', 403);
         need(!opts.open || ctx.c.status === 'active', 'This search is closed', 409);
-      }
+      };
+      admit();
       if (req.method !== 'GET') {
         const buf = await readBody(req, opts.raw ?? opts.max ?? 200_000);
         if (opts.raw) ctx.body = buf;
@@ -1433,6 +1464,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
           try { ctx.body = JSON.parse(buf); } catch { need(false, 'Invalid request'); }
           need(ctx.body && typeof ctx.body === 'object' && !Array.isArray(ctx.body), 'Invalid request');
         }
+        // The body may take minutes to arrive. Whoever lost their rights in the meantime must not use them any more.
+        Object.assign(ctx, signedIn(req));
+        admit();
       }
       const out = await r.fn(ctx);
       if (out === res) return; // it is sending a file
@@ -1475,10 +1509,19 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     createReadStream(full).on('error', () => res.destroy()).pipe(res);
   }
 
+  // Every address in a page is relative to its <base>, so only that has to be right.
+  async function sendPage(req, res, name) {
+    const file = path.join(PUBLIC, name), base = baseOf(siteOf(req, res));
+    if (base === '/') { await sendFile(req, res, file, 'no-cache'); return; }
+    res.setHeader('Content-Type', MIME['.html']);
+    res.setHeader('Cache-Control', 'no-cache');
+    await finish(req, res, Buffer.from(withBase(await readFile(file, 'utf8'), base)));
+  }
+
   const server = http.createServer(async (req, res) => {
-    // Only a local HTTPS proxy is trusted to tell who the visitor is.
+    // Only a local HTTPS proxy is trusted to tell who the visitor is. It writes the last entry; the visitor can make up the others.
     const local = /^(::1|::ffff:127\.|127\.)/.test(req.socket.remoteAddress ?? '');
-    const ip = (local && req.headers['x-forwarded-for']?.split(',')[0].trim()) || req.socket.remoteAddress;
+    const ip = (local && req.headers['x-forwarded-for']?.split(',').at(-1).trim()) || req.socket.remoteAddress;
     res.secure = !!req.socket.encrypted || (local && req.headers['x-forwarded-proto'] === 'https');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -1499,18 +1542,21 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         return;
       }
       const photo = /^\/photos\/([\w-]+\.(?:jpg|png|webp))$/.exec(url.pathname);
+      // Chat programs like to add a bracket or a full stop to the end of a link.
+      const link = /^\/(s|join)\/([\w-]+)[^\w-]/.exec(url.pathname);
+      if (link) { res.writeHead(302, { Location: `${siteOf(req, res)}/${link[1]}/${link[2]}` }).end(); return; }
       if (photo) await sendFile(req, res, path.join(photoDir, photo[1]), 'private, max-age=604800, immutable');
       else if (/^\/s\/[\w-]+$/.test(url.pathname) && db.get('SELECT 1 FROM cases WHERE id=? AND deleted_t IS NULL', url.pathname.slice(3))) {
         // Link previews (Facebook, Messenger, Viber…) are built from the tags in the page itself.
-        const c = getCase(url.pathname.slice(3)), origin = `${res.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`;
+        const c = getCase(url.pathname.slice(3));
         const can = canSee(c, null, null);
         res.setHeader('Content-Type', MIME['.html']);
         res.setHeader('Cache-Control', 'no-cache');
-        res.end(await sharePage(path.join(PUBLIC, 'index.html'), { ...caseView(c, can, false), card: can.details ? c.card : null }, origin, lang));
-      } else if (/^\/paper\/[\w-]+\/[\w-]+$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'paper.html'), 'no-cache');
-      else if (/^\/(terms|privacy)$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'legal.html'), 'no-cache');
-      else if (/^\/poster\/[\w-]+$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'poster.html'), 'no-cache');
-      else if (/^\/(phone|(s|join)\/[\w-]+)?$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'index.html'), 'no-cache');
+        res.end(await sharePage(path.join(PUBLIC, 'index.html'), { ...caseView(c, can, false), card: can.details ? c.card : null }, siteOf(req, res), lang));
+      } else if (/^\/paper\/[\w-]+\/[\w-]+$/.test(url.pathname)) await sendPage(req, res, 'paper.html');
+      else if (/^\/(terms|privacy)$/.test(url.pathname)) await sendPage(req, res, 'legal.html');
+      else if (/^\/poster\/[\w-]+$/.test(url.pathname)) await sendPage(req, res, 'poster.html');
+      else if (/^\/(phone|(s|join)\/[\w-]+)?$/.test(url.pathname)) await sendPage(req, res, 'index.html');
       else {
         const full = path.join(PUBLIC, decodeURIComponent(url.pathname));
         need(full.startsWith(PUBLIC + path.sep), 'Page not found', 404);

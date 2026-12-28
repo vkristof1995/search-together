@@ -1,12 +1,23 @@
 // Shared basics: state, server calls, safe HTML, formatting.
-import { KINDS, fold, mentions, wordsOf } from '/help.js';
+import { KINDS, fold, mentions, wordsOf } from '../help.js';
 import { lang, t } from './i18n.js';
-import { MODES } from '/geo.js';
+import { MODES } from '../geo.js';
 
+// Where the site lives, ending with a slash. It can be a path of its own, such as https://example.org/search/.
+export const ROOT = new URL('..', import.meta.url).href;
+export const route = () => `/${location.href.split(/[?#]/)[0].slice(ROOT.length)}`;
+
+// Who uses this phone is remembered: without signal the server can't say it, and what waits here is sent only for them.
+let me = null;
+try { me = JSON.parse(localStorage.getItem('search-me')); } catch {}
+// Another tab may have signed in or out: this one must not send things in the wrong name.
+addEventListener('storage', (e) => { if (e.key === 'search-me') try { me = JSON.parse(e.newValue); } catch {} });
 export const S = {
-  me: null, config: {}, solo: false, // solo: opened from the link of one search, so the others stay out of the way
+  get me() { return me; },
+  set me(v) { me = v; try { if (v) localStorage.setItem('search-me', JSON.stringify(v)); else localStorage.removeItem('search-me'); } catch {} },
+  config: {}, solo: false, // solo: opened from the link of one search, so the others stay out of the way
   overview: [], caseId: null, data: null, cells: new Map(), manual: new Set(), weather: null,
-  view: 'info', open: false, channel: 'all', full: false, online: true, query: '', crew: 'ground',
+  view: 'info', open: false, channel: 'all', full: false, online: true, stale: false, lost: false, heard: false, busy: () => false, query: '', crew: 'ground',
   layers: { heat: true, recent: false, people: true, pins: false, areas: false, rings: false, offers: false, ...JSON.parse(localStorage.getItem('layers') ?? '{}') },
 };
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -22,20 +33,23 @@ const esc = (v) => {
 export const html = (parts, ...vals) => new Safe(parts.reduce((a, p, i) => a + esc(vals[i - 1]) + p));
 // Plain text with **bold** parts.
 export const rich = (text) => html`${text.split('**').map((p, i) => (i % 2 ? html`<b>${p}</b>` : p))}`;
-export const icon = (name) => html`<svg class="i" aria-hidden="true"><use href="/icons.svg#${name}"/></svg>`;
+export const icon = (name) => html`<svg class="i" aria-hidden="true"><use href="icons.svg#${name}"/></svg>`;
 
 const translated = (params) => params && Object.fromEntries(Object.entries(params).map(([k, v]) => [k, t(String(v))]));
 // On a very weak signal a request can hang for minutes. After a while it counts as having no signal, and is tried again later.
-export async function api(method, url, body) {
+// The service worker answers with what it saved earlier when the signal is bad. Such an answer is in `old`; now: rather nothing than that.
+export const old = new WeakSet();
+export async function api(method, url, body, now) {
   const wait = method === 'GET' || !/photos|archives|status|tracks/.test(url) ? 20_000 : 120_000, ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), wait);
   let r, data;
   try {
-    r = await fetch(url, { method, signal: ctl.signal, body: body instanceof Blob ? body : body && JSON.stringify(body) });
+    r = await fetch(ROOT + url.slice(1), { method, signal: ctl.signal, ...(now && { cache: 'no-store' }), body: body instanceof Blob ? body : body && JSON.stringify(body) });
     data = await r.json().catch((e) => { if (r.ok) throw e; return {}; });
   } catch {
     throw Object.assign(new Error(t('Can’t reach the server')), { offline: true });
   } finally { clearTimeout(timer); }
   if (!r.ok) throw Object.assign(new Error(data.error ? t(data.error, translated(data.params)) : t('Error ({code})', { code: r.status })), { code: r.status });
+  if (r.headers.get('X-Saved')) old.add(data);
   return data;
 }
 
@@ -110,6 +124,6 @@ export const initials = (name) => (!name || /^Anonymous \d/.test(name) ? '' : na
 export const face = (p, cls = '') => {
   const pic = p.photo ?? p.avatar;
   let inner = initials(p.name) || icon('user-round');
-  if (pic) inner = html`<img src="/photos/${pic}" alt="" loading="lazy">`;
+  if (pic) inner = html`<img src="photos/${pic}" alt="" loading="lazy">`;
   return html`<span class="face ${cls}">${inner}</span>`;
 };

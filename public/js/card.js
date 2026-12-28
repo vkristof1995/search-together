@@ -23,7 +23,7 @@ export async function drawCard(c, wide) {
   g.textBaseline = 'top';
   g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
 
-  const photo = c.photo && await loadImage(`/photos/${c.photo}`).catch(() => null);
+  const photo = c.photo && await loadImage(`photos/${c.photo}`).catch(() => null);
   const box = wide ? [0, 0, photo ? 470 : 0, H - bar] : [0, 0, W, photo ? 540 : 0];
   if (photo) {
     const k = Math.max(box[2] / photo.width, box[3] / photo.height), w = box[2] / k, h = box[3] / k;

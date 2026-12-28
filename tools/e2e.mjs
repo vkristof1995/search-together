@@ -1,15 +1,19 @@
 // Browser test: starts a throwaway server with sample data, plays through the real flows on a phone
-// and on a desktop, and saves screenshots to shots/<lang>/. Usage: npm run e2e [-- --lang en]
+// and on a desktop, and saves screenshots to shots/<lang>/. Usage: npm run e2e [-- --lang en --browser webkit]
+// Browsers other than Chrome: npx playwright-core install webkit firefox
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { chromium, devices } from 'playwright-core';
+import * as playwright from 'playwright-core';
 import { createApp } from '../server/app.mjs';
 import { liveWalkers, seed, walk } from './demo.mjs';
 
-const lang = process.argv.includes('--lang') ? process.argv[process.argv.indexOf('--lang') + 1] : 'hu';
-const shots = path.join(import.meta.dirname, '../shots', lang);
+const { devices } = playwright;
+const opt = (name, or) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : or);
+const lang = opt('lang', 'hu'), kind = opt('browser', 'chrome');
+const shots = path.join(import.meta.dirname, '../shots', kind === 'chrome' ? lang : `${lang}-${kind}`);
 mkdirSync(shots, { recursive: true });
 const dataDir = mkdtempSync(path.join(os.tmpdir(), 'search-together-'));
 const mails = [];
@@ -19,15 +23,16 @@ const base = `http://127.0.0.1:${app.server.address().port}`; // loopback counts
 const { admin, people, ids, home } = await seed(base, 'e2e', lang);
 const live = await liveWalkers(people, ids[0], home);
 
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await (kind === 'chrome' ? playwright.chromium.launch({ channel: 'chrome' }) : playwright[kind].launch());
 const errors = [];
 async function open(opts, url, cookie) {
+  if (kind === 'firefox') opts = { ...opts, isMobile: undefined }; // it can't imitate one, and then clicks beside everything
   const ctx = await browser.newContext({ locale: lang, permissions: ['geolocation'], geolocation: { latitude: home.lat, longitude: home.lng, accuracy: 6 }, ...opts });
   if (cookie) await ctx.addCookies([{ name: 'st', value: cookie.split('=')[1], url: base }]);
   const page = await ctx.newPage();
   page.setDefaultTimeout(10_000);
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_FAILED|Failed to load resource|Failed to fetch|AJAXError/.test(m.text())) errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_FAILED|Failed to load resource|Failed to fetch|AJAXError|Fetch API cannot load|respondWith received an error: TypeError: Load failed|NetworkError|Cross-Origin Request Blocked|can’t establish a connection/.test(m.text())) errors.push(m.text()); });
   await page.goto(base + url);
   return page;
 }
@@ -58,7 +63,7 @@ try {
   await step('the sheet can be dragged down to see the map', async () => {
     const g = await phone.locator('#grip').boundingBox();
     await phone.mouse.move(g.x + g.width / 2, g.y + 8); await phone.mouse.down();
-    await phone.mouse.move(g.x + g.width / 2, g.y + 200, { steps: 5 }); await phone.mouse.move(g.x + g.width / 2, g.y + 420, { steps: 5 }); await phone.mouse.up();
+    await phone.mouse.move(g.x + g.width / 2, g.y + 200, { steps: 5 }); await phone.mouse.move(g.x + g.width / 2, Math.min(g.y + 420, phone.viewportSize().height - 20), { steps: 5 }); await phone.mouse.up();
     await phone.waitForTimeout(600);
     assert.ok((await phone.locator('#side').boundingBox()).height < 260);
   });
@@ -82,6 +87,28 @@ try {
     assert.ok(mine && /\d{4}$/.test(mine.name), 'the team sees the anonymous group');
     assert.ok(await phone.locator('.mk .person.live').count() >= 5);
     await shot(phone, 'phone-5-searching');
+  });
+  await step('a call for help without signal: says that nobody knows yet, until it has arrived', async () => {
+    const bar = phone.locator('#alert.sos a[href="tel:112"]'), calls = async () => (await state()).pins.filter((p) => p.type === 'sos' && p.text === 'e2e').length;
+    await phone.evaluate(() => navigator.serviceWorker.ready);
+    await phone.reload(); // lets the service worker store the search
+    await act(phone, 'sos').waitFor();
+    await phone.waitForTimeout(1000);
+    await phone.context().setOffline(true);
+    await act(phone, 'sos').click();
+    await phone.locator('dialog [name=text]').fill('e2e');
+    await press(phone);
+    await bar.waitFor();
+    await phone.waitForTimeout(4000);
+    assert.ok(await bar.isVisible(), 'it does not go away by itself');
+    await shot(phone, 'phone-6b-not-sent');
+    await phone.reload(); // the page is loaded again without signal: it still knows whose call it is
+    await bar.waitFor();
+    await phone.context().setOffline(false);
+    await bar.waitFor({ state: 'hidden' });
+    assert.equal(await calls(), 1);
+    const { id } = (await state()).pins.find((p) => p.text === 'e2e');
+    await admin.call('DELETE', `${caseUrl}/pins/${id}`);
   });
   await step('no signal: keeps recording, survives reload, syncs later with original times', async () => {
     const before = (await state()).pins.length;
@@ -438,6 +465,37 @@ try {
     await act(shared, 'home').click();
     await shared.locator('#view [data-act="open-case"]').first().waitFor();
     await shared.context().close();
+  });
+  await step('the whole site under a path of its own, also without signal', async () => {
+    const proxy = http.createServer((q, a) => { // like a real one: takes the path off, and knows nothing outside it
+      if (!q.url.startsWith('/find/')) { a.writeHead(404).end(); return; }
+      const up = http.request({ port: inner.server.address().port, method: q.method, path: q.url.slice(5), headers: q.headers }, (r) => { a.writeHead(r.statusCode, r.headers); r.pipe(a); });
+      up.on('error', () => a.destroy()); q.pipe(up);
+    });
+    await new Promise((ok) => proxy.listen(0, '127.0.0.1', ok));
+    const site = `http://127.0.0.1:${proxy.address().port}/find`, dir = mkdtempSync(path.join(os.tmpdir(), 'search-together-')), inner = await createApp({ dataDir: dir, adminKey: 'e2e', lang, httpsUrl: site });
+    await new Promise((ok) => inner.server.listen(0, '127.0.0.1', ok));
+    const { admin: boss, ids: [first] } = await seed(`http://127.0.0.1:${inner.server.address().port}`, 'e2e', lang);
+    const ctx = await browser.newContext({ locale: lang }), page = await ctx.newPage(), missing = [];
+    page.on('response', (r) => { if (r.status() === 404) missing.push(r.url()); });
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${site}/`);
+    await page.locator(`#view [data-act="open-case"][data-id="${first}"] img`).click();
+    await page.waitForURL(`${site}/s/${first}`);
+    await page.locator('#view .photo img').waitFor();
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload(); // lets the service worker store the search
+    await page.locator('#view .photo img').waitFor();
+    await ctx.setOffline(true); await page.reload();
+    await page.locator('#head h1', { hasText: /./ }).waitFor();
+    await ctx.setOffline(false);
+    const { code } = await boss.call('POST', '/api/operators');
+    await page.goto(`${site}/join/${code}`);
+    await page.locator('dialog[open] form button.btn.big').waitFor();
+    await page.goto(`${site}/poster/${first}`);
+    await page.locator('.mid img').waitFor();
+    assert.deepEqual(missing, [], 'nothing is asked for outside the path');
+    await ctx.close(); proxy.closeAllConnections(); proxy.close(); await inner.close(); rmSync(dir, { recursive: true, force: true });
   });
   await step('no sideways scrolling, even with large text on a small phone', async () => {
     const small = await open({ ...devices['iPhone SE'], viewport: { width: 320, height: 568 } }, `/s/${ids[0]}`, people[0].cookie);

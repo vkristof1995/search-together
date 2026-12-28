@@ -32,6 +32,8 @@ import kotlinx.serialization.json.JsonElement
 @Serializable data class Pin(
     val id: String, val type: String, val status: String, val t: Double, val lat: Double? = null, val lng: Double? = null, val text: String? = null, val photo: String? = null,
     val author: String? = null, val mine: Boolean = false, val hidden: Boolean = false, val staff: Boolean = false, val quiet: Boolean = false,
+    /** Of the sender, for the organisers. */
+    val phone: String? = null,
 )
 @Serializable data class Resource(val id: String, val kind: String, val title: String, val value: String, val staff: Boolean = false)
 /** An area or a task: something one can take, finish or give back. */

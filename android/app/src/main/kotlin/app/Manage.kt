@@ -36,27 +36,35 @@ import org.maplibre.android.geometry.LatLng
 @Serializable private data class New(val id: String)
 
 /** Starts a new search (`old` is null) or changes the details of one. */
-@Composable fun CaseForm(old: Case?, close: () -> Unit) {
+@Composable fun CaseForm(now: Case?, close: () -> Unit) {
+    // As it was when the form was opened: somebody else may change it in the meantime.
+    val first = rememberSaveable { if (now == null) "" else json.encodeToString(now) }; val old: Case? = remember { if (first.isEmpty()) null else json.decodeFromString<Case>(first) }
     val model = LocalModel.current; val context = LocalContext.current
     var name by rememberSaveable { mutableStateOf(old?.name.orEmpty()) }; var age by rememberSaveable { mutableStateOf(old?.age?.toString().orEmpty()) }
     var seen by rememberSaveable { mutableLongStateOf(old?.seen_at?.toLong() ?: System.currentTimeMillis()) }; var place by rememberSaveable { mutableStateOf(old?.seen_place.orEmpty()) }
     var clothing by rememberSaveable { mutableStateOf(old?.clothing.orEmpty()) }; var text by rememberSaveable { mutableStateOf(old?.description.orEmpty()) }
     var health by rememberSaveable { mutableStateOf(old?.health.orEmpty()) }; var police by rememberSaveable { mutableStateOf(old?.police_ref.orEmpty()) }
-    var photo by rememberSaveable { mutableStateOf<ByteArray?>(null) }; var allowed by rememberSaveable { mutableStateOf(false) }
+    var photo by rememberPhoto(); var allowed by rememberSaveable { mutableStateOf(false) }
     val start = remember {
         val here = if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) null
             else context.getSystemService(LocationManager::class.java).run { getProviders(true).firstNotNullOfOrNull { getLastKnownLocation(it) } }
         if (old != null) LatLng(old.seen_lat, old.seen_lng) else here?.let { LatLng(it.latitude, it.longitude) } ?: LatLng(47.4979, 19.0402)
     }
-    var at by remember { mutableStateOf(start) }
+    var at by rememberSaveable { mutableStateOf(start) }; val once = rememberSaveable { onceKey() } // sent again after a lost answer, it is still one search
     FormPage(t(if (old == null) "Someone is missing" else "Edit details"), t(if (old == null) "Start the search" else "Save"), close, name.isNotBlank() && (old != null || allowed), {
         model.attempt {
             val picture = photo?.let { model.upload(it) }
-            val body: JsonObjectBuilder.() -> Unit = {
+            val all = buildJsonObject {
                 put("name", name.trim()); put("age", age.trim().toIntOrNull()); put("seen_at", seen); put("seen_lat", at.latitude); put("seen_lng", at.longitude); put("seen_place", place)
                 put("clothing", clothing); put("description", text); put("health", health); put("police_ref", police); if (picture != null) put("photo", picture)
             }
-            if (old != null) model.server.post("/api/cases/${old.id}", "PATCH", body)
+            // Only what was changed here, so that two people can edit at the same time.
+            val same = if (old == null) emptySet() else buildSet {
+                if (name.trim() == old.name) add("name"); if (age.trim().toIntOrNull() == old.age) add("age"); if (seen == old.seen_at.toLong()) add("seen_at"); if (Geo.distance(at.latitude, at.longitude, old.seen_lat, old.seen_lng) < 1) { add("seen_lat"); add("seen_lng") }
+                if (place == old.seen_place.orEmpty()) add("seen_place"); if (clothing == old.clothing.orEmpty()) add("clothing"); if (text == old.description.orEmpty()) add("description"); if (health == old.health.orEmpty()) add("health"); if (police == old.police_ref.orEmpty()) add("police_ref")
+            }
+            val body: JsonObjectBuilder.() -> Unit = { for ((k, v) in all) if (k !in same) put(k, v); if (old == null) put("once", once) }
+            if (old != null) { if (all.keys != same) model.server.post("/api/cases/${old.id}", "PATCH", body) }
             else { val new = decode<New>(model.server.post("/api/cases", body = body)); model.refresh(); model.open(new.id) }
         }
     }) {
@@ -66,7 +74,7 @@ import org.maplibre.android.geometry.LatLng
         Field(age, { age = it }, t("Age"), KeyboardType.Number)
         WhenField(t("Last seen"), seen) { seen = it }
         Field(place, { place = it }, t("Town, street, landmark"))
-        Place(null, start) { at = it }
+        Place(null, at) { at = it }
         Field(clothing, { clothing = it }, t("Clothing"), lines = 2)
         Field(text, { text = it }, t("Height, hair, distinguishing marks, where they may be heading"), lines = 3)
         Field(police, { police = it }, t("Police case number"))
@@ -76,23 +84,27 @@ import org.maplibre.android.geometry.LatLng
 }
 
 @Composable fun Privacy(now: Settings?, close: () -> Unit) {
-    val model = LocalModel.current; var s by remember { mutableStateOf(now ?: Settings.balanced) }
+    val model = LocalModel.current; val first = remember { now }; var s by remember { mutableStateOf(now ?: Settings.balanced) }
+    var picked by remember { mutableStateOf(false) } // one of the three as a whole
     FormPage(t("Who sees what"), t("Save"), close, submit = {
-        model.act("POST", "settings") { put("place", s.place); put("health", s.health); put("people", s.people); put("ground", s.ground); put("reports", s.reports); put("chat", s.chat); put("review", s.review); put("hide_closed", s.hide_closed) }
+        // Only what was changed: another admin may have protected the place while this was open.
+        val all = json.encodeToJsonElement(s).jsonObject; val old = first?.let { json.encodeToJsonElement(it).jsonObject }.orEmpty()
+        val changes = all.filter { (k, v) -> picked || old[k] != v }
+        changes.isEmpty() || model.act("POST", "settings") { for ((k, v) in changes) put(k, v) }
     }) {
         for ((name, hint, preset) in listOf(Triple("Open", "For a well-known, simple search", Settings.open), Triple("Balanced", "Health and unchecked reports stay with the team", Settings.balanced), Triple("Protected", "If someone may want to harm them: strangers see neither the place nor the map", Settings.protected)))
-            Row(Modifier.fillMaxWidth().selectable(s == preset, role = Role.RadioButton) { s = preset }, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) { RadioButton(s == preset, null); Column { Text(t(name), style = MaterialTheme.typography.titleMedium); Hint(t(hint)) } }
+            Row(Modifier.fillMaxWidth().selectable(s == preset, role = Role.RadioButton) { s = preset; picked = true }, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) { RadioButton(s == preset, null); Column { Text(t(name), style = MaterialTheme.typography.titleMedium); Hint(t(hint)) } }
         Hint(t("Anyone can join, even anonymously. If someone dangerous may be watching, choose “approved volunteers”."))
         HorizontalDivider()
         Text(t("Fine-tune"), style = MaterialTheme.typography.titleMedium)
-        Level("Exact place last seen", s.place) { s = s.copy(place = it) }
-        Level("Health", s.health) { s = s.copy(health = it) }
-        Level("Where searchers are", s.people) { s = s.copy(people = it) }
-        Level("Searched ground, tasks", s.ground) { s = s.copy(ground = it) }
-        Level("Reports", s.reports) { s = s.copy(reports = it) }
-        Level("Chat", s.chat, 1) { s = s.copy(chat = it) }
-        Toggle(t("The team checks reports first"), s.review, t("Volunteers see a sighting only after it is confirmed.")) { s = s.copy(review = it) }
-        Toggle(t("Hide everything once closed"), s.hide_closed, t("Name, photo and map disappear for everyone but the team.")) { s = s.copy(hide_closed = it) }
+        Level("Exact place last seen", s.place) { s = s.copy(place = it); picked = false }
+        Level("Health", s.health) { s = s.copy(health = it); picked = false }
+        Level("Where searchers are", s.people) { s = s.copy(people = it); picked = false }
+        Level("Searched ground, tasks", s.ground) { s = s.copy(ground = it); picked = false }
+        Level("Reports", s.reports) { s = s.copy(reports = it); picked = false }
+        Level("Chat", s.chat, 1) { s = s.copy(chat = it); picked = false }
+        Toggle(t("The team checks reports first"), s.review, t("Volunteers see a sighting only after it is confirmed.")) { s = s.copy(review = it); picked = false }
+        Toggle(t("Hide everything once closed"), s.hide_closed, t("Name, photo and map disappear for everyone but the team.")) { s = s.copy(hide_closed = it); picked = false }
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
@@ -162,6 +174,8 @@ fun JsonObjectBuilder.outline(corners: List<LatLng>) { putJsonArray("polygon") {
     Page(t("Close the search"), close) { padding ->
         Form(padding) {
             Text(t("GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains."))
+            val out = model.live?.searchers.orEmpty().sumOf { it.people }
+            if (out > 0) Text(t("Still out there: {n}. Tell them first that it is over.", "n" to out), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium)
             Toggle(t("Save everything first"), backup, t("Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.")) { backup = it }
             Big(t("Found"), !busy) { end("found") }
             OutlinedButton({ end("closed") }, Modifier.fillMaxWidth().heightIn(min = 56.dp), !busy) { Text(t("Close without a reason"), style = MaterialTheme.typography.titleMedium) }

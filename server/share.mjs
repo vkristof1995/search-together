@@ -4,7 +4,11 @@ import { translator } from './text.mjs';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export async function sharePage(file, c, origin, lang) {
+export const baseOf = (site) => `${new URL(site).pathname.replace(/\/+$/, '')}/`;
+export const withBase = (page, base) => page.replace('<base href="/">', () => `<base href="${esc(base)}">`);
+
+// site: the address the visitor used, without a slash at the end
+export async function sharePage(file, c, site, lang) {
   const t = translator(lang);
   const active = c.status === 'active', who = c.age === null ? c.name : `${c.name}, ${c.age}`;
   const title = active ? t('Missing: {name}', { name: who }) : t('This search is closed.');
@@ -12,10 +16,10 @@ export async function sharePage(file, c, origin, lang) {
   const text = active ? [[seen, c.seen_place].filter(Boolean).join(', '), c.clothing, t('Seen them? Call 112. Open the link to help with the search.')].filter(Boolean).join(' · ') : t('Thank you to everyone who helped.');
   const image = active && (c.card ?? c.photo);
   const tags = {
-    'og:type': 'website', 'og:site_name': t('Search Together'), 'og:title': title, 'og:description': text, 'og:url': `${origin}/s/${c.id}`,
-    ...(image && { 'og:image': `${origin}/photos/${image}`, 'og:image:alt': title }), ...(c.card && image && { 'og:image:width': 1200, 'og:image:height': 630 }),
+    'og:type': 'website', 'og:site_name': t('Search Together'), 'og:title': title, 'og:description': text, 'og:url': `${site}/s/${c.id}`,
+    ...(image && { 'og:image': `${site}/photos/${image}`, 'og:image:alt': title }), ...(c.card && image && { 'og:image:width': 1200, 'og:image:height': 630 }),
   };
   const head = Object.entries(tags).map(([k, v]) => `<meta property="${k}" content="${esc(v)}">`).join('\n')
     + `\n<meta name="twitter:card" content="${c.card ? 'summary_large_image' : 'summary'}">${c.listed && active ? '' : '\n<meta name="robots" content="noindex">'}\n`;
-  return (await readFile(file, 'utf8')).replace(/<title>.*?<\/title>/, () => `<title>${esc(title)}</title>`).replace(/content="Find missing people[^"]*"/, () => `content="${esc(text)}"`).replace('</head>', () => `${head}</head>`);
+  return withBase(await readFile(file, 'utf8'), baseOf(site)).replace(/<title>.*?<\/title>/, () => `<title>${esc(title)}</title>`).replace(/content="Find missing people[^"]*"/, () => `content="${esc(text)}"`).replace('</head>', () => `${head}</head>`);
 }

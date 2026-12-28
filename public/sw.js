@@ -1,25 +1,29 @@
 // The page must open without signal: the network always comes first, the saved copy is only a fallback.
-const SHELL = 'shell-1', DATA = 'data-1', TILES = 'tiles-1', MAX_TILES = 1500;
-const FILES = ['/', '/app.css', '/colors.css', '/geo.js', '/help.js', '/icons.svg', '/icon.svg', '/manifest.webmanifest',
-  ...['i18n', 'hu', 'colors', 'core', 'style', 'card', 'map', 'track', 'outbox', 'duty', 'inbox', 'views', 'dialogs', 'main'].map((f) => `/js/${f}.js`),
-  '/vendor/maplibre/maplibre-gl.mjs', '/vendor/maplibre/maplibre-gl-shared.mjs', '/vendor/maplibre/maplibre-gl-worker.mjs', '/vendor/maplibre/maplibre-gl.css', '/vendor/qrcode.js',
-  '/vendor/fonts/inter-latin-wght-normal.woff2', '/vendor/fonts/inter-latin-ext-wght-normal.woff2'];
+// Where the site lives, ending with a slash. Everything here is relative to it.
+const ROOT = self.registration.scope, HOME = new URL(ROOT).pathname;
+// Other sites may share the address, each with saved files of its own.
+const OURS = `search-together ${HOME} `, SHELL = `${OURS}shell-1`, DATA = `${OURS}data-1`, TILES = `${OURS}tiles-1`, MAX_TILES = 1500;
+const BEFORE = ['shell-1', 'data-1', 'tiles-1']; // the names until December 2026
+const FILES = ['', 'app.css', 'colors.css', 'geo.js', 'help.js', 'icons.svg', 'icon.svg', 'manifest.webmanifest',
+  ...['i18n', 'hu', 'colors', 'core', 'style', 'card', 'map', 'track', 'outbox', 'duty', 'inbox', 'views', 'dialogs', 'main'].map((f) => `js/${f}.js`),
+  'vendor/maplibre/maplibre-gl.mjs', 'vendor/maplibre/maplibre-gl-shared.mjs', 'vendor/maplibre/maplibre-gl-worker.mjs', 'vendor/maplibre/maplibre-gl.css', 'vendor/qrcode.js',
+  'vendor/fonts/inter-latin-wght-normal.woff2', 'vendor/fonts/inter-latin-ext-wght-normal.woff2'].map((f) => ROOT + f);
 const TILE = /^https:\/\/(tiles\.openfreemap\.org\/.+\.(pbf|png)|server\.arcgisonline\.com\/)/;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => ![SHELL, DATA, TILES].includes(k)).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => (k.startsWith(OURS) || BEFORE.includes(k)) && ![SHELL, DATA, TILES].includes(k)).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 // Only the first answer has a time limit: a slow download that has started may finish. After one timeout the saved copy
 // of the page itself comes first for a while, otherwise every single file would wait on a bad signal.
 let slowUntil = 0;
-async function fresh(req, name, key = req, wait = 6000) {
+async function fresh(req, name, key = req) {
   const cache = await caches.open(name), ctl = new AbortController();
   if (name === SHELL && Date.now() < slowUntil) { const hit = await cache.match(key); if (hit) return hit; }
-  const timer = setTimeout(() => { slowUntil = Date.now() + 30_000; ctl.abort(); }, wait);
+  const now = req.cache === 'no-store', timer = now ? 0 : setTimeout(() => { slowUntil = Date.now() + 30_000; ctl.abort(); }, 6000);
   try {
     const r = await fetch(req, { signal: ctl.signal });
     clearTimeout(timer);
@@ -27,9 +31,12 @@ async function fresh(req, name, key = req, wait = 6000) {
     return r;
   } catch (err) {
     clearTimeout(timer);
-    const hit = await cache.match(key);
-    if (hit) return hit;
-    throw err;
+    const hit = !now && await cache.match(key);
+    if (!hit) throw err;
+    if (name !== DATA) return hit;
+    const headers = new Headers(hit.headers);
+    headers.set('X-Saved', '1'); // the page must not take it for the present state
+    return new Response(hit.body, { status: hit.status, headers });
   }
 }
 // A picture never changes under the same name.
@@ -56,13 +63,13 @@ async function tile(req) {
 // Notifications. Something newer about the same thing takes the place of the older one, and makes a sound again.
 self.addEventListener('push', (e) => {
   const m = e.data?.json() ?? {};
-  e.waitUntil(self.registration.showNotification(m.title ?? '', { body: m.body, tag: m.tag, renotify: !!m.tag, icon: '/icon-180.png', badge: '/icon-180.png', data: { url: m.url ?? '/', answer: m.order && `/api/cases/${m.case}/orders/${m.order}` },
+  e.waitUntil(self.registration.showNotification(m.title ?? '', { body: m.body, tag: m.tag, renotify: !!m.tag, icon: `${ROOT}icon-180.png`, badge: `${ROOT}icon-180.png`, data: { url: m.url ?? '/', answer: m.order && `${ROOT}api/cases/${m.case}/orders/${m.order}` },
     ...(m.order ? { actions: m.choices.map((x) => ({ action: x.status, title: x.label })), requireInteraction: true } : {}), ...(m.urgent ? { vibrate: [300, 100, 300, 100, 300] } : {}) }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = new URL(e.notification.data.url, location.origin);
-  if (url.origin !== location.origin) return;
+  const url = new URL(e.notification.data.url.replace(/^\/+/, ''), ROOT);
+  if (!url.href.startsWith(ROOT)) return;
   // Answered on the notification itself. If that fails, the page opens and shows how things are.
   // 409: somebody else is going already, and the next notification asks whether to go too.
   if (e.action) {
@@ -84,8 +91,9 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   if (TILE.test(req.url)) { e.respondWith(tile(req)); return; }
   if (req.url === 'https://tiles.openfreemap.org/planet') { e.respondWith(fresh(req, DATA)); return; }
-  if (url.origin !== location.origin || url.pathname.endsWith('/stream') || url.pathname.endsWith('/gpx')) return;
-  if (req.mode === 'navigate') { if (!/^\/(poster|paper|phone|terms|privacy)/.test(url.pathname)) e.respondWith(fresh(req, SHELL, '/')); return; }
-  if (url.pathname.startsWith('/api/')) { if (/^\/api\/(me|config|overview|cases\/[\w-]+(\/(cells|searchers|weather))?)$/.test(url.pathname)) e.respondWith(fresh(req, DATA)); return; }
-  e.respondWith(url.pathname.startsWith('/photos/') ? photo(req) : fresh(req, SHELL));
+  if (!req.url.startsWith(ROOT) || url.pathname.endsWith('/stream') || url.pathname.endsWith('/gpx')) return;
+  const path = url.pathname.slice(HOME.length - 1);
+  if (req.mode === 'navigate') { if (!/^\/(poster|paper|phone|terms|privacy)/.test(path)) e.respondWith(fresh(req, SHELL, ROOT)); return; }
+  if (path.startsWith('/api/')) { if (/^\/api\/(me|config|overview|cases\/[\w-]+(\/(cells|searchers|weather))?)$/.test(path)) e.respondWith(fresh(req, DATA)); return; }
+  e.respondWith(path.startsWith('/photos/') ? photo(req) : fresh(req, SHELL));
 });

@@ -1,6 +1,6 @@
 // Terms of use and privacy notice. When the meaning changes, change TERMS in server/app.mjs too: everybody is asked again.
 // A block is [heading, paragraph or list, ...]. The summary at the top is what people really read.
-import { $, api, html, rich } from './core.js';
+import { $, api, html, rich, route } from './core.js';
 import { lang, setLang, t } from './i18n.js';
 
 const EN = {
@@ -72,9 +72,9 @@ const HU = {
   missing: '**Tesztoldal.** Az üzemeltető még nem adta meg a nevét és a címét, ezért ne adj meg itt valódi személyes adatot.',
 };
 
-const page = location.pathname.slice(1), L = lang === 'hu' ? HU : EN, d = L[page], { operator: o = {}, terms = '' } = await api('GET', '/api/config').catch(() => ({}));
+const page = route().slice(1), L = lang === 'hu' ? HU : EN, d = L[page], { operator: o = {}, terms = '' } = await api('GET', '/api/config').catch(() => ({}));
 const block = (x) => (Array.isArray(x) ? html`<ul>${x.map((l) => html`<li>${rich(l)}</li>`)}</ul>` : typeof x === 'string' ? html`<p>${rich(x)}</p>` : html`<p>${x}</p>`);
-const tab = (id) => html`<a href="/${id}" ${id === page ? html`aria-current="page"` : ''}>${L[id].title}</a>`;
+const tab = (id) => html`<a href="${id}" ${id === page ? html`aria-current="page"` : ''}>${L[id].title}</a>`;
 $('#p').innerHTML = html`<nav>${tab('terms')}${tab('privacy')}<button id="lang">${lang === 'hu' ? 'English' : 'Magyar'}</button></nav>
   <h1>${d.title}</h1><p class="mut">${t('Search Together')} · ${L.who[3].replace('{date}', new Date(terms || Date.now()).toLocaleDateString(lang, { dateStyle: 'long' }))}</p>
   ${o.name && o.email ? '' : html`<p class="box">${rich(L.missing)}</p>`}

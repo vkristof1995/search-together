@@ -3,8 +3,11 @@ package core
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
@@ -13,6 +16,8 @@ import kotlinx.serialization.json.*
     val sid: String? = null, val done: Boolean = false,
     /** How many bytes of the points file the server has already received. */
     val sent: Long = 0,
+    /** Whose walk it is. */
+    val user: String? = null,
 )
 
 /** Written whole or not at all, so an empty battery cannot leave half a file. */
@@ -27,7 +32,7 @@ fun File.replace(data: ByteArray) {
  * killed app nor an empty battery loses more than the last line. Each walk has a small `.json` and a `.points` file.
  */
 class WalkStore(private val dir: File, private val now: () -> Long = System::currentTimeMillis) {
-    sealed interface Outcome { data object Idle : Outcome; data object Later : Outcome; data class Rejected(val why: String) : Outcome }
+    sealed interface Outcome { data object Idle : Outcome; data object Later : Outcome; data object SignedOut : Outcome; data class Rejected(val why: String) : Outcome }
 
     private val walks: MutableList<Walk>
     private var out: FileOutputStream? = null
@@ -46,13 +51,14 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
         val i = walks.indexOfFirst { it.once == once }
         if (i >= 0) { walks[i] = change(walks[i]); save(walks[i]) }
     }
-    @Synchronized private fun first() = walks.firstOrNull()
+    /** A walk of somebody else who used this phone waits until they are back. */
+    @Synchronized private fun first(user: String?) = walks.firstOrNull { it.user == null || it.user == user }
 
     val current: Walk? @Synchronized get() = walks.lastOrNull { !it.done }
 
-    @Synchronized fun start(caseId: String, mode: Mode, people: Int): Walk {
+    @Synchronized fun start(caseId: String, mode: Mode, people: Int, user: String? = null): Walk {
         finish()
-        val w = Walk(onceKey(), caseId, mode, people, now())
+        val w = Walk(onceKey(), caseId, mode, people, now(), user = user)
         file(w, "points").writeBytes(ByteArray(0))
         save(w)
         walks += w
@@ -79,7 +85,12 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
     fun points(w: Walk) = read(w, 0, Int.MAX_VALUE).first
 
     /** Number of points the server does not have yet. */
-    fun waiting(): Int { val all = synchronized(this) { walks.toList() }; return all.sumOf { read(it, it.sent, Int.MAX_VALUE).first.size } }
+    fun waiting(user: String? = null): Int { val all = synchronized(this) { walks.filter { it.user == null || it.user == user } }; return all.sumOf { read(it, it.sent, Int.MAX_VALUE).first.size } }
+
+    /** Whether a walk of somebody else is still here. */
+    @Synchronized fun left(user: String?) = walks.any { it.user != null && it.user != user }
+    /** Deletes what somebody left here who can't, or won't, sign in again. */
+    @Synchronized fun forget(user: String?) { for (w in walks.filter { it.user != null && it.user != user }) remove(w.once) }
 
     private fun read(w: Walk, from: Long, max: Int): Pair<List<Fix>, Long> {
         val f = file(w, "points")
@@ -100,13 +111,13 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
     @Serializable private data class Answer(val every: Long = 0)
 
     /** Uploads the walks in the order they were made. Safe to call at any time and as often as you like. */
-    suspend fun upload(server: Server, battery: Int?): Outcome {
+    suspend fun upload(server: Server, battery: Int?, user: String? = null): Outcome {
         if (!sending.tryLock()) return Outcome.Idle
         try {
             while (true) {
-                val once = first()?.once ?: return Outcome.Idle
+                val once = first(user)?.once ?: return Outcome.Idle
                 try {
-                    val f = first()!!
+                    val f = first(user)!!
                     if (f.sid == null) {
                         val s = decode<Started>(server.post("/api/cases/${f.caseId}/sessions") {
                             put("mode", f.mode.name); put("people", f.people); put("once", f.once); put("late", maxOf(0, now() - f.started))
@@ -114,7 +125,7 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
                         update(once) { it.copy(sid = s.id) }
                     }
                     while (true) {
-                        val w = first()!!
+                        val w = first(user)!!
                         val (points, end) = read(w, w.sent, 400)
                         if (points.isEmpty()) break
                         val a = decode<Answer>(server.post("/api/sessions/${w.sid}/points") {
@@ -123,12 +134,13 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
                         every = a.every
                         update(once) { it.copy(sent = end) }
                     }
-                    val w = first()!!
+                    val w = first(user)!!
                     if (!w.done) return Outcome.Idle
                     if (read(w, w.sent, 1).first.isNotEmpty()) continue // points that arrived in the meantime
                     server.post("/api/sessions/${w.sid}/stop")
                     remove(once)
                 } catch (e: ApiError) {
+                    if (e.code == 401) return Outcome.SignedOut
                     if (e.temporary) return Outcome.Later
                     remove(once)
                     return Outcome.Rejected(e.message)
@@ -145,42 +157,70 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
     }
 }
 
-/** Reports and messages. Everything is written to disk first and removed when the server has it. */
-class Outbox(private val dir: File, private val now: () -> Long = System::currentTimeMillis) {
-    @Serializable private data class Item(val path: String, val body: JsonObject, val at: Long, val photo: Boolean)
-    private val lock = Mutex()
+/** Reports and messages. Everything is written to disk first and removed when the server has it. `calls`: for calls for help and finds. */
+class Outbox(private val dir: File, private val calls: Boolean = false, private val patience: Long = 20_000, private val now: () -> Long = System::currentTimeMillis) {
+    @Serializable private data class Item(val path: String, val body: JsonObject, val at: Long, val photo: Boolean, val user: String? = null, val refused: Boolean = false)
+    private val lock = Mutex(); private val help = Mutex()
+    /** The server did not know who is sending: signed out from another device. */
+    @Volatile var signedOut = false
     init { dir.mkdirs() }
 
     private fun files() = dir.listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }
-    val count get() = files().size
+    private fun read(f: File) = runCatching { json.decodeFromString<Item>(f.readText()) }.getOrNull()
+    fun count(user: String? = null) = files().mapNotNull(::read).count { !it.refused && (it.user == null || it.user == user) }
+    /** Everything that is here, whoever it belongs to and whether it can still be sent or not. */
+    fun all() = files().size
+    /** Whether something of somebody else is still here. */
+    fun left(user: String?) = files().any { f -> read(f)?.user.let { it != null && it != user } }
+    /** Whether something would still go if its sender signed in. */
+    fun asleep(user: String?) = files().mapNotNull(::read).any { !it.refused && it.user != null && it.user != user }
+    fun forget(user: String?) { for (f in files()) if (read(f)?.user.let { it != null && it != user }) delete(f) }
+    /** Forgets what will not be sent any more. */
+    fun dismiss(user: String?) { for (f in files()) { val i = read(f); if (i == null || i.refused || (i.user != null && i.user != user)) delete(f) } }
+    private fun picture(f: File) = File(dir, f.nameWithoutExtension + ".jpg")
+    private fun delete(f: File) { f.delete(); picture(f).delete() }
 
-    /** `photo`: JPEG, already shrunk and without metadata. */
-    fun add(path: String, body: JsonObject, photo: ByteArray? = null) {
+    /** `photo`: JPEG, already shrunk and without metadata. `user`: whoever uses this phone next must not send it in their own name. */
+    fun add(path: String, body: JsonObject, photo: ByteArray? = null, user: String? = null) {
         val at = now(); val name = "$at-${onceKey().take(6)}"
         photo?.let { File(dir, "$name.jpg").replace(it) } // first, so an item never exists without its picture
-        File(dir, "$name.json").replace(json.encodeToString(Item(path, JsonObject(body + ("once" to JsonPrimitive(onceKey()))), at, photo != null)).toByteArray())
+        File(dir, "$name.json").replace(json.encodeToString(Item(path, JsonObject(body + ("once" to JsonPrimitive(onceKey()))), at, photo != null, user)).toByteArray())
     }
 
     @Serializable private data class Uploaded(val photo: String)
+    /** A call must not wait for its picture on a weak signal, so it goes without. */
+    private suspend fun upload(server: Server, picture: File): String? {
+        suspend fun send() = decode<Uploaded>(server.send("POST", "/api/photos", picture.readBytes())).photo
+        return if (calls) withTimeoutOrNull(patience) { try { send() } catch (_: ApiError) { null } } else send()
+    }
 
     /** Returns the messages of what the server refused for good. */
-    suspend fun flush(server: Server): List<String> {
+    suspend fun flush(server: Server, user: String? = null): List<String> =
+        if (!calls) lane(server, user, lock) { true }
+        // Whoever needs help does not wait behind somebody who was found, nor behind the picture of it.
+        else coroutineScope { listOf(async { lane(server, user, help) { it } }, async { lane(server, user, lock) { !it } }).awaitAll().flatten() }
+
+    private suspend fun lane(server: Server, user: String?, lock: Mutex, takes: (sos: Boolean) -> Boolean): List<String> {
         if (!lock.tryLock()) return emptyList()
         try {
             val refused = mutableListOf<String>()
             for (f in files()) {
-                val picture = File(dir, f.nameWithoutExtension + ".jpg")
-                val item = runCatching { json.decodeFromString<Item>(f.readText()) }.getOrNull()
+                val item = read(f)
+                if (!takes(item?.body?.get("type") == JsonPrimitive("sos"))) continue
+                if (item != null && (item.refused || (item.user != null && item.user != user))) continue
                 if (item != null) try {
                     val extra = mutableMapOf<String, JsonElement>()
-                    if (item.photo) extra["photo"] = JsonPrimitive(decode<Uploaded>(server.send("POST", "/api/photos", picture.readBytes())).photo)
+                    if (item.photo) upload(server, picture(f))?.let { extra["photo"] = JsonPrimitive(it) }
                     extra["late"] = JsonPrimitive(maxOf(0, now() - item.at))
                     server.send("POST", item.path, JsonObject(item.body + extra).toString().toByteArray())
                 } catch (e: ApiError) {
+                    if (e.code == 401) signedOut = true
                     if (e.temporary) return refused
                     refused += e.message
+                    // Nobody may believe that a call for help has arrived because the warning went away.
+                    if (calls) { f.replace(json.encodeToString(item.copy(refused = true)).toByteArray()); continue }
                 }
-                f.delete(); picture.delete()
+                delete(f)
             }
             return refused
         } finally { lock.unlock() }

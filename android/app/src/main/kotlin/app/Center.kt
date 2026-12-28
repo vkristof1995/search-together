@@ -70,8 +70,8 @@ private val said = mapOf("sent" to "waiting for an answer", "accepted" to "on th
                     if (!messages) {
                         items(model.notices, { it.id }) { n -> Note(n, n.id in new) {
                             val id = n.case ?: return@Note
-                            close(); model.wish = n.pin?.let { Model.Wish.Report(it) }
-                            if (model.caseId != id) model.open(id)
+                            close()
+                            if (model.caseId == id || model.visit(id)) model.wish = n.pin?.let { Model.Wish.Report(it) }
                         } }
                         if (model.notices.isEmpty()) item { Empty("Nothing here yet") }
                     } else {
@@ -84,7 +84,7 @@ private val said = mapOf("sent" to "waiting for an answer", "accepted" to "on th
                             items(live.talks, { it.with }) { x -> TalkRow(x, if (live.staff) who(x.name) else t("Team"), null) { room = x.with } }
                         } else if (others.isEmpty()) item { Empty("No messages yet") }
                         if (others.isNotEmpty() && live != null) item { Heading(t("Other searches")) }
-                        items(others, { it.case + it.with }) { x -> TalkRow(x, who(x.name), x.case_name) { close(); model.wish = Model.Wish.Talk(x.with); model.open(x.case) } }
+                        items(others, { it.case + it.with }) { x -> TalkRow(x, who(x.name), x.case_name) { close(); if (model.visit(x.case)) model.wish = Model.Wish.Talk(x.with) } }
                     }
                 }
             }
