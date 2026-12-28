@@ -7,10 +7,10 @@ const rad = Math.PI / 180;
 
 // radius: how far a searcher sees to each side (m); maxSpeed: faster than this is travelling, not searching (m/s)
 export const MODES = {
-  foot: { label: 'On foot', radius: 8, maxSpeed: 4 },
-  dog: { label: 'With a dog', radius: 15, maxSpeed: 5 },
-  bike: { label: 'By bike', radius: 6, maxSpeed: 9 },
-  car: { label: 'By car', radius: 6, maxSpeed: 14 },
+  foot: { label: 'On foot', radius: 12, maxSpeed: 4 },
+  dog: { label: 'With a dog', radius: 18, maxSpeed: 5 },
+  bike: { label: 'By bike', radius: 10, maxSpeed: 9 },
+  car: { label: 'By car', radius: 10, maxSpeed: 14 },
 };
 export const MAX_ACC = 40; // less accurate GPS points don’t count as coverage
 export const MAX_GAP_S = 120; // longer gaps are not bridged
