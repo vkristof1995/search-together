@@ -425,11 +425,11 @@ struct PeopleRows: View {
             }
         }
         if live.staff { resources }
-        Section("\(t("On the ground")) · \(live.stats.live)") {
+        Section("\(t("On the ground")) · \(live.searchers.count == model.live?.searchers.count ? live.stats.live : live.searchers.count(where: \.live))") {
             if live.searchers.isEmpty { Text(t("Nobody is searching right now")).foregroundStyle(.secondary) }
             Few(out, 5) { s in
                 HStack(spacing: 12) {
-                    Button { goTo(.init(latitude: s.lat, longitude: s.lng)) } label: {
+                    Button { model.opened = s.found.key; goTo(.init(latitude: s.lat, longitude: s.lng)) } label: {
                         HStack(spacing: 12) {
                             Image(systemName: s.live ? "figure.walk" : "wifi.slash").foregroundStyle(s.live ? Color(.live) : Color(.gone)).frame(width: 24)
                             VStack(alignment: .leading, spacing: 2) {

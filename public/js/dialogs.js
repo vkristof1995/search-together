@@ -8,7 +8,7 @@ import { areaCard, bubbles, contactCard, caseTitle, freeHelpers, goLabel, manage
 import { grouped, satellite } from './map.js';
 import { PARTS, SORTS, everything, said } from './find.js';
 import { drawCard } from './card.js';
-import { LAYERS, chosen, given, nameOf, less, partOn } from './layers.js';
+import { chosen, given, inArea, nameOf, less, partOn } from './layers.js';
 
 const el = $('#dialog');
 let current = null;
@@ -343,30 +343,38 @@ export const photo = (f) => dialog(t('Photo'), html`<img class="full" src="photo
 
 const LAYER = {
   heat: [html`<i class="sw heat"></i>${t('Searched ground')}`, t('Searched only means that somebody walked there. The missing person can still be there.')],
-  people: [html`<i class="sw live"></i>${t('Searchers')}`], pins: [t('Reports')], areas: [t('Areas')], zones: [t('Zones')], needs: [t('Requests and who goes where'), t('The places where help is needed, and the lines to those who were asked or are on the way.')], offers: [t('Offers of help')],
+  people: [html`<i class="sw live"></i>${t('Searchers')}`], pins: [t('Reports')], areas: [t('Tasks')], zones: [t('Zones')], needs: [t('Requests and who goes where'), t('The places where help is needed, and the lines to those who were asked or are on the way.')], offers: [t('Offers of help')],
 };
-export const layers = (change) => {
+// The filter: in a dialog, and with everything in sight (`flat`) beside the map on a big screen.
+export const filters = (flat) => {
   // Every kind and state there is now, with how many there are; and what was switched off.
-  const all = S.data ? everything() : [], parts = (id) => {
+  const all = S.data ? everything().filter((x) => inArea(x.x)) : [], parts = (id) => {
     if (!S.data || given(id) === 'must') return '';
     const list = Object.entries(PARTS[id]).map(([k, label]) => [k, label, all.filter((x) => x.tags.includes(k)).length, partOn(k, id)]).filter(([k, , n, on]) => n || !on || id === 'heat' || (k === 'needs:ways' && isStaff()));
-    return list.length > 1 || list.some(([, , , on]) => !on) ? html`<details class="parts"><summary>${t('Fine-tune')}${icon('chevron-down')}</summary>${list.map(([k, label, n, on]) => check(k, n ? html`${label} <i>${n}</i>` : label, null, on))}</details>` : '';
+    const rows = list.map(([k, label, n, on]) => check(k, n ? html`${label} <i>${n}</i>` : label, null, on));
+    if (flat) return S.layers[id] && list.length ? html`<div class="parts">${rows}</div>` : '';
+    return list.length > 1 || list.some(([, , , on]) => !on) ? html`<details class="parts"><summary>${t('Fine-tune')}${icon('chevron-down')}</summary>${rows}</details>` : '';
   };
   const row = (id) => {
-    const [label, hint] = LAYER[id], v = given(id), box = check(id, label, v === 'must' ? t('The team always shows it.') : v === 'team' ? t('Only the team sees it') : hint, S.layers[id]);
+    const [label, hint] = LAYER[id], v = given(id), box = check(id, label, v === 'must' ? t('The team always shows it.') : v === 'team' ? t('Only the team sees it') : flat ? '' : hint, S.layers[id]);
     return id === 'offers' && !isStaff() || (v === 'team' && !isStaff()) ? '' : v === 'must' ? html`<fieldset disabled>${box}</fieldset>` : html`${box}${parts(id)}`;
   };
-  const done = dialog(t('Map'), html`<div class="pick two maps"><label><input type="radio" name="base" value="" ${satellite ? '' : html`checked`}><span class="m1"><b>${t('Map')}</b></span></label><label><input type="radio" name="base" value="1" ${satellite ? html`checked` : ''}><span class="m2"><b>${t('Satellite')}</b></span></label></div>
+  const near = S.data ? S.data.searchers.filter(inArea).length : 0;
+  const place = !S.data ? '' : S.area ? html`<div class="where"><p><b>${t('Only this area')}</b><span>${t('{n} searchers', { n: near })}</span></p><button type="button" class="lnk" data-act="area-filter">${t('Another area')}</button><button type="button" class="lnk" data-act="area-off">${t('The whole map again')}</button></div>` : html`<button type="button" class="btn" data-act="area-filter">${icon('move')}<span>${t('Only in an area')}</span></button>`;
+  return html`<div class="pick two maps"><label><input type="radio" name="base" value="" ${satellite ? '' : html`checked`}><span class="m1"><b>${t('Map')}</b></span></label><label><input type="radio" name="base" value="1" ${satellite ? html`checked` : ''}><span class="m2"><b>${t('Satellite')}</b></span></label></div>
+    ${place}${S.data && less() ? html`<button type="button" class="btn" data-act="show-all">${t('Show everything')}</button>` : ''}
     <div class="group switches">${Object.keys(LAYER).map((k) => row(k))}</div>
-    <div class="group switches">${check('grouped', t('Group markers that are close together'), t('One circle shows how many there are, instead of small dots.'), grouped)}</div>
-    ${S.data && less() ? html`<button type="button" class="btn" data-act="show-all">${t('Show everything')}</button>` : ''}
-    ${S.data && chosen() ? html`<button type="button" class="btn" data-act="layers-back">${t('Back to what the team set')}</button>` : ''}`);
+    <div class="group switches">${check('grouped', t('Group markers that are close together'), t('One circle shows how many there are, instead of small dots.'), grouped)}</div>${flat ? html`<p class="hint">${LAYER.heat[1]}</p>` : ''}
+    ${S.data && chosen() ? html`<button type="button" class="btn" data-act="layers-back">${t('Back to what the team set')}</button>` : ''}`;
+};
+export const layers = (change) => {
+  const done = dialog(t('Map'), filters());
   $('form', el).onchange = (e) => change(e.target.name, e.target.type === 'checkbox' ? e.target.checked : e.target.value);
   return done;
 };
 // For everybody in this search. Who may see something at all is a question for admins.
 export const teamLayers = () => {
-  const now = Object.fromEntries(Object.keys(LAYER).map((k) => [k, given(k) ?? (LAYERS[k] ? 'on' : 'off')])), WHO = ['heat', 'people', 'pins'];
+  const now = Object.fromEntries(Object.keys(LAYER).map((k) => [k, given(k) ?? 'on'])), WHO = ['heat', 'people', 'pins'];
   const ways = { on: t('Shown at first'), off: t('Hidden at first'), must: t('Always shown'), team: t('Only the team') };
   return dialog(t('What others see'), html`<p class="hint">${t('Everybody can change what is shown or hidden at first, on their own phone.')}</p>
     <div class="group">${Object.keys(LAYER).filter((k) => k !== 'offers').map((k) => { const fixed = WHO.includes(k) && !isAdmin(); return html`<label class="sel"><span>${LAYER[k][0]}</span><select name="${k}" ${fixed && now[k] === 'team' ? html`disabled` : ''}>${Object.entries(ways).filter(([v]) => v !== 'team' || !fixed || now[k] === 'team').map(([v, label]) => html`<option value="${v}" ${now[k] === v ? html`selected` : ''}>${label}</option>`)}</select></label>`; })}</div>
@@ -418,7 +426,7 @@ export function needForm(pos, area, o, outline) {
 const stay = (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }; // it only puts the keyboard away
 // One search over everything. What is found can be opened, or shown on the map alone.
 export function find(open, only) {
-  const all = everything();
+  const all = everything().filter((x) => x.sort === 'team' || inArea(x.x));
   let words = '', sort = null, tag = null, found = [];
   const chip = (act, id, label, ic, n, on) => html`<button type="button" data-f="${act}" data-id="${id}" aria-pressed="${String(on)}">${ic ? icon(ic) : ''}${label} <i>${n}</i></button>`;
   const row = (x) => html`<div class="row"><button type="button" data-f="open" data-id="${x.sort} ${x.id}"><span class="ic ${x.tags.includes('pins.sos') ? 'sos' : ''}">${icon(x.icon)}</span><span class="t two"><b>${x.title}</b>${x.text ? html`<small>${x.text}</small>` : ''}</span>${icon('chevron-right')}</button></div>`;

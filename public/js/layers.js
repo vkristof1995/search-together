@@ -1,9 +1,10 @@
 // What the map shows: what the team set, then what somebody chose for themselves in this search. The choice stays on this phone.
-import { S, isStaff } from './core.js';
+import { inPolygon } from '../geo.js';
+import { S, isStaff, wide } from './core.js';
 import { PARTS, calls, tagsOf } from './find.js';
 
-// shown: when neither the team nor the person said anything; who goes where is then only for the team. `areas` are the jobs of the server.
-export const LAYERS = { heat: true, people: true, pins: false, areas: false, zones: true, needs: false, offers: false };
+// `areas` are the jobs of the server. As in the apps, everything is shown until the team or the person says otherwise.
+export const LAYERS = ['heat', 'people', 'pins', 'areas', 'zones', 'needs', 'offers'];
 export const nameOf = (k) => (k === 'areas' ? 'jobs' : k);
 const read = (key) => { try { return JSON.parse(localStorage.getItem(key)) ?? {}; } catch { return {}; } };
 const key = () => `layers-${S.caseId}`;
@@ -12,9 +13,9 @@ export const chosen = () => Object.keys(read(key())).length > 0;
 export function setLayers() {
   const mine = read(key());
   S.layers = {};
-  for (const [k, usual] of Object.entries(LAYERS)) {
+  for (const k of LAYERS) {
     const v = given(k);
-    S.layers[k] = v === 'must' ? true : v === 'team' && !isStaff() ? false : mine[k] ?? (v === 'on' ? true : v === 'off' ? false : usual || (k === 'needs' && isStaff()));
+    S.layers[k] = v === 'must' ? true : v === 'team' && !isStaff() ? false : mine[k] ?? v !== 'off';
   }
 }
 export function choose(k, on) {
@@ -24,13 +25,24 @@ export function choose(k, on) {
 }
 // Within a layer everything is shown until somebody switches a kind or a state off. What the team forces cannot be filtered.
 export const partOn = (part, k = Object.keys(PARTS).find((l) => part in PARTS[l])) => given(k) === 'must' || read(key())[part] !== false;
-// on: whether its layer is shown now.
-export const shows = (on, k, x) => (k === 'pins' && calls(x)) || (S.only ? S.only.ids.has(`${k} ${x.id}`) : !!on && tagsOf[k](x).every((part) => partOn(part, k)));
-export const less = () => !!S.only || Object.keys(read(key())).some((part) => /[.:]/.test(part) && !partOn(part));
+// Whether any of it is in the outline the map and the lists are narrowed to.
+export const inArea = (x) => {
+  if (!S.area) return true;
+  const at = x.polygon ?? (x.lat != null ? [[x.lat, x.lng]] : []);
+  return at.some(([lat, lng]) => inPolygon(lat, lng, S.area)) || (at.length > 2 && S.area.some(([lat, lng]) => inPolygon(lat, lng, at)));
+};
+const passes = (k, x, only) => (k === 'pins' && calls(x)) || (inArea(x) && (only ? only.ids.has(`${k} ${x.id}`) : S.layers[k] && tagsOf[k](x).every((part) => partOn(part, k))));
+// What was opened last is always on the map, or nobody would see where the map went.
+export const shows = (k, x) => S.opened === `${k} ${x.id}` || passes(k, x, S.only);
+// On a phone the areas and requests stay away from the map until somebody looks at the tasks.
+export const jobsOn = (k, x) => S.opened === `${k} ${x.id}` || wide.matches || isStaff() || S.view === 'areas' || !!S.only;
+// What a list shows. What I took on stays. One thing alone on the map is only pointed at, so the lists keep the rest.
+export const listed = (k, list) => { const only = S.only?.ids.size > 1 ? S.only : null; return list.filter((x) => (k !== 'pins' && x.mine) || passes(k, x, only)); };
+export const less = () => !!S.only || !!S.area || LAYERS.some((k) => !S.layers[k] && given(k) !== 'team' && (k !== 'offers' || isStaff())) || Object.keys(read(key())).some((part) => /[.:]/.test(part) && !partOn(part));
 export function showAll() {
-  S.only = null;
-  localStorage.setItem(key(), JSON.stringify(Object.fromEntries(Object.entries(read(key())).filter(([k]) => !/[.:]/.test(k)))));
+  S.only = S.area = null;
+  localStorage.setItem(key(), JSON.stringify(Object.fromEntries(LAYERS.map((k) => [k, true]))));
   setLayers();
 }
-export function forgetChoice() { S.only = null; localStorage.removeItem(key()); setLayers(); }
+export function forgetChoice() { S.only = S.area = null; localStorage.removeItem(key()); setLayers(); }
 setLayers();

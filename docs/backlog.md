@@ -6,6 +6,10 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
+- **A much better page for whatever is tapped on the map,** with more data: a request, a report, a task, a zone, an offer of help, a searcher. Who, when, how far, what has happened to it, who is on it, photo, a small map, what is nearby, route there, share. The same order on every kind and platform.
+- **A legend that can be hidden, on big screens** (web, iPad, Android tablets): the filter beside the map shows the real sign of every kind of thing (colour and icon, the searched strip, the outlines of areas and zones), so one panel says what is what and switches it on and off.
+- **Photos and videos with a report:** several of them in one report, from the camera or the gallery, on iOS, Android and the web. Today a report takes one photo. Uploads must survive weak signal, places and other hidden data are removed from the files, and the server limits size and length.
+- **No checkboxes in the apps,** also not on tablets: switches. Checkboxes are for the web.
 - **Filter by a place.** A rectangle, a circle or a drawn outline on the map: only what is inside is shown, for example every searcher in it. Together with the other filters.
 - **Every filter works on the lists too,** not only on the map: searchers, reports, tasks, requests, offers. The list says that it is filtered, with one tap to show everything. Waiting calls for help are never hidden.
 - **The red bar of a call for help covers the newest message** in the chat on Android.

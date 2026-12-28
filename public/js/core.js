@@ -20,6 +20,8 @@ export const S = {
   view: 'info', open: false, channel: 'all', full: false, online: true, stale: false, lost: false, heard: false, busy: () => false, query: '', crew: 'ground', more: new Set(), // more: the long lists that were opened
   layers: {}, // what the map shows now, see layers.js
   pick: null, // Set of the reports that are selected, while several can be
+  area: null, // an outline: the map and the lists show only what is in it
+  opened: null, // 'sort id' of what was opened last: it stays on the map, whatever the filter says
   only: null, // { ids: Set of 'sort id', name }: the map shows only these, for instance what was just found
 };
 export const $ = (sel, root = document) => root.querySelector(sel);

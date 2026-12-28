@@ -6,7 +6,7 @@ import { isMine, track, waiting } from './track.js';
 import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
 import { bell } from './inbox.js';
-import { less } from './layers.js';
+import { less, listed } from './layers.js';
 import { distance } from '../geo.js';
 
 const btn = (act, label, { ic, cls = '', id = '' } = {}) => html`<button class="btn ${cls}" data-act="${act}" data-id="${id}">${ic && icon(ic)}<span>${label}</span></button>`;
@@ -20,7 +20,7 @@ export const caseTitle = (c) => (c.age === null ? c.name : `${c.name}, ${c.age}`
 const searching = (n) => (n ? html`<i class="on"></i>${t('{n} searching now', { n })}` : t('nobody is searching right now'));
 
 export const controls = () => html`
-  ${circle('profile', 'user-round', t('Profile'))}${bell()}
+  ${circle('profile', 'user-round', t('Profile'))}${bell()}${ultra.matches && hasChat() ? circle('rail', 'message-circle', S.rail ? t('Hide') : t('Chat'), S.rail ? 'on' : unread() ? 'new' : '') : ''}
   <div class="pill"><button data-act="layers" aria-label="${t('Map layers')}">${icon(S.data && less() ? 'list-filter' : 'layers')}</button>
   <button data-act="locate" aria-label="${t('Where am I?')}">${icon('navigation')}</button></div>`;
 
@@ -64,7 +64,8 @@ function mainAction() {
   if (!active()) return '';
   if (!S.data.can.ground) return html`<div class="duo">${S.data.role === 'pending' ? html`<button class="btn go" disabled>${t('Waiting for approval')}</button>` : btn('join', t('Ask to join'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
   // One thing stands out. Whoever is available already has offered their help.
-  const second = isStaff() ? btn('need-new', t('Ask for something')) : myOffer()?.ready ? '' : btn('offer', t('Help in another way'));
+  if (isStaff()) return html`${btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo">${btn('need-new', t('New task'), { ic: 'plus' })}${btn('notice', t('Announcement'), { ic: 'radio' })}</div><div class="duo">${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
+  const second = myOffer()?.ready ? '' : btn('offer', t('Help in another way'));
   return html`${btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo three">${second}${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
 }
 function tracking() {
@@ -170,16 +171,19 @@ export const settings = (c) => html`<div class="group">
   ${isAdmin() && !active() ? tool('backups', t('Backup and deletion')) : ''}${S.me?.admin && c.listed ? tool('unlist', t('Remove from list')) : ''}</div>`;
 
 // A long list shows its beginning first, so that what comes after it stays within reach.
+// Says that the filter of the map leaves something out of a list.
+const hides = (n) => (n > 0 ? html`<div class="row less"><div class="cell">${icon('list-filter')}<span class="t">${t('The filter hides {n} here.', { n })}</span></div><button class="lnk" data-act="show-all">${t('Show everything')}</button></div>` : '');
 const few = (key, list, n, row) => {
   const short = !S.more.has(key) && list.length > n + 2;
   return html`${(short ? list.slice(0, n) : list).map(row)}${short ? html`<div class="row"><button class="add" data-act="more" data-id="${key}">${t('Show all {n}', { n: list.length })}</button></div>` : ''}`;
 };
 const canPick = (p) => !p.hidden && !['sos', 'found'].includes(p.type);
 function pins() {
-  const waits = (p) => (p.status !== 'open' ? 2 : ['sos', 'found'].includes(p.type) ? 0 : 1), list = S.data.pins.filter((p) => !p.same_as).sort((a, b) => waits(a) - waits(b)), some = isStaff() && list.filter(canPick).length > 1, pick = some && S.pick;
-  if (!S.data.can.reports && !list.length) return empty('lock', t('Only the team sees the reports'), t('Did you see them? Found something? Put it on the map with the Report button.'));
-  if (!list.length) return empty('flag', t('No reports yet'), t('Did you see them? Found something? Put it on the map with the Report button.'));
-  return html`${some ? html`<div class="picking">${pick ? html`<b>${t('{n} selected', { n: pick.size })}</b><button class="btn sm" data-act="pick">${t('Cancel')}</button>` : html`<button class="lnk" data-act="pick">${t('Select several')}</button>`}</div>` : ''}<div class="group">${few('pins', pick ? list.filter(canPick) : list, pick ? 1e4 : 10, (p) => (pick ? html`<label class="row pick-row"><input type="checkbox" data-act="pick-one" data-id="${p.id}" ${pick.has(p.id) ? html`checked` : ''}><span class="ic t-${PINS[p.type].tone}">${icon(PINS[p.type].icon)}</span><span class="t two"><b>${p.text || PINS[p.type].long}</b><small>${[who(p.author), ago(p.t), p.same && t('{n} similar', { n: p.same })].filter(Boolean).join(' · ')}</small></span></label>` : p.hidden
+  const waits = (p) => (p.status !== 'open' ? 2 : ['sos', 'found'].includes(p.type) ? 0 : 1), every = S.data.pins.filter((p) => !p.same_as), list = listed('pins', every).sort((a, b) => waits(a) - waits(b)), some = isStaff() && list.filter(canPick).length > 1, pick = some && S.pick;
+  if (!S.data.can.reports && !every.length) return empty('lock', t('Only the team sees the reports'), t('Did you see them? Found something? Put it on the map with the Report button.'));
+  if (!every.length) return empty('flag', t('No reports yet'), t('Did you see them? Found something? Put it on the map with the Report button.'));
+  if (!list.length) return hides(every.length);
+  return html`${hides(every.length - list.length)}${some ? html`<div class="picking">${pick ? html`<b>${t('{n} selected', { n: pick.size })}</b><button class="btn sm" data-act="pick">${t('Cancel')}</button>` : html`<button class="lnk" data-act="pick">${t('Select several')}</button>`}</div>` : ''}<div class="group">${few('pins', pick ? list.filter(canPick) : list, pick ? 1e4 : 10, (p) => (pick ? html`<label class="row pick-row"><input type="checkbox" data-act="pick-one" data-id="${p.id}" ${pick.has(p.id) ? html`checked` : ''}><span class="ic t-${PINS[p.type].tone}">${icon(PINS[p.type].icon)}</span><span class="t two"><b>${p.text || PINS[p.type].long}</b><small>${[who(p.author), ago(p.t), p.same && t('{n} similar', { n: p.same })].filter(Boolean).join(' · ')}</small></span></label>` : p.hidden
     ? html`<div class="row"><div class="cell"><span class="ic t-green">${icon('heart')}</span><span class="t"><b>${t('Someone reported finding them')}</b><small>${p.status === 'open' ? t('{when} · the team is checking', { when: ago(p.t) }) : `${ago(p.t)} · ${PIN_STATUS[p.status]}`}</small></span></div></div>`
     : row(html`${p.photo ? html`<img class="thumb" src="photos/${p.photo}" alt="" loading="lazy">` : html`<span class="ic t-${PINS[p.type].tone}">${icon(PINS[p.type].icon)}</span>`}
       <span class="t two"><b>${p.text || PINS[p.type].long}</b><small class="st ${p.status}">${p.staff ? icon('lock') : ''}${ago(p.t)}${p.waiting ? ` · ${t('the team is checking')}` : p.status === 'open' ? isStaff() ? ` · ${PIN_STATUS.open}` : '' : ` · ${PIN_STATUS[p.status]}`}${p.same ? ` · ${t('{n} similar', { n: p.same })}` : ''}</small></span>`, 'pin-open', p.id)))}</div>${pick?.size ? html`<div class="picked">${pick.size > 1 ? html`<button class="btn go" data-act="pick-merge">${t('Merge')}</button>` : ''}<button class="btn" data-act="pick-set" data-v="verified">${t('Confirm')}</button><button class="btn" data-act="pick-set" data-v="rejected">${t('Rule out')}</button></div>` : ''}`;
@@ -233,21 +237,22 @@ export const goLabel = (n) => (n.status === 'taken' ? t('I’m going too') : t('
 export const takeCard = (n) => html`<p class="hint">${goingText(n)}</p><p>${t('If you go, the team sees where you are until you are done.')}</p>`;
 // Areas to search and older tasks stand in the same list: to whoever wants to help, all of them are something to do.
 function needed(claims, add) {
-  const sos = !active() ? [] : S.data.pins.filter((p) => p.type === 'sos' && !p.hidden && ['open', 'verified'].includes(p.status)), list = !active() ? [] : S.data.needs.filter((n) => n.status !== 'done').sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.t - a.t);
+  const sos = !active() ? [] : S.data.pins.filter((p) => p.type === 'sos' && !p.hidden && ['open', 'verified'].includes(p.status)), list = !active() ? [] : listed('needs', S.data.needs).filter((n) => n.status !== 'done').sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.t - a.t);
   const busy = myJob()?.mine.status === 'accepted'; // one at a time
   return sos.length || list.length || claims.length || add ? html`<h2>${t('Tasks')}</h2><div class="group" id="needed">${sos.map((p) => html`<div class="row"><button data-act="pin-goto" data-id="${p.id}"><span class="ic sos">${icon('siren')}</span><span class="t two"><b>${t('{who} needs help', { who: who(p.author) ?? t('A searcher') })}</b><small>${[p.text, ago(p.t)].filter(Boolean).join(' · ')}</small></span></button></div>`)}
     ${few('needs', list, 8, (n) => html`<div class="row"><button data-act="need-see" data-id="${n.id}"><span class="ic job ${jobTone[n.status]}">${icon(needIcon(n))}</span><span class="t two"><b>${n.text}</b><small>${n.mine?.status === 'accepted' ? t('On your way') : goingText(n)}</small></span></button>${busy ? '' : html`<button class="btn sm" data-act="need-take" data-id="${n.id}">${goLabel(n)}</button>`}</div>`)}${claims}${add}</div>` : '';
 }
 const fold = (key, n) => html`<div class="row"><button data-act="more" data-id="${key}" aria-expanded="${String(S.more.has(key))}"><span class="t"><b>${t('Done')}</b></span><b class="count">${n}</b>${icon('chevron-down')}</button></div>`;
 function areas() {
-  const { areas: list, tasks, grounds, can, zones = [] } = S.data, staff = isStaff() && active();
+  const { grounds, can } = S.data, every = [S.data.areas, S.data.tasks, S.data.zones ?? [], S.data.needs], [list, tasks, zones] = ['areas', 'areas', 'zones'].map((k, i) => listed(k, every[i])), staff = isStaff() && active();
+  const gone = every.flat().length - list.length - tasks.length - zones.length - listed('needs', S.data.needs).length;
   if (!can.ground) return empty('lock', t('Only for approved volunteers'), t('Ask to join, and the team will let you in.'));
-  if (!list.length && !tasks.length && !grounds.length && !active()) return empty('list-checks', t('No tasks'), t('When the team posts one, you can take it on here.'));
+  if (!every.flat().length && !grounds.length && !active()) return empty('list-checks', t('No tasks'), t('When the team posts one, you can take it on here.'));
   const add = (act, label) => staff && html`<div class="row"><button class="add" data-act="${act}">${label}</button></div>`;
   // Mine first, then what nobody has taken yet. What is done is folded away.
   const ahead = (all) => all.filter((x) => x.status !== 'done').sort((a, b) => !!b.mine - !!a.mine || ORDER[a.status] - ORDER[b.status]), done = (all) => all.filter((x) => x.status === 'done');
   const over = done(list).length + done(tasks).length, rows = [few('areas', ahead(list), 8, (a) => claimRow('areas', a)), few('tasks', ahead(tasks), 8, (k) => claimRow('tasks', k)), ...(over ? [fold('done', over), S.more.has('done') ? html`${few('areas-done', done(list), 8, (a) => claimRow('areas', a))}${few('tasks-done', done(tasks), 8, (k) => claimRow('tasks', k))}` : ''] : [])];
-  return html`${needed(list.length + tasks.length ? rows : [], add('need-new', t('Ask for something')))}${staff ? html`<p class="hint pad">${t('Click the map, or hold it on a phone, to mark an area or to ask for something there.')}</p>` : ''}
+  return html`${hides(gone)}${needed(list.length + tasks.length ? rows : [], add('need-new', t('Ask for something')))}${staff ? html`<p class="hint pad">${t('Click the map, or hold it on a phone, to mark an area or to ask for something there.')}</p>` : ''}
     ${zones.length ? html`<h2>${t('Marked on the map')}</h2><div class="group" id="zones">${few('zones', zones, 8, (z) => html`<div class="row t-${ZONES[z.kind].tone}"><button data-act="zone-goto" data-id="${z.id}"><span class="ic zone">${icon(ZONES[z.kind].icon)}</span><span class="t two"><b>${z.name}</b><small>${[ZONES[z.kind].label, z.note].filter(Boolean).join(' · ')}</small></span></button></div>`)}</div>` : ''}
     <h2>${t('Searched without the app')}</h2><div class="group">${few('grounds', [...grounds].sort((a, b) => (b.status === 'open') - (a.status === 'open')), 5, groundRow)}${active() ? html`<div class="row"><button class="add" data-act="add-ground">${t('Mark searched ground')}</button></div>` : ''}</div>
     <p class="hint pad">${t('For neighbours, firefighters, or anyone who searched without a phone.')}</p>
@@ -275,7 +280,7 @@ function waitingForTeam() {
 // The control room's list of offers: type what is needed, the list and the map follow. Nearest first, one tap to call.
 export const offerList = () => {
   const c = S.data.case, at = { lat: c.seen_lat, lng: c.seen_lng };
-  const list = S.data.offers.filter((o) => !S.query || matches(o, S.query)).sort(byUse(at));
+  const list = listed('offers', S.data.offers).filter((o) => !S.query || matches(o, S.query)).sort(byUse(at));
   if (!list.length) return html`<p class="hint pad">${t('Nobody matches')}</p>`;
   return html`<div class="group">${few('offers', list, 8, (o) => offerRow(o, at))}</div>`;
 };
@@ -308,11 +313,11 @@ export const contactCard = (p) => { const o = S.data.offers.find((x) => x.id ===
 const callText = (phone, cls) => html`<div class="duo"><a class="btn ${cls}" href="tel:${tel(phone)}">${icon('phone')}${t('Call')}</a><a class="btn" href="sms:${tel(phone)}">${icon('message-circle')}${t('Text message')}</a></div>`;
 const writeTo = (p) => (p.with && active() ? html`<button type="button" class="btn big" data-act="talk" data-id="${p.with}" data-name="${p.name ?? ''}">${icon('mail')}${t('Message in the app')}</button>` : '');
 const btnIn = (act, label, id) => html`<button type="button" class="btn" data-act="${act}" data-id="${id}">${label}</button>`;
-const needRows = () => { const all = [...S.data.needs].sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.changed_t - a.changed_t), done = all.filter((n) => n.status === 'done'); return html`${few('asked', all.filter((n) => n.status !== 'done'), 8, needRow)}${done.length ? fold('met', done.length) : ''}${S.more.has('met') ? few('asked-done', done, 8, needRow) : ''}`; };
+const needRows = () => { const all = listed('needs', S.data.needs).sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.changed_t - a.changed_t), done = all.filter((n) => n.status === 'done'); return html`${few('asked', all.filter((n) => n.status !== 'done'), 8, needRow)}${done.length ? fold('met', done.length) : ''}${S.more.has('met') ? few('asked-done', done, 8, needRow) : ''}`; };
 function offers() {
   if (!isStaff()) return '';
   const free = S.data.offers.filter((o) => o.ready && jobOf(o) === 'free').length, n = (s) => S.data.needs.filter((x) => x.status === s).length;
-  return html`${active() ? html`<button class="btn big orange" data-act="need-new">${t('Ask for something')}</button>` : ''}
+  return html`${hides(S.data.offers.length + S.data.needs.length - listed('offers', S.data.offers).length - listed('needs', S.data.needs).length)}${active() ? html`<button class="btn big orange" data-act="need-new">${t('Ask for something')}</button>` : ''}
     ${free || S.data.needs.length ? html`<div class="board">${[['asked', n('open'), t('looking for somebody')], ['moving', n('taken'), t('on the way')], ['free', free, t('available')]].map(([k, v, l]) => html`<div class="job ${k}"><b>${v}</b><small>${l}</small></div>`)}</div>` : ''}
     ${S.data.needs.length ? html`<h2>${t('What is needed')}</h2><div class="group">${needRows()}</div>` : ''}
     ${S.data.offers.length ? html`<h2>${t('Who offered help')}</h2><label class="search">${icon('search')}<input name="query" type="search" placeholder="${t('Name, or what they offer')}" aria-label="${t('Name, or what they offer')}" value="${S.query}" autocomplete="off" enterkeyhint="search"></label>
@@ -328,11 +333,13 @@ function people() {
   return html`${requests().length ? html`<h2>${t('Asking to join')} · ${requests().length}</h2><div class="group">${few('requests', requests(), 3, (m) => html`<div class="row"><div class="cell">${face(m)}<span class="t"><b>${who(m.name)}</b>${m.phone ? html`<small>${m.phone}</small>` : ''}</span></div><button class="btn sm" data-act="let-in" data-id="${m.user_id}">${t('Let in')}</button><button class="mini" data-act="refuse" data-id="${m.user_id}" aria-label="${t('Refuse')}">${icon('x')}</button></div>`)}</div>` : ''}${isStaff() ? html`<div class="seg">${[['ground', `${t('On the ground')} · ${live()}`], ['offers', `${t('Resources')} · ${S.data.offers.length}`]].map(([id, l]) => html`<button data-act="crew" data-id="${id}" aria-pressed="${String(S.crew === id)}">${l}</button>`)}</div>` : ''}${isStaff() && S.crew === 'offers' ? offers() : searchersList()}`;
 }
 function searchersList() {
-  const all = [...S.data.searchers].sort((a, b) => isMine(b) - isMine(a) || b.live - a.live || b.t - a.t), list = all.slice(0, S.more.has('searchers') || all.length < 11 ? 300 : 8);
+  const all = listed('people', S.data.searchers).sort((a, b) => isMine(b) - isMine(a) || b.live - a.live || b.t - a.t), list = all.slice(0, S.more.has('searchers') || all.length < 11 ? 300 : 8);
+  const gone = S.data.searchers.length - all.length;
+  if (!list.length && gone) return hides(gone);
   if (!list.length && isStaff()) return html`<p class="hint pad">${t('Nobody is searching right now')}</p>`;
   if (!list.length && live()) return empty('users-round', t('{n} searching now', { n: live() }), t('To protect them, only volunteers of this search see where they are.'));
   if (!list.length) return empty('users-round', t('Nobody is searching right now'), active() ? t('Start searching and you’ll be the first on the map.') : t('This search is closed.'));
-  return html`<div class="group">${list.map((s) => html`<div class="row"><button data-act="person-goto" data-id="${s.id}">
+  return html`${hides(gone)}<div class="group">${list.map((s) => html`<div class="row"><button data-act="person-goto" data-id="${s.id}">
       <span class="person ${s.live ? 'live' : 'lost'}">${face(s)}</span>
       <span class="t"><b>${isMine(s) ? t('{name} (you)', { name: who(s.name) }) : who(s.name) ?? t('Volunteer')}</b><small>${s.live ? `${modeLabel(s.mode)}${s.people > 1 ? ` · ${t('{n} people', { n: s.people })}` : ''} · ${km(s.meters)}` : t('no signal, {when}', { when: ago(s.t) })}${s.battery !== null && s.battery !== undefined && s.battery <= 20 ? html` · <em>${icon('battery-low')}${s.battery}%</em>` : ''}</small></span></button>
       ${s.phone ? html`<a class="mini" href="tel:${s.phone.replace(/[^+\d]/g, '')}" aria-label="${t('Call')}">${icon('phone')}</a>` : ''}

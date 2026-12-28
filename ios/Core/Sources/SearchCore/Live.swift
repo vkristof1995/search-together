@@ -253,6 +253,17 @@ public struct Live: Sendable {
     public func free(near lat: Double, _ lng: Double, _ words: String = "") -> [Help] {
         offers.filter { $0.job == .free && says(words, $0.name, $0.text) }.map { ($0, Geo.distance(lat, lng, $0.lat, $0.lng)) }.sorted { $0.1 < $1.1 }.map(\.0)
     }
+    /// What the lists show with this filter. What I took on stays. One thing alone on the map is only pointed at, so the lists keep the rest.
+    public func seen(_ layers: Layers) -> Live {
+        var on = layers, l = self
+        on.opened = nil
+        if on.only?.count == 1 { on.only = nil }
+        l.searchers = searchers.filter { on.shows($0.found) }; l.pins = pins.filter { on.shows($0.found) }
+        l.areas = areas.filter { $0.mine || on.shows($0.found) }; l.tasks = tasks.filter { $0.mine || on.shows($0.found) }
+        l.zones = zones.filter { on.shows($0.found) }; l.needs = needs.filter { $0.mine != nil || on.shows($0.found) }
+        l.offers = offers.filter { $0.mine || on.shows($0.found) }
+        return l
+    }
     /// Who offered help: free to be sent first, then who may only be called, who is busy, and who was called already.
     public var helpers: [Help] {
         func rank(_ o: Help) -> Int { o.job == .free ? 0 : o.job != nil ? 2 : o.status == "contacted" ? 3 : 1 }

@@ -105,7 +105,7 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
     if (live.staff && picked != null) {
         item("picked") { Picked(several.filter { it.id in picked }, desk) }
         return items(several, { it.id }) { p -> val on = p.id in picked
-            Row(Modifier.toggleable(on, role = Role.Checkbox) { desk.picked = if (on) picked - p.id else picked + p.id }.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(on, null); PinLine(p) }
+            Row(Modifier.toggleable(on, role = Role.Checkbox) { desk.picked = if (on) picked - p.id else picked + p.id }.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) { Icon(if (on) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, null, tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant); PinLine(p) }
         }
     }
     if (live.staff && several.size > 1) item("pick") { TextButton({ desk.picked = emptySet() }, Modifier.padding(horizontal = 4.dp).heightIn(min = 48.dp)) { Icon(Icons.Default.Checklist, null); Spacer(Modifier.width(8.dp)); Text(t("Select several")) } }
@@ -293,7 +293,8 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
 private fun Model.role(id: String, role: String?) = launch { act("POST", "roles") { put("user_id", id); put("role", role) } }
 
 /** Everybody around the search: who asks to join, who is out there, who offered something, and who runs it. */
-fun LazyListScope.people(live: Live, desk: Desk) {
+/** `whole`: no filter is on. */
+fun LazyListScope.people(live: Live, desk: Desk, whole: Boolean = true) {
     val (asking, team) = live.team.filter { says(desk.query, who(it.name)) }.partition { it.role == "pending" }
     val out = live.searchers.filter { desk.query.isBlank() || says(desk.query, it.name.orEmpty()) }.sortedWith(compareByDescending<Searcher> { it.live }.thenByDescending { it.t })
     if (live.team.size + live.offers.size + live.searchers.size > 8) item("query") { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Field(desk.query, { desk.query = it }, t("Name, or what they offer")) } }
@@ -306,11 +307,12 @@ fun LazyListScope.people(live: Live, desk: Desk) {
         }
     }
     resources(live, desk)
-    item { Heading(t("On the ground") + " · " + live.stats.live) }
+    item { Heading(t("On the ground") + " · " + if (whole) live.stats.live else live.searchers.count { it.live }) }
     if (live.searchers.isEmpty()) item { Text(t("Nobody is searching right now"), Modifier.padding(16.dp)) }
     few(desk, "out", out, 5, { it.id }) { s ->
         val member = live.team.firstOrNull { it.user_id == s.user_id }; val battery = s.battery
-        Item({ Text(s.name?.let(::who) ?: t("Volunteer")) }, Modifier.clickable { desk.look(LatLng(s.lat, s.lng)) },
+        val model = LocalModel.current
+        Item({ Text(s.name?.let(::who) ?: t("Volunteer")) }, Modifier.clickable { model.opened = s.found.key; desk.look(LatLng(s.lat, s.lng)) },
             supportingContent = {
                 Column {
                     Text(if (s.live) listOf(if (s.people > 1) t("{n} people", "n" to s.people) else "", km(s.meters)).filter { it.isNotEmpty() }.joinToString(" · ") else t("no signal, {when}", "when" to time(s.t)))

@@ -14,7 +14,7 @@ struct Find: View {
     private static let sorts = Layers.all.filter { $0.0 != "heat" }.map { ($0.0, $0.0 == "needs" ? "Requests" : $0.1) } + [("team", "Members")]
 
     var body: some View {
-        let live = model.live, said = live?.find(words) { t($0) } ?? []
+        let live = model.live, said = (live?.find(words) { t($0) } ?? []).filter { $0.within(model.area) }
         let found = said.filter { (sort == nil || $0.sort == sort) && (tag == nil || $0.tags.contains(tag!)) }
         let placed = found.filter { $0.lat != nil }
         Page(title: t("Find")) {
@@ -85,8 +85,9 @@ struct Find: View {
     }
     private func open(_ x: Found) {
         if x.sort == "team" { model.wish = .talk(x.id); return }
-        // Among a hundred alike nobody would know which one it is, and a hidden one would not be there at all.
-        if x.lat != nil, x.sort == "people" || !model.layers.shows(x) { model.only = [x.key] }
+        // Among a hundred alike nobody would know which one it is.
+        model.opened = x.key
+        if x.lat != nil, x.sort == "people" { model.only = [x.key] }
         let area = model.live?.areas.contains { $0.id == x.id } == true
         model.wish = .about(About(kind: ["people": "walk", "pins": "pin", "needs": "need", "offers": "offer", "zones": "zone"][x.sort] ?? (area ? "area" : "task"), id: x.id))
     }
@@ -100,6 +101,10 @@ struct OnlyThese: View {
             let one = only.count == 1 ? model.live?.searchers.first { only.contains($0.found.key) }?.name : nil
             Button { model.only = nil } label: { HStack(spacing: 8) { Image(systemName: "line.3.horizontal.decrease"); Text(one.map { t("Only {name} on the map", ["name": who($0)]) } ?? t("Only {n} on the map", ["n": only.count])).lineLimit(2); Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44) }
                 .buttonStyle(.plain).glass(22).accessibilityHint(t("Show everything"))
+        }
+        if model.area != nil {
+            Button { model.area = nil } label: { HStack(spacing: 8) { Image(systemName: "viewfinder"); Text(t("Only this area")).lineLimit(1); Image(systemName: "xmark").foregroundStyle(.secondary) }.font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(minHeight: 44).contentShape(.rect) }
+                .buttonStyle(.plain).glass(22).accessibilityHint(t("The whole map again"))
         }
     }
 }

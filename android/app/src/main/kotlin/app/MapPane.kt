@@ -265,10 +265,11 @@ private class Held(val id: String, val at: LatLng)
         // Nobody can confirm what they can't see. What is not confirmed yet has no colour inside.
         set("grounds", (if (layers["heat"] && layers["heat.told"]) l.grounds else emptyList()).map { polygon(it.polygon).apply { addStringProperty("status", it.status) } })
         val zones = l.zones.filter { z -> layers.shows(z.found) && z.polygon.size > 2 && z.polygon.all { it.size == 2 } }
+        set("filter", listOfNotNull(layers.area?.takeIf { it.size > 2 }?.let(::polygon)))
         set("zones", zones.map { z -> polygon(z.polygon).apply { addStringProperty("id", z.id); addStringProperty("kind", z.kind) } })
         // A name belongs to one point: an outline would get it again in every tile. On the lower edge it doesn't hide a report in the middle.
         set("zone-name", zones.map { z -> point(z.polygon.minOf { it[0] }, z.polygon.map { it[1] }.average()).apply { val kind = t(lookOf(z.kind).label); addStringProperty("name", if (picks || z.name == kind) kind else kind + "\n" + z.name) } })
-        val areas = if (!showJobs) emptyList() else l.areas.filter { a -> layers.shows(a.found) && a.polygon.orEmpty().let { p -> p.size > 2 && p.all { it.size == 2 } } }
+        val areas = l.areas.filter { a -> (showJobs || layers.opened == a.found.key) && layers.shows(a.found) && a.polygon.orEmpty().let { p -> p.size > 2 && p.all { it.size == 2 } } }
         set("areas", areas.map { a -> polygon(a.polygon!!).apply { addStringProperty("id", a.id); addStringProperty("status", a.status); addBooleanProperty("mine", a.mine) } })
         set("area-name", areas.filter { it.status != "done" || areas.size <= 15 }.map { a -> val p = a.polygon!!; point(p.map { it[0] }.average(), p.map { it[1] }.average()).apply {
             addStringProperty("name", listOf(a.name.orEmpty(), t(if (a.status == "done") "Done" else if (a.mine) "You took it" else if (a.status == "taken") "Taken" else "Free to take")).filter { it.isNotEmpty() }.joinToString("\n")) } })
@@ -276,10 +277,10 @@ private class Held(val id: String, val at: LatLng)
         // Whoever only waits is known to about a kilometre, so several may seem to stand in one spot. They are laid out beside each other.
         val taken = mutableMapOf<Pair<Double, Double>, Int>()
         fun apart(at: Pair<Double, Double>): LatLng { val n = taken.getOrDefault(at, 0); taken[at] = n + 1; return LatLng(at.first - 0.0015 * (n / 5), at.second + 0.002 * (n % 5)) }
-        val places = if (!helpers) emptyMap() else l.offers.associate { o -> o.id to (held?.takeIf { it.id == o.id }?.at ?: apart(o.lat to o.lng)) }
-        val spots = if (!helpers) mutableListOf() else l.offers.filter { layers.shows(it.found) }.map { o -> point(places.getValue(o.id).latitude, places.getValue(o.id).longitude)
+        val places = l.offers.filter { helpers || layers.opened == it.found.key }.associate { o -> o.id to (held?.takeIf { it.id == o.id }?.at ?: apart(o.lat to o.lng)) }
+        val spots = l.offers.filter { it.id in places && layers.shows(it.found) }.map { o -> point(places.getValue(o.id).latitude, places.getValue(o.id).longitude)
             .apply { addStringProperty("id", o.id); addStringProperty("job", o.job?.name.orEmpty()); addStringProperty("icon", o.job?.name ?: "CALL"); addBooleanProperty("movable", o.job != null && l.info.status == "active") } }.toMutableList()
-        val needs = if (picks) emptyList() else l.needs.filter { showJobs && (it.status != "done" || layers.only != null) && (layers.shows(it.found) || !l.staff && it.mine?.status == "accepted") } // every searcher may take one on
+        val needs = if (picks) emptyList() else l.needs.filter { layers.opened == it.found.key || showJobs && (it.status != "done" || layers.only != null) && (layers.shows(it.found) || !l.staff && it.mine?.status == "accepted") } // every searcher may take one on
         set("goals", needs.map { n -> point(n.lat, n.lng).apply { addStringProperty("need", n.id); addBooleanProperty("taken", n.status != "open"); addStringProperty("icon", "need ${if (kinds.any { it.first == n.kind }) n.kind else ""} ${n.status != "open"}") } })
         set("wanted", needs.mapNotNull { n -> n.polygon?.takeIf { it.size > 2 }?.let(::polygon)?.apply { addBooleanProperty("taken", n.status != "open") } })
         val ways = mutableListOf<Feature>()
@@ -293,7 +294,7 @@ private class Held(val id: String, val at: LatLng)
         }
         set("offers", spots); set("ways", ways)
         set("people", l.searchers.filter { layers.shows(it.found) && (me == null || it.id !in l.mine) }.map { p -> point(p.lat, p.lng).apply { addBooleanProperty("live", p.live); addStringProperty("icon", if (p.live) "walk" else "lost") } })
-        val (sos, pins) = (l.pins.filter { layers.shows(it.found) && it.lat != null && it.lng != null && (layers.only != null || !it.hidden && it.status != "rejected") }).partition { it.type == "sos" && it.status in listOf("open", "verified") }
+        val (sos, pins) = (l.pins.filter { layers.shows(it.found) && it.lat != null && it.lng != null && (layers.only != null || layers.opened == it.found.key || !it.hidden && it.status != "rejected") }).partition { it.type == "sos" && it.status in listOf("open", "verified") }
         for ((id, all) in listOf("sos" to sos, "pins" to pins)) set(id, all.map { p -> point(p.lat!!, p.lng!!).apply { addStringProperty("id", p.id); addStringProperty("icon", "pin ${if (p.type in pinIcons) p.type else ""}") } })
         val c = l.info
         set("seen", if (picks) emptyList() else listOf(point(c.seen_lat, c.seen_lng).apply { addStringProperty("label", t(if (c.vague) "Somewhere around here" else "Last seen here")) }))
@@ -362,7 +363,7 @@ private const val NEAR = 12.8f
 private fun layers(s: Style, context: Context, grouped: Boolean) {
     fun grown(full: Expression, tiny: Float) = if (grouped) full else interpolate(linear(), zoom(), stop(NEAR - 0.5f, literal(tiny)), stop(NEAR, full))
     fun shade(id: Int) = context.getColor(id)
-    for (id in listOf("grounds", "zones", "areas", "zone-name", "area-name", "walked", "held", "ways", "wanted", "sos", "seen", "me")) s.addSource(GeoJsonSource(id))
+    for (id in listOf("filter", "grounds", "zones", "areas", "zone-name", "area-name", "walked", "held", "ways", "wanted", "sos", "seen", "me")) s.addSource(GeoJsonSource(id))
     // For who likes it so, those close together are drawn as one with their number, until the map is near enough. A call for help never disappears in a crowd.
     for (id in crowds) s.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList()), GeoJsonOptions().withCluster(grouped).withClusterRadius(48).withClusterMaxZoom(13)))
     fun below(l: Layer) = if (s.getLayer("overlay-anchor") != null) s.addLayerBelow(l, "overlay-anchor") else s.addLayer(l)
@@ -374,6 +375,7 @@ private fun layers(s: Style, context: Context, grouped: Boolean) {
     below(LineLayer("zone-line", "zones").withProperties(lineColor(tone), lineWidth(2f), lineDasharray(arrayOf(3f, 2f))))
     val state = switchCase(eq(get("status"), literal("done")), color(shade(R.color.live)), eq(get("status"), literal("taken")), color(shade(R.color.blue)), color(shade(R.color.ink)))
     val mine = eq(get("mine"), literal(true))
+    below(LineLayer("filter", "filter").withProperties(lineColor(shade(R.color.blue)), lineWidth(2.5f), lineDasharray(arrayOf(3f, 2f))))
     below(FillLayer("area-fill", "areas").withProperties(fillColor(state), fillOpacity(switchCase(mine, literal(0.16f), literal(0.07f)))))
     below(LineLayer("area-line", "areas").withProperties(lineColor(state), lineOpacity(switchCase(mine, literal(1f), literal(0.6f))), lineWidth(switchCase(mine, literal(3f), literal(1.5f)))))
     fun label(id: String, source: String, field: String, size: Float) = SymbolLayer(id, source).withProperties(textField(get(field)), textFont(arrayOf("Noto Sans Bold")), textSize(size), textColor(shade(R.color.ink)), textHaloColor(shade(R.color.solid)), textHaloWidth(2f))

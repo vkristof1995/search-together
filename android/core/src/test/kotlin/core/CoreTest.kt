@@ -338,6 +338,19 @@ class CoreTest {
         assertTrue(l.rules!!.team && l.rules!!.pinned?.text == "Hi")
     }
 
+    @Test fun anAreaNarrowsTheMapAndTheLists() {
+        val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[{"id":"a","type":"clue","status":"open","t":1,"same":1,"user_id":"u"},{"id":"b","type":"clue","status":"open","t":2,"same":0,"same_as":"a"}],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0}}"""
+        val l = Live.load(whole, "[]", "[]").apply("pins", """[{"id":"in","type":"clue","status":"open","t":1,"lat":47.5,"lng":19.05},{"id":"out","type":"clue","status":"open","t":2,"lat":47.6,"lng":19.05},{"id":"nowhere","type":"clue","status":"open","t":3},{"id":"sos","type":"sos","status":"open","t":4,"lat":47.6,"lng":19.05}]""")
+            .apply("zones", """[{"id":"round","kind":"danger","name":"Z","polygon":[[47,19],[47,20],[48,20],[48,19]]},{"id":"far","kind":"danger","name":"F","polygon":[[46,19],[46,20],[46.5,20]]}]""")
+        val on = Layers(area = listOf(listOf(47.49, 19.04), listOf(47.49, 19.06), listOf(47.51, 19.06), listOf(47.51, 19.04)))
+        assertTrue(on.less && l.seen(on).pins.map { it.id } == listOf("in", "sos")) // nothing hides a call for help
+        val off = Layers(own = mapOf("pins" to false), area = on.area, opened = "pins out")
+        assertTrue(off.shows(l.pins[1].found) && !off.shows(l.pins[0].found) && l.seen(off).pins.size == 1) // what was opened is there
+        assertTrue(l.seen(on).zones.map { it.id } == listOf("round")) // it lies around the whole area
+        assertTrue(l.seen(Layers(own = mapOf("pins" to false))).pins.map { it.id } == listOf("sos") && l.seen(Layers()).pins.size == 4)
+        assertTrue(l.seen(Layers(only = setOf("pins in"))).pins.size == 4 && l.seen(Layers(only = setOf("pins in", "pins out"))).pins.size == 3)
+    }
+
     @Test fun zonesWarnWhoeverWalksIn() {
         val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0}}"""
         val l = Live.load(whole, "[]", "[]")

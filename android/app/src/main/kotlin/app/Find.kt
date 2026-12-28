@@ -33,7 +33,7 @@ private val sorts = Layers.all.filter { it.first != "heat" }.map { (key, name) -
 @Composable fun Find(live: Live, desk: Desk, close: () -> Unit) {
     val model = LocalModel.current
     var words by rememberSaveable { mutableStateOf("") }; var sort by rememberSaveable { mutableStateOf<String?>(null) }; var tag by rememberSaveable { mutableStateOf<String?>(null) }
-    val said = remember(live, words) { live.find(words) { t(it) } }
+    val said = remember(live, words) { live.find(words) { t(it) } }.filter { it.within(model.area) }
     val found = said.filter { (sort == null || it.sort == sort) && (tag == null || tag in it.tags) }
     val placed = found.filter { it.lat != null && it.lng != null }
     val field = remember { FocusRequester() }
@@ -55,8 +55,9 @@ private val sorts = Layers.all.filter { it.first != "heat" }.map { (key, name) -
                     if (all.isEmpty()) continue
                     if (sort == null) item(key) { Heading("${t(name)} · ${all.size}") }
                     items(if (sort == null) all.take(4) else all, { it.key }) { x -> Row(x) { close(); if (x.sort == "team") desk.talk = x.id else {
-                        // Among a hundred alike nobody would know which one it is, and a hidden one would not be there at all.
-                        if (x.lat != null && (x.sort == "people" || !model.layers.shows(x))) { model.only = setOf(x.key); desk.pin = null }
+                        // Among a hundred alike nobody would know which one it is.
+                        model.opened = x.key
+                        if (x.lat != null && x.sort == "people") { model.only = setOf(x.key); desk.pin = null }
                         desk.point(about(x, live), live)
                     } } }
                     if (sort == null && all.size > 4) item("$key all") { TextButton({ sort = key; tag = null }, Modifier.padding(horizontal = 8.dp)) { Text(t("Show all {n}", "n" to all.size)) } }
@@ -89,7 +90,11 @@ private fun icon(x: Found) = x.tags.firstOrNull().orEmpty().substringAfter('.', 
 }
 /** Tells that the map shows only what was found, and brings the rest back. */
 @Composable fun OnlyThese(modifier: Modifier = Modifier) {
-    val model = LocalModel.current; val only = model.only ?: return
+    val model = LocalModel.current
+    if (model.area != null) Surface({ model.area = null }, modifier.heightIn(min = 48.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp) {
+        Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Icon(Icons.Default.HighlightAlt, null); Text(t("Only this area")); Icon(Icons.Default.Close, t("The whole map again")) }
+    }
+    val only = model.only ?: return
     val one = if (only.size == 1) model.live?.searchers?.firstOrNull { it.found.key in only }?.name else null
     Surface({ model.only = null }, modifier.heightIn(min = 48.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp) {
         Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Icon(Icons.Default.FilterList, null); Text(if (one != null) t("Only {name} on the map", "name" to who(one)) else t("Only {n} on the map", "n" to only.size), Modifier.weight(1f, false), style = MaterialTheme.typography.titleSmall); Icon(Icons.Default.Close, t("Show everything")) }
@@ -100,11 +105,12 @@ private fun icon(x: Found) = x.tags.firstOrNull().orEmpty().substringAfter('.', 
 val layerIcons = mapOf("heat" to Icons.Default.Timeline, "people" to Icons.AutoMirrored.Filled.DirectionsWalk, "pins" to Icons.Default.Flag, "jobs" to Icons.Default.Checklist, "zones" to Icons.Default.Hexagon, "needs" to Icons.Default.LocationOn, "offers" to Icons.Default.Person, "team" to Icons.Default.Group)
 @Composable fun LayerForm(live: Live, desk: Desk, close: () -> Unit) {
     val model = LocalModel.current; var open by rememberSaveable { mutableStateOf<String?>(null) }
-    val count = remember(live) { counts(live) }
+    val count = remember(live, model.area) { counts(live, model.area) }
     Page(t("Map layers"), close) { padding ->
         Form(padding) {
             Toggle(t("Satellite"), desk.satellite) { desk.satellite = it }
             HorizontalDivider()
+            Column { AreaFilter(live, desk) }
             if (model.layers.less) FilledTonalButton({ model.showAll() }, Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text(t("Show everything")) }
             for ((key, name, team, parts) in kinds(live, model.layers, count)) {
                 val must = team == "must"; val on = model.layers[key]
@@ -123,8 +129,18 @@ val layerIcons = mapOf("heat" to Icons.Default.Timeline, "people" to Icons.AutoM
     }
 }
 
-/** How many there are of everything that can be shown. */
-private fun counts(live: Live) = live.find("") { it }.flatMap { it.tags }.groupingBy { it }.eachCount()
+/** Narrows the map and the lists to a place. */
+@Composable private fun AreaFilter(live: Live, desk: Desk) {
+    val model = LocalModel.current; val area = model.area
+    @Composable fun go(icon: ImageVector, label: String, tap: () -> Unit) = TextButton(tap, Modifier.padding(start = 8.dp).heightIn(min = 48.dp)) { Icon(icon, null); Spacer(Modifier.width(8.dp)); Text(label) }
+    if (area == null) return go(Icons.Default.HighlightAlt, t("Only in an area")) { desk.filter() }
+    Text(t("Only this area") + " · " + t("{n} searchers", "n" to live.searchers.count { it.found.within(area) }), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleSmall)
+    go(Icons.Default.Draw, t("Another area")) { desk.filter() }
+    go(Icons.Default.Close, t("The whole map again")) { model.area = null }
+}
+
+/** How many there are of everything that can be shown, in the area if there is one. */
+private fun counts(live: Live, area: List<List<Double>>?) = live.find("") { it }.filter { it.within(area) }.flatMap { it.tags }.groupingBy { it }.eachCount()
 private data class Kind(val key: String, val name: String, val team: String?, val parts: List<Pair<String, String>>)
 /** What this person can filter. Of the parts only what there is now, or what was switched off. */
 private fun kinds(live: Live, layers: Layers, count: Map<String, Int>): List<Kind> {
@@ -134,10 +150,10 @@ private fun kinds(live: Live, layers: Layers, count: Map<String, Int>): List<Kin
     }
 }
 
-val FILTERS = 280.dp
+val FILTERS = 300.dp
 /** The same filter standing beside the map on a big screen: everything is one tap away. */
 @Composable fun Filters(live: Live, desk: Desk, modifier: Modifier) {
-    val model = LocalModel.current; val count = remember(live) { counts(live) }
+    val model = LocalModel.current; val count = remember(live, model.area) { counts(live, model.area) }
     ElevatedCard(modifier.width(FILTERS), RoundedCornerShape(28.dp)) {
         Row(Modifier.padding(start = 20.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(t("Map layers"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -145,6 +161,8 @@ val FILTERS = 280.dp
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
             if (model.layers.less) TextButton({ model.showAll() }, Modifier.padding(start = 8.dp)) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text(t("Show everything")) }
+            AreaFilter(live, desk)
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
             for ((key, name, team, parts) in kinds(live, model.layers, count)) {
                 Check(t(name), model.layers[key], icon = layerIcons[key], enabled = team != "must") { model.show(key, it) }
                 if (model.layers[key]) for ((k, label) in parts) Check(t(label), model.layers[k], count[k], inset = 28) { model.show(k, it) }
@@ -157,9 +175,9 @@ val FILTERS = 280.dp
     }
 }
 @Composable private fun Check(label: String, on: Boolean, count: Int? = null, icon: ImageVector? = null, inset: Int = 0, enabled: Boolean = true, change: (Boolean) -> Unit) =
-    Row(Modifier.fillMaxWidth().toggleable(on, enabled = enabled, role = Role.Checkbox, onValueChange = change).heightIn(min = 44.dp).padding(start = (20 + inset).dp, end = 20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Checkbox(on, null, enabled = enabled)
+    Row(Modifier.fillMaxWidth().toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change).heightIn(min = 44.dp).padding(start = (20 + inset).dp, end = 20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         if (icon != null) Icon(icon, null, Modifier.size(20.dp))
         Text(label, Modifier.weight(1f), style = if (icon != null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
         if (count != null) Text("$count", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Switch(on, null, enabled = enabled)
     }

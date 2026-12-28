@@ -1223,5 +1223,11 @@
   "Was asked": "Megkérve",
   "On the way": "Úton van",
   "Can only be called": "Csak hívható",
-  "Who goes where": "Ki hova megy"
+  "Who goes where": "Ki hova megy",
+  "Only in an area": "Csak egy területen",
+  "Only this area": "Csak ez a terület",
+  "Another area": "Másik terület",
+  "The whole map again": "Újra az egész térkép",
+  "{n} searchers": "{n} kereső",
+  "The filter hides {n} here.": "A szűrő itt {n} elemet elrejt."
 }

@@ -1,15 +1,16 @@
 package core
 
 /** What the map shows. The same names tell things apart on the map, in its filter and in the search. */
-data class Layers(private val team: Map<String, String> = emptyMap(), private val own: Map<String, Boolean> = emptyMap(), /** Only these, for instance what was just found. The ground stays. */ val only: Set<String>? = null) {
+data class Layers(private val team: Map<String, String> = emptyMap(), private val own: Map<String, Boolean> = emptyMap(), /** Only these, for instance what was just found. The ground stays. */ val only: Set<String>? = null, /** Only what is in this outline. The ground stays. */ val area: List<List<Double>>? = null,
+    /** What was opened last. It is always on the map, or nobody would see where the map went. */ val opened: String? = null) {
     /** What the team forces comes first, then what this person chose, then what the team suggests. */
     operator fun get(key: String): Boolean {
         val layer = key.takeWhile { it != '.' && it != ':' }
         return team[layer] == "must" || (own[key] ?: (key != layer || team[key] != "off"))
     }
-    fun shows(x: Found) = x.calls || (only?.contains(x.key) ?: (this[x.sort] && x.tags.all { this[it] }))
+    fun shows(x: Found) = x.calls || opened == x.key || x.within(area) && (only?.contains(x.key) ?: (this[x.sort] && x.tags.all { this[it] }))
     /** Somebody chose to see less than there is. */
-    val less get() = only != null || all.any { (key) -> !this[key] || parts[key].orEmpty().any { !this[it.first] } }
+    val less get() = only != null || area != null || all.any { (key) -> !this[key] || parts[key].orEmpty().any { !this[it.first] } }
 
     companion object {
         val all = listOf("heat" to "Searched ground", "people" to "Searchers", "pins" to "Reports", "jobs" to "Tasks", "zones" to "Zones", "needs" to "Requests and who goes where", "offers" to "Offers of help")
@@ -31,17 +32,24 @@ data class Layers(private val team: Map<String, String> = emptyMap(), private va
 }
 
 /** Anything of a search that can be found: the layer it belongs to, and what tells it apart there. */
-data class Found(val sort: String, val id: String, val tags: List<String>, val title: String = "", val text: String = "", val more: String = "", val lat: Double? = null, val lng: Double? = null) {
+data class Found(val sort: String, val id: String, val tags: List<String>, val title: String = "", val text: String = "", val more: String = "", val lat: Double? = null, val lng: Double? = null,
+    /** Where it is: one place, or the corners of an outline. */ val at: List<List<Double>> = emptyList()) {
     val key get() = "$sort $id"
+    /** Whether any of it is in this outline. Without an outline everything is. */
+    fun within(area: List<List<Double>>?): Boolean {
+        if (area == null || area.size < 3) return true
+        val p = at.filter { it.size == 2 }
+        return p.any { Geo.inside(it[0], it[1], area) } || p.size > 2 && area.any { Geo.inside(it[0], it[1], p) }
+    }
     /** Somebody calls for help. No filter hides it. */
     val calls get() = "pins.sos" in tags && ("pins:open" in tags || "pins:verified" in tags)
 }
-val Pin.found get() = Found("pins", id, listOf("pins.$type", "pins:$status"))
-val Searcher.found get() = Found("people", id, listOf(if (live) "people:live" else "people:lost"))
-val Job.found get() = Found("jobs", id, listOf(if (status == "done") "jobs:done" else if (mine) "jobs:mine" else "jobs:$status"))
-val Zone.found get() = Found("zones", id, listOf("zones.$kind"))
-val Need.found get() = Found("needs", id, listOf("needs.$kind", "needs:$status"))
-val Help.found get() = Found("offers", id, listOf(when (job) { Help.Job.FREE -> "offers:free"; Help.Job.ASKED -> "offers:asked"; Help.Job.MOVING -> "offers:moving"; null -> "offers:call" }))
+val Pin.found get() = Found("pins", id, listOf("pins.$type", "pins:$status"), at = if (lat != null && lng != null) listOf(listOf(lat, lng)) else emptyList())
+val Searcher.found get() = Found("people", id, listOf(if (live) "people:live" else "people:lost"), at = listOf(listOf(lat, lng)))
+val Job.found get() = Found("jobs", id, listOf(if (status == "done") "jobs:done" else if (mine) "jobs:mine" else "jobs:$status"), at = polygon.orEmpty())
+val Zone.found get() = Found("zones", id, listOf("zones.$kind"), at = polygon)
+val Need.found get() = Found("needs", id, listOf("needs.$kind", "needs:$status"), at = polygon ?: listOf(listOf(lat, lng)))
+val Help.found get() = Found("offers", id, listOf(when (job) { Help.Job.FREE -> "offers:free"; Help.Job.ASKED -> "offers:asked"; Help.Job.MOVING -> "offers:moving"; null -> "offers:call" }), at = listOf(listOf(lat, lng)))
 
 /** Everything with these words, in the order of [Layers.all], then the people of the search. `say` translates, so that the words of the screen are found too. */
 fun Live.find(words: String, sort: String? = null, tag: String? = null, say: (String) -> String): List<Found> {

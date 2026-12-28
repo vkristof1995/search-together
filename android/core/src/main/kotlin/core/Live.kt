@@ -145,6 +145,12 @@ data class Live(
     fun report(id: String?) = pins.firstOrNull { it.id == id } ?: merged.entries.firstOrNull { (_, l) -> l.any { it.id == id } }?.let { (into) -> pins.firstOrNull { it.id == into } }
     /** Until when this person is muted, if they are now. */
     fun muted(user: String?, what: (Mute) -> Double, at: Double = System.currentTimeMillis().toDouble()) = mutes.firstOrNull { it.user_id == user }?.let(what)?.takeIf { it > at }
+    /** What the lists show with this filter. What I took on stays. One thing alone on the map is only pointed at, so the lists keep the rest. */
+    fun seen(layers: Layers): Live {
+        val on = layers.copy(only = layers.only?.takeIf { it.size != 1 }, opened = null)
+        return copy(searchers = searchers.filter { on.shows(it.found) }, pins = pins.filter { on.shows(it.found) }, areas = areas.filter { it.mine || on.shows(it.found) }, tasks = tasks.filter { it.mine || on.shows(it.found) },
+            zones = zones.filter { on.shows(it.found) }, needs = needs.filter { it.mine != null || on.shows(it.found) }, offers = offers.filter { it.mine || on.shows(it.found) })
+    }
     /** The private conversations, the newest first. The team has one with every helper, a helper only their own. */
     val talks get() = direct.groupBy { it.with }.map { (with, list) ->
         val last = list.maxBy { it.t }

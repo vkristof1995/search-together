@@ -190,3 +190,15 @@ private final class Refusing: Server, @unchecked Sendable {
     try l.apply("rules", Data(#"{"team":true,"slow":30,"reports":3,"pinned":{"id":"m","author":"A","text":"Hi","photo":null,"lat":null,"lng":null,"t":1}}"#.utf8))
     #expect(l.rules?.team == true && l.rules?.pinned?.text == "Hi")
 }
+
+@Test func anAreaNarrowsTheMapAndTheLists() throws {
+    var l = try live()
+    try l.apply("pins", Data(#"[{"id":"in","type":"clue","status":"open","t":1,"lat":47.5,"lng":19.05},{"id":"out","type":"clue","status":"open","t":2,"lat":47.6,"lng":19.05},{"id":"nowhere","type":"clue","status":"open","t":3},{"id":"sos","type":"sos","status":"open","t":4,"lat":47.6,"lng":19.05}]"#.utf8))
+    try l.apply("zones", Data(#"[{"id":"round","kind":"danger","name":"Z","polygon":[[47,19],[47,20],[48,20],[48,19]]},{"id":"far","kind":"danger","name":"F","polygon":[[46,19],[46,20],[46.5,20]]}]"#.utf8))
+    let area = [[47.49, 19.04], [47.49, 19.06], [47.51, 19.06], [47.51, 19.04]], on = Layers(area: area)
+    #expect(on.less && l.seen(on).pins.map(\.id) == ["in", "sos"]) // nothing hides a call for help
+    #expect(Layers(own: ["pins": false], area: area, opened: "pins out").shows(l.pins[1].found) && !Layers(own: ["pins": false], opened: "pins out").shows(l.pins[0].found)) // what was opened is there
+    #expect(l.seen(on).zones.map(\.id) == ["round"]) // it lies around the whole area
+    #expect(l.seen(Layers(own: ["pins": false])).pins.map(\.id) == ["sos"] && l.seen(Layers()).pins.count == 4)
+    #expect(l.seen(Layers(only: ["pins in"])).pins.count == 4 && l.seen(Layers(only: ["pins in", "pins out"])).pins.count == 3)
+}

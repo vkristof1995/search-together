@@ -33,7 +33,7 @@ export function everything() {
   const add = (sort, x, title, text, more, at, icon, kind) => {
     const tags = (tagsOf[sort]?.(x) ?? []), names = tags.map((k) => NAMES[k]).filter(Boolean), first = title || (sort === 'people' ? t('Searcher') : names[0] ?? '');
     const sub = [...text, ...names].filter((s) => s && s !== first).join(' · ');
-    out.push({ sort, id: x.id ?? x.user_id, kind, tags, title: first, text: sub, at, icon, words: fold([first, sub, ...more].filter(Boolean).join(' ')) });
+    out.push({ sort, x, id: x.id ?? x.user_id, kind, tags, title: first, text: sub, at, icon, words: fold([first, sub, ...more].filter(Boolean).join(' ')) });
   };
   for (const s of [...d.searchers].sort((a, b) => b.live - a.live)) add('people', s, who(s.name), [], [s.phone], s, s.live ? 'footprints' : 'wifi-off', 'walk');
   for (const p of [...d.pins].sort((a, b) => calls(b) - calls(a) || b.t - a.t)) if (!p.hidden) add('pins', p, p.text, [who(p.author)], [p.phone], p, PINS[p.type]?.icon ?? 'info', 'pin');

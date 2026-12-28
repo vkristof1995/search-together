@@ -9,14 +9,18 @@ import { duty, followDuty, myJob } from './duty.js';
 import { GRID, crosses, inPolygon } from '../geo.js';
 import { dismiss, flushOutbox, forget, outbox, recount, send, vital } from './outbox.js';
 import { inbox, loadInbox } from './inbox.js';
-import { choose, forgetChoice, setLayers, partOn, showAll } from './layers.js';
+import { choose, forgetChoice, setLayers, showAll } from './layers.js';
 
 // ---- rendering ----
 const put = (sel, content) => {
   const el = $(sel), next = Array.isArray(content) ? content.join('') : String(content ?? '');
   if (el.last !== next) { el.last = next; el.innerHTML = next; }
 };
-const chatVisible = () => hasChat() && (ultra.matches || S.view === 'chat');
+// What stands beside the map on a big screen. Each can be hidden, and stays so on this computer.
+const kept = (k, usual) => { const v = localStorage.getItem(k); return v === null ? usual : v === '1'; };
+S.rail = kept('rail', true); S.side = kept('side', true); S.filters = kept('filters', innerWidth >= 1500);
+const keep = (k, on) => { S[k] = on; localStorage.setItem(k, on ? '1' : '0'); draw(); };
+const chatVisible = () => hasChat() && (ultra.matches ? S.rail : S.view === 'chat');
 function draw() {
   const has = !!S.data;
   document.body.classList.toggle('case', has);
@@ -27,7 +31,12 @@ function draw() {
   if (chat.parentNode !== parent) parent.append(chat);
   chat.hidden = !chatVisible();
   $('#view').hidden = has && S.view === 'chat';
-  $('#rail').hidden = !hasChat() || !ultra.matches;
+  $('#rail').hidden = !hasChat() || !ultra.matches || !S.rail;
+  $('#side').hidden = has && wide.matches && !S.side;
+  $('#fold').hidden = !has || !wide.matches; put('#fold', html`<button class="circle glass" data-act="side" aria-expanded="${String(S.side)}" aria-label="${S.side ? t('Hide') : t('Details')}" title="${S.side ? t('Hide') : t('Details')}">${icon(S.side ? 'panel-left-close' : 'panel-left-open')}</button>`);
+  $('#filters').hidden = !has || !wide.matches || !S.filters;
+  if (!$('#filters').hidden) put('#filters', html`<header><h2>${t('Map layers')}</h2><button class="mini" data-act="filters-off" aria-label="${t('Hide')}">${icon('x')}</button></header><div class="body">${D.filters(true)}</div>`);
+  for (const [k, sel] of [['side', '#side'], ['rail', '#rail'], ['filter', '#filters']]) document.body.classList.toggle(`no-${k}`, $(sel).hidden);
   if (!has) put('#view', S.caseId ? '' : V.home());
   else if (S.view !== 'chat') {
     const opened = !!$('#view details[open]');
@@ -74,9 +83,11 @@ function drawChat() {
     if (S.me && seen > (S.data.read[what] ?? 0)) { S.data.read[what] = seen; put('#tabs', V.tabs()); api('POST', `/api/cases/${S.caseId}/read`, { with: what, t: seen }).catch(() => {}); }
   }
 }
-const drawOnly = () => { const o = S.only; $('#only').hidden = !o; put('#only', o ? html`<button data-act="only-off" title="${t('Show everything')}">${icon('list-filter')}<span>${o.name ? t('Only {name} on the map', { name: o.name }) : t('Only {n} on the map', { n: o.ids.size })}</span>${icon('x')}</button>` : ''); };
-const drawMap = () => { drawOnly(); put('#controls', V.controls()); M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawZones(showZone); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
+const drawOnly = () => { const o = S.only, a = S.data && S.area; $('#only').hidden = !o && !a; put('#only', html`${a ? html`<button data-act="area-off" title="${t('The whole map again')}">${icon('move')}<span>${t('Only this area')}</span>${icon('x')}</button>` : ''}${o ? html`<button data-act="only-off" title="${t('Show everything')}">${icon('list-filter')}<span>${o.name ? t('Only {name} on the map', { name: o.name }) : t('Only {n} on the map', { n: o.ids.size })}</span>${icon('x')}</button>` : ''}`); };
+const drawMap = () => { drawOnly(); put('#controls', V.controls()); M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawZones(showZone); M.drawFilter(); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
 
+// The map goes to something: it must be there, also when the filter leaves it out.
+const see = (sort, id) => { S.opened = `${sort} ${id}`; };
 function showTab(view, open = true) {
   S.view = view; S.open = open; S.pick = null;
   if (view === 'chat') S.full = true;
@@ -100,6 +111,8 @@ const showNeed = (id) => { const n = S.data?.needs.find((x) => x.id === id); if 
 const toNeed = (n, zoom) => (n.polygon ? M.fit(n.polygon, 17) : M.goTo(n.lat, n.lng, zoom));
 // Opens what a notification is about, in the middle of the map. What is gone or not for this person leaves the search open.
 function showAbout({ kind, id }) {
+  const sort = { need: 'needs', offer: 'offers', pin: 'pins', area: 'areas', zone: 'zones', walk: 'people' }[kind];
+  if (sort) see(sort, id);
   const d = S.data, find = (list) => list?.find((x) => x.id === id), go = (view, map) => { if (view === 'people' && isStaff()) S.crew = kind === 'walk' || kind === 'join' ? 'ground' : 'offers'; showTab(view, !map); map?.(); };
   const x = { need: () => find(d.needs), offer: () => find(d.offers), pin: () => find(d.pins), area: () => find(d.areas), task: () => find(d.tasks), zone: () => find(d.zones), ground: () => find(d.grounds), walk: () => find(d.searchers), join: () => isStaff() }[kind]?.();
   if (kind === 'chat' || kind === 'team_chat') ACT['inbox-chat'](kind === 'chat' ? 'all' : 'staff');
@@ -174,9 +187,9 @@ const pause = () => Math.min(30_000, 4000 * 2 ** tries) * (0.5 + Math.random() /
 setInterval(() => { if (S.caseId && (S.stale || !S.data) && !loading && Date.now() >= nextTry) reload().then(() => { tries = S.stale || !S.data ? tries + 1 : 0; nextTry = Date.now() + pause(); }); }, 2000);
 const mapped = new Set();
 async function openCase(id, push = true) {
-  D.closeDialog(); placing?.done(null);
+  placing?.done(null); D.closeDialog();
   es?.close(); es = null;
-  Object.assign(S, { caseId: id, data: null, stale: false, fitted: false, weather: null, channel: 'all', view: 'info', open: !id, full: false, query: '', more: new Set(), only: null });
+  Object.assign(S, { caseId: id, data: null, stale: false, fitted: false, weather: null, channel: 'all', view: 'info', open: !id, full: false, query: '', more: new Set(), only: null, area: null, opened: null });
   S.cells.clear();
   drawAlert(); // the bar of the previous search must not stay
   // Whoever came from the list can go back to it, also after a reload. From a shared link there is nothing to go back to.
@@ -291,6 +304,13 @@ function drawAlert() {
     ${p.phone ? html`<a class="btn sm" href="tel:${p.phone.replace(/[^+\d]/g, '')}">${t('Call')}</a>` : ''}${p.hidden ? '' : html`<button class="btn sm" data-act="pin-goto" data-id="${p.id}">${t('Show')}</button>`}<button class="mini" data-act="mute" data-id="${p.id}" aria-label="${t('Hide')}">${icon('x')}</button>`);
 }
 
+const filter = (name, on) => {
+  if (name === 'grouped') { M.setGrouped(on); return; }
+  if (name === 'base') { M.setSatellite(!!on); return; }
+  choose(name, on); draw(); drawMap();
+};
+$('#filters').addEventListener('change', (e) => filter(e.target.name, e.target.type === 'checkbox' ? e.target.checked : e.target.value));
+
 // ---- picking a place on the map ----
 let placing = null;
 function place(text, from) {
@@ -309,7 +329,7 @@ const crossPos = () => { const { x, y } = cross(); return M.atPixel(x, y); };
 // limit: km². what: what comes next, for the button.
 // at: where it starts. point: a point will do too, then save gets no outline. then: what to show afterwards.
 const middle = (pts) => ({ lat: pts.reduce((n, p) => n + p[0], 0) / pts.length, lng: pts.reduce((n, p) => n + p[1], 0) / pts.length });
-async function outline(save, limit, { at, point, then = () => showTab('areas') } = {}) {
+async function outline(save, limit, { at, point, then = () => showTab('areas'), label = t('Done') } = {}) {
   S.open = false; draw();
   let kind = point ? 'point' : at ? 'circle' : 'rect';
   const SHAPES = [...(point ? [['point', t('Point')]] : []), ['rect', t('Rectangle')], ['circle', t('Circle')], ['free', t('Draw')]];
@@ -317,7 +337,7 @@ async function outline(save, limit, { at, point, then = () => showTab('areas') }
     const n = pts.length, big = km2 > limit, area = `${km2.toLocaleString(lang, { maximumFractionDigits: km2 < 0.1 ? 3 : km2 < 10 ? 2 : 0 })} km²`;
     $('#cross').hidden = kind !== 'point';
     const size = kind === 'point' ? t('Drag the map to where help is needed.') : big ? t('The area is too large (max. {max} km²).', { max: limit }) : kind === 'rect' ? `${km(w)} × ${km(h)} · ${area}` : kind === 'circle' ? `${t('Radius {km}', { km: km(r) })} · ${area}` : n < 3 ? t('Tap the corners of the area on the map.') : `${t('{n} corners', { n })} · ${area}`;
-    put('#placing', html`<div class="seg">${SHAPES.map(([id, label]) => html`<button data-act="shape" data-id="${id}" aria-pressed="${String(id === kind)}">${label}</button>`)}</div><p class="${big ? 'err' : ''}">${size}</p><div><button class="btn" data-act="place-no">${t('Cancel')}</button>${kind === 'free' ? html`<button class="btn" data-act="area-undo" aria-label="${t('Undo')}" ${n ? '' : html`disabled`}>${icon('undo-2')}</button>` : ''}<button class="btn solid" data-act="place-ok" ${kind !== 'point' && (n < 3 || big) ? html`disabled` : ''}>${kind === 'point' ? t('Here') : t('Done')}</button></div>`);
+    put('#placing', html`<div class="seg">${SHAPES.map(([id, label]) => html`<button data-act="shape" data-id="${id}" aria-pressed="${String(id === kind)}">${label}</button>`)}</div><p class="${big ? 'err' : ''}">${size}</p><div><button class="btn" data-act="place-no">${t('Cancel')}</button>${kind === 'free' ? html`<button class="btn" data-act="area-undo" aria-label="${t('Undo')}" ${n ? '' : html`disabled`}>${icon('undo-2')}</button>` : ''}<button class="btn solid" data-act="place-ok" ${kind !== 'point' && (n < 3 || big) ? html`disabled` : ''}>${kind === 'point' ? t('Here') : label}</button></div>`);
   };
   document.body.classList.add('placing');
   $('#placing').hidden = false;
@@ -417,25 +437,26 @@ const ACT = {
   async 'device-link'() { const { code } = await api('POST', '/api/me/link'); D.showLink(t('Use on another device'), t('Scan it with the other phone, or open the link there. Works once, for 15 minutes. Don’t give it to anyone: they could act in your name.'), `${ROOT}join/${code}`); },
   async copy(id) { try { await navigator.clipboard.writeText(id); } catch { $('.copy').select(); document.execCommand('copy'); } toast(t('Link copied')); },
   tab: (id) => showTab(id),
-  layers: () => D.layers((name, on) => {
-    if (name === 'grouped') { M.setGrouped(on); return; }
-    if (name === 'base') { M.setSatellite(!!on); return; }
-    choose(name, on);
-    drawMap();
-  }),
-  'show-all'() { D.closeDialog(); showAll(); drawMap(); },
-  'only-off'() { S.only = null; drawMap(); },
+  layers: () => (S.data && wide.matches ? keep('filters', !S.filters) : D.layers(filter)),
+  'filters-off': () => keep('filters', false), side: () => keep('side', !S.side), rail: () => keep('rail', !S.rail),
+  async 'area-filter'() {
+    D.closeDialog();
+    await outline(async (polygon) => { S.only = null; S.area = polygon; }, Infinity, { then() { draw(); drawMap(); if (S.area) M.fit(S.area, 17); }, label: t('Only this area') });
+  },
+  'area-off'() { D.closeDialog(); S.area = null; draw(); drawMap(); },
+  'show-all'() { D.closeDialog(); showAll(); draw(); drawMap(); },
+  'only-off'() { S.only = null; draw(); drawMap(); },
   find: () => D.find((x) => {
     if (x.kind === 'team') { ACT.member(x.id); return; }
-    // Among a hundred alike nobody would know which one it is, and a filtered one would not be there at all.
-    S.only = x.at && (x.sort === 'people' || !x.tags.every((k) => partOn(k, x.sort))) ? { ids: new Set([`${x.sort} ${x.id}`]), name: x.title } : null;
+    // Among a hundred alike nobody would know which one it is.
+    S.only = x.at && x.sort === 'people' ? { ids: new Set([`${x.sort} ${x.id}`]), name: x.title } : null;
     showAbout(x);
   }, (list) => {
     S.only = { ids: new Set(list.map((x) => `${x.sort} ${x.id}`)), name: list.length === 1 ? list[0].title : null };
     S.open = false; draw(); drawMap();
     M.fit(list.map((x) => [x.at.lat, x.at.lng]), 16);
   }),
-  'layers-back'() { D.closeDialog(); forgetChoice(); drawMap(); },
+  'layers-back'() { D.closeDialog(); forgetChoice(); draw(); drawMap(); },
   'layers-team': () => D.teamLayers(),
   manage: D.manage, settings: D.settings,
   crew: (id) => { S.crew = id; draw(); drawMap(); },
@@ -506,8 +527,8 @@ const ACT = {
   async 'del-direct'(id) { await api('DELETE', `${url()}/direct/${id}`); },
   contact(id) { const p = S.data.needs.flatMap((n) => n.people ?? []).find((x) => x.id === id); if (p) D.contact(p); },
   'need-open'(id) { D.closeDialog(); showNeed(id); },
-  'need-goto'(id) { const n = S.data.needs.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); toNeed(n, 14); },
-  'need-see'(id) { const n = S.data.needs.find((x) => x.id === id); S.open = false; draw(); toNeed(n, 15); },
+  'need-goto'(id) { see('needs', id); const n = S.data.needs.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); toNeed(n, 14); },
+  'need-see'(id) { see('needs', id); const n = S.data.needs.find((x) => x.id === id); S.open = false; draw(); drawMap(); toNeed(n, 15); },
   async 'need-take'(id) {
     if (!await needMe(t('You can help with your name or anonymously.'))) return;
     const n = S.data.needs.find((x) => x.id === id);
@@ -529,7 +550,7 @@ const ACT = {
   async 'order-back'(id) { if (await D.confirmBox(t('I can’t go after all'), t('The team is told, and can send somebody else.'), t('I can’t'))) await answer(id, 'declined'); },
   'order-map'() { const g = myJob(); S.open = false; draw(); toNeed(g, 16); },
   async 'available-off'() { await api('POST', `${url()}/available`, { on: false }); toast(t('The team no longer sees where you are.')); },
-  'offer-goto'(id) { const o = S.data.offers.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); M.goTo(o.lat, o.lng, 14); },
+  'offer-goto'(id) { see('offers', id); const o = S.data.offers.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); M.goTo(o.lat, o.lng, 14); },
   'offer-status': async (id, d) => { await api('PATCH', `${url()}/offers/${id}`, { status: d.v }); D.closeDialog(); },
   'offer-del': async (id) => { await api('DELETE', `${url()}/offers/${id}`); D.closeDialog(); },
   'pin-open': (id) => showPin(id),
@@ -567,7 +588,7 @@ const ACT = {
     if (r) await sendPin({ ...r.body, ...pos }, r.file);
   },
   photo: (id) => D.photo(id),
-  'pin-goto'(id) { const p = S.data.pins.find((x) => x.id === id); D.closeDialog(); S.view = 'pins'; S.open = false; draw(); drawMap(); M.goTo(p.lat, p.lng, 17); },
+  'pin-goto'(id) { see('pins', id); const p = S.data.pins.find((x) => x.id === id); D.closeDialog(); S.view = 'pins'; S.open = false; draw(); drawMap(); M.goTo(p.lat, p.lng, 17); },
   'pin-status': async (id, d) => { await api('PATCH', `${url()}/pins/${id}`, { status: d.v }); D.closeDialog(); },
   async 'pin-tell'(id) { if (await D.confirmBox(t('Tell everyone?'), t('Every searcher sees that somebody was found, but not where. This can’t be undone.'), t('Tell everyone'))) await api('POST', `${url()}/pins/${id}/tell`); },
   async 'pin-del'(id) { if (await D.confirmBox(t('Delete this report?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/pins/${id}`); },
@@ -577,8 +598,8 @@ const ACT = {
   async 'left-no'() { if (await D.confirmBox(t('Delete it?'), t('It has not been sent. It would still go if its sender signed in.'), t('Delete'), 'red')) { await forget(); forgetLeft(); } muted.add('left'); drawAlert(); },
   async 'me-again'() { if (await D.guest()) afterMe(); },
   async 'sign-in'() { if (await D.account('login')) afterMe(); },
-  'area-goto'(id) { const a = S.data.areas.find((x) => x.id === id); S.open = false; draw(); M.fit(a.polygon, 17); },
-  'person-goto'(id) { const s = S.data.searchers.find((x) => x.id === id); S.open = false; draw(); M.goTo(s.lat, s.lng); },
+  'area-goto'(id) { see('areas', id); const a = S.data.areas.find((x) => x.id === id); S.open = false; draw(); drawMap(); M.fit(a.polygon, 17); },
+  'person-goto'(id) { see('people', id); const s = S.data.searchers.find((x) => x.id === id); S.open = false; draw(); drawMap(); M.goTo(s.lat, s.lng); },
   'person-menu'(id) { const s = S.data.searchers.find((x) => x.id === id); D.memberForm({ ...s, role: S.data.team.find((m) => m.user_id === s.user_id)?.role }); },
   member: (id) => D.memberForm(S.data.team.find((m) => m.user_id === id)),
   async claim(id, d) { D.closeDialog(); if (await needMe(t('Tell us who is taking it.'))) {
@@ -590,7 +611,7 @@ const ACT = {
   // One tap makes a zone of a report: it starts as a circle around it.
   async 'pin-zone'(id) { const p = S.data.pins.find((x) => x.id === id); D.closeDialog(); M.goTo(p.lat, p.lng, 15); await outline((pts, at) => D.areaForm(pts, at, p.type === 'danger' ? 'danger' : 'likely'), D.MAX_ZONE, { at: { lat: p.lat, lng: p.lng } }); },
   shape: (id) => placing?.shape?.(id),
-  'zone-goto'(id) { const z = S.data.zones.find((x) => x.id === id); D.closeDialog(); S.open = false; draw(); M.fit(z.polygon, 17); },
+  'zone-goto'(id) { see('zones', id); const z = S.data.zones.find((x) => x.id === id); D.closeDialog(); S.open = false; draw(); drawMap(); M.fit(z.polygon, 17); },
   'zone-edit'(id) { D.zoneForm(S.data.zones.find((x) => x.id === id)); },
   async 'zone-del'(id) { D.closeDialog(); if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/zones/${id}`); },
   async 'add-ground'() { if (await needMe(t('Tell us who is reporting it.'))) await outline((pts) => D.groundForm(pts), D.MAX_AREA); },

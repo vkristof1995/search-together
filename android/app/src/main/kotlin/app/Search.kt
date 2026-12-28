@@ -88,6 +88,8 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     var walked by walked
     /** The outline is ground that wrongly counts as searched. */
     var clearing by mutableStateOf(false)
+    /** The outline is what the map and the lists are narrowed to. */
+    var filtering by mutableStateOf(false)
     /** Whose walks are listed; null: everybody's. */
     var walker by mutableStateOf<String?>(null)
     var query by mutableStateOf("")
@@ -134,7 +136,8 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
             else -> list(Tab.DETAILS)
         }
     }
-    fun draw(before: Boolean, at: LatLng? = null, need: Sending? = null, clear: Boolean = false) { if (!model.joined) { model.asking = Model.Ask.JOIN; return }; walked = before; clearing = clear; needing = need; shape(Outline.Kind.BOX, at); sheet(true); if (at != null) draft?.let { look(it.polygon) } }
+    fun draw(before: Boolean, at: LatLng? = null, need: Sending? = null, clear: Boolean = false) { if (!model.joined) { model.asking = Model.Ask.JOIN; return }; walked = before; clearing = clear; filtering = false; needing = need; shape(Outline.Kind.BOX, at); sheet(true); if (at != null) draft?.let { look(it.polygon) } }
+    fun filter() { page = null; walked = false; clearing = false; needing = null; filtering = true; shape(Outline.Kind.BOX); sheet(true) }
     /** What can be seen of the map. A new outline is there at once, in its middle. */
     val sight = Aim()
     fun shape(kind: Outline.Kind, at: LatLng? = null) { (at ?: sight.at())?.let { draft = Outline.start(kind, it.latitude, it.longitude, (sight.across() ?: 600.0) * 0.5) } }
@@ -232,7 +235,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
                                 Panel(live, !(desk.chat && live.chats && roomy), desk, Modifier)
                             }
                         }
-                        LazyColumn(Modifier.weight(1f).fillMaxHeight()) { rows(live, desk, shares) }
+                        LazyColumn(Modifier.weight(1f).fillMaxHeight()) { rows(live, desk, shares, model.layers) }
                     }
                 }
             }
@@ -327,6 +330,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
 
 @Composable private fun Map(desk: Desk, modifier: Modifier, bottom: Int) {
     val model = LocalModel.current; val live = model.live ?: return
+    for ((sort, id) in listOf("pins" to desk.pin, "needs" to desk.need, "offers" to desk.help, "jobs" to desk.area, "zones" to desk.zone)) LaunchedEffect(id) { if (id != null) model.opened = "$sort $id" }
     MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.drawing || model.walk != null || live.staff || model.only != null, bottom, model.layers, desk.focus, { desk.draft }, desk.drawing,
         onTap = { desk.draft = desk.draft?.plus(it.latitude, it.longitude) }, onGrab = { id, to -> desk.draft = desk.draft?.moved(id, to.latitude, to.longitude) }, sight = desk.sight, onPin = { desk.pin = it; desk.sheet(false) },
         aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, path = if (model.walk?.caseId == live.info.id) model.path else emptyList(), tracks = model.walk?.caseId == live.info.id && !desk.drawing && desk.aiming == null, onArea = if (desk.drawing || desk.aiming != null) null else ({ desk.area = it }), onZone = if (desk.drawing || desk.aiming != null) null else ({ desk.zone = it }), onHold = if (desk.drawing || desk.aiming != null || live.info.status != "active") null else ({ desk.here = it }), held = desk.here, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
@@ -336,6 +340,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun Phone(live: Live, desk: Desk, shares: Map<String, Int>, leave: (() -> Unit)?, map: @Composable (Modifier, Int) -> Unit) {
     var peek by remember { mutableIntStateOf(0) }
+    val layers = LocalModel.current.layers
     val density = LocalDensity.current; val state = rememberBottomSheetScaffoldState(rememberStandardBottomSheetState(skipHiddenState = false)); val scope = rememberCoroutineScope(); val list = rememberLazyListState()
     val screen = LocalWindowInfo.current.containerSize.height
     LaunchedEffect(desk, screen) { desk.sheet = { away -> scope.launch { if (away) { list.scrollToItem(0); if (peek > screen * 0.4) state.bottomSheetState.hide() else state.bottomSheetState.partialExpand() } else { state.bottomSheetState.expand(); list.animateScrollToItem(1) } } } }
@@ -352,7 +357,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
         sheetContent = {
             LazyColumn(Modifier.fillMaxHeight(0.88f), list, PaddingValues(bottom = bar + 16.dp)) {
                 item("panel") { Panel(live, true, desk, Modifier.onSizeChanged { peek = it.height }) }
-                rows(live, desk, shares)
+                rows(live, desk, shares, layers)
             }
         },
     ) {
@@ -362,7 +367,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
                 if (alarm > 0) Spacer(Modifier.height(with(density) { alarm.toDp() }))
                 Row {
                     if (leave != null) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), onClick = leave)
-                    Box(Modifier.weight(1f).padding(horizontal = 8.dp), Alignment.TopCenter) { OnlyThese() }
+                    Column(Modifier.weight(1f).padding(horizontal = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) { OnlyThese() }
                     Tools(live, desk, false, false)
                 }
             }
@@ -398,31 +403,42 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
 
 /** The same content standing beside the map. It scrolls as one, so it also fits a phone on its side. */
 @Composable private fun Pane(live: Live, desk: Desk, shares: Map<String, Int>, leave: (() -> Unit)?, chat: Boolean, modifier: Modifier) = Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    val layers = LocalModel.current.layers
     LazyColumn(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)), contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical).add(WindowInsets(0, 8, 0, 16)).asPaddingValues()) {
         if (leave != null) item("back") { IconButton(leave, Modifier.padding(start = 4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } }
         item("panel") { Panel(live, chat, desk, Modifier) }
-        rows(live, desk, shares)
+        rows(live, desk, shares, layers)
     }
 }
 
-private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>) {
-    val pin = desk.pin?.let { live.report(it) }
-    if (pin != null) return item("report") { PinDetail(live, pin, desk) }
+private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, layers: Layers) {
+    val pin = desk.pin?.let { all.report(it) }
+    if (pin != null) return item("report") { PinDetail(all, pin, desk) }
+    val live = all.seen(layers)
     val tabs = if (live.staff) Tab.entries else listOf(Tab.DETAILS, Tab.JOBS)
     val tab = desk.tab.takeIf { it in tabs } ?: Tab.DETAILS
     item("tabs") {
         PrimaryTabRow(tabs.indexOf(tab), Modifier.padding(bottom = 8.dp), containerColor = Color.Transparent) {
             for (x in tabs) Tab(x == tab, { desk.tab = x; if (x != Tab.DETAILS) desk.sheet(false) }, Modifier.heightIn(min = 48.dp)) {
-                val n = when (x) { Tab.REPORTS -> live.pins.count { it.status == "open" }; Tab.PEOPLE -> live.team.count { it.role == "pending" }; else -> 0 }
+                val n = when (x) { Tab.REPORTS -> all.pins.count { it.status == "open" }; Tab.PEOPLE -> live.team.count { it.role == "pending" }; else -> 0 }
                 BadgedBox({ if (n > 0) Badge(Modifier.offset(8.dp, (-4).dp)) { Text("$n") } }) { Text(t(x.title), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge) }
             }
         }
+    }
+    val less = when (tab) {
+        Tab.REPORTS -> all.pins.size - live.pins.size
+        Tab.JOBS -> all.areas.size + all.tasks.size + all.zones.size + all.needs.size - live.areas.size - live.tasks.size - live.zones.size - live.needs.size
+        Tab.PEOPLE -> all.searchers.size + all.offers.size - live.searchers.size - live.offers.size
+        Tab.DETAILS -> if (all.staff) 0 else all.pins.size - live.pins.size
+    }
+    if (less > 0) item("less") { val model = LocalModel.current
+        Item({ Text(t("The filter hides {n} here.", "n" to less)) }, leadingContent = { Icon(Icons.Default.FilterList, null) }, trailingContent = { TextButton({ model.showAll() }) { Text(t("Show everything")) } })
     }
     when (tab) {
         Tab.DETAILS -> details(live, desk)
         Tab.REPORTS -> reports(live, desk)
         Tab.JOBS -> jobs(live, desk, shares)
-        Tab.PEOPLE -> people(live, desk)
+        Tab.PEOPLE -> people(live, desk, less == 0)
     }
 }
 
@@ -469,7 +485,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun Drawing(desk: Desk, modifier: Modifier) {
-    val o = desk.draft ?: return; val most = if (desk.walked) Outline.LARGEST else Outline.WIDEST
+    val o = desk.draft ?: return; val most = if (desk.filtering) Double.MAX_VALUE else if (desk.walked) Outline.LARGEST else Outline.WIDEST
     val model = LocalModel.current; var sure by remember { mutableStateOf(false) }
     if (sure) Confirm(t("Remove the searched ground here?"), t("Everything walked in this area until now stops counting, and this can’t be undone. What somebody walks here from now on counts again. Ground marked by hand stays; delete it in the list."), t("Delete"), true, { sure = false }) {
         model.launch { if (act("POST", "clear") { outline(o.polygon) }) { desk.draft = null; toast = t("Removed from the map") } }
@@ -488,7 +504,8 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
                 if (o.kind == Outline.Kind.FREE) TextButton({ desk.draft = o.undone() }, enabled = o.corners.isNotEmpty()) { Text(t("Undo")) }
                 Spacer(Modifier.weight(1f))
                 val n = desk.needing
-                if (n == null) Button({ if (desk.clearing) sure = true else desk.page = if (desk.walked) "ground" else "what" }, enabled = o.fits(most)) { Text(t(if (desk.walked) "Save" else "Next")) }
+                if (desk.filtering) Button({ model.only = null; model.area = o.polygon; desk.draft = null }, enabled = o.fits(most)) { Text(t("Only this area")) }
+                else if (n == null) Button({ if (desk.clearing) sure = true else desk.page = if (desk.walked) "ground" else "what" }, enabled = o.fits(most)) { Text(t(if (desk.walked) "Save" else "Next")) }
                 else Button({ val p = o.polygon; desk.order = n.copy(at = LatLng(p.map { it[0] }.average(), p.map { it[1] }.average()), polygon = p, km2 = o.km2); desk.draft = null; desk.needing = null }, enabled = o.fits(most)) { Text(t("Next")) }
             }
         }

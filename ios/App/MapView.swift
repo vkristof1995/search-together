@@ -330,6 +330,7 @@ struct MapView: UIViewRepresentable {
             for (i, g) in l.grounds.enumerated() where on["heat"] && on["heat.told"] { // nobody can confirm what they can’t see; until then it has no colour inside
                 outline("ground \(i) \(g.status)", corners(g.polygon), rank: 1, fill: g.status == "verified" ? UIColor(resource: .ground).withAlphaComponent(0.32) : nil, line: UIColor(resource: .ground), width: 2, dashed: true)
             }
+            if let a = on.area { outline("filter", corners(a), rank: 3, line: .label, width: 2.5, dashed: true) }
             for z in l.zones where z.polygon.count > 2 && on.shows(z.found) {
                 let look = ZoneLook.of(z.kind), p = corners(z.polygon)
                 outline("zone \(z.id) \(z.kind)", p, rank: 2, fill: look.color.withAlphaComponent(z.warns ? 0.18 : 0.1), line: look.color, width: 2, dashed: true)
@@ -337,9 +338,9 @@ struct MapView: UIViewRepresentable {
                 // On the lower edge, so that it doesn't hide a report in the middle.
                 if v.center == nil { spot("zone \(z.id)", .area, at(p.map(\.latitude).min() ?? 0, p.map(\.longitude).reduce(0, +) / Double(p.count)), label: z.name == kind ? kind : "\(kind)\n\(z.name)") }
             }
-            if v.showJobs {
+            if v.showJobs || on.opened != nil {
                 for (i, a) in l.areas.enumerated() {
-                    guard on.shows(a.found), let p = a.polygon.map(corners), p.count > 2 else { continue }
+                    guard on.shows(a.found), v.showJobs || on.opened == a.found.key, let p = a.polygon.map(corners), p.count > 2 else { continue }
                     let color = a.status == "done" ? UIColor(resource: .live) : a.status == "taken" ? UIColor(resource: .go) : UIColor(resource: .ink)
                     outline("area \(i) \(a.status) \(a.mine)", p, rank: 2, fill: color.withAlphaComponent(a.mine ? 0.16 : 0.07), line: color.withAlphaComponent(a.mine ? 1 : 0.6), width: a.mine ? 3 : 1.5)
                     let state = a.status == "done" ? t("Done") : a.mine ? t("You took it") : a.status == "taken" ? t("Taken") : t("Free to take")
@@ -366,13 +367,13 @@ struct MapView: UIViewRepresentable {
                     taken["\(lat) \(lng)"] = n + 1
                     return at(lat - 0.0015 * Double(n / 5), lng + 0.002 * Double(n % 5))
                 }
-                for o in l.offers where helpers {
+                for o in l.offers where helpers || on.opened == o.found.key {
                     let p = apart(o.lat, o.lng)
                     places[o.id] = p
                     guard on.shows(o.found) else { continue }
                     spot("offer \(o.id)", .offer, p, o.job.map { UIColor($0.color) } ?? UIColor(resource: .teal), name: who(o.name), movable: o.job != nil && l.info.status == "active", icon: o.icon)
                 }
-                for n in l.needs where v.showJobs && (n.status != "done" || on.only != nil) && (on.shows(n.found) || !l.staff && n.mine?.status == "accepted") { // every searcher may take one on
+                for n in l.needs where on.opened == n.found.key || v.showJobs && (n.status != "done" || on.only != nil) && (on.shows(n.found) || !l.staff && n.mine?.status == "accepted") { // every searcher may take one on
                     if let p = n.polygon { let c = UIColor(resource: n.status == "open" ? .asked : .go); outline("need \(n.id) \(n.status)", corners(p), rank: 3, fill: c.withAlphaComponent(0.12), line: c, width: 2) }
                     spot("goal \(n.id)", .goal, at(n.lat, n.lng), UIColor(resource: n.status == "open" ? .asked : .go), name: n.text, need: v.onNeed == nil ? nil : n.id, icon: SearchTogether.Kind.icon(n.kind))
                     guard l.staff, on["needs:ways"] else { continue }
@@ -391,7 +392,7 @@ struct MapView: UIViewRepresentable {
             }
             if let h = v.held { points.append(Spot("held", .corner, h, Look(color: .systemRed, name: t("On map"), icon: "mappin"))) }
             for s in l.searchers where on.shows(s.found) && !(v.me != nil && l.mine.contains(s.id)) { spot("person \(s.id)", .person, at(s.lat, s.lng), s.live ? UIColor(resource: .live) : UIColor(resource: .gone), name: t("Searchers"), icon: s.live ? "figure.walk" : "wifi.slash") }
-            for p in l.pins where on.shows(p.found) && (on.only != nil || p.hidden != true && p.status != "rejected") { // what was looked for is all there, also what is settled
+            for p in l.pins where on.shows(p.found) && (on.only != nil || on.opened == p.found.key || p.hidden != true && p.status != "rejected") { // what was looked for is all there, also what is settled
                 if let lat = p.lat, let lng = p.lng { spot(p.id, .pin, at(lat, lng), p.type == "sos" && ["open", "verified"].contains(p.status) ? UIColor(resource: .red) : UIColor(resource: .violet), name: t(PinLook.names[p.type] ?? "Other"), icon: PinLook.icons[p.type] ?? "info") }
             }
             if v.center == nil { spot("seen", .seen, at(l.info.seen_lat, l.info.seen_lng), label: l.info.vague == true ? t("Somewhere around here") : t("Last seen here")) }

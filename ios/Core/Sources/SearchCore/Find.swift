@@ -21,32 +21,43 @@ public struct Layers: Equatable, Sendable {
     private var team: [String: String], own: [String: Bool]
     /// Only these, for instance what was just found. The ground stays.
     public var only: Set<String>?
-    public init(team: [String: String] = [:], own: [String: Bool] = [:], only: Set<String>? = nil) { (self.team, self.own, self.only) = (team, own, only) }
+    /// Only what is in this outline. The ground stays.
+    public var area: [[Double]]?
+    /// What was opened last. It is always on the map, or nobody would see where the map went.
+    public var opened: String?
+    public init(team: [String: String] = [:], own: [String: Bool] = [:], only: Set<String>? = nil, area: [[Double]]? = nil, opened: String? = nil) { (self.team, self.own, self.only, self.area, self.opened) = (team, own, only, area, opened) }
     /// What the team forces comes first, then what this person chose, then what the team suggests.
     public subscript(_ key: String) -> Bool {
         let layer = String(key.prefix { $0 != "." && $0 != ":" })
         return team[layer] == "must" || (own[key] ?? (key != layer || team[key] != "off"))
     }
-    public func shows(_ x: Found) -> Bool { x.calls || (only.map { $0.contains(x.key) } ?? (self[x.sort] && x.tags.allSatisfy { self[$0] })) }
+    public func shows(_ x: Found) -> Bool { x.calls || opened == x.key || x.within(area) && (only.map { $0.contains(x.key) } ?? (self[x.sort] && x.tags.allSatisfy { self[$0] })) }
     /// Somebody chose to see less than there is.
-    public var less: Bool { only != nil || Self.all.contains { !self[$0.0] || (Self.parts[$0.0] ?? []).contains { !self[$0.key] } } }
+    public var less: Bool { only != nil || area != nil || Self.all.contains { !self[$0.0] || (Self.parts[$0.0] ?? []).contains { !self[$0.key] } } }
 }
 
 /// Anything of a search that can be found: the layer it belongs to, and what tells it apart there.
 public struct Found: Identifiable, Equatable, Sendable {
     public let sort, id: String, tags: [String]
+    /// Where it is: one place, or the corners of an outline.
+    let at: [[Double]]
     public var title = "", text = "", more = "", lat: Double?, lng: Double?
     public var key: String { "\(sort) \(id)" }
     /// Somebody calls for help. No filter hides it.
     public var calls: Bool { tags.contains("pins.sos") && (tags.contains("pins:open") || tags.contains("pins:verified")) }
-    init(_ sort: String, _ id: String, _ tags: [String]) { (self.sort, self.id, self.tags) = (sort, id, tags) }
+    init(_ sort: String, _ id: String, _ tags: [String], _ at: [[Double]] = []) { (self.sort, self.id, self.tags, self.at) = (sort, id, tags, at.filter { $0.count == 2 }) }
+    /// Whether any of it is in this outline. Without an outline everything is.
+    public func within(_ area: [[Double]]?) -> Bool {
+        guard let area, area.count > 2 else { return true }
+        return at.contains { Geo.inside($0[0], $0[1], area) } || at.count > 2 && area.contains { Geo.inside($0[0], $0[1], at) }
+    }
 }
-extension Pin { public var found: Found { Found("pins", id, ["pins.\(type)", "pins:\(status)"]) } }
-extension Searcher { public var found: Found { Found("people", id, [live ? "people:live" : "people:lost"]) } }
-extension Job { public var found: Found { Found("jobs", id, [status == "done" ? "jobs:done" : mine ? "jobs:mine" : "jobs:\(status)"]) } }
-extension Zone { public var found: Found { Found("zones", id, ["zones.\(kind)"]) } }
-extension Need { public var found: Found { Found("needs", id, ["needs.\(kind)", "needs:\(status)"]) } }
-extension Help { public var found: Found { Found("offers", id, [job == .free ? "offers:free" : job == .asked ? "offers:asked" : job == .moving ? "offers:moving" : "offers:call"]) } }
+extension Pin { public var found: Found { Found("pins", id, ["pins.\(type)", "pins:\(status)"], lat.flatMap { a in lng.map { [[a, $0]] } } ?? []) } }
+extension Searcher { public var found: Found { Found("people", id, [live ? "people:live" : "people:lost"], [[lat, lng]]) } }
+extension Job { public var found: Found { Found("jobs", id, [status == "done" ? "jobs:done" : mine ? "jobs:mine" : "jobs:\(status)"], polygon ?? []) } }
+extension Zone { public var found: Found { Found("zones", id, ["zones.\(kind)"], polygon) } }
+extension Need { public var found: Found { Found("needs", id, ["needs.\(kind)", "needs:\(status)"], polygon ?? [[lat, lng]]) } }
+extension Help { public var found: Found { Found("offers", id, [job == .free ? "offers:free" : job == .asked ? "offers:asked" : job == .moving ? "offers:moving" : "offers:call"], [[lat, lng]]) } }
 
 extension Live {
     /// Everything with these words, in the order of `Layers.all`, then the people of the search. `say` translates, so that the words of the screen are found too.

@@ -95,10 +95,14 @@ import SwiftUI
     private var chosen = UserDefaults.standard.dictionary(forKey: "chosenLayers") as? [String: [String: Bool]] ?? [:] {
         didSet { UserDefaults.standard.set(chosen, forKey: "chosenLayers") }
     }
-    var layers: Layers { Layers(team: live?.info.layers ?? [:], own: chosen[caseId ?? ""] ?? [:], only: only) }
+    var layers: Layers { Layers(team: live?.info.layers ?? [:], own: chosen[caseId ?? ""] ?? [:], only: only, area: area, opened: opened) }
     /// Only these are on the map, until this person wants the rest back.
     var only: Set<String>?
-    func showAll() { only = nil; chosen[caseId ?? ""] = Dictionary(Layers.all.map { ($0.0, true) }, uniquingKeysWith: { a, _ in a }) }
+    /// Only what is in this outline is on the map and in the lists.
+    var area: [[Double]]?
+    /// What was opened last stays on the map, whatever the filter says.
+    var opened: String?
+    func showAll() { (only, area) = (nil, nil); chosen[caseId ?? ""] = Dictionary(Layers.all.map { ($0.0, true) }, uniquingKeysWith: { a, _ in a }) }
     func show(_ layer: String, _ on: Bool) { only = nil; chosen[caseId ?? "", default: [:]][layer] = on }
     /// The zones this phone stands in, so that each warns once when it is entered.
     private var within: Set<String> = []
@@ -330,7 +334,7 @@ import SwiftUI
 
     func open(_ id: String) {
         stream?.cancel()
-        if caseId != id { only = nil; (live, savedAt, heard) = (nil, nil, nil) }
+        if caseId != id { (only, area, opened) = (nil, nil, nil); (live, savedAt, heard) = (nil, nil, nil) }
         caseId = id
         stream = Task {
             if live == nil, let old = await Task.detached(operation: { [shelf] in shelf.search(id) }).value, !Task.isCancelled {

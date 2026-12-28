@@ -50,6 +50,7 @@ struct Search: View {
     @State private var place: CLLocationCoordinate2D?
     /// The outline is where something is needed, and this is who is asked first.
     @State private var needing: Sending?
+    @State private var filtering = false // the outline is what the map and the lists are narrowed to
     @State private var clearing = false // the outline is ground that wrongly counts as searched
     @State private var sure = false
     @State private var walkedBefore = false // the outline is ground searched without the app, not a new task
@@ -211,7 +212,7 @@ struct Search: View {
                 case .rules: RulesForm()
                 case .contact: ContactForm()
                 case .close: CloseForm()
-                case .layers: LayerForm()
+                case .layers: LayerForm { sheet = nil; mark(false, filter: true) }
                 case .find: Find { x in
                     model.only = Set(x.map(\.key)); pin = nil
                     show(x.compactMap { p in p.lat.flatMap { lat in p.lng.map { .init(latitude: lat, longitude: $0) } } })
@@ -293,9 +294,9 @@ struct Search: View {
 
     private var outline: [[Double]] { draft?.polygon ?? [] }
     /// A rectangle is there at once, in the middle of the map.
-    private func mark(_ before: Bool, _ kind: Outline.Kind = .box, at: CLLocationCoordinate2D? = nil, need: Sending? = nil, clear: Bool = false) {
+    private func mark(_ before: Bool, _ kind: Outline.Kind = .box, at: CLLocationCoordinate2D? = nil, need: Sending? = nil, clear: Bool = false, filter: Bool = false) {
         guard let c = at ?? sight.at() else { return }
-        walkedBefore = before; needing = need; clearing = clear; draft = Outline(kind, lat: c.latitude, lng: c.longitude, size: (sight.across() ?? 600) * 0.5)
+        walkedBefore = before; needing = need; clearing = clear; filtering = filter; draft = Outline(kind, lat: c.latitude, lng: c.longitude, size: (sight.across() ?? 600) * 0.5)
         if at != nil { focus = .init(at: outline.map { .init(latitude: $0[0], longitude: $0[1]) }) } // marked near the edge, half of it would be out of sight
     }
     /// Room for the chat as a third column.
@@ -322,8 +323,11 @@ struct Search: View {
                 if wide, let aiming { targeting(aiming, live).padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10 + beside).padding(.leading, side + 20).padding(.bottom, 10) }
             }
             .overlay(alignment: .leading) { if wide, paneled { sidePanel(live).transition(.move(edge: .leading).combined(with: .opacity)) } }
+            .onChange(of: [pin.map { "pins \($0.id)" }, need.map { "needs \($0.id)" }, help.map { "offers \($0.id)" }, area.map { "jobs \($0.id)" }, zone.map { "zones \($0.id)" }]) { old, new in
+                if let key = zip(old, new).first(where: { $1 != nil && $0 != $1 })?.1 { model.opened = key }
+            }
             .onChange(of: [pin?.id, live.job?.mine?.id, model.walk.map { _ in "walk" }]) { old, new in if zip(old, new).contains(where: { $1 != nil && $0 != $1 }) { paneled = true } }
-            .overlay(alignment: .topTrailing) { if beside > 0 { Filters { withAnimation { filters = false } }.padding(.trailing, 10).padding(.vertical, 6) } }
+            .overlay(alignment: .topTrailing) { if beside > 0 { Filters(draw: { mark(false, filter: true) }) { withAnimation { filters = false } }.padding(.trailing, 10).padding(.vertical, 6) } }
             .overlay(alignment: .top) { VStack(spacing: 8) { alarm(live); OnlyThese() }.padding(.horizontal, 10).padding(.leading, wide ? side + 10 : 0).padding(.trailing, beside).padding(.top, 6) }
             .task(id: "\(live.info.id) \(live.info.card ?? "")") { await model.drawCard() }
     }
@@ -377,9 +381,9 @@ struct Search: View {
     }
 
     private func drawing(_ o: Outline) -> some View {
-        let most = walkedBefore ? Outline.largest : Outline.widest
+        let most = filtering ? .infinity : walkedBefore ? Outline.largest : Outline.widest
         return VStack(spacing: 12) {
-            Picker(t("Shape"), selection: Binding { o.kind } set: { if let same = o.becoming($0) { draft = same } else { mark(walkedBefore, $0, need: needing, clear: clearing) } }) {
+            Picker(t("Shape"), selection: Binding { o.kind } set: { if let same = o.becoming($0) { draft = same } else { mark(walkedBefore, $0, need: needing, clear: clearing, filter: filtering) } }) {
                 Text(t("Rectangle")).tag(Outline.Kind.box); Text(t("Circle")).tag(Outline.Kind.circle); Text(t("Draw")).tag(Outline.Kind.free)
             }.pickerStyle(.segmented)
             Text(o.kind == .box ? "\(km(o.width)) × \(km(o.height))" : o.kind == .circle ? t("Radius {km}", ["km": km(o.radius)])
@@ -390,7 +394,8 @@ struct Search: View {
                 Button(t("Cancel")) { draft = nil }.keyboardShortcut(.cancelAction)
                 if o.kind == .free { Button(t("Undo"), systemImage: "arrow.uturn.backward") { draft?.undo() }.disabled(o.count == 0).keyboardShortcut("z") }
                 Spacer()
-                Button(t(walkedBefore ? "Save" : "Next")) {
+                Button(t(filtering ? "Only this area" : walkedBefore ? "Save" : "Next")) {
+                    if filtering { (model.only, model.area, draft) = (nil, o.polygon, nil); return }
                     if let n = needing {
                         let p = o.polygon, k = Double(p.count)
                         order = Sending(who: n.who, at: .init(latitude: p.map { $0[0] }.reduce(0, +) / k, longitude: p.map { $0[1] }.reduce(0, +) / k), area: nil, polygon: p, km2: o.km2, kind: n.kind, text: n.text, count: n.count)
@@ -422,7 +427,16 @@ struct Search: View {
 
     private var tabs: [Section_] { model.live?.staff == true ? Section_.allCases : [.details, .jobs] }
     private var picker: some View { Picker("", selection: $section) { ForEach(tabs) { Text($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden() }
-    @ViewBuilder private func rows(_ live: Live) -> some View {
+    @ViewBuilder private func rows(_ all: Live) -> some View {
+        let live = all.seen(model.layers), tab = tabs.contains(section) ? section : .details
+        let less = tab == .jobs ? all.areas.count + all.tasks.count + all.zones.count + all.needs.count - live.areas.count - live.tasks.count - live.zones.count - live.needs.count
+            : tab == .people ? all.searchers.count + all.offers.count - live.searchers.count - live.offers.count : tab == .reports || !all.staff ? all.pins.count - live.pins.count : 0
+        if less > 0 {
+            Section {
+                Label(t("The filter hides {n} here.", ["n": less]), systemImage: "line.3.horizontal.decrease")
+                Button(t("Show everything"), systemImage: "arrow.counterclockwise") { model.showAll() }
+            }
+        }
         switch tabs.contains(section) ? section : .details {
         case .details: DetailRows(live: live, reports: !live.staff, open: { sheet = $0 })
         case .reports: ReportRows(live: live) { p in

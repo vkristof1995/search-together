@@ -409,10 +409,12 @@ extension Layers {
 }
 struct LayerForm: View {
     @Environment(Model.self) private var model
+    let draw: () -> Void
     var body: some View {
         let count = model.counts
         Page(title: t("Map layers")) {
             Form {
+                Section { AreaFilter(draw: draw) }
                 Section {
                     if model.layers.less { Button(t("Show everything"), systemImage: "arrow.counterclockwise") { model.showAll() } }
                     ForEach(model.kinds(count), id: \.key) { key, name, team, parts in
@@ -439,8 +441,8 @@ struct LayerForm: View {
     }
 }
 private extension Model {
-    /// How many there are of everything that can be shown.
-    var counts: [String: Int] { Dictionary((live?.find("") { $0 } ?? []).flatMap(\.tags).map { ($0, 1) }, uniquingKeysWith: +) }
+    /// How many there are of everything that can be shown, in the area if there is one.
+    var counts: [String: Int] { Dictionary((live?.find("") { $0 } ?? []).filter { $0.within(area) }.flatMap(\.tags).map { ($0, 1) }, uniquingKeysWith: +) }
     /// What this person can filter. Of the parts only what there is now, or what was switched off.
     func kinds(_ count: [String: Int]) -> [(key: String, name: String, team: String?, parts: [(key: String, name: String)])] {
         let team = live?.info.layers ?? [:], staff = live?.staff == true
@@ -453,8 +455,8 @@ private extension Model {
 /// The same filter standing beside the map on a big screen: everything is one tap away.
 struct Filters: View {
     @Environment(Model.self) private var model
-    let close: () -> Void
-    static let width = 270.0
+    let draw: () -> Void, close: () -> Void
+    static let width = 300.0
     var body: some View {
         let count = model.counts
         VStack(spacing: 0) {
@@ -466,32 +468,35 @@ struct Filters: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if model.layers.less { Button(t("Show everything"), systemImage: "arrow.counterclockwise") { model.showAll() }.frame(minHeight: 40) }
+                    AreaFilter(draw: draw)
+                    Divider().padding(.vertical, 6)
                     ForEach(model.kinds(count), id: \.key) { key, name, team, parts in
-                        Toggle(isOn: Binding { model.layers[key] } set: { model.show(key, $0) }) { Label(t(name), systemImage: Layers.icons[key] ?? "map").fontWeight(.medium) }
+                        Toggle(isOn: Binding { model.layers[key] } set: { model.show(key, $0) }) { Label(t(name), systemImage: Layers.icons[key] ?? "map").fontWeight(.medium) }.frame(minHeight: 44)
                             .disabled(team == "must").accessibilityHint(team == "must" ? t("The team always shows it.") : "")
                         if model.layers[key] { ForEach(parts, id: \.key) { p in
                             Toggle(isOn: Binding { model.layers[p.key] } set: { model.show(p.key, $0) }) {
                                 HStack { Text(t(p.name)); Spacer(); if let n = count[p.key] { Text("\(n)").monospacedDigit().foregroundStyle(.secondary) } }
-                            }.padding(.leading, 28)
+                            }.padding(.leading, 28).frame(minHeight: 44)
                         } }
                     }
                     Divider().padding(.vertical, 6)
                     Toggle(t("Group markers that are close together"), isOn: Binding { model.grouped } set: { model.grouped = $0 })
                     Text(t("Searched only means that somebody walked there. The missing person can still be there.")).font(.footnote).foregroundStyle(.secondary).padding(.vertical, 8)
-                }.toggleStyle(Checkbox()).padding(.horizontal, 18).padding(.bottom, 10)
+                }.padding(.horizontal, 18).padding(.bottom, 10)
             }.scrollBounceBehavior(.basedOnSize)
         }.font(.subheadline).frame(width: Self.width).fixedSize(horizontal: true, vertical: false).glass(28)
     }
 }
-private struct Checkbox: ToggleStyle {
-    func makeBody(configuration c: Configuration) -> some View {
-        Button { c.isOn.toggle() } label: {
-            HStack(spacing: 10) {
-                Image(systemName: c.isOn ? "checkmark.square.fill" : "square").font(.title3).foregroundStyle(c.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)).accessibilityHidden(true)
-                c.label.multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-            }.frame(minHeight: 40).contentShape(.rect)
-        }.buttonStyle(.plain).hoverEffect().accessibilityRepresentation { Toggle(isOn: c.$isOn) { c.label } }
+/// Narrows the map and the lists to a place.
+private struct AreaFilter: View {
+    @Environment(Model.self) private var model
+    let draw: () -> Void
+    var body: some View {
+        if let area = model.area {
+            HStack { Label(t("Only this area"), systemImage: "viewfinder"); Spacer(); Text(t("{n} searchers", ["n": model.live?.searchers.count { $0.found.within(area) } ?? 0])).foregroundStyle(.secondary) }.frame(minHeight: 40)
+            Button(t("Another area"), systemImage: "pencil.and.outline", action: draw).frame(minHeight: 40)
+            Button(t("The whole map again"), systemImage: "xmark") { model.area = nil }.frame(minHeight: 40)
+        } else { Button(t("Only in an area"), systemImage: "viewfinder", action: draw).frame(minHeight: 40) }
     }
 }
 
