@@ -25,12 +25,13 @@ export function access(c, level, preset, family = false) {
   if (family) can.details = can.place = can.health = true;
   return can;
 }
-// The case as a person with this access may see it. Without access to the place, only a ~5 km area is given.
+// The case as a person with this access may see it. Without access to the place, only a ~5 km area is given,
+// and no announcement: "we meet at the mill" would tell it.
 export function caseView({ settings, ...c }, can, staff) {
   const v = { ...c, listed: !!c.listed, demo: !!c.demo };
   const about = (x) => Math.round(x * 20) / 20;
   if (!can.health) v.health = '';
-  if (!can.place) Object.assign(v, { seen_place: '', seen_lat: about(c.seen_lat), seen_lng: about(c.seen_lng), vague: true });
+  if (!can.place) Object.assign(v, { seen_place: '', seen_lat: about(c.seen_lat), seen_lng: about(c.seen_lng), vague: true, notice: '', notice_t: null });
   if (!can.details) Object.assign(v, { name: '', age: null, photo: null, card: null, description: '', clothing: '', police_ref: '', notice: '' });
   if (!staff) delete v.card;
   return v;

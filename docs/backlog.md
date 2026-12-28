@@ -10,7 +10,6 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
-- **The team closes, and four more decisions**: "I found them" is only a signal; admins and moderators close the search, after one more question, and a moderator never without a backup. Moderators may make and remove moderators, only admins touch admins and relatives. Closed without a reason has its own words, without "found". In a protected search strangers see neither the announcement nor the contacts. The map says that searched only means somebody walked there. *Done in both apps; server and web are being written.*
 - **Remove wrongly "searched" ground**, for example of somebody who drove through by car. Nobody can do it now, not even by banning them.
 2. **Moderation against noise.** The point gets lost when everybody writes and reports. The team can mute one person (chat and reports separately, for a time), delete all they wrote, slow the chat down or let only the team write, pin messages, limit reports per person, merge and bulk-handle similar reports. Calls for help and "found" always get through to the team.
 3. **Apply as moderator** when offering help. One tap of the team accepts it, without a link. The team can take rights away too. Moderators may accept too; an admin can only be changed by an admin.
@@ -40,6 +39,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- **The team closes, and four more decisions**: "I found them" is only a signal; admins and moderators close the search, after one more question, and a moderator never without a backup. Moderators may make and remove moderators, only admins touch admins and relatives. Closed without a reason has its own words, without "found". In a protected search strangers see neither the announcement nor links and notes, only public phone numbers. The map says that searched only means somebody walked there.
 - iOS has all fixes of 28 December that Android got: only changed fields are saved, a scrolling finger does not move the place, a request for something else does not finish the area, the alarm shows over open pages too, protected details are explained, a ban says whom and what it ends
 - The strip of searched ground is only as wide as people see: 8 m to each side on foot, 15 m with a dog, 6 m by bike or car (server `42affbd`, apps with the entry below)
 - iOS: a call for help that has not arrived says so until it has, starts from where the phone is, and is never lost or sent in another name; it can be sent before the search has loaded; a link does not take anybody out of their walk; weak GPS is said

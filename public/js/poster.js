@@ -12,7 +12,7 @@ const phones = resources.filter((r) => r.kind === 'phone' && !r.staff).slice(0, 
 $('#p').innerHTML = html`<div class="head">${{ active: t('MISSING'), found: t('FOUND') }[c.status] ?? t('Closed')}</div>
   <div class="mid" ${c.photo ? '' : html`style="grid-template-columns:1fr"`}>${c.photo ? html`<img src="photos/${c.photo}" alt="">` : ''}<div><h1>${c.name}</h1><dl>
     ${row(t('Age'), c.age !== null && t('{n} years', { n: c.age }))}${row(t('Last seen'), html`${seen}<br>${c.seen_place}`)}${row(t('Clothing'), c.clothing)}${row(t('Description'), short(c.description))}</dl></div></div>
-  <div class="foot"><img src="${q.createDataURL(8, 0)}" alt="${t('QR code')}"><div>${c.status === 'active' ? html`<b>${t('Seen them? Call 112')}</b>${phones.map((p) => html`<p>${p.title}: <strong>${p.value}</strong></p>`)}<p>${t('Scan the code to join the search.')}</p>` : html`<b>${t('Thank you to everyone who helped.')}</b>`}</div></div>`;
+  <div class="foot"><img src="${q.createDataURL(8, 0)}" alt="${t('QR code')}"><div>${c.status === 'active' ? html`<b>${t('Seen them? Call 112')}</b>${phones.map((p) => html`<p>${p.title}: <strong>${p.value}</strong></p>`)}<p>${t('Scan the code to join the search.')}</p>` : html`<b>${c.status === 'found' ? t('Thank you to everyone who helped.') : t('The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.')}</b>`}</div></div>`;
 // It has to fit on one page, whatever was written: people print it and put it on a tree.
 await Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode().catch(() => {}))]);
 const page = $('#p'), long = $('.mid > div');

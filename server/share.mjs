@@ -4,6 +4,8 @@ import { translator } from './text.mjs';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+const ENDED = 'The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.';
+
 export const baseOf = (site) => `${new URL(site).pathname.replace(/\/+$/, '')}/`;
 export const withBase = (page, base) => page.replace('<base href="/">', () => `<base href="${esc(base)}">`);
 
@@ -13,7 +15,7 @@ export async function sharePage(file, c, site, lang) {
   const active = c.status === 'active', who = c.age === null ? c.name : `${c.name}, ${c.age}`;
   const title = active ? t('Missing: {name}', { name: who }) : t('This search is closed.');
   const seen = new Date(c.seen_at).toLocaleDateString(lang, { year: 'numeric', month: 'long', day: 'numeric' });
-  const text = active ? [[seen, c.seen_place].filter(Boolean).join(', '), c.clothing, t('Seen them? Call 112. Open the link to help with the search.')].filter(Boolean).join(' · ') : t('Thank you to everyone who helped.');
+  const text = active ? [[seen, c.seen_place].filter(Boolean).join(', '), c.clothing, t('Seen them? Call 112. Open the link to help with the search.')].filter(Boolean).join(' · ') : t(c.status === 'found' ? 'Thank you to everyone who helped.' : ENDED);
   const image = active && (c.card ?? c.photo);
   const tags = {
     'og:type': 'website', 'og:site_name': t('Search Together'), 'og:title': title, 'og:description': text, 'og:url': `${site}/s/${c.id}`,

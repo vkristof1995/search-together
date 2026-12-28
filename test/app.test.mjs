@@ -229,8 +229,19 @@ test('ordinary volunteers cannot edit, moderators can, only admins manage the te
   assert.equal((await vol.call('POST', `/api/links/${code}`)).status, 404, 'an invitation works once');
   await mod.ok('POST', `${w.url}/resources`, fb);
   await mod.ok('POST', `${w.url}/resources`, { kind: 'phone', title: 'Detective', value: '+36 30 123 4567', staff: true });
-  assert.equal((await mod.call('POST', `${w.url}/invites`, { role: 'moderator' })).status, 403);
-  assert.equal((await mod.call('POST', `${w.url}/status`, { status: 'found' })).status, 403);
+  const vera = await w.person('Vera'), role = (c, user, r) => c.call('POST', `${w.url}/roles`, { user_id: user.me.id, role: r }).then((x) => x.status);
+  await vera.ok('POST', `/api/links/${(await mod.ok('POST', `${w.url}/invites`, { role: 'moderator' })).code}`);
+  assert.equal((await vera.ok('GET', w.url)).role, 'moderator', 'moderators can invite moderators');
+  assert.equal(await role(mod, vera, null), 200, 'and remove them');
+  assert.equal(await role(mod, vera, 'moderator'), 200);
+  for (const r of ['admin', 'family']) {
+    assert.equal((await mod.call('POST', `${w.url}/invites`, { role: r })).status, 403);
+    assert.equal(await role(mod, vera, r), 403);
+  }
+  const { code: kept } = await w.anna.ok('POST', `${w.url}/invites`, { role: 'admin' });
+  const open = (await mod.ok('GET', `${w.url}/invites`)).find((l) => l.role === 'admin');
+  assert.ok(kept && open);
+  assert.equal((await mod.call('DELETE', `${w.url}/invites/${open.id}`)).status, 403);
 
   const seen = async (c) => (await c.ok('GET', w.url)).resources.map((r) => r.title);
   assert.deepEqual(await seen(vol), ['Facebook group']);
@@ -239,6 +250,52 @@ test('ordinary volunteers cannot edit, moderators can, only admins manage the te
   assert.equal((await mod.call('POST', `${w.url}/roles`, { user_id: w.anna.me.id, role: null })).status, 403);
   assert.equal((await mod.call('POST', `${w.url}/roles`, { user_id: vol.me.id, role: 'admin' })).status, 403);
   assert.equal((await w.anna.call('POST', `${w.url}/roles`, { user_id: w.anna.me.id, role: null })).status, 400, 'the last admin cannot leave');
+});
+
+test('a moderator can close the search, always with a backup, but only an admin can open it again or see the backup', async (t) => {
+  const w = await world(t), url = `${w.url}/status`, people = {};
+  for (const role of ['moderator', 'trusted', 'family']) {
+    people[role] = await w.person(role);
+    await people[role].ok('POST', `${w.url}/sessions`, { mode: 'foot' });
+    await w.anna.ok('POST', `${w.url}/roles`, { user_id: people[role].me.id, role });
+  }
+  const mod = people.moderator, s = await w.start(w.anna), status = async () => (await w.anna.ok('GET', w.url)).case.status;
+  await w.anna.walk(s.id, HOME, 60);
+  for (const c of [people.trusted, people.family, await w.person('Vili')]) assert.equal((await c.call('POST', url, { status: 'found' })).status, 403);
+  await people.trusted.ok('POST', `${w.url}/pins`, { type: 'found', text: '', ...HOME });
+  assert.equal(await status(), 'active', 'finding somebody only tells the team');
+
+  await mod.ok('POST', url, { status: 'found', backup: false });
+  assert.equal(await status(), 'found');
+  const saved = await w.anna.ok('GET', `${w.url}/archives`);
+  assert.equal(saved.length, 1, 'the tracks are not lost');
+  assert.equal((await mod.call('GET', `${w.url}/archives`)).status, 403);
+  assert.equal((await mod.call('GET', `${w.url}/archives/${saved[0].id}`)).status, 403);
+
+  await mod.ok('POST', url, { status: 'found' });
+  assert.equal((await w.anna.ok('GET', `${w.url}/archives`)).length, 1, 'pressed twice');
+  for (const v of ['active', 'closed']) assert.equal((await mod.call('POST', url, { status: v })).status, 403);
+  await w.anna.ok('POST', url, { status: 'active' });
+  assert.equal(await status(), 'active');
+});
+
+test('in a protected search, what the team writes does not give the place away', async (t) => {
+  const w = await world(t), stranger = await w.person('Vili'), friend = await w.person('Mári');
+  for (const c of [stranger, friend]) await c.ok('POST', `${w.url}/sessions`, { mode: 'foot' });
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: friend.me.id, role: 'trusted' });
+  await w.anna.ok('POST', `${w.url}/settings`, { place: 2 });
+  await w.anna.ok('PATCH', w.url, { notice: 'We meet at the old mill' });
+  for (const [kind, value] of [['link', 'https://example.org/mill'], ['note', 'Parking at the mill'], ['phone', '+36 30 123 4567']]) await w.anna.ok('POST', `${w.url}/resources`, { kind, title: kind, value });
+  const all = async (c) => JSON.stringify([await c.ok('GET', w.url), await c.ok('GET', `${w.url}/public`), await c.ok('GET', '/api/me/notices'), await c.ok('GET', '/api/overview'), (await c.call('GET', `/s/${w.cid}`)).data]);
+  for (const c of [stranger, w.client()]) {
+    const got = await (c === stranger ? all(c) : c.ok('GET', w.url).then(JSON.stringify));
+    assert.doesNotMatch(got, /mill/);
+    assert.match(got, /123 4567/, 'they still know whom to call');
+  }
+  assert.match(JSON.stringify(await friend.ok('GET', w.url)), /old mill/);
+  assert.match(JSON.stringify(await friend.ok('GET', '/api/me/notices')), /old mill/);
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: friend.me.id, role: null });
+  assert.doesNotMatch(JSON.stringify(await friend.ok('GET', '/api/me/notices')), /mill/, 'also what they were told before');
 });
 
 test('an admin of one search cannot edit another', async (t) => {

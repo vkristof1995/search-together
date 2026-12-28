@@ -81,7 +81,7 @@ export const TERMS = '2026-12-28';
 const IDLE_MS = 365 * DAY; // a device not used for this long is signed out
 const QUIET = 2;
 const isStaff = (role) => role === 'admin' || role === 'moderator';
-const byAdmin = (role) => isStaff(role) || role === 'family'; // only admins give and take these
+const byAdmin = (role) => role === 'admin' || role === 'family'; // only admins give and take these
 
 export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, pusher = null, lan = null, now = Date.now, weather = fetchWeather, limits = true, backups = false, operator = {} }) {
   if (!PRESETS[privacy]) throw new Error(`Unknown privacy preset: ${privacy}`);
@@ -151,7 +151,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     case: (cid, user, staff, can) => caseView(getCase(cid, user), can, staff),
     settings: (cid, user, staff) => (staff ? settingsOf(getCase(cid, user), privacy) : null),
     pins: (cid, user, staff, can) => db.all(`${PIN} WHERE p.case_id=? ORDER BY p.t DESC`, cid).map((p) => pinView(p, user, staff, can)).filter(Boolean),
-    resources: (cid, user, staff, can) => (!can.details ? [] : db.all('SELECT id,kind,title,value,staff,t FROM resources WHERE case_id=? AND (staff=0 OR ?) ORDER BY t', cid, staff ? 1 : 0)
+    // Links and notes can give the place away. A phone number stays: strangers need somebody to call.
+    resources: (cid, user, staff, can) => (!can.details ? [] : db.all('SELECT id,kind,title,value,staff,t FROM resources WHERE case_id=? AND (staff=0 OR ?) ORDER BY t', cid, staff ? 1 : 0).filter((r) => can.place || r.kind === 'phone')
       .map((r) => ({ ...r, staff: !!r.staff }))),
     areas: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT a.id,a.name,a.polygon,a.status,a.user_id,u.name AS who FROM areas a LEFT JOIN people u ON u.id=a.user_id WHERE a.case_id=? ORDER BY a.t', cid)
       .map((a) => ({ ...a, polygon: JSON.parse(a.polygon) })).map(claimView(user, can))),
@@ -872,8 +873,11 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   };
   const archives = (cid) => db.all('SELECT id,t,size,sha256,stamp,checked_t FROM archives WHERE case_id=? ORDER BY rowid DESC', cid).map(({ stamp, checked_t, ...a }, i) => ({ ...a, checked: !!checked_t, current: i === 0 && stamp === stampOf(cid) }));
 
-  on('POST', '/api/cases/:cid/status', { caseAdmin: true }, async ({ c, user, body }) => {
-    const status = oneOf(body.status, ['active', 'found', 'closed'], 'status');
+  on('POST', '/api/cases/:cid/status', { staff: true }, async ({ c, user, role, body }) => {
+    const status = oneOf(body.status, ['active', 'found', 'closed'], 'status'), admin = role === 'admin';
+    // Moderators can end a search that is going on, nothing else.
+    if (!admin && status === c.status) return; // somebody else was faster, or the answer got lost
+    need(admin || c.status === 'active', 'Admin rights needed', 403);
     // Closing settles every report and stops everyone, so nobody would look for whoever is in trouble.
     need(status === 'active' || !db.get("SELECT 1 FROM pins WHERE case_id=? AND type='sos' AND status IN ('open','verified')", c.id), 'Somebody is still calling for help. Settle that first.', 409);
     const apply = () => {
@@ -889,7 +893,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       }
       log(c.id, user, { active: 'reopened the search', found: 'closed the search: found', closed: 'closed the search' }[status]);
     };
-    if (body.backup && status !== 'active') await archive(c, user, apply); else db.tx(apply);
+    // The tracks are deleted for good, so only an admin can do that without a backup.
+    if ((body.backup || !admin) && status !== 'active') await archive(c, user, apply); else db.tx(apply);
     dropCard(c);
     reloadAll(c.id);
     // Rights as they were a moment ago: closing hides the search from most of the people who helped.
@@ -1028,7 +1033,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(target, 'No such person', 404);
     need(!isStaff(next) || target.email || target.admin, 'They have to create an account first', 409);
     const cur = db.get('SELECT role FROM roles WHERE case_id=? AND user_id=?', c.id, target.id)?.role ?? null;
-    // Moderators can only ban or readmit volunteers; the team is managed by admins.
+    // Moderators manage each other and the volunteers.
     need(role === 'admin' || (!byAdmin(cur) && !byAdmin(next)), 'Only an admin of this search can do this', 403);
     if (cur === 'admin' && next !== 'admin') {
       need(db.get("SELECT COUNT(*) n FROM roles WHERE case_id=? AND role='admin'", c.id).n > 1, 'At least one admin has to remain');

@@ -31,6 +31,8 @@ export function createNotifier({ db, pusher, now, canSee, roleOf, arrived = () =
     return Object.keys(TOPICS).filter((k) => { const x = TOPICS[k]; return (!x.can || can[x.can]) && (!x.offered || x.offered.includes(g)); });
   };
   const usual = (role) => Object.keys(TOPICS).filter((k) => TOPICS[k].usual.includes(groupOf(role)));
+  // An announcement can give the place away, like in caseView. The other texts are ours.
+  const tells = (m, can) => can.place || m.topic !== 'notice' || m.text !== '{text}';
   const chosen = (role, row) => (row.topics !== null && row.topics !== undefined ? row.topics.split(',') : row.involved ? usual(role) : []);
 
   // Everybody who has done something in this search, belongs to it or chose what to hear about.
@@ -60,7 +62,7 @@ export function createNotifier({ db, pusher, now, canSee, roleOf, arrived = () =
     for (const n of db.all('SELECT * FROM notices WHERE user_id=? AND t>? ORDER BY id DESC', user.id, now() - KEEP)) {
       const { c, role, can, topics, view } = of(n.case_id), pin = /^pin-(.+)$/.exec(n.tag ?? '')?.[1];
       if (c.deleted_t || role === 'blocked' || (pin && !db.get('SELECT 1 FROM pins WHERE id=?', pin))) continue;
-      if (n.topic === 'site' ? !user.admin : n.topic === 'nearby' ? !c.listed || c.status !== 'active' : n.topic !== 'end' && (!can.details || !topics.includes(n.topic))) continue;
+      if (n.topic === 'site' ? !user.admin : n.topic === 'nearby' ? !c.listed || c.status !== 'active' : n.topic !== 'end' && (!can.details || !topics.includes(n.topic) || !tells(n, can))) continue;
       const o = n.order_id && db.get("SELECT o.status, n.status AS need, (SELECT COUNT(*) FROM orders x WHERE x.need_id=o.need_id AND x.id<>o.id AND x.status='accepted') AS others FROM orders o JOIN needs n ON n.id=o.need_id WHERE o.id=? AND o.user_id=?", n.order_id, user.id);
       out.push({ id: String(n.id), case: c.id, case_name: view.name, topic: n.topic, title: view.name, text: render(tr, n.text, JSON.parse(n.params)), t: n.t, read: !!n.read, urgent: !!n.urgent, ...(pin ? { pin } : {}),
         ...(n.order_id ? { order: n.order_id, status: !o ? 'gone' : o.status === 'missed' && o.need === 'open' ? 'sent' : o.status, others: o?.others ?? 0 } : {}) });
@@ -121,7 +123,8 @@ export function createNotifier({ db, pusher, now, canSee, roleOf, arrived = () =
         const user = db.get('SELECT * FROM users WHERE id=?', row.id), role = roleOf(user, c.id);
         if (!user || role === 'blocked') return false;
         if (m.to) return (row.topics ?? 'mine').split(',').includes('mine');
-        if (!canSee(c, user, role).details || !offered(c, user, role).includes(m.topic) || !chosen(role, row).includes(m.topic)) return false;
+        const can = canSee(c, user, role);
+        if (!can.details || !tells(m, can) || !offered(c, user, role).includes(m.topic) || !chosen(role, row).includes(m.topic)) return false;
         if (m.unless && offered(c, user, role).includes(m.unless) && chosen(role, row).includes(m.unless)) return false;
         if (!m.near || groupOf(role) !== 'volunteer') return true;
         const s = db.get('SELECT lat, lng FROM sessions WHERE case_id=? AND user_id=? AND ended IS NULL AND last_t>?', c.id, row.id, now() - OUT);

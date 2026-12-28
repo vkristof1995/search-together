@@ -307,10 +307,10 @@ export const urgent = (type) => dialog(type === 'sos' ? t('Are you in trouble?')
 export const pin = (p) => dialog(PINS[p.type].long, pinCard(p));
 export const photo = (f) => dialog(t('Photo'), html`<img class="full" src="photos/${f}" alt="${t('Large photo')}">`);
 
-const layer = (id, label) => check(id, label, null, S.layers[id]);
+const layer = (id, label, hint = null) => check(id, label, hint, S.layers[id]);
 export const layers = (change) => {
   const done = dialog(t('Map'), html`<div class="pick two maps"><label><input type="radio" name="base" value="" ${satellite ? '' : html`checked`}><span class="m1"><b>${t('Map')}</b></span></label><label><input type="radio" name="base" value="1" ${satellite ? html`checked` : ''}><span class="m2"><b>${t('Satellite')}</b></span></label></div>
-    <div class="group switches">${layer('heat', html`<i class="sw heat"></i>${t('Searched ground')}`)}${layer('recent', t('Only the last 24 hours'))}${layer('people', html`<i class="sw live"></i>${t('Searchers')}`)}${layer('pins', t('Reports'))}${layer('areas', t('Areas'))}${layer('rings', t('Distance circles'))}${S.data && isStaff() ? layer('offers', t('Offers of help')) : ''}</div>`);
+    <div class="group switches">${layer('heat', html`<i class="sw heat"></i>${t('Searched ground')}`, t('Searched only means that somebody walked there. The missing person can still be there.'))}${layer('recent', t('Only the last 24 hours'))}${layer('people', html`<i class="sw live"></i>${t('Searchers')}`)}${layer('pins', t('Reports'))}${layer('areas', t('Areas'))}${layer('rings', t('Distance circles'))}${S.data && isStaff() ? layer('offers', t('Offers of help')) : ''}</div>`);
   $('form', el).onchange = (e) => change(e.target.name, e.target.type === 'checkbox' ? e.target.checked : e.target.value);
   return done;
 };
@@ -422,9 +422,9 @@ export function privacy() {
 export const resourceForm = () => dialog(t('New contact'), html`
   <div class="pick three"><label><input type="radio" name="kind" value="link" checked><span>${icon('link')}<b>Link</b></span></label><label><input type="radio" name="kind" value="phone"><span>${icon('phone')}<b>${t('Phone')}</b></span></label><label><input type="radio" name="kind" value="note"><span>${icon('info')}<b>${t('Information')}</b></span></label></div>
   ${field('title', t('Title'), { max: 80, req: true, ph: t('Facebook group, detective, shelter…') })}${field('value', t('Link, number or text'), { max: 1000, req: true })}
-  ${check('staff', t('Only visible to the team'))}${submitBtn(t('Add'))}`,
+  ${S.data.settings?.place ? html`<p class="hint">${t('Everyone sees a phone number; links and information only those who may see the exact place.')}</p>` : ''}${check('staff', t('Only visible to the team'))}${submitBtn(t('Add'))}`,
 (d) => api('POST', `/api/cases/${S.caseId}/resources`, { ...d, staff: !!d.staff }));
-export const noticeForm = () => dialog(t('Announcement'), html`<p>${t('Everyone sees it highlighted at the top of the details.')} ${t('Everyone who takes part gets it as a notification too.')}</p>${field('notice', t('Text'), { value: S.data.case.notice, max: 500, rows: 3, hint: t('Leave empty to remove it.') })}${submitBtn(t('Publish'))}`,
+export const noticeForm = () => dialog(t('Announcement'), html`<p>${S.data.settings?.place ? t('Only those who may see the exact place see it, and get it as a notification too.') : html`${t('Everyone sees it highlighted at the top of the details.')} ${t('Everyone who takes part gets it as a notification too.')}`}</p>${field('notice', t('Text'), { value: S.data.case.notice, max: 500, rows: 3, hint: t('Leave empty to remove it.') })}${submitBtn(t('Publish'))}`,
   (d) => api('PATCH', `/api/cases/${S.caseId}`, { notice: d.notice }));
 export const taskForm = () => dialog(t('New task'), html`${field('text', t('What needs doing?'), { req: true, ph: t('Posters to the train station') })}${submitBtn(t('Post it'))}`, (d) => api('POST', `/api/cases/${S.caseId}/tasks`, d));
 export const areaForm = (polygon) => dialog(t('New area'), html`${field('name', t('Area name'), { max: 60, req: true, ph: t('Creek, north side') })}${submitBtn(t('Save'))}`, (d) => api('POST', `/api/cases/${S.caseId}/areas`, { ...d, polygon }));
@@ -449,12 +449,18 @@ export function trackForm() {
   $('[name=gpx]', el).onchange = (e) => { if (e.target.files[0]) e.target.previousElementSibling.textContent = e.target.files[0].name; };
   return done;
 }
-export const closeForm = () => dialog(t('Close the search'), html`<p>${t('GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains.')}</p>
+const closing = () => dialog(t('Close the search'), html`<p>${t('GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains.')}</p>
   ${S.data.searchers.length ? html`<p class="warn">${t('Still out there: {n}. Tell them first that it is over.', { n: S.data.searchers.reduce((n, s) => n + s.people, 0) })}</p>` : ''}
-  ${check('backup', t('Save everything first'), t('Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.'), true)}
+  ${isAdmin() ? check('backup', t('Save everything first'), t('Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.'), true)
+    : html`<p>${t('Everything is saved first. Only an admin can open the saved file or reopen the search.')}</p>`}
   <button class="btn big green" name="status" value="found">${icon('heart')}<span>${t('Found')}</span></button><button class="btn big" name="status" value="closed">${t('Close without a reason')}</button>
   <p class="hint">${t('Everyone sees “Found” or “Closed”. If the news is bad, choose the second one, and tell the family first.')}</p>`,
-async (d) => { await api('POST', `/api/cases/${S.caseId}/status`, { status: d.status, backup: !!d.backup }); return { backup: !!d.backup }; });
+(d) => ({ status: d.status, backup: !isAdmin() || !!d.backup }));
+export async function closeForm() {
+  const d = await closing();
+  return d && dialog(t('Close the search?'), html`<p>${t('Everyone will see: {what}', { what: d.status === 'found' ? t('Found') : t('Closed') })}</p><p>${t('It ends for everyone at once, and everybody who helped is told.')}</p>${submitBtn(t('Close the search'), 'red')}`,
+    async () => { await api('POST', `/api/cases/${S.caseId}/status`, d); return d; });
+}
 
 // Backups of a closed search. Deleting is only offered once the saved file has been checked.
 export async function backups(list) {
@@ -487,7 +493,7 @@ export const team = async () => {
   return dialog(t('Team'), html`
   <p>${rich(t('**Admins** manage everything, including the team. **Moderators** edit the details, links, phone numbers and areas, and check reports. Both apply to this search only.'))}</p>
   <div class="rows">${S.data.team.map((m) => html`<div class="row"><div class="cell">${face(m)}<span class="t"><b>${who(m.name)}</b><small>${ROLE[m.role]}${m.phone && ` · ${m.phone}`}</small></span></div>
-    ${isAdmin() || !['admin', 'moderator', 'family'].includes(m.role) ? html`<button type="button" class="mini" data-act="member" data-id="${m.user_id}" aria-label="${t('Change role')}">${icon('pencil')}</button>` : ''}</div>`)}</div>
+    ${isAdmin() || !['admin', 'family'].includes(m.role) ? html`<button type="button" class="mini" data-act="member" data-id="${m.user_id}" aria-label="${t('Change role')}">${icon('pencil')}</button>` : ''}</div>`)}</div>
   <button type="button" class="btn big solid" data-act="invite">${icon('user-plus')}<span>${t('Invite')}</span></button>
   ${open.length ? html`<h2>${t('Open invitations')}</h2><div class="group">${open.map((l) => html`<div class="row"><div class="cell"><span class="t"><b>${ROLE[l.role]}</b><small>${who(l.name)} · ${t('until {when}', { when: when(l.expires) })}</small></span></div><button type="button" class="btn sm" data-act="uninvite" data-id="${l.id}">${t('Withdraw')}</button></div>`)}</div>` : ''}`);
 };
@@ -503,7 +509,7 @@ const INVITES = {
   admin: ['Admin', t('Manages everything, including the team. For one person, within 7 days.')],
 };
 export function invite() {
-  const c = S.data.case, links = {}, roles = Object.keys(INVITES).filter((r) => isAdmin() || r === 'volunteer' || r === 'trusted');
+  const c = S.data.case, links = {}, roles = Object.keys(INVITES).filter((r) => isAdmin() || !['admin', 'family'].includes(r));
   const done = dialog(t('Invite'), html`<label class="sel box"><span>${t('As')}</span><select name="role">${roles.map((r) => html`<option value="${r}">${INVITES[r][0]}</option>`)}</select></label>
     <p class="hint" id="inv-hint"></p><img class="qr" id="inv-qr" alt="${t('QR code')}">
     <div class="quad" id="inv-ways">${[['email', 'mail', t('E-mail')], ['sms', 'message-circle', 'SMS'], ['copy', 'link', t('Copy link')], ['share', 'share-2', t('More')]].filter(([id]) => id !== 'share' || navigator.share).map(([id, ic, label]) => html`<button type="button" data-way="${id}"><span>${icon(ic)}</span>${label}</button>`)}</div>
@@ -542,7 +548,7 @@ export function invite() {
   return done;
 }
 export const memberForm = ({ user_id, name, role, account }) => dialog(who(name), html`<div class="stack">
-  ${isAdmin() ? html`${account ? '' : html`<p class="hint">${t('They can only join the team once they have registered.')}</p>`}${role !== 'admin' ? html`<button class="btn big" name="role" value="admin">${t('Make admin')}</button>` : ''}${role !== 'moderator' ? html`<button class="btn big" name="role" value="moderator">${t('Make moderator')}</button>` : ''}${role !== 'family' ? html`<button class="btn big" name="role" value="family">${t('Mark as close relative')}</button>` : ''}` : ''}
+  ${account ? '' : html`<p class="hint">${t('They can only join the team once they have registered.')}</p>`}${isAdmin() && role !== 'admin' ? html`<button class="btn big" name="role" value="admin">${t('Make admin')}</button>` : ''}${role !== 'moderator' ? html`<button class="btn big" name="role" value="moderator">${t('Make moderator')}</button>` : ''}${isAdmin() && role !== 'family' ? html`<button class="btn big" name="role" value="family">${t('Mark as close relative')}</button>` : ''}
   ${role !== 'trusted' && !['admin', 'moderator'].includes(role) ? html`<button class="btn big" name="role" value="trusted">${t('Approve as volunteer')}</button>` : ''}
   ${role ? html`<button class="btn big" name="role" value="">${role === 'blocked' ? t('Lift the ban') : t('Make regular volunteer')}</button>` : ''}
   ${role !== 'blocked' ? html`<button class="btn big red" name="role" value="blocked">${t('Ban from this search')}</button>` : ''}${role === 'trusted' ? html`<p class="hint">${t('A ban also ends the invitation link of the approved volunteers. Make a new one for the others.')}</p>` : ''}</div>`,

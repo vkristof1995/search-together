@@ -121,7 +121,7 @@ function info() {
   const km2 = ((S.data.can.ground ? S.cells.size + [...S.manual].filter((k) => !S.cells.has(k)).length : stats.cells) * cellMeters(c.seen_lat) ** 2) / 1e6;
   const fact = (label, v) => v && html`<div class="fact"><small>${label}</small><p>${v}</p></div>`;
   return html`
-    ${c.status === 'found' ? html`<div class="notice good"><b>${t('Found')}</b><p>${t('Thank you to everyone who helped.')}</p></div>` : c.status === 'closed' ? html`<div class="notice"><b>${t('This search is closed.')}</b><p>${t('Thank you to everyone who helped.')}</p></div>` : ''}
+    ${c.status === 'found' ? html`<div class="notice good"><b>${t('Found')}</b><p>${t('Thank you to everyone who helped.')}</p></div>` : c.status === 'closed' ? html`<div class="notice"><b>${t('This search is closed.')}</b><p>${t('The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.')}</p></div>` : ''}
     ${!c.listed ? html`<div class="notice"><b>${t('Only reachable by link')}</b><p>${t('It appears on the public list once the site operator approves it. You can share the link in the meantime.')}</p>${S.me?.admin ? btn('approve', t('Approve'), { cls: 'go' }) : ''}</div>` : ''}
     ${c.vague && active() ? html`<div class="notice"><b>${t('Some details are protected')}</b><p>${t('For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.', { name: c.name })}</p></div>` : ''}
     ${c.notice ? html`<div class="notice"><p>${c.notice}</p><small>${when(c.notice_t)}</small></div>` : ''}
@@ -157,7 +157,7 @@ const tool = (act, label) => html`<div class="row"><button type="button" data-ac
 export const manage = (c) => html`<div class="group">
   ${tool('edit-case', t('Edit details'))}${tool('notice', t('Announcement'))}${isAdmin() ? tool('privacy', t('Who sees what')) : ''}${tool('team', t('Team'))}${tool('invite', t('Invite'))}${active() ? tool('add-track', t('Add a recorded track')) : ''}${tool('log', t('Log'))}
   <div class="row"><a href="api/cases/${c.id}/gpx" download><span class="t"><b>${t('GPX for rescue teams')}</b></span>${icon('download')}</a></div>
-  ${isAdmin() ? html`${active() ? '' : tool('backups', t('Backup and deletion'))}${tool('close-case', active() ? t('Close the search') : t('Reopen'))}` : ''}${S.me?.admin && c.listed ? tool('unlist', t('Remove from list')) : ''}</div>`;
+  ${isAdmin() && !active() ? tool('backups', t('Backup and deletion')) : ''}${active() ? tool('close-case', t('Close the search')) : isAdmin() ? tool('close-case', t('Reopen')) : ''}${S.me?.admin && c.listed ? tool('unlist', t('Remove from list')) : ''}</div>`;
 
 function pins() {
   const list = S.data.pins;

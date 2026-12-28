@@ -17,6 +17,8 @@ Levels: everyone · joined volunteers · **approved** volunteers · the team.
 | Team checks reports first | no | yes | yes |
 | Hide everything once closed | yes | yes | yes |
 
+Announcements, links and notes of the team go to those who may see the exact place, because they can give it away. Public phone numbers are always shown.
+
 Each line can be changed on its own. The operator can choose the preset for new searches with `PRIVACY=open|balanced|protected`.
 
 - **Close relatives** see what approved volunteers see, and always the exact place and the health details, also after the search is closed. Only admins can give this role. Relatives do not see phone numbers or what is meant for the team, and news of somebody found reaches them through the team, not the app.
@@ -48,6 +50,7 @@ Each line can be changed on its own. The operator can choose the preset for new 
 ## Backup as evidence
 
 - Closing a search first saves everything into one ZIP file: a readable report, the raw data, the GPS tracks and the photos. Saving and closing are one step, so nothing can be lost in between.
+- Moderators can close a search too, but not without this file. An admin can choose not to save it.
 - Only admins of the search can download it. Anonymous helpers stay anonymous in it, and e-mail addresses are left out. It does contain names, phone numbers and who went where, so keep it safe.
 - The backup stays on the server until the search is deleted. For that, the admin has to show the downloaded file, which proves that it is complete.
 - The server keeps the fingerprint (SHA-256) of the file even after the deletion. `sha256sum` of a copy must match the `archives` table; if it does, the copy is unchanged. The fingerprint shows that nobody altered the file after it was saved, not that the reports in it are true.
