@@ -28,7 +28,7 @@ import kotlinx.serialization.json.JsonElement
     }
 }
 /** What this person may see. The server has already removed the rest. */
-@Serializable data class Can(val details: Boolean, val place: Boolean, val health: Boolean, val people: Boolean, val ground: Boolean, val reports: Boolean, val chat: Boolean)
+@Serializable data class Can(val details: Boolean, val place: Boolean, val health: Boolean, val people: Boolean, val ground: Boolean, val reports: Boolean, val chat: Boolean, val direct: Boolean = false)
 @Serializable data class Pin(
     val id: String, val type: String, val status: String, val t: Double, val lat: Double? = null, val lng: Double? = null, val text: String? = null, val photo: String? = null,
     val author: String? = null, val mine: Boolean = false, val hidden: Boolean = false, val staff: Boolean = false, val quiet: Boolean = false,
@@ -42,14 +42,40 @@ import kotlinx.serialization.json.JsonElement
 /** Somebody of the search as the organisers see them. No role: an ordinary volunteer. */
 @Serializable data class Member(val user_id: String, val name: String, val role: String? = null, val avatar: String? = null, val phone: String? = null, val account: Int = 0)
 @Serializable data class Help(val id: String, val text: String, val phone: String = "", val status: String, val name: String, val lat: Double, val lng: Double, val t: Double, val mine: Boolean = false,
-    val ready: Boolean = false, val at_t: Double? = null, val order: Order? = null) {
+    val ready: Boolean = false, val at_t: Double? = null, val order: Order? = null,
+    /** Where they offered to help, and how far from there they go; without `km` anywhere. */ val base_lat: Double? = null, val base_lng: Double? = null, val km: Int? = null,
+    /** The private conversation with them. Only the team gets it. */ val with: String? = null) {
     /** Where the team asked them to go. They decide every time. */
-    @Serializable data class Order(val id: String, val text: String, val status: String, val lat: Double, val lng: Double, val t: Double)
+    @Serializable data class Order(val id: String, val text: String, val status: String, val lat: Double, val lng: Double, val t: Double, val need_id: String? = null)
     enum class Job { FREE, ASKED, MOVING }
     /** What somebody the team may send is doing; null: they may only be called. A finished or refused request leaves them free for the next one. */
     val job get() = if (!ready) null else when (order?.status) { "sent" -> Job.ASKED; "accepted" -> Job.MOVING; else -> Job.FREE }
 }
+/** What the team needs at a place. The server looks for people; several may go. */
+@Serializable data class Need(val id: String, val kind: String = "", val text: String, val count: Int = 1, val lat: Double, val lng: Double, val status: String, val changed_t: Double, val mine: Mine? = null,
+    /** Everybody who was asked. Only the team gets them. */ val people: List<Person> = emptyList()) {
+    /** My own request. `others`: so many are going already. */
+    @Serializable data class Mine(val id: String, val status: String, val checking: Boolean = false, val others: Int = 0)
+    @Serializable data class Person(val id: String, val status: String, val name: String, val changed_t: Double, val until: Double? = null, val checking: Boolean = false, val avatar: String? = null, val phone: String? = null, val offer: String? = null,
+        val lat: Double? = null, val lng: Double? = null, val at_t: Double? = null, val with: String? = null)
+    fun people(status: String) = people.filter { it.status == status }
+    /** Enough are going already, so one more is welcome but not needed. */
+    val full get() = status == "taken" && (mine?.others ?: 0) > 0
+}
+/** A place as somebody who only waits tells it: to about a kilometre. */
+fun roughly(x: Double) = Math.round(x * 100) / 100.0
 @Serializable data class Message(val id: String, val text: String = "", val t: Double, val author: String? = null, val photo: String? = null, val role: String? = null, val mine: Boolean = false, val staff: Boolean = false, val lat: Double? = null, val lng: Double? = null)
+/** A private message between the team and one helper. `with` is the conversation, `name` and `avatar` are the helper's, whoever wrote it. */
+@Serializable data class Direct(val id: String, val with: String, val name: String = "", val avatar: String? = null, val mine: Boolean = false, val team: Boolean = false, val author: String? = null, val text: String, val t: Double)
+/** A private conversation, with its newest message. */
+@Serializable data class Talk(val case: String, val case_name: String? = null, val with: String, val name: String = "", val avatar: String? = null, val team: Boolean = false, val text: String, val t: Double, val unread: Int = 0)
+/** Something that was, or would have been, a notification. `status`: how it stands with a request, as in [Need.Mine], or `gone`. */
+@Serializable data class Notice(val id: String, val case: String? = null, val case_name: String? = null, val topic: String, val title: String = "", val text: String, val t: Double, val read: Boolean = false, val urgent: Boolean = false,
+    val order: String? = null, val status: String? = null, val pin: String? = null)
+/** What GET /api/me/notices answers. */
+@Serializable data class Notices(val notices: List<Notice> = emptyList(), val unread: Unread = Unread(), val talks: List<Talk> = emptyList()) {
+    @Serializable data class Unread(val notices: Int = 0, val messages: Int = 0) { val all get() = notices + messages }
+}
 @Serializable data class Stats(val live: Int, val helpers: Int, val cells: Int, val meters: Double)
 @Serializable data class Searcher(val n: Int, val id: String, val lat: Double, val lng: Double, val meters: Double, val t: Double, val live: Boolean, val name: String? = null,
     // the rest is for the organisers
@@ -62,7 +88,22 @@ data class Live(
     val team: List<Member> = emptyList(), val offers: List<Help> = emptyList(), val settings: Settings? = null,
     /** When each square was last walked, in milliseconds. */
     val walked: Map<Cell, Double> = emptyMap(),
+    val needs: List<Need> = emptyList(),
+    val direct: List<Direct> = emptyList(), val read: Map<String, Double> = emptyMap(),
 ) {
+    /** The private conversations, the newest first. The team has one with every helper, a helper only their own. */
+    val talks get() = direct.groupBy { it.with }.map { (with, list) ->
+        val last = list.maxBy { it.t }
+        Talk(info.id, info.name, with, last.name, last.avatar, last.team, last.text, last.t, list.count { !it.mine && it.team != staff && it.t > (read[with] ?: 0.0) })
+    }.sortedByDescending { it.t }
+    /** Whether somebody else has written in the common chat, or in the team's, since I looked there. */
+    fun news(staff: Boolean) = messages.any { it.staff == staff && !it.mine && it.t > (read[if (staff) "staff" else "chat"] ?: 0.0) }
+    /** Read on this device or on another one. It never goes backwards. */
+    fun seen(with: String, t: Double) = copy(read = read + (with to maxOf(t, read[with] ?: 0.0)))
+    /** What I was asked to do: the one I said yes to, otherwise the newest. It does not take an offer to be asked. */
+    val job get() = if (info.status != "active") null else needs.firstOrNull { it.mine?.status == "accepted" } ?: needs.firstOrNull { it.mine != null }
+    /** Where somebody who was asked is, if the team knows it. */
+    fun place(p: Need.Person): Pair<Double, Double>? = offers.firstOrNull { it.id == p.offer }?.let { it.lat to it.lng } ?: p.lat?.let { lat -> p.lng?.let { lat to it } }
     /** My offer, when the team may send me somewhere. */
     val duty get() = if (info.status == "active") offers.firstOrNull { it.mine && it.ready } else null
     /** Runs this search: admin or moderator. */
@@ -71,11 +112,12 @@ data class Live(
     @Serializable private data class Whole(
         val case: Case, val can: Can, val role: String? = null, val mine: List<String>, val pins: List<Pin>, val resources: List<Resource>, val areas: List<Job>,
         val tasks: List<Job>, val grounds: List<Ground>, val messages: List<Message>, val stats: Stats,
-        val team: List<Member>? = null, val offers: List<Help>? = null, val settings: Settings? = null,
+        val team: List<Member>? = null, val offers: List<Help>? = null, val needs: List<Need>? = null, val settings: Settings? = null, val direct: List<Direct>? = null, val read: Map<String, Double>? = null,
     )
     @Serializable private data class Moved(val t: Double, val set: List<Searcher>, val gone: List<Int>, val origin: List<Double>? = null, val at: List<Double>)
     @Serializable private data class Squares(val c: List<Int>)
     @Serializable private data class Gone(val id: String)
+    @Serializable private data class Seen(val with: String, val t: Double)
     @Serializable private data class At(val id: String, val lat: Double, val lng: Double, val t: Double)
 
     /** Events of an unknown kind are ignored: a newer server may send more. */
@@ -89,10 +131,15 @@ data class Live(
         "team" -> copy(team = decode(data))
         "offers" -> copy(offers = decode(data))
         "offer-at" -> decode<At>(data).let { a -> copy(offers = offers.map { if (it.id == a.id) it.copy(lat = a.lat, lng = a.lng, at_t = a.t) else it }) }
+        "needs" -> copy(needs = decode(data))
+        "order-at" -> decode<At>(data).let { a -> copy(needs = needs.map { n -> if (n.people.none { it.id == a.id }) n else n.copy(people = n.people.map { if (it.id == a.id) it.copy(lat = a.lat, lng = a.lng, at_t = a.t) else it }) }) }
         "stats" -> copy(stats = decode(data))
         "searchers" -> copy(searchers = decode(data))
         "message" -> decode<Message>(data).let { m -> if (messages.any { it.id == m.id }) this else copy(messages = messages + m) }
         "unmessage" -> decode<Gone>(data).let { g -> copy(messages = messages.filter { it.id != g.id }) }
+        "direct" -> decode<Direct>(data).let { m -> if (direct.any { it.id == m.id }) this else copy(direct = direct + m) }
+        "undirect" -> decode<Gone>(data).let { g -> copy(direct = direct.filter { it.id != g.id }) }
+        "read" -> decode<Seen>(data).let { seen(it.with, it.t) }
         "moved" -> {
             val m = decode<Moved>(data)
             val replaced = m.gone.toSet() + m.set.map { it.n }
@@ -121,7 +168,7 @@ data class Live(
             val list = decode<List<List<Double>>>(cells).filter { it.size >= 3 }
             return Live(w.case, w.can, w.role, w.mine, w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats, decode(searchers),
                 list.associate { Cell(it[0].toInt(), it[1].toInt()) to it[2].toInt() }, w.team.orEmpty(), w.offers.orEmpty(), w.settings,
-                list.filter { it.size > 3 }.associate { Cell(it[0].toInt(), it[1].toInt()) to it[3] })
+                list.filter { it.size > 3 }.associate { Cell(it[0].toInt(), it[1].toInt()) to it[3] }, w.needs.orEmpty(), w.direct.orEmpty(), w.read.orEmpty())
         }
     }
 }

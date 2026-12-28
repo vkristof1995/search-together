@@ -4,7 +4,7 @@ const ROOT = self.registration.scope, HOME = new URL(ROOT).pathname;
 // Other sites may share the address, each with saved files of its own.
 const OURS = `search-together ${HOME} `, SHELL = `${OURS}shell-1`, DATA = `${OURS}data-1`, TILES = `${OURS}tiles-1`, MAX_TILES = 1500;
 const BEFORE = ['shell-1', 'data-1', 'tiles-1']; // the names until December 2026
-const FILES = ['', 'app.css', 'colors.css', 'geo.js', 'icons.svg', 'icon.svg', 'manifest.webmanifest',
+const FILES = ['', 'app.css', 'colors.css', 'geo.js', 'help.js', 'icons.svg', 'icon.svg', 'manifest.webmanifest',
   ...['i18n', 'hu', 'colors', 'core', 'style', 'card', 'map', 'track', 'outbox', 'duty', 'views', 'dialogs', 'main'].map((f) => `js/${f}.js`),
   'vendor/maplibre/maplibre-gl.mjs', 'vendor/maplibre/maplibre-gl-shared.mjs', 'vendor/maplibre/maplibre-gl-worker.mjs', 'vendor/maplibre/maplibre-gl.css', 'vendor/qrcode.js',
   'vendor/fonts/inter-latin-wght-normal.woff2', 'vendor/fonts/inter-latin-ext-wght-normal.woff2'].map((f) => ROOT + f);
@@ -63,17 +63,28 @@ async function tile(req) {
 // Notifications. Something newer about the same thing takes the place of the older one, and makes a sound again.
 self.addEventListener('push', (e) => {
   const m = e.data?.json() ?? {};
-  e.waitUntil(self.registration.showNotification(m.title ?? '', { body: m.body, tag: m.tag, renotify: !!m.tag, icon: `${ROOT}icon-180.png`, badge: `${ROOT}icon-180.png`, data: { url: m.url ?? '/' }, ...(m.urgent ? { vibrate: [300, 100, 300, 100, 300] } : {}) }));
+  e.waitUntil(self.registration.showNotification(m.title ?? '', { body: m.body, tag: m.tag, renotify: !!m.tag, icon: `${ROOT}icon-180.png`, badge: `${ROOT}icon-180.png`, data: { url: m.url ?? '/', answer: m.order && `${ROOT}api/cases/${m.case}/orders/${m.order}` },
+    ...(m.order ? { actions: m.choices.map((x) => ({ action: x.status, title: x.label })), requireInteraction: true } : {}), ...(m.urgent ? { vibrate: [300, 100, 300, 100, 300] } : {}) }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const url = new URL(e.notification.data.url.replace(/^\/+/, ''), ROOT);
   if (!url.href.startsWith(ROOT)) return;
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((all) => {
+  // Answered on the notification itself. If that fails, the page opens and shows how things are.
+  // 409: somebody else is going already, and the next notification asks whether to go too.
+  if (e.action) {
+    e.waitUntil(fetch(e.notification.data.answer, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: e.action }) })
+      .then((r) => r.ok || r.status === 409, () => false).then((ok) => (ok ? null : show(url))));
+    return;
+  }
+  e.waitUntil(show(url));
+});
+function show(url) {
+  return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((all) => {
     const open = all.find((c) => new URL(c.url).pathname === url.pathname);
     return open ? open.focus() : self.clients.openWindow(url.href);
-  }));
-});
+  });
+}
 
 self.addEventListener('fetch', (e) => {
   const { request: req } = e, url = new URL(req.url);

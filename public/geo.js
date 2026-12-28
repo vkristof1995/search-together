@@ -30,6 +30,8 @@ export const cellCenter = (x, y) => [
 ];
 export const cellMeters = (lat) => (2 * Math.PI * R * Math.cos(lat * rad)) / GRID;
 
+// About a kilometre: enough to find who is nearest, without telling where somebody lives.
+export const roughly = ({ lat, lng }) => ({ lat: Math.round(lat * 100) / 100, lng: Math.round(lng * 100) / 100 });
 export function distance(a, b) {
   const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;

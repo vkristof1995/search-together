@@ -1,8 +1,9 @@
 // What we show: the side sheet (header, main action, tabs, views) and the chat.
 import { cellMeters, polygonCoverage, GRID } from '../geo.js';
 import { lang, t } from './i18n.js';
-import { PINS, PIN_STATUS, S, HELP, ago, face, helpIcon, html, icon, isAdmin, isStaff, km, matches, modeLabel, ultra, when, who } from './core.js';
+import { PINS, PIN_STATUS, S, HELP, ago, face, helpIcon, kindOf, html, icon, isAdmin, isStaff, km, matches, modeLabel, ultra, when, who } from './core.js';
 import { isMine, track, waiting } from './track.js';
+import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
 import { distance } from '../geo.js';
 
@@ -34,25 +35,35 @@ export function head() {
 
 // Like a courier: available, asked, on the way. Nobody is sent without saying yes.
 function onDuty() {
-  const o = active() && S.data.offers.find((x) => x.mine && x.ready), g = o?.order, small = (act, ic, label) => html`<button class="mini" data-act="${act}" data-id="${g?.id}" aria-label="${label}">${icon(ic)}</button>`;
-  if (!o) return '';
-  if (g?.status === 'sent') return html`<div class="notice"><small>${t('The team needs you')} · ${km(distance(o, g))}</small><p class="big">${g.text}</p><div class="duo">${btn('order-go', t('I’m going'), { cls: 'go', id: g.id })}${btn('order-no', t('I can’t'), { id: g.id })}</div><button class="lnk" data-act="order-map">${t('On map')}</button></div>`;
-  if (g?.status === 'accepted') return html`<div class="notice"><small>${t('On your way')} · ${km(distance(o, g))}</small><p class="big">${g.text}</p><div class="duo"><a class="btn go" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${g.lat},${g.lng}">${t('Directions')}</a>${btn('order-done', t('Done'), { id: g.id })}</div>
-    <div class="links"><button class="lnk" data-act="order-map">${t('On map')}</button><button class="lnk" data-act="order-back" data-id="${g.id}">${t('I can’t go after all')}</button></div></div>`;
-  return html`<div class="row duty"><div class="cell"><i class="on"></i><span class="t"><b>${t('You are available')}</b><small>${t('The team sees where you are while this page is open.')}</small></span></div><button class="btn sm" data-act="available-off">${t('Turn off')}</button></div>`;
+  if (!active()) return '';
+  const o = S.data.offers.find((x) => x.mine && x.ready), n = myJob(), at = myPlace();
+  if (!n) return o ? html`<div class="row duty"><div class="cell"><i class="on"></i><span class="t"><b>${t('You are available')}</b><small>${t('The team sees roughly where you are while this page is open.')}</small></span></div><button class="btn sm" data-act="available-off">${t('Turn off')}</button></div>` : '';
+  const { id, status, checking, others } = n.mine, full = n.status === 'taken' && others > 0, going = status === 'accepted', kind = kindOf(n.kind);
+  let company = '';
+  if (going) company = others ? t('{n} more on the way', { n: others }) : '';
+  else if (full) company = n.count > 1 ? t('Enough people are going already. You can go too, if you like.') : t('Somebody is going already. You can go too, if you like.');
+  else if (n.count > 1) company = t('{count} people needed, {n} going so far', { count: n.count, n: others });
+  const top = html`<div class="spread"><small>${!going ? t('The team needs you') : checking ? t('Are you still on it?') : t('On your way')}${at ? ` · ${km(distance(at, n))}` : ''}</small><button class="lnk" data-act="order-map">${t('On map')}</button></div>${kind ? html`<b class="kind">${icon(kind.icon)}${kind.label}</b>` : ''}<p class="big">${n.text}</p>${company ? html`<p class="hint">${company}</p>` : ''}`;
+  const links = html`<div class="links">${!track.on && S.data.can.ground ? html`<button class="lnk" data-act="start">${t('Search')}</button>` : ''}${track.on ? '' : html`<button class="lnk" data-act="report">${t('Report')}</button>`}<button class="lnk" data-act="order-back" data-id="${id}">${t('I can’t go after all')}</button></div>`;
+  if (!going) return html`<div class="notice">${top}<div class="duo">${full ? btn('order-also', t('I’m going too'), { cls: 'go', id }) : btn('order-go', t('I’m going'), { cls: 'go', id })}${btn('order-no', t('I can’t'), { id })}</div>${o ? '' : html`<p class="hint">${t('If you go, the team sees where you are until you are done.')}</p>`}${track.on ? '' : html`<div class="links"><button class="lnk" data-act="found">${t('I found them')}</button><button class="lnk" data-act="sos">${t('Help')}</button></div>`}</div>`; // nobody in trouble has to answer first
+  if (checking) return html`<div class="notice">${top}<div class="duo">${btn('order-go', t('Still on it'), { cls: 'go', id })}${btn('order-done', t('Done'), { id })}</div>${links}</div>`;
+  return html`<div class="notice">${top}<div class="duo"><a class="btn go" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${n.lat},${n.lng}">${t('Directions')}</a>${btn('order-done', t('Done'), { id })}</div>${links}</div>`;
 }
 // Somebody who is out searching must find the way back, and help, from everywhere.
 const elsewhere = () => html`<div class="notice"><p>${t('You are still searching for {name}.', { name: track.on.name ?? t('somebody') })}</p><div class="duo">${btn('open-case', t('Go back'), { id: track.on.caseId })}${btn('sos', t('Help'), { ic: 'siren', cls: 'red' })}</div></div>`;
 export function main() {
   if (!S.data) return track.on ? elsewhere() : '';
-  return html`${onDuty()}${mainAction()}`;
+  // One question at a time: with a request on the screen, the usual two buttons would only compete with it.
+  return html`${onDuty()}${active() && myJob() && !track.on ? '' : mainAction()}`;
 }
 function mainAction() {
   if (track.on?.caseId === S.caseId) return tracking();
   if (track.on) return html`${elsewhere()}${active() ? btn('report', t('Report'), { cls: 'big' }) : ''}`;
   if (!active()) return '';
   if (!S.data.can.ground) return html`<div class="duo">${S.data.role === 'pending' ? html`<button class="btn go" disabled>${t('Waiting for approval')}</button>` : btn('join', t('Ask to join'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
-  return html`<div class="duo">${btn('start', t('Search'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
+  // The two ways to help are equally big. Whoever leads the search, or is available already, needs only the first.
+  if (isStaff() || myOffer()?.ready) return html`<div class="duo">${btn('start', t('Search'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
+  return html`<div class="duo even">${btn('start', t('Search'), { ic: 'footprints', cls: 'go' })}${btn('offer', t('I can help'), { ic: 'heart-handshake', cls: 'green' })}</div>${btn('report', t('Report'), { cls: 'big' })}`;
 }
 function tracking() {
   const j = track.on, min = Math.floor((Date.now() - j.started) / 60_000), acc = track.pos?.acc;
@@ -125,7 +136,7 @@ function info() {
     </div>
     <div class="group">
       ${row(html`<span class="t two"><b>${live() ? t('{n} searching now', { n: live() }) : t('Nobody is searching right now')}</b><small>${t('{n} people helped · {km2} km² searched', { n: stats.helpers, km2: km2.toLocaleString(lang, { maximumFractionDigits: 1 }) })}</small></span>`, 'tab', 'people')}
-      ${active() ? row(html`<span class="t"><b>${offerTitle()}</b><small>${t('Dog, boat, transport, camera footage, anything')}</small></span>`, 'offer') : ''}
+      ${active() && (isStaff() || myOffer() || !S.data.can.ground) ? row(html`<span class="t"><b>${offerTitle()}</b><small>${t('Dog, boat, transport, camera footage, anything')}</small></span>`, 'offer') : ''}
       ${w ? html`<div class="fact"><small>${t('Weather on site')}</small><p>${t('{temp}°, {min}° at night · dark from {sunset}', { temp: Math.round(w.temp), min: Math.round(w.min), sunset: w.sunset })}</p></div>` : ''}
     </div>
     <div class="group">${help112()}${resources.map(resource)}
@@ -201,7 +212,7 @@ function areas() {
 const jobOf = (o) => ({ sent: 'asked', accepted: 'moving' }[o.order?.status] ?? 'free');
 const jobText = (o) => {
   const g = o.order, seen = o.at_t && Date.now() - o.at_t > 5 * 60_000 ? ` · ${t('last seen {when}', { when: ago(o.at_t) })}` : '';
-  const say = { sent: () => t('asked {when}: {place}', { when: ago(g.t), place: g.text }), accepted: () => t('on the way, {km} left: {place}', { km: km(distance(o, g)), place: g.text }), declined: () => t('can’t go: {place}', { place: g.text }), done: () => t('done: {place}', { place: g.text }) }[g?.status];
+  const say = { missed: () => t('no answer: {place}', { place: g.text }), sent: () => t('asked {when}: {place}', { when: ago(g.t), place: g.text }), accepted: () => t('on the way, {km} left: {place}', { km: km(distance(o, g)), place: g.text }), declined: () => t('can’t go: {place}', { place: g.text }), done: () => t('done: {place}', { place: g.text }) }[g?.status];
   return `${say ? say() : t('available')}${seen}`;
 };
 // The control room's list of offers: type what is needed, the list and the map follow. Nearest first, one tap to call.
@@ -213,15 +224,42 @@ export const offerList = () => {
     <a class="mini tint" href="tel:${tel(o.phone)}" aria-label="${t('Call')}">${icon('phone')}</a></div>`)}</div>`;
 };
 export const offerChips = () => HELP.filter((h) => S.data.offers.some((o) => matches(o, h.label))).map((h) => html`<button data-act="query" data-id="${h.label}" aria-pressed="${String(S.query === h.label)}">${icon(h.icon)}${h.label}</button>`);
+// What the team needs, and how far the search for somebody has got.
+const needIcon = (n) => kindOf(n.kind)?.icon ?? 'map-pin';
+const jobTone = { open: 'asked', taken: 'moving', done: 'free' };
+const minutes = (o) => Math.max(1, Math.ceil((o.until - Date.now()) / 60_000));
+export const whereIs = (p) => S.data.offers.find((o) => o.id === p.offer) ?? (p.lat === null ? null : p);
+function needText(n) {
+  const asked = n.people.filter((p) => p.status === 'sent'), p = n.people.find((x) => x.status === 'accepted') ?? n.people.find((x) => x.status === 'done'), name = p && who(p.name), at = p && whereIs(p);
+  if (n.status === 'done') return name ? t('done, {name}', { name }) : t('done');
+  const going = n.people.filter((x) => x.status === 'accepted').length;
+  if (n.status === 'open' && n.count > 1) return `${t('{n} of {count} found', { n: going + n.people.filter((x) => x.status === 'done').length, count: n.count })} · ${asked.length ? t('{n} asked', { n: asked.length }) : t('still looking')}`;
+  if (going > 1) return t('{n} people are on the way', { n: going });
+  if (n.status === 'taken') return p.checking ? t('{name} was asked: still on it?', { name }) : at ? t('{name} is on the way, {km} left', { name, km: km(distance(at, n)) }) : t('{name} is on the way', { name });
+  if (!asked.length) return t('nobody yet, still looking');
+  return asked.length > 1 ? t('asked {n} people, {min} min left', { n: asked.length, min: minutes(asked[0]) }) : t('asked {name}, {min} min left', { name: who(asked[0].name), min: minutes(asked[0]) });
+}
+const ORDER = { open: 0, taken: 1, done: 2 };
+const needList = () => [...S.data.needs].sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.changed_t - a.changed_t).map((n) => html`<div class="row ${n.status === 'done' ? 'done' : ''}"><button data-act="need-open" data-id="${n.id}"><span class="ic job ${jobTone[n.status]}">${icon(needIcon(n))}</span><span class="t two"><b>${n.text}</b><small>${needText(n)}</small></span></button></div>`);
+const SAID = { sent: t('waiting for an answer'), accepted: t('on the way'), declined: t('can’t go'), missed: t('no answer'), done: t('done') };
+export const needCard = (n) => html`<p class="hint">${kindOf(n.kind)?.label ?? t('Anybody')} · ${needText(n)}</p>
+  ${n.people.length ? html`<div class="group">${n.people.map((p) => html`<div class="row"><div class="cell">${face(p)}<span class="t"><b>${who(p.name)}</b><small>${SAID[p.status]}${p.status === 'sent' ? '' : ` · ${ago(p.changed_t)}`}</small></span></div>${p.phone || p.offer ? html`<a class="mini tint" href="tel:${tel(S.data.offers.find((o) => o.id === p.offer)?.phone ?? p.phone)}" aria-label="${t('Call')}">${icon('phone')}</a>` : ''}</div>`)}</div>` : ''}
+  ${n.status !== 'done' && active() ? html`<div class="duo">${n.status === 'taken' && n.people.filter((p) => p.status === 'accepted').length === 1 ? btnIn('need-next', t('Ask somebody else'), n.id) : ''}${btnIn('need-done', t('Done'), n.id)}</div>` : ''}
+  <div class="duo">${btnIn('need-goto', t('On map'), n.id)}${btnIn('need-off', n.status === 'done' ? t('Delete') : t('Call off'), n.id)}</div>`;
+const btnIn = (act, label, id) => html`<button type="button" class="btn" data-act="${act}" data-id="${id}">${label}</button>`;
+export const needRows = () => html`${needList()}`;
 function offers() {
   if (!isStaff()) return '';
-  const ready = S.data.offers.filter((o) => o.ready), n = (k) => ready.filter((o) => jobOf(o) === k).length;
-  return html`${ready.length ? html`<div class="board">${[['free', t('available')], ['asked', t('asked')], ['moving', t('on the way')]].map(([k, l]) => html`<div class="job ${k}"><b>${n(k)}</b><small>${l}</small></div>`)}</div><p class="hint pad">${t('Drag somebody on the map to where they are needed, or onto an area.')}</p>` : ''}${S.data.offers.length ? html`<label class="search">${icon('search')}<input name="query" type="search" placeholder="${t('What do you need?')}" aria-label="${t('What do you need?')}" value="${S.query}" autocomplete="off" enterkeyhint="search"></label>
+  const free = S.data.offers.filter((o) => o.ready && jobOf(o) === 'free').length, n = (s) => S.data.needs.filter((x) => x.status === s).length;
+  return html`${active() ? html`<button class="btn big go" data-act="need-new">${t('I need help somewhere')}</button>` : ''}
+    ${free || S.data.needs.length ? html`<div class="board">${[['asked', n('open'), t('looking for somebody')], ['moving', n('taken'), t('on the way')], ['free', free, t('available')]].map(([k, v, l]) => html`<div class="job ${k}"><b>${v}</b><small>${l}</small></div>`)}</div>` : ''}
+    ${S.data.needs.length ? html`<h2>${t('What is needed')}</h2><div class="group">${needRows()}</div>` : ''}
+    ${S.data.offers.length ? html`<h2>${t('Who offered help')}</h2><label class="search">${icon('search')}<input name="query" type="search" placeholder="${t('What do you need?')}" aria-label="${t('What do you need?')}" value="${S.query}" autocomplete="off" enterkeyhint="search"></label>
     <div class="chips" id="offer-chips">${offerChips()}</div><div id="offers">${offerList()}</div>` : html`<p class="hint pad">${t('Offers appear here as people volunteer.')}</p>`}`;
 }
 const tel = (p) => p.replace(/[^+\d]/g, '');
 export const offerCard = (o) => html`<p class="big">${o.text}</p><p class="hint">${o.phone} · ${t('{km} away', { km: km(distance({ lat: S.data.case.seen_lat, lng: S.data.case.seen_lng }, o)) })} · ${when(o.t)}</p>
-  ${o.ready ? html`<p>${jobText(o)}</p><div class="duo">${active() ? html`<button type="button" class="btn go" data-act="offer-send" data-id="${o.id}">${icon('navigation')}${t('Send somewhere')}</button>` : ''}${jobOf(o) === 'free' ? '' : html`<button type="button" class="btn" data-act="order-off" data-id="${o.order.id}">${t('Call off')}</button>`}</div>` : ''}
+  ${o.ready ? html`<p>${jobText(o)}</p><div class="duo">${jobOf(o) !== 'free' ? html`<button type="button" class="btn" data-act="need-open" data-id="${o.order.need_id}">${t('Show the request')}</button>` : active() ? html`<button type="button" class="btn" data-act="offer-send" data-id="${o.id}">${icon('navigation')}${t('Send somewhere')}</button>` : ''}</div>` : ''}
   <div class="duo"><a class="btn ${o.ready ? '' : 'go'}" href="tel:${tel(o.phone)}">${icon('phone')}${t('Call')}</a><a class="btn" href="sms:${tel(o.phone)}">${icon('message-circle')}${t('Text message')}</a></div>
   <div class="duo"><button type="button" class="btn" data-act="offer-goto" data-id="${o.id}">${t('On map')}</button><button type="button" class="btn" data-act="offer-status" data-id="${o.id}" data-v="${o.status === 'open' ? 'contacted' : 'open'}">${o.status === 'open' ? t('Mark as contacted') : t('Not contacted yet')}</button></div>`;
 

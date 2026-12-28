@@ -9,12 +9,14 @@ import { Zip, collect, photosOf, report } from './archive.mjs';
 import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
 import { LEVELS, FLAGS, PRESETS, access, caseView, levelOf, settingsOf } from './privacy.mjs';
+import { createDispatch } from './dispatch.mjs';
 import { createNotifier } from './notify.mjs';
 import { isPushService } from './push.mjs';
 import { baseOf, sharePage, withBase } from './share.mjs';
 import { translator } from './text.mjs';
 import { fetchWeather } from './weather.mjs';
-import { GRID, MODES, REPASS_S, crosses, distance, polygonKm2, searchedCells } from '../public/geo.js';
+import { KINDS } from '../public/help.js';
+import { GRID, MODES, REPASS_S, crosses, distance, roughly, polygonKm2, searchedCells } from '../public/geo.js';
 
 const PUBLIC = path.join(import.meta.dirname, '..', 'public');
 const MIME = {
@@ -74,7 +76,7 @@ const gzip = promisify(gzipCb), gunzip = promisify(gunzipCb);
 const KEEP_DELETED = 30 * DAY; // until then the site operator can bring back a deleted search
 const KEEP_CLOSED = 365 * DAY; // personal data must not stay forever
 // Date of the current terms and privacy notice (public/js/legal.js). Change it when they change, and everybody is asked again.
-export const TERMS = '2026-12-27.4';
+export const TERMS = '2026-12-28';
 const IDLE_MS = 365 * DAY; // a device not used for this long is signed out
 const QUIET = 2;
 const isStaff = (role) => role === 'admin' || role === 'moderator';
@@ -129,6 +131,20 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const claimView = (user, can) => ({ user_id, who, ...row }) => ({ ...row, who: can.names ? who : null, mine: !!user && user_id === user.id });
   const liveCount = (cid) => db.get('SELECT COALESCE(SUM(people),0) n FROM sessions WHERE case_id=? AND ended IS NULL AND last_t>?', cid, now() - LIVE_MS).n;
 
+  // What a request looks like to the person who got it: one they missed still stands until somebody takes it. others: so many are going already.
+  const askedOf = (n, o) => {
+    if (!o || !['sent', 'accepted', 'missed'].includes(o.status) || (o.status === 'missed' && n.status !== 'open')) return null;
+    return { id: o.id, status: o.status === 'missed' ? 'sent' : o.status, t: o.t, until: o.status === 'missed' ? null : o.until, checking: !!o.checking, others: db.get("SELECT COUNT(*) n FROM orders WHERE need_id=? AND user_id<>? AND status='accepted'", n.id, o.user_id).n };
+  };
+  // The last request of somebody, with the one they are busy with first.
+  const orderOf = (cid, userId, own) => {
+    const o = db.get(`SELECT o.id, o.need_id, n.kind, n.text, n.lat, n.lng, n.area_id, o.status, o.t, o.changed_t, o.until, o.checking, n.status AS need FROM orders o JOIN needs n ON n.id=o.need_id
+      WHERE o.case_id=? AND o.user_id=? ORDER BY o.status IN ('sent','accepted') DESC, o.changed_t DESC, o.rowid DESC LIMIT 1`, cid, userId);
+    if (!o) return null;
+    const { need: state, ...rest } = o, late = own && o.status === 'missed';
+    return late && state !== 'open' ? null : { ...rest, checking: !!o.checking, status: late ? 'sent' : o.status };
+  };
+
   const views = {
     case: (cid, user, staff, can) => caseView(getCase(cid, user), can, staff),
     settings: (cid, user, staff) => (staff ? settingsOf(getCase(cid, user), privacy) : null),
@@ -142,8 +158,14 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     tasks: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT k.id,k.text,k.status,k.user_id,u.name AS who FROM tasks k LEFT JOIN people u ON u.id=k.user_id WHERE k.case_id=? ORDER BY k.t', cid)
       .map(claimView(user, can))),
     // Offers contain contact details: the team sees all of them, everyone else only their own.
-    offers: (cid, user, staff) => (user ? db.all('SELECT o.*, u.name, u.avatar FROM offers o JOIN people u ON u.id=o.user_id WHERE o.case_id=? AND (? OR o.user_id=?) ORDER BY o.t DESC', cid, staff ? 1 : 0, user.id)
-      .map(({ case_id, user_id, home_lat, home_lng, ...o }) => ({ ...o, ready: !!o.ready, mine: user_id === user.id, order: db.get('SELECT id, text, lat, lng, area_id, status, t, changed_t FROM orders WHERE case_id=? AND user_id=?', cid, user_id) ?? null })) : []),
+    offers: (cid, user, staff) => (user ? db.all(`SELECT o.*, u.name, u.avatar FROM offers o JOIN people u ON u.id=o.user_id WHERE o.case_id=:c ${staff ? '' : 'AND o.user_id=:u'} ORDER BY o.t DESC`, staff ? { c: cid } : { c: cid, u: user.id })
+      .map(({ case_id, user_id, ...o }) => ({ ...o, ready: !!o.ready, mine: user_id === user.id, order: orderOf(cid, user_id, user_id === user.id) })) : []),
+    // The team sees everything about its needs, everybody else only what they were asked to do.
+    needs: (cid, user, staff) => (!user ? [] : db.all(`SELECT * FROM needs WHERE case_id=:c ${staff ? '' : 'AND id IN (SELECT need_id FROM orders WHERE case_id=:c AND user_id=:u)'} ORDER BY t DESC`, staff ? { c: cid } : { c: cid, u: user.id }).map(({ case_id, user_id, told, ...n }) => ({
+      ...n, mine: askedOf(n, db.get('SELECT * FROM orders WHERE need_id=? AND user_id=?', n.id, user.id)),
+      ...(staff ? { people: db.all(`SELECT o.id, o.status, o.t, o.changed_t, o.until, o.checking, o.lat, o.lng, o.at_t, u.name, u.avatar, u.phone, f.id AS offer
+        FROM orders o JOIN people u ON u.id=o.user_id LEFT JOIN offers f ON f.case_id=o.case_id AND f.user_id=o.user_id AND f.ready=1 WHERE o.need_id=? ORDER BY o.changed_t DESC`, n.id).map((o) => ({ ...o, checking: !!o.checking })) } : {}),
+    })).filter((n) => staff || n.mine)),
     team: (cid, user, staff) => (staff
       ? db.all('SELECT r.user_id,r.role,u.name,u.avatar,u.phone,a.email IS NOT NULL AS account FROM roles r JOIN people u ON u.id=r.user_id JOIN users a ON a.id=r.user_id WHERE r.case_id=? ORDER BY r.role,u.name', cid) : []),
     stats: (cid) => ({
@@ -187,11 +209,11 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const watching = (cid) => rooms.get(cid)?.streams ?? new Set();
   const eachStream = (cid, fn) => { for (const s of [...watching(cid)]) { const { user, staff, role, can } = audience(s); fn(s, user, staff, role, can); } };
   // These lists mark what belongs to the viewer; people without anything in them share the same copy.
-  const PERSONAL = ['pins', 'areas', 'tasks', 'grounds', 'offers'];
+  const PERSONAL = ['pins', 'areas', 'tasks', 'grounds', 'offers', 'needs'];
   const changed = (cid, ...kinds) => {
     if (!watching(cid).size) return;
     for (const k of kinds) {
-      const own = new Set(PERSONAL.includes(k) ? db.all(`SELECT DISTINCT user_id FROM ${k} WHERE case_id=?`, cid).map((r) => r.user_id) : []), made = new Map();
+      const own = new Set(PERSONAL.includes(k) ? db.all(`SELECT DISTINCT user_id FROM ${k === 'needs' ? 'orders' : k} WHERE case_id=?`, cid).map((r) => r.user_id) : []), made = new Map();
       eachStream(cid, (s, user, staff, role, can) => {
         const make = () => frame(k, views[k](cid, user, staff, can));
         if (own.has(s.userId)) { write(s, make()); return; }
@@ -200,6 +222,15 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       });
     }
   };
+  // Looking for somebody can change the same lists many times within a moment. The viewers get the outcome once.
+  const later = new Map();
+  const soon = (cid, ...kinds) => {
+    if (!watching(cid).size) return;
+    if (!later.has(cid)) { later.set(cid, new Set()); setTimeout(() => { const all = later.get(cid); later.delete(cid); if (!closed) changed(cid, ...all); }, 100).unref(); }
+    for (const k of kinds) later.get(cid).add(k);
+  };
+  let closed = false;
+  const dispatch = createDispatch({ db, now, id, notify, shown: (u) => shown(u), roleOf, changed: soon, need });
   const reloadAll = (cid) => eachStream(cid, (s) => push(s, 'reload', {}));
   const roleChanged = (cid, userId) => eachStream(cid, (s, user) => { if (user?.id === userId) push(s, 'reload', {}); });
 
@@ -296,6 +327,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     for (const s of [...streams]) write(s, ping);
     for (const cid of rooms.keys()) moved(cid, true); // this is how people who lost signal turn grey
     silent();
+    dispatch.sweep();
   }, 15_000).unref();
 
   // ---- rate limits ----
@@ -408,7 +440,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     res.setHeader('Content-Disposition', 'attachment; filename="my-data.json"');
     const { pass, ...profile } = db.get('SELECT * FROM users WHERE id=?', user.id), mine = (table) => db.all(`SELECT * FROM ${table} WHERE user_id=?`, user.id);
     return {
-      profile, devices: db.all('SELECT device, last_t FROM tokens WHERE user_id=?', user.id), roles: mine('roles'), reports: mine('pins'), messages: mine('messages'), offers: mine('offers'), orders: mine('orders'), grounds: mine('grounds'), notifications: mine('follows'), nearby: mine('nearby'),
+      profile, devices: db.all('SELECT device, last_t FROM tokens WHERE user_id=?', user.id), roles: mine('roles'), reports: mine('pins'), messages: mine('messages'), offers: mine('offers'), requests: mine('orders'), needs: mine('needs'), grounds: mine('grounds'), notifications: mine('follows'), nearby: mine('nearby'),
       searches: mine('sessions').map((s) => ({ ...s, points: db.all('SELECT t, lat, lng, acc FROM points WHERE session_id=? ORDER BY t', s.id) })),
     };
   });
@@ -424,10 +456,11 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       keys = { p256dh: body.p256dh, auth: body.auth };
     } else {
       need(typeof body.address === 'string' && (kind === 'ios' ? /^[0-9a-f]{64,200}$/ : /^[\w:-]{50,400}$/).test(body.address), 'Invalid value: {field}', 400, { field: 'address' });
-      if (kind === 'ios') keys = { sandbox: body.sandbox === true };
+      keys = kind === 'ios' ? { sandbox: body.sandbox === true } : { actions: body.actions === true };
     }
     db.run('DELETE FROM pushes WHERE token=?', token); // one address for each device
     db.run('INSERT OR REPLACE INTO pushes(address,kind,keys,lang,user_id,token,t) VALUES(?,?,?,?,?,?,?)', body.address, kind, JSON.stringify(keys), lang, user.id, token, now());
+    dispatch.wake();
   });
   on('DELETE', '/api/me/push', { user: true }, ({ token }) => { db.run('DELETE FROM pushes WHERE token=?', token); });
   on('GET', '/api/me/push', { user: true }, ({ user, token }) => ({ on: !!db.get('SELECT 1 FROM pushes WHERE token=?', token), nearby: db.get('SELECT lat, lng, km FROM nearby WHERE user_id=?', user.id) ?? null }));
@@ -529,6 +562,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(!alone, 'You are the only admin in the search for {name}. Hand it over or close it first.', 409, { name: alone?.name });
     const touched = db.all('SELECT case_id FROM roles WHERE user_id=? UNION SELECT case_id FROM sessions WHERE user_id=? UNION SELECT case_id FROM offers WHERE user_id=?', user.id, user.id, user.id);
     // Reports and messages stay under a number, because the search may depend on them. Everything personal goes.
+    for (const { case_id } of db.all("SELECT DISTINCT case_id FROM orders WHERE user_id=? AND status IN ('sent','accepted')", user.id)) dispatch.drop(getCase(case_id, { admin: 1 }), user);
     db.tx(() => {
       db.run('DELETE FROM points WHERE session_id IN (SELECT id FROM sessions WHERE user_id=?)', user.id);
       db.run('UPDATE sessions SET ended=COALESCE(ended,?), lat=NULL, lng=NULL WHERE user_id=?', now(), user.id);
@@ -786,7 +820,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         stopSessions(c.id);
         db.run('DELETE FROM points WHERE session_id IN (SELECT id FROM sessions WHERE case_id=?)', c.id);
         db.run('DELETE FROM cell_users WHERE case_id=?', c.id);
-        for (const table of ['orders', 'offers']) db.run(`DELETE FROM ${table} WHERE case_id=?`, c.id);
+        for (const table of ['needs', 'offers']) db.run(`DELETE FROM ${table} WHERE case_id=?`, c.id);
         db.run('UPDATE sessions SET lat=NULL, lng=NULL WHERE case_id=?', c.id);
         db.run("UPDATE pins SET status='done' WHERE case_id=? AND type IN ('sos','found')", c.id);
       }
@@ -941,9 +975,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     if (next === 'blocked') {
       stopSessions(c.id, target.id);
       unavailable(c.id, target.id);
+      dispatch.drop(c, target);
       // What they took is free again, or everybody would think that somebody is on it.
       for (const kind of ['areas', 'tasks']) if (db.run(`UPDATE ${kind} SET status='open', user_id=NULL WHERE case_id=? AND user_id=? AND status='taken'`, c.id, target.id).changes) changed(c.id, kind);
-      dropOrder(c, target);
       changed(c.id, 'offers');
       // They know the link of the approved volunteers, and could come back with it under another name.
       if (cur === 'trusted' && db.run("DELETE FROM links WHERE case_id=? AND kind='invite' AND role='trusted'", c.id).changes) log(c.id, user, 'withdrew an invitation: {detail}', 'trusted');
@@ -1199,83 +1233,72 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   on('POST', '/api/cases/:cid/offers', { user: true, open: true }, ({ c, user, body }) => {
     limit(`offer:${user.id}`, 20, 3600_000);
     const what = text(body.text, 600, 'description', true);
-    const phone = text(body.phone, 30, 'phone number', true);
+    const phone = text(body.phone, 30, 'phone number', true), at = body.ready ? roughly(position(body)) : position(body), km = body.km ? oneOf(body.km, [5, 10, 25, 50, 100], 'distance') : null;
     need(PHONE.test(phone), 'Invalid phone number');
     db.run('DELETE FROM offers WHERE case_id=? AND user_id=?', c.id, user.id);
-    const pos = position(body);
-    db.insert('offers', { id: id(), case_id: c.id, user_id: user.id, text: what, phone, ...pos, home_lat: pos.lat, home_lng: pos.lng, t: now() - lateness(body.late), ready: body.ready ? 1 : 0 });
-    if (!body.ready) dropOrder(c, user);
+    db.insert('offers', { id: id(), case_id: c.id, user_id: user.id, text: what, phone, ...at, base_lat: at.lat, base_lng: at.lng, km, t: now() - lateness(body.late), ready: body.ready ? 1 : 0 });
     changed(c.id, 'offers');
     notify.tell(c, { topic: 'team', text: '{name} offers help.', params: { name: shown(user) }, but: user.id, tag: 'offers' });
+    if (body.ready) dispatch.seekAll(c.id); else dispatch.drop(c, user);
   });
-  // Somebody who is no longer available, or takes back the offer, is not on the way either.
-  const dropOrder = (c, user) => {
-    const o = db.get("SELECT * FROM orders WHERE case_id=? AND user_id=? AND status IN ('sent','accepted')", c.id, user.id);
-    db.run('DELETE FROM orders WHERE case_id=? AND user_id=?', c.id, user.id);
-    if (!o) return;
-    freeArea(o);
-    notify.tell(c, { topic: 'team', text: '{name} can’t go: {place}', params: { name: shown(user), place: o.text }, but: user.id, tag: o.id });
-  };
-  const freeArea = (o) => { if (db.run("UPDATE areas SET status='open', user_id=NULL WHERE id=? AND user_id=? AND status='taken'", o.area_id, o.user_id).changes) changed(o.case_id, 'areas'); };
   // "The team no longer sees where you are": the last place their phone told goes too.
-  const unavailable = (cid, userId) => db.run('UPDATE offers SET ready=0, at_t=NULL, lat=COALESCE(home_lat, lat), lng=COALESCE(home_lng, lng) WHERE case_id=? AND user_id=?', cid, userId).changes;
+  const unavailable = (cid, userId) => db.run('UPDATE offers SET ready=0, at_t=NULL, lat=COALESCE(base_lat, lat), lng=COALESCE(base_lng, lng) WHERE case_id=? AND user_id=?', cid, userId).changes;
   on('POST', '/api/cases/:cid/available', { user: true, open: true }, ({ c, user, body }) => {
     need(body.on ? db.run('UPDATE offers SET ready=1 WHERE case_id=? AND user_id=?', c.id, user.id).changes : unavailable(c.id, user.id), 'It is already gone', 404);
-    if (!body.on) dropOrder(c, user);
     changed(c.id, 'offers');
+    if (body.on) dispatch.seekAll(c.id); else dispatch.drop(c, user);
   });
-  // Where somebody who is available is right now. Only the last place is kept, and only the team is told.
+  // Where somebody who is available or on the way is right now. Only the last place is kept, and only the team is told.
   const seenAt = (cid, userId, { lat, lng, t }) => {
     const o = db.get('UPDATE offers SET lat=?, lng=?, at_t=? WHERE case_id=? AND user_id=? AND ready=1 AND COALESCE(at_t,0)<=? RETURNING id', lat, lng, t, cid, userId, t);
-    if (o) eachStream(cid, (s, user, staff) => { if (staff) push(s, 'offer-at', { id: o.id, lat, lng, t }); });
-    return !!o;
+    const g = db.get("UPDATE orders SET lat=?, lng=?, at_t=? WHERE case_id=? AND user_id=? AND status='accepted' AND COALESCE(at_t,0)<=? RETURNING id", lat, lng, t, cid, userId, t);
+    if (o || g) eachStream(cid, (s, user, staff) => { if (staff) push(s, o ? 'offer-at' : 'order-at', { id: (o ?? g).id, lat, lng, t }); });
+    return !!(o || g);
   };
   on('POST', '/api/cases/:cid/here', { user: true, open: true }, ({ c, user, body }) => {
-    need(seenAt(c.id, user.id, { ...position(body), t: now() }), 'You are not available any more', 410);
-    return { every: 15_000 };
+    // Whoever only waits tells roughly where they are, and seldom. Exactly and often only on the way.
+    const at = position(body), going = !!db.get("SELECT 1 FROM orders WHERE case_id=? AND user_id=? AND status='accepted'", c.id, user.id);
+    need(seenAt(c.id, user.id, { ...(going ? at : roughly(at)), t: now() }), 'You are not available any more', 410);
+    return { every: going ? 15_000 : 5 * 60_000 };
   });
-  // The team sends somebody who is available to a place or an area.
-  on('POST', '/api/cases/:cid/orders', { staff: true, open: true }, ({ c, user, body }) => {
-    const o = db.get('SELECT * FROM offers WHERE id=? AND case_id=?', String(body.offer ?? ''), c.id);
-    need(o, 'It is already gone', 404);
-    need(o.ready, 'They are not available right now. Call them.', 409);
+  // The team says what is needed and where; dispatch.mjs finds somebody. offer: whom to ask first.
+  const needed = ({ c, user, body }) => {
+    const o = body.offer ? db.get('SELECT * FROM offers WHERE id=? AND case_id=?', String(body.offer), c.id) : null;
+    need(!body.offer || o, 'It is already gone', 404);
+    need(!o || o.ready, 'They are not available right now. Call them.', 409);
     const area = body.area ? db.get('SELECT id, name FROM areas WHERE id=? AND case_id=?', String(body.area), c.id) : null;
     need(!body.area || area, 'It is already gone', 404);
-    const what = text(body.text, 200, 'task', !area) || area.name, old = db.get("SELECT * FROM orders WHERE case_id=? AND user_id=? AND status='accepted'", c.id, o.user_id);
-    const order = { id: id(), case_id: c.id, user_id: o.user_id, text: what, ...position(body), area_id: area?.id ?? null, t: now(), changed_t: now() };
-    db.tx(() => {
-      db.run('DELETE FROM orders WHERE case_id=? AND user_id=?', c.id, o.user_id);
-      db.insert('orders', order);
-    });
-    if (old) freeArea(old);
-    log(c.id, user, 'asked somebody to go: {detail}', what, o.user_id);
-    changed(c.id, 'offers');
-    notify.tell(c, { topic: 'mine', to: o.user_id, text: 'The team needs you: {place}. Can you go?', params: { place: what }, urgent: true, tag: 'order' });
-    return { id: order.id };
+    const what = text(body.text, 200, 'task', !area) || area.name, kind = oneOf(body.kind ?? '', ['', ...KINDS.map((k) => k.label)], 'kind'), at = position(body), count = body.count ?? 1;
+    need(Number.isInteger(count) && count >= 1 && count <= 50, 'Enter how many people are needed, at most 50');
+    log(c.id, user, 'needs somebody: {detail}', what, o?.user_id ?? null);
+    return { id: dispatch.create(c, user, { kind, text: what, count, ...at, area_id: area?.id ?? null }, o?.user_id) };
+  };
+  on('POST', '/api/cases/:cid/needs', { staff: true, open: true }, needed);
+  const needRow = (c, xid) => { const n = db.get('SELECT * FROM needs WHERE id=? AND case_id=?', xid, c.id); need(n, 'It is already gone', 404); return n; };
+  on('PATCH', '/api/cases/:cid/needs/:xid', { staff: true, open: true }, ({ c, p, body }) => { oneOf(body.status, ['done'], 'status'); dispatch.finish(needRow(c, p.xid)); });
+  on('POST', '/api/cases/:cid/needs/:xid/next', { staff: true, open: true }, ({ c, p }) => {
+    const n = needRow(c, p.xid);
+    need(n.status === 'taken', 'It is already settled', 409);
+    dispatch.next(c, n);
   });
-  // The person decides; the team can only call it off.
+  const callOff = (c, user, n) => { if (n.status !== 'done') log(c.id, user, 'called off: {detail}', n.text); dispatch.cancel(c, n); };
+  on('DELETE', '/api/cases/:cid/needs/:xid', { staff: true }, ({ c, p, user }) => callOff(c, user, needRow(c, p.xid)));
+  // The person decides.
   on('PATCH', '/api/cases/:cid/orders/:xid', { user: true, open: true }, ({ c, p, user, body }) => {
     const o = db.get('SELECT * FROM orders WHERE id=? AND case_id=? AND user_id=?', p.xid, c.id, user.id);
     need(o, 'The team has called it off in the meantime', 404);
-    const status = oneOf(body.status, ['accepted', 'declined', 'done'], 'status');
-    if (o.status === status) return; // sent again after a lost answer
-    need({ accepted: ['sent'], declined: ['sent', 'accepted'], done: ['accepted'] }[status].includes(o.status), 'It is already settled', 409);
-    db.run('UPDATE orders SET status=?, changed_t=? WHERE id=?', status, now(), o.id);
-    if (status === 'accepted') db.run("UPDATE areas SET status='taken', user_id=? WHERE id=? AND status='open'", user.id, o.area_id);
-    if (status === 'done') db.run("UPDATE areas SET status='done' WHERE id=? AND user_id=? AND status='taken'", o.area_id, user.id);
-    if (status === 'declined') freeArea(o);
-    changed(c.id, 'offers', ...(o.area_id ? ['areas'] : []));
-    const told = { accepted: '{name} is on the way: {place}', declined: '{name} can’t go: {place}', done: '{name} is done: {place}' }[status];
-    notify.tell(c, { topic: 'team', text: told, params: { name: shown(user), place: o.text }, but: user.id, tag: o.id });
+    dispatch.answer(c, user, o, oneOf(body.status, ['accepted', 'also', 'declined', 'done'], 'status'));
+  });
+  // How the first version of the apps says it: ask this person, and call it off.
+  on('POST', '/api/cases/:cid/orders', { staff: true, open: true }, (x) => {
+    need(x.body.offer, 'It is already gone', 404);
+    const { id: nid } = needed(x);
+    return { id: db.get('SELECT id FROM orders WHERE need_id=?', nid).id };
   });
   on('DELETE', '/api/cases/:cid/orders/:xid', { staff: true }, ({ c, p, user }) => {
-    const o = db.get('SELECT * FROM orders WHERE id=? AND case_id=?', p.xid, c.id);
+    const o = db.get('SELECT need_id FROM orders WHERE id=? AND case_id=?', p.xid, c.id);
     need(o, 'It is already gone', 404);
-    db.run('DELETE FROM orders WHERE id=?', o.id);
-    freeArea(o);
-    log(c.id, user, 'called off: {detail}', o.text, o.user_id);
-    changed(c.id, 'offers');
-    if (['sent', 'accepted'].includes(o.status)) notify.tell(c, { topic: 'mine', to: o.user_id, text: 'You don’t have to go any more: {place}', params: { place: o.text }, urgent: true, tag: 'order' });
+    callOff(c, user, needRow(c, o.need_id));
   });
   on('PATCH', '/api/cases/:cid/offers/:xid', { staff: true }, ({ c, p, body }) => {
     const done = db.run('UPDATE offers SET status=? WHERE id=? AND case_id=?', oneOf(body.status, ['open', 'contacted'], 'status'), p.xid, c.id);
@@ -1285,8 +1308,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   on('DELETE', '/api/cases/:cid/offers/:xid', { user: true }, ({ c, p, user, staff }) => {
     const gone = db.get('DELETE FROM offers WHERE id=? AND case_id=? AND (? OR user_id=?) RETURNING user_id', p.xid, c.id, staff ? 1 : 0, user.id);
     need(gone, 'It is already gone', 404);
-    dropOrder(c, { id: gone.user_id });
     changed(c.id, 'offers');
+    dispatch.drop(c, { id: gone.user_id });
   });
 
   // chat
@@ -1488,11 +1511,12 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     }
   });
   const close = () => new Promise((ok) => {
+    closed = true;
     clearInterval(beat); clearInterval(hourly);
     for (const r of rooms.values()) clearTimeout(r.timer);
     for (const s of streams) s.res.end();
     server.close(() => { db.close(); ok(); });
     server.closeAllConnections();
   });
-  return { server, db, close, tidy, silent };
+  return { server, db, close, tidy, silent, sweep: dispatch.sweep };
 }

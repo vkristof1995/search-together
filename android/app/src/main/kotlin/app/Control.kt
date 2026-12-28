@@ -60,7 +60,7 @@ fun LazyListScope.details(live: Live, desk: Desk) {
     }
     if (c.status == "active") item {
         val model = LocalModel.current; val mine = live.offers.firstOrNull { it.mine }
-        Go(t(if (mine == null) "Offer other help" else "Your offer of help"), Icons.Default.VolunteerActivism) { desk.open("offer") }
+        if (live.staff || mine != null || !live.can.ground) Go(t(if (mine == null) "Offer other help" else "Your offer of help"), Icons.Default.VolunteerActivism) { desk.open("offer") }
         if (mine != null) Box(Modifier.padding(horizontal = 16.dp)) { val hear = switcher {}; Toggle(t("The team may send me where I am needed"), mine.ready, t(AVAILABLE)) { on -> model.launch { if (available(on, c.id) && on && canPush && !pushOn) hear() } } }
         if (mine != null) Go(t("Withdraw my offer"), Icons.Default.Close, danger = true) { model.launch { act("DELETE", "offers/${mine.id}") } }
     }

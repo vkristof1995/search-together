@@ -14,7 +14,7 @@
 10. Chat, announcements, link to the Facebook group
 11. Map layers, satellite view, GPX export
 12. Notifications: relatives can follow everything, volunteers what concerns them
-13. Control room: volunteers who agree can be sent where they are needed, and are followed live
+13. Control room: the team says what is needed and where, the server finds the nearest volunteer who accepts, and the team follows them live
 
 ## Before a public launch
 

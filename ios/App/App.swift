@@ -79,6 +79,7 @@ struct Emergency: View {
 struct Home: View {
     @Environment(Model.self) private var model
     @State private var profile = false
+    @State private var center = false
     @State private var starting = false
     @State private var width = 0.0
 
@@ -93,7 +94,15 @@ struct Home: View {
                         Button(t("Try again")) { Task { await model.refresh() } }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                     }.padding(.vertical, 4)
                 }
-                ForEach(Array(model.duty).sorted(), id: \.self) { id in
+                ForEach(model.way.keys.sorted(), id: \.self) { id in
+                    HStack(spacing: 12) {
+                        Circle().fill(Color(.blue)).frame(width: 12, height: 12).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) { Text(t("On your way")).font(.headline); Text(t("The team sees where you are, also with the screen off.")).font(.footnote).foregroundStyle(.secondary) }.fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button(t("Show")) { model.open(id) }.buttonStyle(.bordered).buttonBorderShape(.capsule).fixedSize()
+                    }.padding(.vertical, 4)
+                }
+                ForEach(model.ready.subtracting(model.way.keys).sorted(), id: \.self) { id in
                     Available(id: id, title: model.list.first { $0.id == id }.map { t("You are available in the search for {name}", ["name": $0.name]) } ?? t("You are available")).padding(.vertical, 4)
                 }
                 if let n = model.found { Label { Text(t("People found so far: {n}", ["n": n])) } icon: { Image(systemName: "heart.fill").foregroundStyle(.green) }.font(.headline) }
@@ -129,8 +138,9 @@ struct Home: View {
             .navigationTitle(t("Search Together"))
             .navigationBarTitleDisplayMode(width > 712 ? .inline : .large) // a large title would stand far from the centred list
             .refreshable { await model.refresh() }
-            .toolbar { Button { profile = true } label: { Image(systemName: "person.crop.circle") }.accessibilityLabel(t("Profile")) }
+            .toolbar { Bell { center = true }; Button { profile = true } label: { Image(systemName: "person.crop.circle") }.accessibilityLabel(t("Profile")) }
             .sheet(isPresented: $starting) { CaseForm(old: nil).environment(model) }
+            .sheet(isPresented: $center) { Center().environment(model) }
             .sheet(isPresented: $profile) { Profile().environment(model) }
         }
     }
@@ -243,6 +253,7 @@ struct Account: View {
 struct Profile: View {
     @Environment(Model.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var guide = false
     @State private var deleting = false
     @State private var password = ""
     var body: some View {
@@ -268,6 +279,7 @@ struct Profile: View {
                             footer: { Text(t("Without an account you can’t get this profile back.")) }
                     }
                     Section { NavigationLink { Notifications() } label: { Entry(t("Notifications"), "bell.fill", .red) } }
+                    Section { Button { guide = true } label: { Entry(t("How it works"), "questionmark.circle.fill", .blue) }.buttonStyle(.plain) }
                     if model.me?.admin == true { Section { NavigationLink { Operators() } label: { Entry(t("Operators"), "person.2.fill", .purple) } } }
                     if model.me?.admin != true { Section { NavigationLink { Secret(kind: .key) } label: { Entry(t("Operator key"), "key.fill", .orange) } } }
                     Section { FileButton(title: t("Download my data"), icon: "square.and.arrow.down", path: "/api/me/data", name: "my-data.json"); Button(t("Delete my profile"), role: .destructive) { deleting = true } }
@@ -285,6 +297,7 @@ struct Profile: View {
                 } header: { Text(t("I have an invitation")) } footer: { Text(t("Copy the link you received, then paste it here.")) }
                 Section { TermsLinks() }
             }
+            .sheet(isPresented: $guide) { Guide(team: false) }
             .navigationTitle(t("Profile")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("Close")) { dismiss() } } }
             .alert(t("Delete my profile"), isPresented: $deleting) {

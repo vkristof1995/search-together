@@ -223,11 +223,12 @@ try {
     const pin = await desk.locator('.pin.offer.free').boundingBox(), x = pin.x + 20, y = pin.y + 20;
     await desk.mouse.move(x, y); await desk.mouse.down();
     await desk.mouse.move(x + 60, y + 40, { steps: 4 }); await desk.mouse.move(x + 150, y + 90, { steps: 6 }); await desk.mouse.up();
-    await desk.locator('dialog [name=text]').fill('E2E mill');
+    await desk.locator('dialog [name=text]').fill('Nézd át a régi malmot');
     await shot(desk, 'desktop-4-send');
     await submit(desk);
     await desk.locator('.pin.offer.asked').waitFor();
-    await phone.locator('#main .notice', { hasText: 'E2E mill' }).waitFor();
+    await phone.locator('#main .notice', { hasText: 'Nézd át a régi malmot' }).waitFor();
+    assert.equal(await phone.locator('#main .btn').count(), 2, 'a request asks one thing: yes or no');
     await shot(phone, 'phone-10-asked');
     await act(phone, 'order-go').click();
     await desk.locator('.pin.offer.moving').waitFor();
@@ -236,14 +237,31 @@ try {
     assert.notDeepEqual([before.order.lat, before.order.lng], [before.lat, before.lng]);
     for (let i = 1; i < 10 && (await mine()).lng === before.lng; i++) { await phone.context().setGeolocation({ latitude: home.lat + 0.004, longitude: home.lng + 0.004 + i / 1e5, accuracy: 6 }); await phone.waitForTimeout(2500); }
     assert.notEqual((await mine()).lng, before.lng, 'the team follows them live');
+    assert.equal(await phone.locator('#main .btn').count(), 2);
     await shot(phone, 'phone-10-on-the-way');
     await desk.locator('[name=query]').fill('');
     await shot(desk, 'desktop-4-board');
     await act(phone, 'order-done').click();
     await desk.waitForFunction(() => document.querySelectorAll('.pin.offer.moving').length === 1);
+    // Usually the team only says what it needs and where. Whoever is nearest gets it.
+    await act(desk, 'need-new').click();
+    await desk.waitForTimeout(400);
+    await act(desk, 'place-ok').click();
+    await desk.locator('dialog [name=text]').fill('Vigyetek teát a pihenőhöz');
+    await shot(desk, 'desktop-4-need');
+    await submit(desk);
+    await phone.locator('#main .notice', { hasText: 'Vigyetek teát' }).waitFor();
+    assert.ok((await state()).needs.find((n) => n.text.startsWith('Vigyetek')).people.length > 0);
+    await desk.locator('[data-act="need-open"]', { hasText: 'Vigyetek teát' }).waitFor();
+    await shot(desk, 'desktop-4-looking');
+    await desk.locator('[data-act="need-open"]', { hasText: 'Vigyetek teát' }).click();
+    await shot(desk, 'desktop-4-need-open');
+    await act(desk, 'close').click();
+    await act(phone, 'order-no').click();
+    await phone.locator('.row.duty').waitFor();
     await act(phone, 'available-off').click();
     await phone.locator('.row.duty').waitFor({ state: 'detached' });
-    assert.deepEqual([(await mine()).id, (await mine()).ready, (await mine()).order], [id, false, null]);
+    assert.deepEqual([(await mine()).id, (await mine()).ready, (await mine()).order.status], [id, false, 'declined']);
   });
   const draw = async (page, pts) => { for (const [x, y] of pts) { await page.mouse.click(x, y); await page.waitForTimeout(400); } await act(page, 'place-ok').click(); };
   await step('areas, and ground searched without the app', async () => {

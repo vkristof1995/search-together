@@ -20,6 +20,7 @@ struct MapView: UIViewRepresentable {
     var center: Binding<CLLocationCoordinate2D>?
     var aim: Aim? // a crosshair in the middle, to choose a place on the big map
     var onHelp: ((String) -> Void)?
+    var onNeed: ((String) -> Void)? // for the team: something needed, or somebody on the way there without an offer
     var onDrop: ((String, CLLocationCoordinate2D) -> Void)? // somebody available was dragged there
     @Environment(\.colorScheme) private var scheme
 
@@ -90,12 +91,12 @@ struct MapView: UIViewRepresentable {
 
     /// Something at one point. The kinds are listed from the bottom to the top.
     enum Kind: Int { case ring, area, goal, person, offer, pin, seen, corner, me }
-    struct Look: Equatable { var color: UIColor?, label: String?, name: String?, movable = false }
+    struct Look: Equatable { var color: UIColor?, label: String?, name: String?, movable = false, need: String? }
     final class Spot: NSObject, MKAnnotation {
         @objc dynamic var coordinate: CLLocationCoordinate2D
         let id: String, kind: Kind
         var look: Look
-        var opens: Bool { kind == .pin || kind == .offer }
+        var opens: Bool { kind == .pin || kind == .offer || look.need != nil }
         init(_ id: String, _ kind: Kind, _ at: CLLocationCoordinate2D, _ look: Look) { (self.id, self.kind, coordinate, self.look) = (id, kind, at, look) }
     }
     /// An outline on the ground. They are drawn in the order of `rank`.
@@ -152,7 +153,7 @@ struct MapView: UIViewRepresentable {
             let v = m.dequeueReusableAnnotationView(withIdentifier: "spot") as? SpotView ?? SpotView(annotation: a, reuseIdentifier: "spot")
             v.annotation = a
             v.onHold = { [weak self, weak m] g, v in if let m { self?.carry(g, v, m) } }
-            v.onTap = { [weak self] s in if self?.isDrawing != true { self?.view?.onHelp?(String(s.id.dropFirst(6))) } }
+            v.onTap = { [weak self] s in if self?.isDrawing == true { return }; if let need = s.look.need { self?.view?.onNeed?(need) } else { self?.view?.onHelp?(String(s.id.dropFirst(6))) } }
             v.show(s, view?.photo)
             v.isEnabled = s.kind == .pin && isDrawing != true
             return v
@@ -161,7 +162,7 @@ struct MapView: UIViewRepresentable {
             if let h = o as? Heat { return HeatRenderer(h) }
             if let w = o as? Way {
                 let r = MKPolylineRenderer(polyline: w)
-                r.strokeColor = UIColor(resource: .blue)
+                r.strokeColor = UIColor(resource: w.dashed ? .asked : .blue)
                 r.lineWidth = w.dashed ? 3 : 4
                 if w.dashed { r.lineDashPattern = [4, 7] }
                 return r
@@ -185,7 +186,7 @@ struct MapView: UIViewRepresentable {
             let on = v.layers, since = on.recent ? nowMs() - 86_400_000 : 0
             var points: [Spot] = [], outlines: [Shape] = [], routes: [Way] = []
             func at(_ lat: Double, _ lng: Double) -> CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lng) }
-            func spot(_ id: String, _ kind: Kind, _ p: CLLocationCoordinate2D, _ color: UIColor? = nil, label: String? = nil, name: String? = nil, movable: Bool = false) { points.append(Spot(id, kind, p, Look(color: color, label: label, name: name, movable: movable))) }
+            func spot(_ id: String, _ kind: Kind, _ p: CLLocationCoordinate2D, _ color: UIColor? = nil, label: String? = nil, name: String? = nil, movable: Bool = false, need: String? = nil) { points.append(Spot(id, kind, p, Look(color: color, label: label, name: name, movable: movable, need: need))) }
             func outline(_ id: String, _ p: [CLLocationCoordinate2D], rank: Int, fill: UIColor? = nil, line: UIColor? = nil, width: Double = 0, dashed: Bool = false) {
                 guard p.count > 2 else { return }
                 let s = Shape(coordinates: p, count: p.count)
@@ -209,15 +210,31 @@ struct MapView: UIViewRepresentable {
             }
             let helpers = v.showJobs && on.offers && l.staff
             if v.center == nil {
-                for o in l.offers where helpers || o.mine {
-                    if helpers { spot("offer \(o.id)", .offer, at(o.lat, o.lng), o.job.map { UIColor($0.color) } ?? UIColor(resource: .teal), name: who(o.name), movable: o.job != nil && l.info.status == "active") }
-                    guard let g = o.order, o.job == .asked || o.job == .moving else { continue }
-                    spot("goal \(o.id)", .goal, at(g.lat, g.lng), .white, name: g.text)
-                    if !helpers { continue }
-                    let ends = [at(o.lat, o.lng), at(g.lat, g.lng)], w = Way(coordinates: ends, count: 2)
-                    w.dashed = o.job == .asked
-                    w.id = "\(o.id) \(w.dashed) \(o.lat) \(o.lng) \(g.lat) \(g.lng)"
-                    routes.append(w)
+                // Whoever only waits is known to about a kilometre, so several may seem to stand in one spot. They are laid out beside each other.
+                var taken: [String: Int] = [:], places: [String: CLLocationCoordinate2D] = [:]
+                func apart(_ lat: Double, _ lng: Double) -> CLLocationCoordinate2D {
+                    let n = taken["\(lat) \(lng)", default: 0]
+                    taken["\(lat) \(lng)"] = n + 1
+                    return at(lat - 0.0015 * Double(n / 5), lng + 0.002 * Double(n % 5))
+                }
+                for o in l.offers where helpers {
+                    let p = apart(o.lat, o.lng)
+                    places[o.id] = p
+                    spot("offer \(o.id)", .offer, p, o.job.map { UIColor($0.color) } ?? UIColor(resource: .teal), name: who(o.name), movable: o.job != nil && l.info.status == "active")
+                }
+                for n in l.needs where n.status != "done" && (helpers || n.mine != nil) {
+                    spot("goal \(n.id)", .goal, at(n.lat, n.lng), UIColor(resource: n.status == "taken" ? .go : .asked), name: n.text, need: v.onNeed == nil ? nil : n.id)
+                    guard helpers else { continue }
+                    for p in n.people ?? [] where p.status == "sent" || p.status == "accepted" {
+                        let going = p.status == "accepted"
+                        var from = p.offer.flatMap { places[$0] }
+                        if from == nil, going, let q = l.place(p) { from = apart(q.lat, q.lng); spot("guest \(p.id)", .offer, from!, UIColor(resource: .blue), name: who(p.name), need: n.id) }
+                        guard let from else { continue }
+                        let w = Way(coordinates: [from, at(n.lat, n.lng)], count: 2)
+                        w.dashed = !going
+                        w.id = "\(p.id) \(going) \(from.latitude) \(from.longitude) \(n.lat) \(n.lng)"
+                        routes.append(w)
+                    }
                 }
             }
             outline("draft", v.draft, rank: 4, fill: UIColor(resource: .go).withAlphaComponent(0.2), line: UIColor(resource: .go), width: 2)
@@ -303,11 +320,11 @@ private final class SpotView: MKAnnotationView {
         dot.isHidden = s.kind == .seen || size == 0
         dot.frame = middle
         dot.layer.cornerRadius = size / 2
-        dot.backgroundColor = s.look.color
-        dot.layer.borderColor = s.kind == .goal ? UIColor(resource: .go).cgColor : UIColor.white.cgColor
+        dot.backgroundColor = s.kind == .goal ? .white : s.look.color
+        dot.layer.borderColor = s.kind == .goal ? s.look.color?.cgColor : UIColor.white.cgColor
         dot.layer.borderWidth = s.kind == .goal ? 5 : 2.5
         hold.isEnabled = s.look.movable
-        tap.isEnabled = s.kind == .offer
+        tap.isEnabled = s.kind == .offer || s.look.need != nil
         dot.layer.shadowOpacity = 0.25; dot.layer.shadowRadius = 2; dot.layer.shadowOffset = CGSize(width: 0, height: 1)
         face.isHidden = s.kind != .seen
         face.frame = middle

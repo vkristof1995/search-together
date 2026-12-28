@@ -5,20 +5,48 @@ import UserNotifications
 
 /// Apple's side of notifications. What they are about is decided on the server, topic by topic.
 @MainActor final class Push: NSObject, UIApplicationDelegate, @preconcurrency UNUserNotificationCenterDelegate {
+    /// Sends an answer given under a notification, and returns what the person has to know about it.
+    static var answer: ((_ case: String, _ order: String, _ status: String) async -> (title: String, text: String)?)?
+    /// Sends a message written under a notification.
+    static var reply: ((_ case: String, _ with: String, _ text: String) async -> Void)?
+    /// Whether this conversation is on the screen already.
+    static var quiet: ((_ with: String) -> Bool)?
     static var token: ((String?) -> Void)?
     /// Set when the app starts from a notification, before there is anybody to open it.
     private static var early: URL?
     static var opened: ((URL) -> Void)? { didSet { if let u = early { early = nil; opened?(u) } } }
 
     func application(_ app: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        UNUserNotificationCenter.current().delegate = self
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        // Under a request it can be answered without opening the app. The names come with the notification: docs/api.md.
+        center.setNotificationCategories(Set(([["accepted": "I’m going", "declined": "I can’t"], ["also": "I’m going too", "declined": "I can’t"], ["accepted": "Still on it", "done": "Done"]] as [KeyValuePairs<String, String>]).map { names in
+            UNNotificationCategory(identifier: names.map(\.key).joined(separator: "-"), actions: names.map { UNNotificationAction(identifier: $0.key, title: t($0.value)) }, intentIdentifiers: [])
+        } + [UNNotificationCategory(identifier: "reply", actions: [UNTextInputNotificationAction(identifier: "reply", title: t("Reply"), textInputButtonTitle: t("Send"), textInputPlaceholder: t("Message"))], intentIdentifiers: [])]))
         return true
     }
     func application(_ app: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) { Self.token?(token.map { String(format: "%02x", $0) }.joined()) }
     func application(_ app: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) { Self.token?(nil) }
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions {
+        if let with = n.request.content.userInfo["with"] as? String, Self.quiet?(with) == true { [] } else { [.banner, .list, .sound] }
+    }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
-        guard let path = r.notification.request.content.userInfo["url"] as? String, path.hasPrefix("/"), let u = URL(string: path) else { return }
+        let about = r.notification.request.content.userInfo
+        if ["accepted", "also", "declined", "done"].contains(r.actionIdentifier), let id = about["case"] as? String, let order = about["order"] as? String {
+            guard let news = await Self.answer?(id, order, r.actionIdentifier) else { return }
+            let note = UNMutableNotificationContent()
+            (note.title, note.body, note.userInfo) = (news.title, news.text, ["url": "/s/\(id)"])
+            try? await center.add(UNNotificationRequest(identifier: order, content: note, trigger: nil))
+            return
+        }
+        let with = about["with"] as? String
+        if let written = r as? UNTextInputNotificationResponse, let id = about["case"] as? String, let with {
+            let text = written.userText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { await Self.reply?(id, with, text) }
+            return
+        }
+        guard let path = about["url"] as? String, path.hasPrefix("/"), var u = URL(string: path) else { return }
+        if let with { u.append(queryItems: [URLQueryItem(name: "with", value: with)]) }
         if let open = Self.opened { open(u) } else { Self.early = u }
     }
 

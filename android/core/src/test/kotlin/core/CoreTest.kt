@@ -210,6 +210,35 @@ class CoreTest {
         assertEquals(0.5, Geo.coverage(square) { it.x < middle.x }, 0.1)
     }
 
+    @Test fun knowsWhatTheTeamNeedsAndWhoIsAsked() {
+        val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0}}"""
+        val l = Live.load(whole, "[]", "[]")
+        assertTrue(l.needs.isEmpty() && l.job == null)
+        fun mine(id: String, status: String, others: Int) = """{"id":"$id","kind":"Dog","text":"mill","count":2,"lat":47.1,"lng":19.1,"area_id":null,"status":"${if (others > 0) "taken" else "open"}","t":1,"changed_t":1,"mine":{"id":"x$id","status":"$status","t":1,"until":null,"checking":false,"others":$others}}"""
+        val a = l.apply("needs", "[${mine("b", "sent", 2)},${mine("a", "sent", 0)}]")
+        assertTrue(a.job?.id == "b" && a.job!!.full && a.duty == null)
+        val b = l.apply("needs", "[${mine("b", "sent", 0)},${mine("a", "accepted", 0)}]")
+        assertTrue(b.job?.id == "a" && !b.job!!.full)
+        val m = l.apply("offers", """[{"id":"o","text":"dog","phone":"1","status":"open","name":"C","lat":47.5,"lng":19.5,"base_lat":47,"base_lng":19,"km":25,"t":1,"mine":false,"ready":true,"at_t":null,"order":null}]""")
+            .apply("needs", """[{"id":"n","kind":"","text":"mill","count":1,"lat":47.1,"lng":19.1,"area_id":null,"status":"taken","t":1,"changed_t":1,"mine":null,"people":[{"id":"p","status":"accepted","t":1,"changed_t":2,"until":9,"checking":false,"name":"D","avatar":null,"phone":null,"offer":null,"lat":null,"lng":null,"at_t":null},{"id":"q","status":"sent","t":1,"changed_t":2,"until":9,"checking":false,"name":"C","avatar":null,"phone":"1","offer":"o","lat":null,"lng":null,"at_t":null}]}]""")
+        assertTrue(m.job == null && m.place(m.needs[0].people[0]) == null && m.place(m.needs[0].people[1]) == 47.5 to 19.5 && m.offers[0].km == 25)
+        assertEquals(47.3 to 19.3, m.apply("order-at", """{"id":"p","lat":47.3,"lng":19.3,"t":7}""").let { it.place(it.needs[0].people("accepted")[0]) })
+        assertEquals(47.5 to -19.04, roughly(47.49812) to roughly(-19.0449))
+    }
+
+    @Test fun countsWhatIsUnreadInEveryConversation() {
+        val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true,"direct":true},"role":"admin","mine":[],"pins":[],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0},"direct":[{"id":"a","with":"w","name":"C","avatar":null,"mine":false,"team":false,"author":"X","text":"a","t":5}],"read":{"w":5}}"""
+        val l = Live.load(whole, "[]", "[]")
+        // The team counts what the helper wrote after I last looked.
+        assertTrue(l.can.direct && l.talks.single().unread == 0)
+        val m = l.apply("direct", """{"id":"b","with":"w","name":"C","avatar":null,"mine":true,"team":true,"author":"X","text":"b","t":6}""").apply("direct", """{"id":"c","with":"w","name":"C","avatar":null,"mine":false,"team":false,"author":"X","text":"c","t":7}""")
+        assertTrue(m.talks.single().text == "c" && m.talks.single().unread == 1)
+        assertEquals(0, m.apply("read", """{"with":"w","t":7}""").apply("read", """{"with":"w","t":5}""").talks.single().unread)
+        assertEquals(6.0, m.apply("undirect", """{"id":"c"}""").talks.single().t, 0.0)
+        val n = decode<Notices>("""{"notices":[{"id":"n","case":"c","case_name":"A","topic":"mine","title":"A","text":"mill","t":3,"read":false,"urgent":true,"order":"o","status":"sent"}],"unread":{"notices":1,"messages":2}}""")
+        assertTrue(n.unread.all == 3 && n.notices[0].status == "sent" && n.notices[0].pin == null && n.talks.isEmpty())
+    }
+
     @Test fun readsRecordedTracksAndBackups() {
         val file = """<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="47.5" lon="19.1"><time>2026-12-01T10:00:00Z</time></trkpt><trkpt lat="47.6" lon="19.2"><time>2026-12-01T10:00:01Z</time></trkpt><trkpt lat="47.7" lon="19.3"><time>2026-12-01T10:00:05.500Z</time></trkpt><trkpt lat="1" lon="1"/></trkseg></trk></gpx>"""
         val p = gpx(file.byteInputStream())

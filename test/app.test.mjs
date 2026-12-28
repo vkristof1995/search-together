@@ -348,7 +348,7 @@ test('the team sends somebody who is available; they accept, go and finish', asy
   assert.deepEqual([mine.mine, mine.order.text, mine.order.status, mine.order.lat], [true, go.text, 'sent', HOME.lat]);
   assert.equal((await other.call('PATCH', `${w.url}/orders/${id}`, { status: 'accepted' })).status, 404, 'nobody answers for somebody else');
   assert.equal((await w.anna.call('PATCH', `${w.url}/orders/${id}`, { status: 'accepted' })).status, 404, 'not even the team');
-  assert.equal((await vol.call('PATCH', `${w.url}/orders/${id}`, { status: 'done' })).status, 409, 'first it has to be accepted');
+  assert.equal((await vol.call('PATCH', `${w.url}/orders/${id}`, { status: 'done' })).status, 410, 'first it has to be accepted');
   await vol.ok('PATCH', `${w.url}/orders/${id}`, { status: 'accepted' });
   await vol.ok('PATCH', `${w.url}/orders/${id}`, { status: 'accepted' });
   assert.equal((await vol.seen()).order.status, 'accepted');
@@ -367,21 +367,29 @@ test('only those who agreed can be sent, and they can stop at any time', async (
   const { id } = await w.anna.ok('POST', `${w.url}/orders`, { offer: vol.offer, text: 'Mill', ...HOME });
   await vol.ok('PATCH', `${w.url}/orders/${id}`, { status: 'accepted' });
   await vol.ok('POST', `${w.url}/available`, { on: false });
-  assert.deepEqual([(await vol.seen()).ready, (await vol.seen()).order], [false, null]);
+  assert.deepEqual([(await vol.seen()).ready, (await vol.seen()).order.status], [false, 'declined']);
   assert.equal((await vol.call('POST', `${w.url}/here`, HOME)).status, 410, 'their phone stops telling where they are');
   await w.start(vol); // and they can still search on their own
 });
 
 test('the team follows somebody who is available live; nobody else does, and only the last place is stored', async (t) => {
   const w = await world(t), vol = await courier(w), other = await w.person('Olga'), staff = await w.anna.stream(w.cid), rest = await other.stream(w.cid);
-  await vol.ok('POST', `${w.url}/here`, east(300));
-  const at = await staff.next('offer-at');
-  assert.deepEqual([at.id, at.lng], [vol.offer, east(300).lng]);
+  assert.equal((await vol.ok('POST', `${w.url}/here`, east(300))).every, 5 * 60_000);
+  const rough = await staff.next('offer-at');
+  assert.deepEqual([rough.id, rough.lng], [vol.offer, 18.95], 'while waiting, only roughly');
+  const { id: job } = await w.anna.ok('POST', `${w.url}/orders`, { offer: vol.offer, text: 'Mill', ...HOME });
+  await vol.ok('PATCH', `${w.url}/orders/${job}`, { status: 'accepted' });
+  staff.events.length = 0;
+  assert.equal((await vol.ok('POST', `${w.url}/here`, east(300))).every, 15_000);
   await vol.ok('POST', `${w.url}/here`, east(600));
   assert.equal((await vol.seen()).lng, east(600).lng);
   assert.equal(rest.events.some((e) => e.event === 'offer-at'), false);
   const mine = await vol.ok('GET', '/api/me/data');
   assert.deepEqual([mine.offers.length, mine.offers[0].lng, mine.searches.length], [1, east(600).lng, 0]);
+  await vol.ok('PATCH', `${w.url}/orders/${job}`, { status: 'done' });
+  w.app.sweep();
+  assert.equal((await vol.seen()).lng, 18.96, 'the exact place is forgotten when it is done');
+  assert.equal((await vol.ok('GET', '/api/me/data')).requests[0].lng, null);
   assert.equal((await w.anna.ok('GET', w.url)).stats.live, 0, 'driving there does not count as searching');
   // While they search, the walk itself says where they are.
   const { id } = await w.start(vol);
@@ -402,10 +410,11 @@ test('somebody sent to an area takes it by accepting, and gives it back when the
   await vol.ok('PATCH', `${w.url}/orders/${first}`, { status: 'declined' });
   assert.equal((await area()).status, 'open');
   const second = await send();
-  assert.equal((await vol.call('PATCH', `${w.url}/orders/${first}`, { status: 'accepted' })).status, 404, 'an old request cannot be accepted');
+  assert.equal((await vol.call('PATCH', `${w.url}/orders/${first}`, { status: 'accepted' })).status, 410, 'an old request cannot be accepted');
   await vol.ok('PATCH', `${w.url}/orders/${second}`, { status: 'accepted' });
   await w.anna.ok('DELETE', `${w.url}/orders/${second}`);
-  assert.deepEqual([(await area()).status, (await vol.seen()).order], ['open', null]);
+  assert.equal((await area()).status, 'open');
+  assert.equal((await vol.ok('GET', w.url)).needs.length, 0, 'called off');
   await vol.ok('PATCH', `${w.url}/orders/${await send()}`, { status: 'accepted' });
   await vol.ok('PATCH', `${w.url}/orders/${(await vol.seen()).order.id}`, { status: 'done' });
   assert.equal((await area()).status, 'done');
@@ -415,14 +424,229 @@ test('banning, deleting the profile or closing the search ends it', async (t) =>
   const w = await world(t), a = await courier(w, 'Ann'), b = await courier(w, 'Ben');
   for (const c of [a, b]) await w.anna.ok('POST', `${w.url}/orders`, { offer: c.offer, text: 'Mill', ...HOME });
   await w.anna.ok('POST', `${w.url}/roles`, { user_id: a.me.id, role: 'blocked' });
-  assert.deepEqual([(await a.seen()).ready, (await a.seen()).order], [false, null]);
+  assert.deepEqual([(await a.seen()).ready, (await a.seen()).order.status], [false, 'declined']);
   await b.ok('DELETE', '/api/me', { password: PASS });
   assert.equal((await w.anna.ok('GET', w.url)).offers.length, 1);
   const c = await courier(w, 'Cat');
   await w.anna.ok('POST', `${w.url}/orders`, { offer: c.offer, text: 'Mill', ...HOME });
   await w.anna.ok('POST', `${w.url}/status`, { status: 'closed' });
   assert.equal((await c.call('POST', `${w.url}/here`, HOME)).status >= 400, true);
-  assert.deepEqual((await c.ok('GET', '/api/me/data')).orders, []);
+  assert.deepEqual((await c.ok('GET', '/api/me/data')).requests, []);
+});
+
+// ---- finding somebody for what the team needs ----
+const MIN = 60_000;
+async function dispatchWorld(t) {
+  const w = await pushWorld(t);
+  await w.sub(w.anna, 'anna');
+  const offer = async (name, at, more = {}) => {
+    const c = await w.person(name);
+    await c.ok('POST', `${w.url}/offers`, { text: 'Car', phone: '+36 30 111 2233', ...at, ready: true, ...more });
+    await w.sub(c, name);
+    return c;
+  };
+  const need = async (more = {}) => (await w.anna.ok('POST', `${w.url}/needs`, { text: 'Old mill', ...HOME, ...more })).id;
+  const state = async (id) => (await w.anna.ok('GET', w.url)).needs.find((n) => n.id === id);
+  const asked = async (id) => (await state(id)).people.filter((p) => p.status === 'sent').map((p) => p.name).sort();
+  const mine = async (c) => (await c.ok('GET', w.url)).needs[0]?.mine ?? null;
+  const say = async (c, status) => c.call('PATCH', `${w.url}/orders/${(await mine(c)).id}`, { status });
+  const later = (min) => { w.clock.t += min * MIN; w.app.sweep(); };
+  await w.news();
+  return { ...w, offer, need, state, asked, mine, say, later };
+}
+
+test('the nearest are asked together, more of them while nobody accepts, and everybody may go', async (t) => {
+  const w = await dispatchWorld(t), all = [];
+  for (let i = 0; i < 23; i++) all.push(await w.offer(`p${String(i).padStart(2, '0')}`, east(500 + i * 500)));
+  await w.news();
+  const id = await w.need(), count = async () => (await w.asked(id)).length;
+  assert.deepEqual([await count(), (await w.asked(id)).at(-1), (await w.news()).length], [20, 'p19', 20]);
+  await w.say(all[1], 'declined');
+  assert.deepEqual([await count(), (await w.asked(id)).at(-1)], [20, 'p20'], 'a no makes room for the next one at once');
+  w.later(2);
+  assert.equal(await count(), 20);
+  w.later(1);
+  assert.equal(await count(), 22, 'nobody accepted for a while, so more are asked');
+  w.later(7);
+  assert.deepEqual(await w.asked(id), ['p21', 'p22'], 'ten minutes to answer');
+  // Too late is still welcome.
+  assert.equal((await w.say(all[0], 'accepted')).status, 200);
+  assert.deepEqual([(await w.state(id)).status, await w.asked(id), await w.mine(all[2])], ['taken', ['p21', 'p22'], null]);
+  await w.news();
+  // The others are told that somebody is going, and may go too.
+  assert.equal((await w.mine(all[21])).others, 1);
+  assert.equal((await w.say(all[21], 'accepted')).status, 409);
+  assert.deepEqual(await w.news(), ['p21: Somebody is going already: Old mill. Do you want to go too?']);
+  assert.equal((await w.say(all[21], 'also')).status, 200);
+  assert.equal((await w.mine(all[0])).others, 1);
+  await w.say(all[0], 'done');
+  assert.equal((await w.state(id)).status, 'taken', 'one is still on it');
+  await w.say(all[21], 'done');
+  assert.deepEqual([(await w.state(id)).status, await w.asked(id), await w.mine(all[22])], ['done', [], null]);
+});
+
+test('the team says how many people it needs, and others are asked until so many accepted', async (t) => {
+  const w = await dispatchWorld(t), a = await w.offer('a', HOME), b = await w.offer('b', east(500)), id = await w.need({ count: 3 });
+  await w.say(a, 'accepted');
+  assert.deepEqual([(await w.state(id)).status, (await w.mine(b)).others], ['open', 1]);
+  assert.equal((await w.say(b, 'accepted')).status, 200, 'nobody has to be asked twice while more are needed');
+  const c = await w.offer('c', east(900));
+  assert.deepEqual(await w.asked(id), ['c']);
+  await w.say(c, 'accepted');
+  assert.equal((await w.state(id)).status, 'taken');
+  const d = await w.offer('d', east(950));
+  assert.deepEqual(await w.asked(id), []);
+  await w.say(c, 'declined');
+  assert.deepEqual([(await w.state(id)).status, await w.asked(id)], ['open', ['d']], 'one gave up, so somebody else is needed');
+  await w.say(d, 'accepted');
+  for (const x of [a, b, d]) await w.say(x, 'done');
+  assert.equal((await w.state(id)).status, 'done');
+  for (const count of [0, 51, 1.5, 'x']) assert.equal((await w.anna.call('POST', `${w.url}/needs`, { text: 'x', ...HOME, count })).status, 400);
+});
+
+test('a sleeping phone is left alone after a few requests, until its owner answers something', async (t) => {
+  const w = await dispatchWorld(t), a = await w.offer('a', HOME), ids = [];
+  for (const text of ['One', 'Two', 'Three', 'Four']) { ids.push(await w.need({ text })); w.later(1); }
+  const waiting = async () => (await Promise.all(ids.map(w.asked))).map((x) => x.length);
+  assert.deepEqual(await waiting(), [1, 1, 1, 0], 'three questions are enough at a time');
+  await w.news();
+  for (let i = 0; i < 7 * 6; i++) w.later(10);
+  assert.deepEqual((await w.news()).filter((x) => x.startsWith('a:')), [], 'all night');
+  await w.say(a, 'declined'); // awake
+  w.later(1);
+  assert.equal((await waiting()).reduce((x, y) => x + y), 3);
+  await w.news();
+  // Nobody hears the same question more than twice.
+  for (let i = 0; i < 24 * 6; i++) w.later(10);
+  const heard = (await w.news()).filter((x) => x.startsWith('a:'));
+  assert.ok(ids.length && heard.every((x) => heard.filter((y) => y === x).length <= 2), heard.join());
+});
+
+test('an area stays with somebody as long as one of them is there', async (t) => {
+  const w = await dispatchWorld(t), a = await w.offer('a', HOME), b = await w.offer('b', east(500));
+  await w.anna.ok('POST', `${w.url}/areas`, { name: 'A', polygon: [[47.7, 18.95], [47.7, 18.96], [47.71, 18.96]] });
+  const area = async () => { const { status, who } = (await w.anna.ok('GET', w.url)).areas[0]; return [status, who]; };
+  await w.need({ area: (await w.anna.ok('GET', w.url)).areas[0].id, count: 2 });
+  await w.say(a, 'accepted'); await w.say(b, 'accepted');
+  assert.deepEqual(await area(), ['taken', 'a']);
+  await w.say(a, 'declined');
+  assert.deepEqual(await area(), ['taken', 'b']);
+  await w.say(b, 'declined');
+  assert.deepEqual(await area(), ['open', null]);
+});
+
+test('whoever is asked for two things does the one they accepted, the other goes to somebody else', async (t) => {
+  const w = await dispatchWorld(t), a = await w.offer('a', HOME), first = await w.need(); w.later(1); const second = await w.need({ text: 'Bridge' });
+  assert.deepEqual([await w.asked(first), await w.asked(second)], [['a'], ['a']]);
+  await w.say(a, 'accepted'); // the newest
+  assert.deepEqual([(await w.state(first)).status, await w.asked(first), (await w.state(second)).status], ['open', [], 'taken']);
+  await w.offer('b', east(5000));
+  assert.deepEqual(await w.asked(first), ['b']);
+});
+
+test('where people really are counts, and nobody is asked outside the area and the kind of help they offered', async (t) => {
+  const w = await dispatchWorld(t);
+  const a = await w.offer('a', east(9000), { km: 10 }); await w.offer('b', east(4000), { km: 5, text: 'Hőkamerás drónnal' }); await w.offer('c', east(8000), { km: 5 });
+  await a.ok('POST', `${w.url}/here`, east(100));
+  const first = await w.need();
+  assert.deepEqual(await w.asked(first), ['a', 'b'], 'the phone of the first one says they are close by now; the last one is too far from their area');
+  await w.say(a, 'accepted');
+  const second = await w.need({ kind: 'Drone', text: 'Creek' });
+  assert.deepEqual(await w.asked(second), ['b'], 'written in Hungarian, understood all the same');
+  const third = await w.need({ text: 'Bridge' });
+  assert.deepEqual(await w.asked(third), ['b'], 'one is busy, one too far away');
+  assert.equal((await w.anna.call('POST', `${w.url}/needs`, { text: 'x', ...HOME, kind: 'Tank' })).status, 400);
+  assert.equal((await a.call('POST', `${w.url}/needs`, { text: 'x', ...HOME })).status, 403);
+  await w.offer('d', east(300)); w.later(1);
+  assert.deepEqual(await w.asked(third), ['b', 'd'], 'somebody new is asked at once');
+});
+
+test('when no volunteer is left, others with notifications on are asked too', async (t) => {
+  const w = await dispatchWorld(t), ready = await w.offer('ready', east(20_000));
+  const helper = async (name, topics) => { const c = await w.person(name), s = await w.start(c); await c.walk(s.id, HOME, 30); await c.ok('POST', `/api/sessions/${s.id}/stop`); await w.sub(c, name); if (topics) await c.ok('POST', `${w.url}/follow`, { topics }); return c; };
+  const one = await helper('one'), two = await helper('two'); await helper('muted', ['notice']); const mum = await helper('mum'); await w.invite(mum, 'family');
+  const stranger = await w.person('stranger'); await w.sub(stranger, 'stranger');
+  await w.news();
+  const id = await w.need();
+  assert.deepEqual(await w.asked(id), ['ready'], 'whoever volunteered comes first, even from further away');
+  w.later(2);
+  assert.deepEqual(await w.asked(id), ['ready']);
+  w.later(1);
+  assert.deepEqual(await w.asked(id), ['one', 'ready', 'two'], 'but not for long');
+  await w.say(ready, 'declined');
+  assert.deepEqual(await w.asked(id), ['one', 'two']);
+  await w.news();
+  assert.equal((await w.say(two, 'accepted')).status, 200);
+  assert.equal((await w.mine(one)).others, 1);
+  assert.deepEqual(await w.news(), ['anna: two is on the way: Old mill']);
+  // The team follows whoever is on the way, although they offered nothing.
+  const staff = await w.anna.stream(w.cid);
+  await two.ok('POST', `${w.url}/here`, east(50));
+  assert.equal((await staff.next('order-at')).lng, east(50).lng);
+  await w.say(two, 'done');
+  assert.equal(await w.mine(one), null, 'nobody has to answer any more');
+  assert.equal((await two.call('POST', `${w.url}/here`, HOME)).status, 410, 'and stops when it is done');
+  // People who did not volunteer are not asked again and again.
+  const next = await w.need({ text: 'Bridge' });
+  assert.deepEqual(await w.asked(next), ['ready']);
+  await w.say(ready, 'declined');
+  assert.deepEqual(await w.asked(next), ['two']);
+});
+
+test('the answer from a slower phone does not take it from somebody who is going', async (t) => {
+  const w = await dispatchWorld(t), a = await w.offer('a', east(100)), b = await w.offer('b', east(200)), id = await w.need(), old = (await w.mine(a)).id;
+  await w.say(b, 'accepted');
+  const r = await a.call('PATCH', `${w.url}/orders/${old}`, { status: 'accepted' });
+  assert.deepEqual([r.status, (await w.state(id)).people.find((p) => p.status === 'accepted').name], [409, 'b']);
+});
+
+test('whoever accepted but is not heard of is asked, and then replaced', async (t) => {
+  const w = await dispatchWorld(t), a = await w.offer('a', HOME), b = await w.offer('b', east(1000)), id = await w.need();
+  await w.say(a, 'accepted'); await w.news();
+  w.later(44);
+  assert.deepEqual(await w.news(), []);
+  w.later(1);
+  assert.deepEqual(await w.news(), ['a: Are you still on it? Old mill']);
+  await w.say(a, 'accepted'); // yes
+  w.later(59);
+  assert.equal((await w.mine(a)).checking, false);
+  w.later(1); w.later(10);
+  assert.deepEqual(await w.asked(id), ['b']);
+  assert.ok((await w.news()).includes('anna: No answer from a: Old mill. Are they all right?'));
+  await w.say(b, 'accepted');
+  const s = await w.start(b);
+  for (let i = 0; i < 4; i++) { await b.walk(s.id, east(1000 + i * 400), 1500); w.app.sweep(); }
+  await w.news();
+  w.app.sweep();
+  assert.deepEqual([(await w.state(id)).status, (await w.mine(b)).checking], ['taken', false], 'somebody who is searching there needs no questions');
+});
+
+test('the team can ask somebody else, settle it or call it off; and hears when nobody is found', async (t) => {
+  const w = await dispatchWorld(t), a = await w.offer('a', HOME), b = await w.offer('b', east(500)), id = await w.need();
+  await w.say(a, 'accepted'); await w.news();
+  await w.anna.ok('POST', `${w.url}/needs/${id}/next`);
+  assert.deepEqual(await w.asked(id), ['b']);
+  assert.ok((await w.news()).includes('a: You don’t have to go any more: Old mill'));
+  await w.say(b, 'declined');
+  assert.deepEqual(await w.news(), ['anna: Nobody could be found yet: Old mill']);
+  w.later(2); w.later(2);
+  assert.deepEqual(await w.news(), [], 'told once');
+  await w.anna.ok('PATCH', `${w.url}/needs/${id}`, { status: 'done' });
+  assert.equal((await w.state(id)).status, 'done');
+  const other = await w.need({ text: 'Creek' });
+  await w.anna.ok('DELETE', `${w.url}/needs/${other}`);
+  assert.deepEqual([await w.state(other), await w.mine(a)], [undefined, null]);
+});
+
+test('a request can be answered from the notification itself', async (t) => {
+  const w = await dispatchWorld(t), a = await w.offer('a', HOME, { text: 'Kocsival jövök' });
+  w.sent.length = 0;
+  await w.need({ kind: 'Transport' });
+  await new Promise((ok) => setTimeout(ok, 40));
+  const m = w.sent.find((x) => x.to === 'a');
+  assert.deepEqual([m.body, m.choices.map((x) => x.status), m.order], ['Needed: Transport. Old mill. Can you go?', ['accepted', 'declined'], (await w.mine(a)).id]);
+  await a.ok('PATCH', `/api/cases/${m.case}/orders/${m.order}`, { status: m.choices[0].status });
+  assert.equal((await w.mine(a)).status, 'accepted');
 });
 
 test('an area can be taken by one person at a time', async (t) => {
@@ -1196,14 +1420,15 @@ test('who is not available any more is not followed any more, and a ban frees wh
   const w = await world(t), vol = await w.person('Vili');
   await vol.ok('POST', `${w.url}/offers`, { text: 'on foot', phone: '+36 30 123 4567', ...HOME, ready: true });
   const mine = async () => (await w.anna.ok('GET', w.url)).offers[0], far = east(4000), here = () => vol.ok('POST', `${w.url}/here`, far);
-  await here(); assert.equal((await mine()).lng, far.lng);
+  const about = (p) => Math.round(p.lng * 100) / 100; // whoever only waits is known roughly
+  await here(); assert.equal((await mine()).lng, about(far));
   await vol.ok('POST', `${w.url}/available`, { on: false });
-  assert.deepEqual([(await mine()).lng, (await mine()).at_t], [HOME.lng, null]);
+  assert.deepEqual([(await mine()).lng, (await mine()).at_t], [about(HOME), null]);
   await vol.ok('POST', `${w.url}/available`, { on: true }); await here();
   await w.anna.ok('POST', `${w.url}/tasks`, { text: 'Bring torches' });
   const [task] = (await vol.ok('GET', w.url)).tasks;
   await vol.ok('PATCH', `${w.url}/tasks/${task.id}`, { status: 'taken' });
   await w.anna.ok('POST', `${w.url}/roles`, { user_id: vol.me.id, role: 'blocked' });
   const all = await w.anna.ok('GET', w.url);
-  assert.deepEqual([all.offers[0].at_t, all.offers[0].lng, all.tasks[0].status, all.tasks[0].who], [null, HOME.lng, 'open', null]);
+  assert.deepEqual([all.offers[0].at_t, all.offers[0].lng, all.tasks[0].status, all.tasks[0].who], [null, about(HOME), 'open', null]);
 });

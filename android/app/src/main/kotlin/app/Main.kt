@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("search", model.caseId) }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); link(intent) }
     /** From a link, or from a notification that was tapped. */
-    private fun link(i: Intent) { (i.data ?: i.getStringExtra("url")?.takeIf { it.startsWith("/") }?.let(Uri::parse))?.let(model::opened) }
+    private fun link(i: Intent) { (i.data ?: i.getStringExtra("url")?.takeIf { it.startsWith("/") }?.let(Uri::parse)?.let { u -> i.getStringExtra("with")?.let { u.buildUpon().appendQueryParameter("with", it).build() } ?: u })?.let(model::opened) }
     override fun onStart() { super.onStart(); model.active(true) }
     override fun onStop() { if (!isChangingConfigurations) model.active(false); super.onStop() }
 
@@ -79,7 +79,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
     Box(Modifier.fillMaxSize()) {
         // A screen reader must not wander into what a page covers.
         Box(if (page == null && model.asking in listOf(null, Model.Ask.TERMS)) Modifier else Modifier.clearAndSetSemantics {}) { if (model.caseId == null) Home { page = it } else Search() }
-        when (page) { "profile" -> Profile(close); "new" -> CaseForm(null, close) }
+        when (page) { "profile" -> Profile(close); "center" -> Center(close); "new" -> CaseForm(null, close) }
         when (model.asking) {
             Model.Ask.JOIN -> Join(answered)
             Model.Ask.TERMS -> Terms(answered)
@@ -101,7 +101,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val whole: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {
-        LargeTopAppBar({ Text(t("Search Together")) }, actions = { IconButton({ open("profile") }) { Icon(Icons.Outlined.AccountCircle, t("Profile")) } }, scrollBehavior = scroll)
+        LargeTopAppBar({ Text(t("Search Together")) }, actions = { IconButton({ if (model.joined) open("center") else model.asking = Model.Ask.JOIN }) { Bell() }; IconButton({ open("profile") }) { Icon(Icons.Outlined.AccountCircle, t("Profile")) } }, scrollBehavior = scroll)
     }, floatingActionButton = {
         ExtendedFloatingActionButton({ Text(t("Someone is missing")) }, { Icon(Icons.Default.Add, t("Someone is missing")) }, { if (model.me?.email != null || model.me?.admin == true) open("new") else model.asking = Model.Ask.START })
     }) { padding ->
@@ -112,7 +112,8 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
                 if (model.unheard) item(span = whole) { Unheard() }
                 if (model.left) item(span = whole) { Left() }
                 if (!model.loaded) item(span = whole) { Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { CircularProgressIndicator() } }
-                items(model.duty.sorted(), { "duty$it" }, { GridItemSpan(maxLineSpan) }) { id -> Available(id, model.list.firstOrNull { it.id == id }?.let { t("You are available in the search for {name}", "name" to it.name) } ?: t("You are available")) }
+                items(model.way.keys.sorted(), { "way$it" }, { GridItemSpan(maxLineSpan) }) { OnTheWay(it) }
+                items((model.ready - model.way.keys).sorted(), { "duty$it" }, { GridItemSpan(maxLineSpan) }) { id -> Available(id, model.list.firstOrNull { it.id == id }?.let { t("You are available in the search for {name}", "name" to it.name) } ?: t("You are available")) }
                 model.found?.let { n -> item(span = whole) { Panel { Item({ Text(t("People found so far: {n}", "n" to n), style = MaterialTheme.typography.titleMedium) }, leadingContent = { Icon(Icons.Default.Favorite, null, tint = androidx.compose.ui.res.colorResource(R.color.green)) }) } } }
                 items(model.list.filter { it.status == "active" }, { it.id }) { c -> Panel { Entry(c) } }
                 val closed = model.list.filter { it.status != "active" && it.deleted_t == null }

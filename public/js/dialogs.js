@@ -3,7 +3,7 @@ import { MODES } from '../geo.js';
 import { lang, setLang, t } from './i18n.js';
 import { $, MODE_ICON, PINS, ROOT, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, km, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { distance } from '../geo.js';
-import { caseTitle, manage as tools, offerCard, pinCard } from './views.js';
+import { caseTitle, manage as tools, needCard, offerCard, pinCard } from './views.js';
 import { satellite } from './map.js';
 import { drawCard } from './card.js';
 
@@ -284,13 +284,14 @@ export function offerForm(old) {
     <div class="chips">${HELP.map((h) => html`<button type="button" data-word="${h.label}">${icon(h.icon)}${h.label}</button>`)}</div>
     ${field('text', t('In your own words'), { value: old?.text, max: 600, rows: 4, req: true, ph: t('For example: I can come on Saturday with two friends and a thermal camera drone.') })}
     ${field('phone', t('Phone number'), { value: old?.phone ?? S.me?.phone, type: 'tel', max: 30, req: true, hint: t('Only the team sees it, so they can call you. Deleted when the search ends.') })}
-    ${check('ready', t('The team may send me where I am needed'), t('You get a request each time, and you decide. Until you turn it off, the team sees on the map where you are. You can still search on your own.'), old?.ready)}
+    ${check('ready', t('The team may send me where I am needed'), t('You get a request each time, and you decide. Until you turn it off, the team sees roughly where you are, and exactly only while you are on the way. You can still search on your own.'), old?.ready)}
+    <label class="sel box ready-only"><span>${t('How far can you go?')}</span><select name="km">${[5, 10, 25, 50, 100].map((n) => html`<option value="${n}" ${(old?.ready ? old.km : 25) === n ? html`selected` : ''}>${t('Within {km} km', { km: n })}</option>`)}<option value="" ${old?.ready && !old.km ? html`selected` : ''}>${t('Anywhere')}</option></select></label>
     ${submitBtn(t('Continue'))}
     ${old ? html`<button type="button" class="btn bad" data-act="offer-del" data-id="${old.id}">${t('Withdraw my offer')}</button>` : ''}`, (d) => {
     if (!d.text.trim()) throw new Error(t('Write down how you can help.'));
     if (!d.phone.trim()) throw new Error(t('Enter a phone number so the team can reach you.'));
     if (!PHONE.test(d.phone.trim())) throw new Error(t('Invalid phone number'));
-    return { text: d.text, phone: d.phone, ready: !!d.ready };
+    return { text: d.text, phone: d.phone, ready: !!d.ready, ...(d.ready && d.km ? { km: Number(d.km) } : {}) };
   });
   // Tapping an example only writes it into the text, so anything else can be added.
   $('.chips', el).onclick = (e) => {
@@ -300,16 +301,23 @@ export function offerForm(old) {
   return done;
 }
 export const offer = (o) => dialog(who(o.name), offerCard(o));
-// area: dropped on one, so its name says what to do.
-export function orderForm(o, pos, area) {
-  const done = dialog(t('Send {name}', { name: who(o.name) }), html`<p class="hint">${o.text} · ${t('{km} away', { km: km(distance(o, pos)) })}</p>
+// What is needed at this place. area: it is in one, so its name says what to do. o: whom to ask first; without it the nearest is.
+export function needForm(pos, area, o) {
+  const done = dialog(o ? t('Send {name}', { name: who(o.name) }) : t('What do you need there?'), html`${o ? html`<p class="hint">${o.text} · ${t('{km} away', { km: km(distance(o, pos)) })}</p>` : html`<div class="chips"><button type="button" data-kind="" aria-pressed="true">${icon('users-round')}${t('Anybody')}</button>${HELP.map((h) => html`<button type="button" data-kind="${h.id}" aria-pressed="false">${icon(h.icon)}${h.label}</button>`)}</div>`}<input type="hidden" name="kind" value="">
     ${field('text', t('What should they do there?'), { value: area?.name, req: true, ph: t('Look around the old mill') })}
-    ${area ? check('area', t('Search the whole area “{name}”', { name: area.name }), t('When they are done, the area counts as done.'), true) : ''}${submitBtn(t('Send request'), 'go')}<p class="hint">${t('They get a notification, and accept it or not.')}</p>`,
-  (d) => api('POST', `/api/cases/${S.caseId}/orders`, { offer: o.id, text: d.text, area: d.area ? area.id : undefined, lat: pos.lat, lng: pos.lng }));
+    ${area ? check('area', t('Search the whole area “{name}”', { name: area.name }), t('When they are done, the area counts as done.'), true) : ''}${o ? '' : field('count', t('How many people are needed?'), { value: 1, type: 'number', req: true })}${submitBtn(o ? t('Send request') : t('Find somebody'), 'go')}<p class="hint">${o ? t('If they cannot go or do not answer in 10 minutes, somebody else is asked.') : t('The 20 nearest are asked at once, and 20 more every 3 minutes until enough have accepted.')}</p>`,
+  (d) => api('POST', `/api/cases/${S.caseId}/needs`, { offer: o?.id, kind: d.kind, text: d.text, count: Math.round(Number(d.count)) || 1, area: d.area ? area.id : undefined, lat: pos.lat, lng: pos.lng }));
   // Another text is another errand: "look into the well" doesn't finish the area.
   if (area) $('[name=text]', el).oninput = (e) => { $('[name=area]', el).checked = e.target.value.trim() === area.name; };
+  if (!o) $('.chips', el).onclick = (e) => {
+    const b = e.target.closest('[data-kind]');
+    if (!b) return;
+    $('[name=kind]', el).value = b.dataset.kind;
+    for (const x of el.querySelectorAll('[data-kind]')) x.setAttribute('aria-pressed', String(x === b));
+  };
   return done;
 }
+export const need = (n) => dialog(n.text, needCard(n));
 // Somebody who can be sent has to hear about it.
 export const deaf = async () => !await subscribed();
 
