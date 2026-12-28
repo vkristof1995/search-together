@@ -28,7 +28,10 @@ struct Search: View {
     @State private var pin: Pin?
     @State private var draft: [CLLocationCoordinate2D]?
     @State private var help: Help?
-    @State private var aiming: Help? // the crosshair is on the map, to show where this person should go
+    @State private var need: Shown?
+    private struct Shown: Identifiable { let id: String }
+    @State private var aiming: Aiming? // the crosshair is on the map, to show where this person should go, or without one where help is needed
+    private struct Aiming { let who: Help? }
     @State private var aim = MapView.Aim()
     @State private var order: Sending?
     @State private var walkedBefore = false // the outline is ground searched without the app, not a new task
@@ -93,8 +96,9 @@ struct Search: View {
             }.environment(model)
         }
         .sheet(item: Binding { on && !wide ? pin : nil } set: { pin = $0 }) { p in ReportCard(id: p.id) { show([$0]) }.environment(model).halfSheet() }
-        .sheet(item: Binding { on ? help : nil } set: { help = $0 }) { o in HelpCard(id: o.id, goTo: { show([$0]) }) { o in show([.init(latitude: o.lat, longitude: o.lng)]); aiming = o }.environment(model).halfSheet() }
-        .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { OrderForm(to: $0).environment(model).presentationDetents([.medium, .large]) }
+        .sheet(item: Binding { on ? help : nil } set: { help = $0 }) { o in HelpCard(id: o.id, goTo: { show([$0]) }, send: { o in show([.init(latitude: o.lat, longitude: o.lng)]); aiming = Aiming(who: o) }, show: { need = Shown(id: $0) }).environment(model).halfSheet() }
+        .sheet(item: Binding { on ? need : nil } set: { need = $0 }) { n in NeedCard(id: n.id) { show([$0]) }.environment(model).halfSheet() }
+        .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { NeedForm(to: $0).environment(model).presentationDetents([.medium, .large]) }
         .alert(t("New area"), isPresented: Binding { on && naming } set: { naming = $0 }) {
             TextField(t("Area name"), text: $text)
             Button(t("Save")) {
@@ -155,7 +159,7 @@ struct Search: View {
         MapView(live: live, me: model.position, photo: photo, satellite: satellite, follow: follow, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || draft != nil || live.staff, layers: model.layers,
                 covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .low || busy ? low : size.height / 2, right: 0),
                 focus: focus, draft: draft ?? [], onTap: draft == nil ? nil : { draft?.append($0) }, onPin: { id in pin = live.pins.first { $0.id == id } },
-                aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
+                aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
             .ignoresSafeArea()
             .ignoresSafeArea(.keyboard)
             .accessibilityLabel(t("Map"))
@@ -240,19 +244,19 @@ struct Search: View {
         }
     }
 
-    private func targeting(_ o: Help, _ live: Live) -> some View {
+    private func targeting(_ a: Aiming, _ live: Live) -> some View {
         VStack(spacing: 12) {
-            Text(t("Send {name}", ["name": who(o.name)])).font(.headline)
-            Text(t("Drag the map to where they should go.")).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(a.who.map { t("Send {name}", ["name": who($0.name)]) } ?? t("I need help somewhere")).font(.headline)
+            Text(a.who == nil ? t("Drag the map to where help is needed.") : t("Drag the map to where they should go.")).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack {
                 Button(t("Cancel")) { aiming = nil }.buttonStyle(.bordered).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(t("Here")) { if let at = aim.at() { aiming = nil; send(o, at, live) } }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                Button(t("Here")) { if let at = aim.at() { aiming = nil; send(a.who, at, live) } }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }.buttonBorderShape(.capsule)
         }
     }
     /// Dropped on an open area, it is about that area.
-    private func send(_ o: Help, _ at: CLLocationCoordinate2D, _ live: Live) {
+    private func send(_ o: Help?, _ at: CLLocationCoordinate2D, _ live: Live) {
         order = Sending(who: o, at: at, area: live.areas.first { a in a.status == "open" && a.polygon.map { p in p.allSatisfy { $0.count == 2 } && Geo.inside(at.latitude, at.longitude, p) } == true })
     }
 
@@ -266,7 +270,7 @@ struct Search: View {
             pin = p
         }
         case .jobs: JobRows(live: live, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { before in walkedBefore = before; draft = [] })
-        case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite }, help: { help = $0 })
+        case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite }, help: { help = $0 }, need: { need = Shown(id: $0) }, call: { aiming = Aiming(who: nil) })
         }
     }
     private func loadPhoto(_ name: String?) async {
@@ -308,14 +312,21 @@ struct Search: View {
             gpsWarning
             DutyCard(live: live, goTo: { show([$0]) }, search: { sheet = .start })
             // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
-            let job = model.walk == nil ? live.duty?.job : nil
+            let asked = model.walk == nil ? live.job?.mine?.status : nil
             if let walk = model.walk { recording(walk) }
-            else if live.info.status == "active", job != .asked, job != .moving {
+            else if live.info.status == "active", asked == nil, live.can.ground, !live.staff, live.duty == nil {
+                // The two ways to help are equally big. Whoever leads the search, or is available already, needs only the first.
+                HStack {
+                    big(t("Search"), "figure.walk", .accentColor) { if model.joined { sheet = .start } else { model.asking = .join } }
+                    big(t("I can help"), "hands.sparkles", Color(.green)) { if model.joined { sheet = .offer } else { model.asking = .join } }
+                }
+            }
+            else if live.info.status == "active", asked == nil {
                 Button { if !model.joined { model.asking = .join } else if live.can.ground { sheet = .start } else { ask() } } label: {
                     Text(live.role == "pending" ? t("Waiting for approval") : live.can.ground ? t("Start searching") : t("Ask to join")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(live.role == "pending")
             }
-            if live.info.status == "active", job != .asked {
+            if live.info.status == "active", asked != "sent" {
                 HStack(alignment: .top) {
                     action("plus", t("Report"), nil, .report)
                     if !(chat && roomy) { action("bubble.left", t("Chat"), nil, .chat) }
@@ -326,6 +337,10 @@ struct Search: View {
             if !model.online { offline }
             else if model.waiting + model.unsent > 0, model.walk == nil { Text(t("Waiting to be sent: {n}", ["n": model.waiting + model.unsent])).font(.footnote).foregroundStyle(.secondary) }
         }
+    }
+    private func big(_ text: String, _ icon: String, _ tint: Color, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) { Label(text, systemImage: icon).font(.headline).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(tint == .accentColor ? Color.white : Color(.solid)).frame(maxWidth: .infinity).padding(.vertical, 8) }
+            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(tint)
     }
     @ViewBuilder private var gpsWarning: some View {
         if let text = model.gpsProblem {
@@ -421,6 +436,7 @@ struct Report: View {
     @State private var photo: Data?
     @State private var camera = false
     @State private var busy = false
+    @State private var focus: MapView.Focus?
     private static let types = [("sighting", "I saw them", "eye.fill", Color.blue), ("clue", "Clue, object", "magnifyingglass", .purple), ("danger", "Danger", "exclamationmark.triangle.fill", .orange),
                                 ("camera", "Camera", "video.fill", .gray), ("building", "Checked building", "house.fill", .brown), ("meeting", "Meeting point", "flag.fill", .green), ("other", "Other", "ellipsis", .teal)]
     private var needsText: Bool { ["sighting", "clue", "other"].contains(type) && text.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -439,7 +455,7 @@ struct Report: View {
             if type == "sos" || type == "found" { Section { Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets()) } }
             if let live = model.live {
                 Section {
-                    MapView(live: live, me: model.position, center: $center).frame(height: 220).listRowInsets(EdgeInsets())
+                    MapView(live: live, me: model.position, focus: focus, center: $center).frame(height: 220).listRowInsets(EdgeInsets())
                         .overlay { Image(systemName: "mappin").font(.largeTitle).foregroundStyle(.red).offset(y: -16).allowsHitTesting(false) }
                 } footer: { Text(t("Drag the map to the exact place.")) }
             }
@@ -463,6 +479,10 @@ struct Report: View {
         .onAppear {
             let p = model.position, c = model.live?.info
             center = CLLocationCoordinate2D(latitude: p?.lat ?? c?.seen_lat ?? 0, longitude: p?.lng ?? c?.seen_lng ?? 0)
+        }
+        .task { // whoever only waits is known just roughly
+            let known = model.place != nil
+            if let p = await model.measure(), !known { let at = CLLocationCoordinate2D(latitude: p.lat, longitude: p.lng); center = at; focus = .init(at: [at]) }
         }
         .onChange(of: picked) { _, item in Task { if let d = try? await item?.loadTransferable(type: Data.self), let i = UIImage(data: d) { photo = shrink(i) } } }
     }
@@ -540,7 +560,7 @@ struct DetailRows: View {
         if c.status == "active" {
             Section {
                 let mine = live.offers.first { $0.mine }
-                Button { if model.joined { open(.offer) } else { model.asking = .join } } label: { Label(mine == nil ? t("Offer other help") : t("Your offer of help"), systemImage: "hands.sparkles") }
+                if live.staff || mine != nil || !live.can.ground { Button { if model.joined { open(.offer) } else { model.asking = .join } } label: { Label(mine == nil ? t("Offer other help") : t("Your offer of help"), systemImage: "hands.sparkles") } }
                 if let mine {
                     Toggle(isOn: Binding { mine.ready == true } set: { on in Task { if await model.available(on, in: c.id), on, !model.pushOn, model.canPush { _ = await model.turnPush(true) } } }) {
                         Text(t("The team may send me where I am needed"))
@@ -622,7 +642,7 @@ struct ChatView: View {
                         Button(t("Add a photo"), systemImage: "photo") { picking = true }
                         if UIImagePickerController.isSourceTypeAvailable(.camera) { Button(t("Camera"), systemImage: "camera") { camera = true } }
                         // the position is only known while the person is searching
-                        if let p = model.position { Button(t("Send my location"), systemImage: "mappin.and.ellipse") { say(["lat": p.lat, "lng": p.lng]) } }
+                        if let p = model.place { Button(t("Send my location"), systemImage: "mappin.and.ellipse") { say(["lat": p.lat, "lng": p.lng]) } }
                     } label: { Image(systemName: "plus.circle").font(.title).frame(width: 40, height: 44) }.accessibilityLabel(t("Add"))
                     TextField(t("Message"), text: $text, axis: .vertical).lineLimit(1...5).padding(12).background(.quaternary, in: .rect(cornerRadius: 22))
                     Button {
@@ -647,7 +667,7 @@ struct Hinge: ViewModifier {
     }
 }
 
-private let AVAILABLE = "You get a request each time, and you decide. Until you turn it off, the team sees on the map where you are. You can still search on your own."
+private let AVAILABLE = "You get a request each time, and you decide. Until you turn it off, the team sees roughly where you are, and exactly only while you are on the way. You can still search on your own."
 
 struct Offer: View {
     @Environment(Model.self) private var model
@@ -655,28 +675,35 @@ struct Offer: View {
     @State private var text = ""
     @State private var phone = ""
     @State private var ready = false
+    @State private var km = 25 // 0: anywhere
     @State private var center = CLLocationCoordinate2D()
+    @State private var focus: MapView.Focus?
     var body: some View {
-        Page(title: t("Offer other help")) {
+        Page(title: model.live?.offers.contains { $0.mine } == true ? t("Your offer of help") : t("I can help")) {
             Form {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack { ForEach(["Dog", "Drone", "Search by boat", "Off-road vehicle", "Transport", "Accommodation", "Camera footage", "First aid", "Food", "Posters", "Phone calls", "On foot"], id: \.self) { w in
+                Section { ScrollView(.horizontal, showsIndicators: false) {
+                    HStack { ForEach(Kind.all.map(\.label), id: \.self) { w in
                         Button(t(w)) { if !text.contains(t(w)) { text = [text, t(w)].filter { !$0.isEmpty }.joined(separator: ", ") } }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                     } }
-                }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()) }
                 TextField(t("Dog, boat, transport, camera footage, anything"), text: $text, axis: .vertical).lineLimit(2...6)
                 Section { TextField(t("Phone number"), text: $phone).keyboardType(.phonePad).textContentType(.telephoneNumber) }
                     footer: { Text(t("Only the team sees it, so they can call you. Deleted when the search ends.")) }
-                Section { Toggle(t("The team may send me where I am needed"), isOn: $ready) } footer: { Text(t(AVAILABLE)) }
+                Section {
+                    Toggle(t("The team may send me where I am needed"), isOn: $ready.animation())
+                    if ready { Picker(t("How far can you go?"), selection: $km) { ForEach([5, 10, 25, 50, 100], id: \.self) { Text(t("Within {km} km", ["km": $0])).tag($0) }; Text(t("Anywhere")).tag(0) } }
+                } footer: { Text(t(AVAILABLE)) }
                 if let live = model.live {
                     Section {
-                        MapView(live: live, me: model.position, center: $center).frame(height: 200).listRowInsets(EdgeInsets())
+                        MapView(live: live, me: model.position, focus: focus, center: $center).frame(height: 200).listRowInsets(EdgeInsets())
                             .overlay { Image(systemName: "mappin").font(.largeTitle).foregroundStyle(.red).offset(y: -16).allowsHitTesting(false) }
-                    } footer: { Text(t("No GPS signal. Show on the map where you are.")) }
+                    } footer: { Text(t("Show roughly where you are or can help.")) }
                 }
                 Button(t("Send")) {
                     Task {
-                        await model.send("offers", ["text": text, "phone": phone, "lat": center.latitude, "lng": center.longitude, "ready": ready])
+                        var body: [String: any Sendable] = ["text": text, "phone": phone, "lat": center.latitude, "lng": center.longitude, "ready": ready]
+                        if ready, km > 0 { body["km"] = km }
+                        await model.send("offers", body)
                         if model.unsent == 0 { model.toast = ready ? t("Thank you! You will be asked when you are needed.") : t("Thank you! The team will contact you.") }
                         dismiss()
                         if ready, !model.pushOn, model.canPush { _ = await model.turnPush(true) } // a request has to be heard
@@ -686,8 +713,9 @@ struct Offer: View {
             .onAppear {
                 let old = model.live?.offers.first { $0.mine }
                 ready = old?.ready == true
+                if ready { km = old?.km ?? 0 }
                 (text, phone) = (old?.text ?? text, old?.phone ?? model.me?.phone ?? "")
-                if let c = model.live?.info { center = CLLocationCoordinate2D(latitude: model.position?.lat ?? c.seen_lat, longitude: model.position?.lng ?? c.seen_lng) }
+                if let c = model.live?.info { center = CLLocationCoordinate2D(latitude: old?.base_lat ?? old?.lat ?? model.position?.lat ?? c.seen_lat, longitude: old?.base_lng ?? old?.lng ?? model.position?.lng ?? c.seen_lng); focus = .init(at: [center]) }
             }
         }
     }

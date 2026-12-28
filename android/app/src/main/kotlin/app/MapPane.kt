@@ -69,13 +69,14 @@ private class Held(val id: String, val at: LatLng)
     layers: Layers = Layers(), focus: Focus? = null, draft: List<LatLng>? = null, start: LatLng? = null, onTap: (LatLng) -> Unit = {}, onPin: (String) -> Unit = {},
     onCenter: ((LatLng) -> Unit)? = null,
     /** A crosshair in the middle, to choose a place on the big map. */ aim: Aim? = null, onHelp: (String) -> Unit = {},
+    /** For the team: something needed, or somebody on the way there without an offer. */ onNeed: ((String) -> Unit)? = null,
     /** Somebody available was held and dragged there. */ onDrop: ((String, LatLng) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val picks = onCenter != null
     val report by rememberUpdatedState(onCenter); val tap by rememberUpdatedState(onTap); val pin by rememberUpdatedState(onPin); val drawing by rememberUpdatedState(draft != null)
-    val helped by rememberUpdatedState(onHelp); val drop by rememberUpdatedState(onDrop)
+    val helped by rememberUpdatedState(onHelp); val needed by rememberUpdatedState(onNeed); val drop by rememberUpdatedState(onDrop)
     var held by remember { mutableStateOf<Held?>(null) } // stays in the hand during live updates
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
@@ -93,8 +94,9 @@ private class Held(val id: String, val at: LatLng)
                 m.addOnMapClickListener { at ->
                     val p = m.projection.toScreenLocation(at); val r = 16 * density.density
                     val hit = if (drawing) null else m.queryRenderedFeatures(RectF(p.x - r, p.y - r, p.x + r, p.y + r), "pins").firstNotNullOfOrNull { it.getStringProperty("id") }
-                    val help = if (drawing || hit != null) null else m.queryRenderedFeatures(RectF(p.x - r, p.y - r, p.x + r, p.y + r), "offers").firstNotNullOfOrNull { it.getStringProperty("id") }
-                    hit?.let(pin); help?.let(helped); hit != null || help != null
+                    val help = if (drawing || hit != null) null else m.queryRenderedFeatures(RectF(p.x - r, p.y - r, p.x + r, p.y + r), "offers", "goals").firstOrNull { it.hasNonNullValueForProperty("id") || needed != null }
+                    val offer = help?.takeIf { it.hasNonNullValueForProperty("id") }?.getStringProperty("id")
+                    hit?.let(pin); if (offer != null) helped(offer) else help?.getStringProperty("need")?.let { needed?.invoke(it) }; hit != null || help != null
                 }
                 // The map waits after every tap in case a second one follows. Corners tapped quickly must all count.
                 val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
@@ -187,11 +189,22 @@ private class Held(val id: String, val at: LatLng)
         set("grounds", l.grounds.filter { it.status == "verified" && (it.t ?: since) >= since }.map { polygon(it.polygon) })
         set("areas", if (!showJobs || !layers.jobs) emptyList() else l.areas.mapNotNull { a -> a.polygon?.let(::polygon)?.apply { addStringProperty("name", a.name.orEmpty()); addStringProperty("status", a.status) } })
         val helpers = showJobs && layers.offers && l.staff
-        set("offers", if (!helpers) emptyList() else l.offers.map { o -> held?.takeIf { it.id == o.id }.let { h -> point(h?.at?.latitude ?: o.lat, h?.at?.longitude ?: o.lng) }
-            .apply { addStringProperty("id", o.id); addStringProperty("job", o.job?.name.orEmpty()); addBooleanProperty("movable", o.job != null && l.info.status == "active") } })
-        val sent = if (picks) emptyList() else l.offers.filter { (helpers || it.mine) && (it.job == Help.Job.ASKED || it.job == Help.Job.MOVING) }
-        set("goals", sent.map { point(it.order!!.lat, it.order!!.lng) })
-        set("ways", if (!helpers) emptyList() else sent.map { o -> Feature.fromGeometry(LineString.fromLngLats(listOf(Point.fromLngLat(o.lng, o.lat), Point.fromLngLat(o.order!!.lng, o.order!!.lat)))).apply { addBooleanProperty("asked", o.job == Help.Job.ASKED) } })
+        // Whoever only waits is known to about a kilometre, so several may seem to stand in one spot. They are laid out beside each other.
+        val taken = mutableMapOf<Pair<Double, Double>, Int>()
+        fun apart(at: Pair<Double, Double>): LatLng { val n = taken.getOrDefault(at, 0); taken[at] = n + 1; return LatLng(at.first - 0.0015 * (n / 5), at.second + 0.002 * (n % 5)) }
+        val places = if (!helpers) emptyMap() else l.offers.associate { o -> o.id to (held?.takeIf { it.id == o.id }?.at ?: apart(o.lat to o.lng)) }
+        val spots = if (!helpers) mutableListOf() else l.offers.map { o -> point(places.getValue(o.id).latitude, places.getValue(o.id).longitude)
+            .apply { addStringProperty("id", o.id); addStringProperty("job", o.job?.name.orEmpty()); addBooleanProperty("movable", o.job != null && l.info.status == "active") } }.toMutableList()
+        val needs = if (picks) emptyList() else l.needs.filter { it.status != "done" && (helpers || it.mine != null) }
+        set("goals", needs.map { n -> point(n.lat, n.lng).apply { addStringProperty("need", n.id); addBooleanProperty("taken", n.status == "taken") } })
+        val ways = mutableListOf<Feature>()
+        if (helpers) for (n in needs) for (p in n.people) {
+            val going = p.status == "accepted"
+            if (!going && p.status != "sent") continue
+            val from = places[p.offer] ?: l.place(p)?.takeIf { going }?.let { at -> apart(at).also { spots += point(it.latitude, it.longitude).apply { addStringProperty("need", n.id); addStringProperty("job", "MOVING"); addBooleanProperty("movable", false) } } } ?: continue
+            ways += Feature.fromGeometry(LineString.fromLngLats(listOf(Point.fromLngLat(from.longitude, from.latitude), Point.fromLngLat(n.lng, n.lat)))).apply { addBooleanProperty("asked", !going) }
+        }
+        set("offers", spots); set("ways", ways)
         set("people", if (!layers.people) emptyList() else l.searchers.filter { me == null || it.id !in l.mine }.map { p -> point(p.lat, p.lng).apply { addBooleanProperty("live", p.live) } })
         set("pins", if (!layers.pins) emptyList() else l.pins.filter { it.lat != null && it.lng != null && !it.hidden && it.status != "rejected" }
             .map { p -> point(p.lat!!, p.lng!!).apply { addStringProperty("id", p.id); addBooleanProperty("urgent", p.type == "sos" && p.status == "open") } })
@@ -234,10 +247,9 @@ private fun layers(s: Style, context: Context) {
     s.addLayer(label("ring-label", "rings", "label", 13f).withFilter(has("label")))
     fun dot(id: String, fill: PropertyValue<*>, radius: Float) =
         s.addLayer(CircleLayer(id, id).withProperties(fill, circleRadius(radius), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
-    val way = arrayOf(lineColor(shade(R.color.blue)), lineWidth(4f))
-    s.addLayer(LineLayer("way-asked", "ways").withProperties(*way, lineDasharray(arrayOf(1.5f, 1.5f))).withFilter(eq(get("asked"), literal(true))))
-    s.addLayer(LineLayer("way", "ways").withProperties(*way).withFilter(eq(get("asked"), literal(false))))
-    s.addLayer(CircleLayer("goals", "goals").withProperties(circleColor(Color.WHITE), circleRadius(8f), circleStrokeColor(shade(R.color.go)), circleStrokeWidth(5f)))
+    s.addLayer(LineLayer("way-asked", "ways").withProperties(lineColor(shade(R.color.asked)), lineWidth(3f), lineDasharray(arrayOf(1.5f, 1.5f))).withFilter(eq(get("asked"), literal(true))))
+    s.addLayer(LineLayer("way", "ways").withProperties(lineColor(shade(R.color.blue)), lineWidth(4f)).withFilter(eq(get("asked"), literal(false))))
+    s.addLayer(CircleLayer("goals", "goals").withProperties(circleColor(Color.WHITE), circleRadius(8f), circleStrokeColor(switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))), circleStrokeWidth(5f)))
     dot("people", circleColor(switchCase(eq(get("live"), literal(true)), color(shade(R.color.live)), color(shade(R.color.gone)))), 7f)
     s.addLayer(label("area-name", "areas", "name", 14f))
     s.addLayer(FillLayer("draft", "draft").withProperties(fillColor(shade(R.color.go)), fillOpacity(0.2f)))

@@ -864,5 +864,9 @@ export default {
   "Enter how many people are needed, at most 50": "Írd be, hány ember kell, legfeljebb 50",
   "Not enough people yet: {place} ({n} of {count})": "Még nincs elég ember: {place} ({count}/{n})",
   "I can help": "Segítek",
-  "Finish the other one first": "Előbb fejezd be a másikat"
+  "Finish the other one first": "Előbb fejezd be a másikat",
+  "Open the app, so that the team sees where you are on the way.": "Nyisd meg az appot, hogy a stáb útközben lássa, hol vagy.",
+  "Your answer was not sent": "A válaszod nem ment el",
+  "One more": "Eggyel több",
+  "One fewer": "Eggyel kevesebb"
 };

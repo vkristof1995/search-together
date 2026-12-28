@@ -40,13 +40,27 @@ import kotlinx.serialization.json.JsonElement
 /** Somebody of the search as the organisers see them. No role: an ordinary volunteer. */
 @Serializable data class Member(val user_id: String, val name: String, val role: String? = null, val avatar: String? = null, val phone: String? = null, val account: Int = 0)
 @Serializable data class Help(val id: String, val text: String, val phone: String = "", val status: String, val name: String, val lat: Double, val lng: Double, val t: Double, val mine: Boolean = false,
-    val ready: Boolean = false, val at_t: Double? = null, val order: Order? = null) {
+    val ready: Boolean = false, val at_t: Double? = null, val order: Order? = null,
+    /** Where they offered to help, and how far from there they go; without `km` anywhere. */ val base_lat: Double? = null, val base_lng: Double? = null, val km: Int? = null) {
     /** Where the team asked them to go. They decide every time. */
-    @Serializable data class Order(val id: String, val text: String, val status: String, val lat: Double, val lng: Double, val t: Double)
+    @Serializable data class Order(val id: String, val text: String, val status: String, val lat: Double, val lng: Double, val t: Double, val need_id: String? = null)
     enum class Job { FREE, ASKED, MOVING }
     /** What somebody the team may send is doing; null: they may only be called. A finished or refused request leaves them free for the next one. */
     val job get() = if (!ready) null else when (order?.status) { "sent" -> Job.ASKED; "accepted" -> Job.MOVING; else -> Job.FREE }
 }
+/** What the team needs at a place. The server looks for people; several may go. */
+@Serializable data class Need(val id: String, val kind: String = "", val text: String, val count: Int = 1, val lat: Double, val lng: Double, val status: String, val changed_t: Double, val mine: Mine? = null,
+    /** Everybody who was asked. Only the team gets them. */ val people: List<Person> = emptyList()) {
+    /** My own request. `others`: so many are going already. */
+    @Serializable data class Mine(val id: String, val status: String, val checking: Boolean = false, val others: Int = 0)
+    @Serializable data class Person(val id: String, val status: String, val name: String, val changed_t: Double, val until: Double? = null, val checking: Boolean = false, val avatar: String? = null, val phone: String? = null, val offer: String? = null,
+        val lat: Double? = null, val lng: Double? = null, val at_t: Double? = null)
+    fun people(status: String) = people.filter { it.status == status }
+    /** Enough are going already, so one more is welcome but not needed. */
+    val full get() = status == "taken" && (mine?.others ?: 0) > 0
+}
+/** A place as somebody who only waits tells it: to about a kilometre. */
+fun roughly(x: Double) = Math.round(x * 100) / 100.0
 @Serializable data class Message(val id: String, val text: String = "", val t: Double, val author: String? = null, val photo: String? = null, val role: String? = null, val mine: Boolean = false, val staff: Boolean = false, val lat: Double? = null, val lng: Double? = null)
 @Serializable data class Stats(val live: Int, val helpers: Int, val cells: Int, val meters: Double)
 @Serializable data class Searcher(val n: Int, val id: String, val lat: Double, val lng: Double, val meters: Double, val t: Double, val live: Boolean, val name: String? = null,
@@ -60,7 +74,12 @@ data class Live(
     val team: List<Member> = emptyList(), val offers: List<Help> = emptyList(), val settings: Settings? = null,
     /** When each square was last walked, in milliseconds. */
     val walked: Map<Cell, Double> = emptyMap(),
+    val needs: List<Need> = emptyList(),
 ) {
+    /** What I was asked to do: the one I said yes to, otherwise the newest. It does not take an offer to be asked. */
+    val job get() = if (info.status != "active") null else needs.firstOrNull { it.mine?.status == "accepted" } ?: needs.firstOrNull { it.mine != null }
+    /** Where somebody who was asked is, if the team knows it. */
+    fun place(p: Need.Person): Pair<Double, Double>? = offers.firstOrNull { it.id == p.offer }?.let { it.lat to it.lng } ?: p.lat?.let { lat -> p.lng?.let { lat to it } }
     /** My offer, when the team may send me somewhere. */
     val duty get() = if (info.status == "active") offers.firstOrNull { it.mine && it.ready } else null
     /** Runs this search: admin or moderator. */
@@ -69,7 +88,7 @@ data class Live(
     @Serializable private data class Whole(
         val case: Case, val can: Can, val role: String? = null, val mine: List<String>, val pins: List<Pin>, val resources: List<Resource>, val areas: List<Job>,
         val tasks: List<Job>, val grounds: List<Ground>, val messages: List<Message>, val stats: Stats,
-        val team: List<Member>? = null, val offers: List<Help>? = null, val settings: Settings? = null,
+        val team: List<Member>? = null, val offers: List<Help>? = null, val needs: List<Need>? = null, val settings: Settings? = null,
     )
     @Serializable private data class Moved(val t: Double, val set: List<Searcher>, val gone: List<Int>, val origin: List<Double>? = null, val at: List<Double>)
     @Serializable private data class Squares(val c: List<Int>)
@@ -87,6 +106,8 @@ data class Live(
         "team" -> copy(team = decode(data))
         "offers" -> copy(offers = decode(data))
         "offer-at" -> decode<At>(data).let { a -> copy(offers = offers.map { if (it.id == a.id) it.copy(lat = a.lat, lng = a.lng, at_t = a.t) else it }) }
+        "needs" -> copy(needs = decode(data))
+        "order-at" -> decode<At>(data).let { a -> copy(needs = needs.map { n -> if (n.people.none { it.id == a.id }) n else n.copy(people = n.people.map { if (it.id == a.id) it.copy(lat = a.lat, lng = a.lng, at_t = a.t) else it }) }) }
         "stats" -> copy(stats = decode(data))
         "searchers" -> copy(searchers = decode(data))
         "message" -> decode<Message>(data).let { m -> if (messages.any { it.id == m.id }) this else copy(messages = messages + m) }
@@ -119,7 +140,7 @@ data class Live(
             val list = decode<List<List<Double>>>(cells).filter { it.size >= 3 }
             return Live(w.case, w.can, w.role, w.mine, w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats, decode(searchers),
                 list.associate { Cell(it[0].toInt(), it[1].toInt()) to it[2].toInt() }, w.team.orEmpty(), w.offers.orEmpty(), w.settings,
-                list.filter { it.size > 3 }.associate { Cell(it[0].toInt(), it[1].toInt()) to it[3] })
+                list.filter { it.size > 3 }.associate { Cell(it[0].toInt(), it[1].toInt()) to it[3] }, w.needs.orEmpty())
         }
     }
 }

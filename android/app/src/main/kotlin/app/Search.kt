@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.window.layout.FoldingFeature
@@ -73,11 +74,12 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     var draft by mutableStateOf<List<LatLng>?>(null)
     var walked by mutableStateOf(false)
     var query by mutableStateOf("")
-    /** The offer of help that is open, the person the crosshair is for, and who should go where. */
+    /** The offer of help and the need that are open, what the crosshair is for, and what is needed where. */
     var help by mutableStateOf<String?>(null)
-    var aiming by mutableStateOf<Help?>(null)
+    var need by mutableStateOf<String?>(null)
+    var aiming by mutableStateOf<Aiming?>(null)
     val aim = Aim()
-    var order by mutableStateOf<Pair<Help, LatLng>?>(null)
+    var order by mutableStateOf<Sending?>(null)
     /** Moves the sheet of a phone out of the way of the map (true), or up. */
     var sheet: (away: Boolean) -> Unit = {}
 
@@ -175,7 +177,8 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     BackHandler(desk.draft != null) { desk.draft = null }
     BackHandler(desk.aiming != null) { desk.aiming = null }
     if (desk.help != null) HelpCard(live, desk)
-    OrderForm(live, desk)
+    if (desk.need != null) NeedCard(live, desk)
+    NeedForm(live, desk)
     val close = { desk.page = null }
     when (desk.page) {
         "start" -> Start(close)
@@ -220,7 +223,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     val model = LocalModel.current; val live = model.live ?: return
     MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.draft != null || model.walk != null || live.staff, bottom, model.layers, desk.focus, desk.draft,
         onTap = { desk.draft = desk.draft?.plus(it) }, onPin = { desk.pin = it; desk.sheet(false) },
-        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = it to at } })
+        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
 }
 
 /** One hand on a phone: the map fills the screen, the rest is in a sheet at the bottom. */
@@ -374,13 +377,22 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         DutyCard(live, desk)
         val walk = model.walk
         // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
-        val job = if (walk == null) live.duty?.job else null
+        val asked = if (walk == null) live.job?.mine?.status else null
         if (walk != null) Recording(walk)
-        else if (active && job != Help.Job.ASKED && job != Help.Job.MOVING) {
+        else if (active && asked == null && (live.can.ground || !model.joined) && live.role != "pending" && !live.staff && live.duty == null) {
+            // The two ways to help are equally big. Whoever leads the search, or is available already, needs only the first.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val big = Modifier.weight(1f).heightIn(min = 60.dp); val edge = PaddingValues(horizontal = 12.dp)
+                @Composable fun label(icon: ImageVector, text: String) { Icon(icon, null); Spacer(Modifier.width(8.dp)); Text(t(text), maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = MaterialTheme.typography.titleMedium.fontSize), style = MaterialTheme.typography.titleMedium) }
+                Button({ open("start") }, big, contentPadding = edge) { label(Icons.AutoMirrored.Filled.DirectionsWalk, "Search") }
+                Button({ open("offer") }, big, contentPadding = edge, colors = ButtonDefaults.buttonColors(colorResource(R.color.green), colorResource(R.color.solid))) { label(Icons.Default.VolunteerActivism, "I can help") }
+            }
+        }
+        else if (active && asked == null) {
             val ground = live.can.ground || !model.joined; val pending = live.role == "pending"
             Big(t(if (pending) "Waiting for approval" else if (ground) "Start searching" else "Ask to join"), !pending) { if (ground) open("start") else model.launch { askToJoin() } }
         }
-        if (active && job != Help.Job.ASKED) Row(Modifier.fillMaxWidth()) {
+        if (active && asked != "sent") Row(Modifier.fillMaxWidth()) {
             val c = MaterialTheme.colorScheme
             Action(Icons.Default.AddLocationAlt, t("Report"), c.secondaryContainer, c.onSecondaryContainer) { open("report") }
             if (chat) Action(Icons.AutoMirrored.Filled.Chat, t("Chat"), c.secondaryContainer, c.onSecondaryContainer) { open("chat") }

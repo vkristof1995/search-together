@@ -93,7 +93,15 @@ struct Home: View {
                         Button(t("Try again")) { Task { await model.refresh() } }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                     }.padding(.vertical, 4)
                 }
-                ForEach(Array(model.duty).sorted(), id: \.self) { id in
+                ForEach(model.way.keys.sorted(), id: \.self) { id in
+                    HStack(spacing: 12) {
+                        Circle().fill(Color(.blue)).frame(width: 12, height: 12).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) { Text(t("On your way")).font(.headline); Text(t("The team sees where you are, also with the screen off.")).font(.footnote).foregroundStyle(.secondary) }.fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button(t("Show")) { model.open(id) }.buttonStyle(.bordered).buttonBorderShape(.capsule).fixedSize()
+                    }.padding(.vertical, 4)
+                }
+                ForEach(model.ready.subtracting(model.way.keys).sorted(), id: \.self) { id in
                     Available(id: id, title: model.list.first { $0.id == id }.map { t("You are available in the search for {name}", ["name": $0.name]) } ?? t("You are available")).padding(.vertical, 4)
                 }
                 if let n = model.found { Label { Text(t("People found so far: {n}", ["n": n])) } icon: { Image(systemName: "heart.fill").foregroundStyle(.green) }.font(.headline) }

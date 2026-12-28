@@ -28,6 +28,7 @@
             </intent-filter>
         </activity>
         <service android:name=".Walking" android:exported="false" android:foregroundServiceType="location" />
+        <receiver android:name=".Reply" android:exported="false" />
         <service android:name=".Messages" android:exported="false"><intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter></service>
         <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/note" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="news" />

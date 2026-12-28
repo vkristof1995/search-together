@@ -43,14 +43,15 @@ import org.maplibre.android.geometry.LatLng
 
 /** What anybody can send: reports, messages and offers of help. */
 
-@Composable fun Place(live: Live?, start: LatLng, change: (LatLng) -> Unit) {
-    val me = LocalModel.current.position
-    LaunchedEffect(Unit) { change(start) }
+/** `exact`: where the person stands matters, so somebody known just roughly is measured first. */
+@Composable fun Place(live: Live?, start: LatLng, exact: Boolean = false, hint: String = "Drag the map to the exact place.", change: (LatLng) -> Unit) {
+    val model = LocalModel.current; val me = model.position; var focus by remember { mutableStateOf<Focus?>(null) }
+    LaunchedEffect(Unit) { change(start); if (exact && model.place == null) model.measure()?.let { focus = Focus(listOf(LatLng(it.lat, it.lng))) } }
     Box(Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(16.dp)), Alignment.Center) {
-        MapPane(live, me, Modifier.fillMaxSize(), start = start, onCenter = change)
+        MapPane(live, me, Modifier.fillMaxSize(), focus = focus, start = start, onCenter = change)
         Icon(Icons.Default.LocationOn, null, Modifier.size(44.dp).offset(y = (-20).dp), tint = MaterialTheme.colorScheme.error)
     }
-    Hint(t("Drag the map to the exact place."))
+    Hint(t(hint))
 }
 @Composable private fun here(live: Live) = LocalModel.current.position?.let { LatLng(it.lat, it.lng) } ?: LatLng(live.info.seen_lat, live.info.seen_lng)
 
@@ -66,7 +67,7 @@ import org.maplibre.android.geometry.LatLng
     })
 }
 
-private val kinds = listOf(
+private val reports = listOf(
     Triple("sighting", "I saw them", Icons.Default.Visibility), Triple("clue", "Clue, object", Icons.Default.Search), Triple("danger", "Danger", Icons.Default.Warning),
     Triple("camera", "Camera", Icons.Default.Videocam), Triple("building", "Checked building", Icons.Default.Home), Triple("meeting", "Meeting point", Icons.Default.Flag), Triple("other", "Other", Icons.Default.Info),
 )
@@ -80,10 +81,10 @@ private val kinds = listOf(
 
     Page(t(when (type) { "sos" -> "Are you in trouble?"; "found" -> "I found them"; else -> "What are you reporting?" }), close) { padding ->
         val kind = type
-        if (kind == null) Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(16.dp, 8.dp)) { Panel { for ((id, label, icon) in kinds) Go(t(label), icon) { type = id } } }
+        if (kind == null) Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(16.dp, 8.dp)) { Panel { for ((id, label, icon) in reports) Go(t(label), icon) { type = id } } }
         else Form(padding) {
             if (kind == "sos" || kind == "found") Emergency()
-            Place(live, here(live)) { at = it }
+            Place(live, here(live), true) { at = it }
             Field(text, { text = it }, t("When, which way were they going, what were they wearing?"), lines = 3)
             if (kind != "sos") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(pick) { Icon(if (photo == null) Icons.Default.Image else Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t(if (photo == null) "Add a photo" else "Photo attached to the report")) }
@@ -128,7 +129,7 @@ private val kinds = listOf(
                     DropdownMenuItem({ Text(t("Add a photo")) }, { menu = false; pick() }, leadingIcon = { Icon(Icons.Default.Image, null) })
                     if (camera != null) DropdownMenuItem({ Text(t("Camera")) }, { menu = false; camera() }, leadingIcon = { Icon(Icons.Default.PhotoCamera, null) })
                     // the position is only known while the person is searching
-                    model.position?.let { p -> DropdownMenuItem({ Text(t("Send my location")) }, { menu = false; model.launch { send("messages") { put("lat", p.lat); put("lng", p.lng); if (staff) put("staff", true) } } }, leadingIcon = { Icon(Icons.Default.LocationOn, null) }) }
+                    model.place?.let { p -> DropdownMenuItem({ Text(t("Send my location")) }, { menu = false; model.launch { send("messages") { put("lat", p.lat); put("lng", p.lng); if (staff) put("staff", true) } } }, leadingIcon = { Icon(Icons.Default.LocationOn, null) }) }
                 }
             }
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(t("Message")) }, maxLines = 5, shape = RoundedCornerShape(28.dp))
@@ -162,18 +163,22 @@ fun copy(context: Context, text: String) = context.getSystemService(ClipboardMan
 @Composable fun Offer(live: Live, close: () -> Unit) {
     val model = LocalModel.current; val old = live.offers.firstOrNull { it.mine }
     var text by rememberSaveable { mutableStateOf(old?.text.orEmpty()) }; var phone by rememberSaveable { mutableStateOf(old?.phone ?: model.me?.phone.orEmpty()) }
-    var at by remember { mutableStateOf<LatLng?>(null) }; var ready by rememberSaveable { mutableStateOf(old?.ready == true) }; val hear = switcher {}
-    Page(t(if (old == null) "Offer other help" else "Your offer of help"), close) { padding ->
+    var at by remember { mutableStateOf<LatLng?>(null) }; var ready by rememberSaveable { mutableStateOf(old?.ready == true) }; var km by rememberSaveable { mutableIntStateOf(if (old?.ready == true) old.km ?: 0 else 25) }; val hear = switcher {}
+    Page(t(if (old == null) "I can help" else "Your offer of help"), close) { padding ->
         Form(padding) {
             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                for (w in listOf("Dog", "Drone", "Search by boat", "Off-road vehicle", "Transport", "Accommodation", "Camera footage", "First aid", "Food", "Posters", "Phone calls", "On foot"))
+                for ((w) in kinds)
                     SuggestionChip({ if (t(w) !in text) text = listOf(text, t(w)).filter { it.isNotEmpty() }.joinToString(", ") }, { Text(t(w)) })
             }
             Field(text, { text = it }, t("Dog, boat, transport, camera footage, anything"), lines = 2)
             Field(phone, { phone = it }, t("Phone number"), KeyboardType.Phone, hint = t("Only the team sees it, so they can call you. Deleted when the search ends."))
             Toggle(t("The team may send me where I am needed"), ready, t(AVAILABLE)) { ready = it }
-            Place(live, old?.let { LatLng(it.lat, it.lng) } ?: here(live)) { at = it }
-            Big(t("Send"), text.isNotBlank() && phone.isNotBlank() && at != null) { val p = at ?: return@Big; model.launch { send("offers") { put("text", text); put("phone", phone); put("lat", p.latitude); put("lng", p.longitude); put("ready", ready) }
+            if (ready) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { // 0: anywhere
+                Text(t("How far can you go?"), style = MaterialTheme.typography.bodyLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { for (n in listOf(5, 10, 25, 50, 100, 0)) FilterChip(km == n, { km = n }, { Text(if (n == 0) t("Anywhere") else "$n km") }) }
+            }
+            Place(live, old?.let { LatLng(it.base_lat ?: it.lat, it.base_lng ?: it.lng) } ?: here(live), hint = "Show roughly where you are or can help.") { at = it }
+            Big(t("Send"), text.isNotBlank() && phone.isNotBlank() && at != null) { val p = at ?: return@Big; model.launch { send("offers") { put("text", text); put("phone", phone); put("lat", p.latitude); put("lng", p.longitude); put("ready", ready); if (ready && km > 0) put("km", km) }
                 if (unsent == 0 && online) toast = t(if (ready) "Thank you! You will be asked when you are needed." else "Thank you! The team will contact you.")
                 if (ready && canPush && !pushOn) hear() // a request has to be heard
                 close()

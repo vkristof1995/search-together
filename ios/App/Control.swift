@@ -196,7 +196,7 @@ struct JobRows: View {
 /// Everybody around the search: who asks to join, who is out there, who offered something, and who runs it.
 struct PeopleRows: View {
     @Environment(Model.self) private var model
-    let live: Live, goTo: (CLLocationCoordinate2D) -> Void, invite: () -> Void, help: (Help) -> Void
+    let live: Live, goTo: (CLLocationCoordinate2D) -> Void, invite: () -> Void, help: (Help) -> Void, need: (String) -> Void, call: () -> Void
     @State private var query = ""
     var body: some View {
         let asking = live.team.filter { $0.role == "pending" }, team = live.team.filter { $0.role != "pending" }
@@ -252,10 +252,16 @@ struct PeopleRows: View {
         }
     }
     @ViewBuilder private var resources: some View {
-        let ready = live.offers.filter { $0.job != nil }
-        Section {
-            if !ready.isEmpty { Board(offers: ready).listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden) }
-        } header: { Text("\(t("Resources")) · \(live.offers.count)") }
+        let ready = live.offers.contains { $0.job != nil }, active = live.info.status == "active"
+        if active || ready || !live.needs.isEmpty {
+            Section {
+                if active { Button(action: call) { Text(t("I need help somewhere")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
+                if ready || !live.needs.isEmpty { Board(live: live) }
+            }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)).listRowSeparator(.hidden)
+        }
+        if !live.needs.isEmpty {
+            Section(t("What is needed")) { ForEach(needs) { n in Button { need(n.id) } label: { NeedRow(need: n, live: live) }.buttonStyle(.plain) } }
+        }
         Section {
             if live.offers.isEmpty { Text(t("Offers appear here as people volunteer.")).foregroundStyle(.secondary) }
             else { TextField(t("What do you need?"), text: $query, prompt: Text(t("What do you need?"))) }
@@ -273,7 +279,11 @@ struct PeopleRows: View {
                     if let u = open(o.phone) { Link(destination: u) { Image(systemName: "phone") }.buttonStyle(.bordered).accessibilityLabel(t("Call")) }
                 }
             }
-        } footer: { if !ready.isEmpty { Text(t("Drag somebody on the map to where they are needed, or onto an area.")) } }
+        } header: { Text("\(t("Who offered help")) · \(live.offers.count)") } footer: { if ready { Text(t("Drag somebody on the map to where they are needed, or onto an area.")) } }
+    }
+    private var needs: [Need] {
+        func rank(_ n: Need) -> Int { n.status == "open" ? 0 : n.status == "taken" ? 1 : 2 }
+        return live.needs.sorted { (rank($0), -$0.changed_t) < (rank($1), -$1.changed_t) }
     }
     private func away(_ o: Help) -> Double { Geo.distance(live.info.seen_lat, live.info.seen_lng, o.lat, o.lng) }
     private func rank(_ o: Help) -> Int { o.job != nil ? 0 : o.status == "contacted" ? 2 : 1 }

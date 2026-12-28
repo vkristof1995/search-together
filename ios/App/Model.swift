@@ -37,11 +37,14 @@ import SwiftUI
     private(set) var unsent = 0
     var gpsProblem: String?
     private var recorder: Recorder?
-    /// Searches whose team may send this person somewhere, and so sees where they are. Remembered, because it goes on until it is turned off.
-    private(set) var duty = Set(UserDefaults.standard.stringArray(forKey: "duty") ?? []) { didSet { UserDefaults.standard.set(Array(duty), forKey: "duty") } }
-    private var told: Fix?
-    private var toldAt = 0.0
-    private var pace = 15_000.0
+    /// Searches whose team may send this person somewhere, and so sees roughly where they are. Remembered, because it goes on until it is turned off.
+    private(set) var ready = Set(UserDefaults.standard.stringArray(forKey: "duty") ?? []) { didSet { UserDefaults.standard.set(Array(ready), forKey: "duty") } }
+    /// Where they said yes and are on the way: the request of each search. That team sees exactly where they are until they are done.
+    private(set) var way = UserDefaults.standard.dictionary(forKey: "way") as? [String: String] ?? [:] { didSet { UserDefaults.standard.set(way, forKey: "way") } }
+    var duty: Set<String> { ready.union(way.keys) }
+    private struct Told { let fix: Fix, exact: Bool, at: Double; var pace: Double }
+    private var told: [String: Told] = [:]
+    private var measuring = false
     private var telling = false
     private var lastUpload = 0.0
     private var stream: Task<Void, Never>?
@@ -64,6 +67,7 @@ import SwiftUI
             outbox = try Outbox(dir: dir.appending(path: "outbox"))
         } catch { fatalError("No writable storage: \(error)") }
         gps.problem = { [weak self] text, blocked in if let self, walk != nil || (blocked && !duty.isEmpty) { gpsProblem = text } }
+        Push.answer = { [weak self] in await self?.answer(case: $0, order: $1, $2) }
         Task { // one consumer, so the points stay in order
             for await p in gps.fixes { await self.take(p) }
         }
@@ -143,7 +147,7 @@ import SwiftUI
             terms = c.terms
             me = try server.decode(await server.post("/api/me/terms", ["terms": terms]))
         }
-        if ok { Task { await sync() } } // what has been waiting for this
+        if ok { told = [:]; Task { await sync(); await tellTeam() } } // what has been waiting for this
         return ok
     }
     func account(_ path: String, _ body: [String: any Sendable]) async -> Bool {
@@ -153,7 +157,7 @@ import SwiftUI
         return ok
     }
     func signOut() async {
-        for id in duty { await available(false, in: id) } // nobody could turn it off afterwards
+        for id in duty { await stopTelling(id) } // nobody could turn it off afterwards
         await attempt { try await server.post("/api/logout") }
         leave()
     }
@@ -163,7 +167,7 @@ import SwiftUI
     }
     func deleteProfile(password: String) async -> Bool {
         let ok = await attempt { try await server.post("/api/me", ["password": password], method: "DELETE") }
-        if ok { duty = []; runGPS(); await refresh() }
+        if ok { (ready, way) = ([], [:]); runGPS(); await refresh() }
         return ok
     }
 
@@ -181,6 +185,7 @@ import SwiftUI
         if !on { stream?.cancel(); return }
         Task { await refresh() }
         if let caseId { open(caseId) }
+        runGPS(again: true) // what was accepted in a notification could not start it: the system allows that only while the app is open
     }
     func opened(_ url: URL) {
         let p = url.pathComponents.filter { $0 != "/" }, parts = url.scheme == "searchtogether" ? [url.host() ?? ""] + p : p
@@ -255,7 +260,7 @@ import SwiftUI
                     if name == "reload" { break }
                     if name == "alert" { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
                     try live?.apply(name, data)
-                    if name == "offers" || name == "case" { await followDuty() }
+                    if ["offers", "needs", "case"].contains(name) { await followDuty() }
                 }
             } catch let e as APIError where e.code == 404 {
                 if walk?.caseId == id { try? await walks.finish(); stopped() } // no search, nothing to record for
@@ -328,7 +333,7 @@ import SwiftUI
     private func take(_ p: Fix) async {
         guard walk != nil || !duty.isEmpty else { return }
         position = p
-        if walk != nil || p.acc < 1000 { gpsProblem = nil }
+        gpsProblem = nil
         Task { await tellTeam() }
         guard walk != nil, var r = recorder else { return }
         guard let cells = r.take(p) else { return }
@@ -341,15 +346,13 @@ import SwiftUI
 
     // MARK: available for the team
 
-    /// The offer in the open search decides. The question for permission comes here, right after the person has turned it on.
+    /// The open search decides. The question for permission comes here, right after the person has turned it on or said yes.
     private func followDuty() async {
         guard let l = live else { return }
-        let id = l.info.id
-        if l.duty == nil { duty.remove(id) }
-        else if !duty.contains(id) {
-            duty.insert(id)
-            if let p = await gps.authorize() { gpsProblem = p }
-        }
+        let id = l.info.id, order = l.job.flatMap { $0.mine?.status == "accepted" ? $0.mine?.id : nil }, new = (l.duty != nil && !ready.contains(id)) || (order != nil && way[id] == nil)
+        if l.duty == nil { if ready.contains(id) { ready.remove(id) } } else if !ready.contains(id) { ready.insert(id) }
+        if way[id] != order { way[id] = order }
+        if new || (gps.undecided && duty.contains(id)), let p = await gps.authorize(), gps.blocked { gpsProblem = p }
         runGPS()
     }
     /// Turned on or off by the person. Turning it off also takes back what they had accepted.
@@ -357,28 +360,70 @@ import SwiftUI
         do { try await server.post("/api/cases/\(id)/available", ["on": on]) }
         catch let e as APIError where !on && e.code != nil && !e.temporary {} // the search or the offer is gone, so nobody sees it
         catch { say(error); return false }
-        if !on { duty.remove(id); runGPS() }
+        if !on { ready.remove(id); way[id] = nil; runGPS() }
         return true
     }
-    /// Exact while walking, good while on the way, and easy on the battery while waiting.
-    private func runGPS() {
-        let need: GPS.Care? = walk != nil ? .walk : duty.isEmpty ? nil : live?.duty?.job == .moving ? .way : .wait
-        guard need != gps.care else { return }
-        gps.run(need)
-        if need == nil { (position, gpsProblem, told) = (nil, nil, nil) }
+    private func stopTelling(_ id: String) async {
+        if let order = way[id] { _ = try? await server.post("/api/cases/\(id)/orders/\(order)", ["status": "declined"], method: "PATCH") }
+        if ready.contains(id) { await available(false, in: id) }
     }
-    /// Only the newest place, and nothing is kept for later: an old one would be of no use to the team. Who stays where they are says so once a minute.
+    /// The answer given in a notification, without opening the app. Returns what the person has to know, if anything.
+    private func answer(case id: String, order: String, _ status: String) async -> (title: String, text: String)? {
+        do {
+            try await server.post("/api/cases/\(id)/orders/\(order)", ["status": status], method: "PATCH")
+            if status == "accepted" || status == "also" { way[id] = order } else if way[id] == order { way[id] = nil }
+            let runs = gps.care != nil
+            runGPS()
+            return way[id] == order && !runs && !visible ? (t("On your way"), t("Open the app, so that the team sees where you are on the way.")) : nil
+        } catch let e as APIError where e.code == 409 { return nil // somebody was faster, and the next notification asks about that
+        } catch {
+            guard let e = error as? APIError else { return (t("Server error"), "") }
+            return (t("Your answer was not sent"), t(e.message, e.params.mapValues { t($0) }))
+        }
+    }
+    /// Exact while walking, good while on the way, and rough and easy on the battery while waiting.
+    private func runGPS(again: Bool = false) {
+        let need: GPS.Care? = walk != nil ? .walk : !way.isEmpty || (measuring && !ready.isEmpty) ? .way : ready.isEmpty ? nil : .wait
+        guard again || need != gps.care else { return }
+        gps.run(need)
+        if need == nil { (position, gpsProblem, told) = (nil, nil, [:]) }
+    }
+    /// Close enough to stand in a report or a message. Whoever only waits is known just roughly.
+    var place: Fix? { position.flatMap { $0.acc <= 200 && nowMs() - $0.t < 120_000 ? $0 : nil } }
+    /// Asks the phone for the exact place once, for a report. nil: it is not known, so the person has to show it on the map.
+    func measure() async -> Fix? {
+        if let place { return place }
+        guard !duty.isEmpty else { return nil }
+        measuring = true
+        runGPS()
+        defer { measuring = false; runGPS() }
+        for _ in 0..<60 where !Task.isCancelled { try? await Task.sleep(for: .seconds(0.25)); if let place { return place } }
+        return nil
+    }
+    /// Only the newest place, and nothing is kept for later: an old one would be of no use to the team. Who only waits tells it seldom, and rounded.
     private func tellTeam() async {
-        guard let p = position, p.acc < 1000, !telling, nowMs() - toldAt >= pace else { return }
-        if let told, Geo.distance(told, p) < 30, nowMs() - toldAt < 60_000 { return }
-        struct Answer: Decodable { let every: Double? }
+        guard let p = position, !telling else { return }
         telling = true
         defer { telling = false }
-        (told, toldAt) = (p, nowMs())
+        struct Answer: Decodable { let every: Double? }
         for id in duty where id != walk?.caseId { // the points of a walk tell the same
-            do { pace = (try server.decode(await server.post("/api/cases/\(id)/here", ["lat": p.lat, "lng": p.lng])) as Answer).every ?? pace }
-            catch let e as APIError where !e.temporary { duty.remove(id); runGPS(); toast = t(e.message, e.params) } catch {}
+            let exact = way[id] != nil, last = told[id].flatMap { $0.exact == exact ? $0 : nil }
+            if exact, p.acc >= 1000, !gps.rough { continue } // a better one is coming
+            if let last, nowMs() - last.at < last.pace || (exact && nowMs() - last.at < 60_000 && Geo.distance(last.fix, p) < 30) { continue } // who stands still says so once a minute
+            told[id] = Told(fix: p, exact: exact, at: nowMs(), pace: exact ? 15_000 : 60_000)
+            do {
+                let a: Answer = try server.decode(await server.post("/api/cases/\(id)/here", exact ? ["lat": p.lat, "lng": p.lng] : ["lat": roughly(p.lat), "lng": roughly(p.lng)]))
+                guard let every = a.every, exact == (way[id] != nil) else { continue }
+                told[id]?.pace = every
+                if exact != (every < 60_000) { await askWay(id) } // they answered on another device
+            } catch let e as APIError where !e.temporary { ready.remove(id); way[id] = nil; runGPS(); toast = t(e.message, e.params) } catch {}
         }
+    }
+    private func askWay(_ id: String) async {
+        struct Whole: Decodable { let needs: [Need]? }
+        guard let w: Whole = try? await server.get("/api/cases/\(id)") else { return }
+        way[id] = w.needs?.first { $0.mine?.status == "accepted" }?.mine?.id
+        runGPS()
     }
     private func sync() async {
         if await nowMs() - lastUpload >= walks.every - 2000 {
@@ -414,18 +459,22 @@ import SwiftUI
         manager.activityType = .fitness
         manager.pausesLocationUpdatesAutomatically = false
     }
+    var undecided: Bool { manager.authorizationStatus == .notDetermined }
+    var blocked: Bool { [.denied, .restricted].contains(manager.authorizationStatus) }
+    /// The person lets this app know only roughly where they are. That is enough for waiting, but not for recording a walk.
+    var rough: Bool { manager.accuracyAuthorization == .reducedAccuracy }
     /// nil when everything is fine, otherwise what is wrong.
     func authorize() async -> String? {
         if manager.authorizationStatus == .notDetermined {
             await withCheckedContinuation { decided = $0; manager.requestWhenInUseAuthorization() }
         }
         guard [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus) else { return t("Location access is blocked. Allow it in Settings.") }
-        return manager.accuracyAuthorization == .fullAccuracy ? nil : t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.")
+        return !rough ? nil : t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.")
     }
     func run(_ care: Care?) {
         self.care = care
         guard let care else { manager.stopUpdatingLocation(); manager.allowsBackgroundLocationUpdates = false; return }
-        manager.desiredAccuracy = switch care { case .walk: kCLLocationAccuracyBest; case .way: kCLLocationAccuracyNearestTenMeters; case .wait: kCLLocationAccuracyHundredMeters }
+        manager.desiredAccuracy = switch care { case .walk: kCLLocationAccuracyBest; case .way: kCLLocationAccuracyNearestTenMeters; case .wait: kCLLocationAccuracyKilometer }
         manager.allowsBackgroundLocationUpdates = true
         manager.showsBackgroundLocationIndicator = true
         manager.startUpdatingLocation()

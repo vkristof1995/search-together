@@ -121,9 +121,9 @@ import okhttp3.Request
     colors = if (danger) ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError) else ButtonDefaults.buttonColors()) { if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp) else Text(label, style = MaterialTheme.typography.titleMedium) }
 @Composable fun Stepper(label: String, hint: String?, value: Int, change: (Int) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f)) { Text(label, style = MaterialTheme.typography.bodyLarge); if (hint != null) Hint(hint) }
-    FilledTonalIconButton({ change(value - 1) }, enabled = value > 1) { Icon(Icons.Default.Remove, t("Fewer")) }
+    FilledTonalIconButton({ change(value - 1) }, enabled = value > 1) { Icon(Icons.Default.Remove, t("One fewer")) }
     Text("$value", Modifier.widthIn(min = 40.dp), style = MaterialTheme.typography.titleLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-    FilledTonalIconButton({ change(value + 1) }, enabled = value < 500) { Icon(Icons.Default.Add, t("More")) }
+    FilledTonalIconButton({ change(value + 1) }, enabled = value < 500) { Icon(Icons.Default.Add, t("One more")) }
 }
 
 @Composable fun Item(

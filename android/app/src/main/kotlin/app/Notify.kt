@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -65,20 +66,43 @@ object Push {
     suspend fun address(): String? = withTimeoutOrNull(20_000) {
         suspendCancellableCoroutine { done -> FirebaseMessaging.getInstance().token.addOnCompleteListener { if (done.isActive) done.resume(if (it.isSuccessful) it.result else null) } }
     }
+    fun show(context: Context, tag: String, title: String?, text: String?, url: String, channel: String, more: NotificationCompat.Builder.() -> Unit = {}) {
+        val open = PendingIntent.getActivity(context, tag.hashCode(), Intent(context, MainActivity::class.java).putExtra("url", url), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val note = NotificationCompat.Builder(context, channel).setSmallIcon(R.drawable.note).setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(if (channel == "urgent") NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT).setContentIntent(open).setAutoCancel(true).apply(more).build()
+        context.getSystemService(NotificationManager::class.java).notify(tag, 0, note)
+    }
     fun forget() { runCatching { FirebaseMessaging.getInstance().deleteToken() } }
     fun allowed(context: Context) = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
 }
 
 class Messages : FirebaseMessagingService() {
     override fun onNewToken(token: String) { (application as App).model.launch { renewPush() } }
-    /** Only while the app is open: otherwise the system shows it by itself. */
+    /** Ordinary ones come here only while the app is open: otherwise the system shows them by itself. A request always does, because of its buttons. */
     override fun onMessageReceived(m: RemoteMessage) {
-        val n = m.notification ?: return
-        val url = m.data["url"].orEmpty(); val tag = n.tag ?: url
-        val open = PendingIntent.getActivity(this, tag.hashCode(), Intent(this, MainActivity::class.java).putExtra("url", url), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val note = NotificationCompat.Builder(this, n.channelId ?: "news").setSmallIcon(R.drawable.note).setContentTitle(n.title).setContentText(n.body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(n.body)).setContentIntent(open).setAutoCancel(true).build()
-        getSystemService(NotificationManager::class.java).notify(tag, 0, note)
+        val n = m.notification; val d = m.data; val url = d["url"].orEmpty(); val order = d["order"]; val case = d["case"]
+        if (n != null) return Push.show(this, n.tag ?: url, n.title, n.body, url, n.channelId ?: "news")
+        val tag = d["tag"] ?: url
+        Push.show(this, tag, d["title"], d["body"], url, "urgent") {
+            if (order != null && case != null) for (status in d["category"].orEmpty().split('-')) addAction(0, t(answers[d["category"]]?.get(status) ?: continue), PendingIntent.getBroadcast(this@Messages, 0,
+                Intent(this@Messages, Reply::class.java).setAction("$order $status").addFlags(Intent.FLAG_RECEIVER_FOREGROUND).putExtra("case", case).putExtra("order", order).putExtra("status", status).putExtra("tag", tag).putExtra("url", url),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        }
+    }
+}
+
+/** The buttons under a request, by the name that comes with the message: docs/api.md. */
+private val answers: Map<String, Map<String, String>> = mapOf("accepted-declined" to mapOf("accepted" to "I’m going", "declined" to "I can’t"), "also-declined" to mapOf("also" to "I’m going too", "declined" to "I can’t"), "accepted-done" to mapOf("accepted" to "Still on it", "done" to "Done"))
+/** An answer to a request, given in the notification without opening the app. */
+class Reply : BroadcastReceiver() {
+    override fun onReceive(context: Context, i: Intent) {
+        val x = i.extras ?: return; val tag = x.getString("tag").orEmpty(); val end = goAsync()
+        context.getSystemService(NotificationManager::class.java).cancel(tag, 0)
+        (context.applicationContext as App).model.launch {
+            val answer = async { answer(x.getString("case")!!, x.getString("order")!!, x.getString("status")!!)?.let { (title, text) -> Push.show(context, tag, title, text, x.getString("url").orEmpty(), "urgent") } }
+            withTimeoutOrNull(9000) { answer.join() } // the system does not wait longer
+            end.finish()
+        }
     }
 }
 

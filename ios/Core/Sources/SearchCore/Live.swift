@@ -64,14 +64,35 @@ public struct Help: Decodable, Identifiable, Equatable, Sendable {
     public let id, text, phone, status, name: String
     public var lat, lng: Double, at_t: Double?
     public let t: Double, mine: Bool, ready: Bool?, order: Order?
+    /// Where they offered to help, and how far from there they go; without `km` anywhere.
+    public let base_lat, base_lng: Double?, km: Int?
     /// Where the team asked them to go. They decide every time.
     public struct Order: Decodable, Identifiable, Equatable, Sendable {
-        public let id, text, status: String, lat, lng, t: Double
+        public let id, text, status: String, lat, lng, t: Double, need_id: String?
     }
     public enum Job: Sendable { case free, asked, moving }
     /// What somebody the team may send is doing; nil: they may only be called. A finished or refused request leaves them free for the next one.
     public var job: Job? { ready != true ? nil : order?.status == "sent" ? .asked : order?.status == "accepted" ? .moving : .free }
 }
+/// What the team needs at a place. The server looks for people; several may go.
+public struct Need: Decodable, Identifiable, Equatable, Sendable {
+    public let id, kind, text, status: String
+    public let count: Int, lat, lng, changed_t: Double, mine: Mine?
+    /// Everybody who was asked. Only the team gets them.
+    public var people: [Person]?
+    /// My own request. `others`: so many are going already.
+    public struct Mine: Decodable, Equatable, Sendable { public let id, status: String, checking: Bool, others: Int }
+    public struct Person: Decodable, Identifiable, Equatable, Sendable {
+        public let id, status, name: String, changed_t: Double, until: Double?, checking: Bool
+        public let avatar, phone, offer: String?
+        public var lat, lng, at_t: Double?
+    }
+    public func people(_ status: String) -> [Person] { (people ?? []).filter { $0.status == status } }
+    /// Enough are going already, so one more is welcome but not needed.
+    public var full: Bool { status == "taken" && (mine?.others ?? 0) > 0 }
+}
+/// A place as somebody who only waits tells it: to about a kilometre.
+public func roughly(_ x: Double) -> Double { (x * 100).rounded() / 100 }
 public struct Message: Decodable, Identifiable, Equatable, Sendable {
     public let id, text: String
     public let t: Double, author, photo, role: String?, mine, staff: Bool, lat, lng: Double?
@@ -93,7 +114,15 @@ public struct Live: Sendable {
     public let can: Can
     public let role: String?, mine: [String]
     public private(set) var pins: [Pin], resources: [Resource], areas: [Job], tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
-    public private(set) var team: [Member], offers: [Help], settings: Settings?
+    public private(set) var team: [Member], offers: [Help], needs: [Need], settings: Settings?
+    /// What I was asked to do: the one I said yes to, otherwise the newest. It does not take an offer to be asked.
+    public var job: Need? { info.status != "active" ? nil : needs.first { $0.mine?.status == "accepted" } ?? needs.first { $0.mine != nil } }
+    /// Where somebody who was asked is, if the team knows it.
+    public func place(_ p: Need.Person) -> (lat: Double, lng: Double)? {
+        if let o = offers.first(where: { $0.id == p.offer }) { return (o.lat, o.lng) }
+        if let lat = p.lat, let lng = p.lng { return (lat, lng) }
+        return nil
+    }
     /// My offer, when the team may send me somewhere.
     public var duty: Help? { info.status == "active" ? offers.first { $0.mine && $0.ready == true } : nil }
     /// Runs this search: admin or moderator.
@@ -108,14 +137,14 @@ public struct Live: Sendable {
     struct Whole: Decodable {
         let `case`: Case, can: Can, role: String?, mine: [String]
         let pins: [Pin], resources: [Resource], areas, tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
-        let team: [Member]?, offers: [Help]?, settings: Settings?
+        let team: [Member]?, offers: [Help]?, needs: [Need]?, settings: Settings?
     }
 
     public init(whole: Data, cells list: Data, searchers: Data) throws {
         let d = JSONDecoder(), w = try d.decode(Whole.self, from: whole)
         (info, can, role, mine) = (w.case, w.can, w.role, w.mine)
         (pins, resources, areas, tasks, grounds, messages, stats) = (w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats)
-        (team, offers, settings) = (w.team ?? [], w.offers ?? [], w.settings)
+        (team, offers, needs, settings) = (w.team ?? [], w.offers ?? [], w.needs ?? [], w.settings)
         self.searchers = try d.decode([Searcher].self, from: searchers)
         for c in try d.decode([[Double]].self, from: list) where c.count >= 3 {
             let at = Cell(Int(c[0]), Int(c[1]))
@@ -145,6 +174,13 @@ public struct Live: Sendable {
             let a: At = try value()
             guard let i = offers.firstIndex(where: { $0.id == a.id }) else { return }
             (offers[i].lat, offers[i].lng, offers[i].at_t) = (a.lat, a.lng, a.t)
+        case "needs": needs = try value()
+        case "order-at":
+            let a: At = try value()
+            for i in needs.indices {
+                guard let k = needs[i].people?.firstIndex(where: { $0.id == a.id }) else { continue }
+                (needs[i].people![k].lat, needs[i].people![k].lng, needs[i].people![k].at_t) = (a.lat, a.lng, a.t)
+            }
         case "stats": stats = try value()
         case "searchers": searchers = try value()
         case "message":
