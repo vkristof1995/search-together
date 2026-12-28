@@ -19,7 +19,7 @@ const km2 = (db, c) => {
   return Math.round(cells.size * cellMeters(c.seen_lat) ** 2 / 1e4) / 100;
 };
 // ms: until the last position, because a phone with an empty battery never says that its walk is over.
-const WALKS = 'COALESCE(SUM(meters),0) AS meters, COALESCE(SUM(MAX(0, last_t-started)),0) AS ms, COUNT(*) AS walks FROM sessions WHERE case_id=? AND last_t IS NOT NULL';
+const WALKS = 'COALESCE(SUM(meters*(off=0)),0) AS meters, COALESCE(SUM(MAX(0, last_t-started)),0) AS ms, COUNT(*) AS walks FROM sessions WHERE case_id=? AND last_t IS NOT NULL';
 const REPORTS = "SELECT COUNT(*) n FROM pins WHERE case_id=? AND type<>'sos' AND status<>'rejected'";
 
 const areas = new Map(); // search → its area; nothing is added to a closed one
@@ -29,8 +29,8 @@ export function thanks(db, c, user, role, preset, outside) {
   const walkers = new Set(db.all('SELECT DISTINCT user_id FROM sessions WHERE case_id=? AND last_t IS NOT NULL', c.id).map((r) => r.user_id));
   // Names follow the settings the search had while it was going on: a protected one shows nobody who was out there.
   const names = levelOf(user, role) >= Math.max(settingsOf(c, preset).people, settingsOf(c, preset).place);
-  const people = !names ? [] : db.all(`SELECT s.user_id, p.name, p.avatar, SUM(s.meters) AS meters FROM sessions s JOIN people p ON p.id=s.user_id JOIN users u ON u.id=s.user_id
-    WHERE s.case_id=? AND s.track=0 AND u.anon=0 GROUP BY s.user_id HAVING SUM(s.meters)>=1 ORDER BY meters DESC`, c.id).filter((p) => who.has(p.user_id)).slice(0, 200)
+  const people = !names ? [] : db.all(`SELECT s.user_id, p.name, p.avatar, SUM(s.meters*(s.off=0)) AS meters FROM sessions s JOIN people p ON p.id=s.user_id JOIN users u ON u.id=s.user_id
+    WHERE s.case_id=? AND s.track=0 AND u.anon=0 GROUP BY s.user_id HAVING SUM(s.meters*(s.off=0))>=1 ORDER BY meters DESC`, c.id).filter((p) => who.has(p.user_id)).slice(0, 200)
     .map(({ user_id, ...p }) => ({ ...p, meters: Math.round(p.meters), mine: user_id === user.id }));
   return {
     mine: { meters: Math.round(mine.meters), ms: mine.ms, walks: mine.walks, reports: db.get(`${REPORTS} AND user_id=?`, c.id, user.id).n },

@@ -529,6 +529,24 @@ try {
     assert.equal(after.areas.length, before.areas.length + 1);
     assert.equal(after.grounds.length, before.grounds.length + 1);
     assert.equal(after.stats.helpers, before.stats.helpers + 9);
+    // The team takes a walk off the searched ground, puts it back, and clears a part of the map.
+    const cells = async () => (await state()).stats.cells, all = await cells();
+    await act(desk, 'walks').click();
+    await desk.locator('#walks .row').first().waitFor();
+    await shot(desk, 'desktop-6-walks');
+    await desk.locator('#walks [data-act=walk-count]').first().click();
+    await desk.locator('#walks .row.done').waitFor();
+    assert.ok(await cells() < all);
+    await desk.locator('#walks .row.done [data-act=walk-count]').click();
+    await desk.locator('#walks .row.done').waitFor({ state: 'detached' });
+    assert.equal(await cells(), all);
+    await act(desk, 'close').click();
+    await act(desk, 'clear-ground').click();
+    await act(desk, 'place-ok').click();
+    await shot(desk, 'desktop-6-clear');
+    await desk.locator('dialog .btn.red').click();
+    for (let i = 0; i < 20 && await cells() === all; i++) await desk.waitForTimeout(200);
+    assert.ok(await cells() < all);
     const paper = await open({ viewport: { width: 900, height: 1240 } }, `/paper/${ids[0]}/${after.areas[2].id}`, admin.cookie);
     await paper.locator('#map canvas').waitFor();
     await shot(paper, 'paper-map');

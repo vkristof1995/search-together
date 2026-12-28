@@ -1,7 +1,7 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
 import { MODES, SEARCHING, polygonKm2 } from '../geo.js';
 import { lang, setLang, t } from './i18n.js';
-import { $, MODE_ICON, PINS, ROOT, S, ZONES, ago, api, areaState, face, HELP, html, icon, isAdmin, isStaff, km, matches, maxKmh, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
+import { $, MODE_ICON, PINS, ROOT, S, ZONES, ago, api, areaState, face, HELP, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { distance } from '../geo.js';
 import { inbox as box, inboxView } from './inbox.js';
 import { areaCard, bubbles, contactCard, caseTitle, freeHelpers, goLabel, manage as tools, settings as more, needCard, takeCard, offerCard, pinCard } from './views.js';
@@ -679,8 +679,15 @@ export const memberForm = ({ user_id, name, role, account }) => dialog(who(name)
   ${account ? '' : html`<p class="hint">${t('They can only join the team once they have registered.')}</p>`}${isAdmin() && role !== 'admin' ? html`<button class="btn big" name="role" value="admin">${t('Make admin')}</button>` : ''}${role !== 'moderator' ? html`<button class="btn big" name="role" value="moderator">${t('Make moderator')}</button>` : ''}${isAdmin() && role !== 'family' ? html`<button class="btn big" name="role" value="family">${t('Mark as close relative')}</button>` : ''}
   ${role !== 'trusted' && !['admin', 'moderator'].includes(role) ? html`<button class="btn big" name="role" value="trusted">${t('Approve as volunteer')}</button>` : ''}
   ${role ? html`<button class="btn big" name="role" value="">${role === 'blocked' ? t('Lift the ban') : t('Make regular volunteer')}</button>` : ''}
-  ${role !== 'blocked' ? html`<button class="btn big red" name="role" value="blocked">${t('Ban from this search')}</button>` : ''}${role === 'trusted' ? html`<p class="hint">${t('A ban also ends the invitation link of the approved volunteers. Make a new one for the others.')}</p>` : ''}</div>`,
+  ${role !== 'blocked' ? html`<button class="btn big red" name="role" value="blocked">${t('Ban from this search')}</button>` : ''}${S.data.case.status === 'active' ? html`<button type="button" class="btn big" data-act="walks" data-id="${user_id}">${t('Walks')}</button>` : ''}${role === 'trusted' ? html`<p class="hint">${t('A ban also ends the invitation link of the approved volunteers. Make a new one for the others.')}</p>` : ''}</div>`,
 (d) => api('POST', `/api/cases/${S.caseId}/roles`, { user_id, role: d.role || null }));
+// What somebody walked, or everybody: the team decides what counts as searched.
+export async function walks(user) {
+  const list = (await api('GET', `/api/cases/${S.caseId}/walks`)).filter((w) => !user || w.user_id === user);
+  return dialog(t('Walks'), html`<p class="hint">${t('A walk that does not count disappears from the searched ground. Its route is kept, so you can take this back.')}</p>
+    ${list.length ? html`<div class="group" id="walks">${list.map((w) => html`<div class="row ${w.counts ? '' : 'done'}"><div class="cell"><span class="t two"><b>${w.track ? t('Recorded track') : who(w.name)}</b><small>${[when(w.started), modeLabel(w.mode), km(w.meters), !w.counts && t('does not count')].filter(Boolean).join(' · ')}</small></span></div>
+      <button type="button" class="btn sm" data-act="walk-count" data-id="${w.id}" data-v="${w.counts ? '' : 'on'}" data-user="${user ?? ''}">${w.counts ? t('Don’t count') : t('Count again')}</button></div>`)}</div>` : html`<p>${t('Nobody has walked here yet.')}</p>`}`);
+}
 export async function logBox() {
   const rows = await api('GET', `/api/cases/${S.caseId}/log`);
   return dialog(t('Log'), html`<div class="log">${rows.map((r) => html`<p><b>${who(r.name)}</b> ${t(r.text, { detail: t(r.detail) })}${r.target ? html`: <b>${who(r.target)}</b>` : ''}<small>${when(r.t)}</small></p>`)}</div>`);

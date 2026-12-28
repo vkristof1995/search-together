@@ -901,6 +901,92 @@ test('the common chat is off in a new search until the team turns it on; the tea
   assert.equal(await see(vol), true);
 });
 
+const south = (m) => ({ lat: HOME.lat - m / 111_195, lng: HOME.lng });
+const box = (from, a, b) => [[-40, a], [-40, b], [40, b], [40, a]].map(([n, e]) => { const p = east(e, from); return [p.lat + n / 111_195, p.lng]; });
+test('the team takes a walk off the searched ground and can put it back; what others walked stays', async (t) => {
+  const w = await world(t), vili = await w.person('Vili'), bela = await w.person('Béla');
+  const map = async () => (await w.anna.ok('GET', `${w.url}/cells`)).map((c) => c.join()).sort(), stats = async () => (await w.anna.ok('GET', w.url)).stats;
+  const b = await w.start(bela);
+  await bela.walk(b.id, HOME, 120);
+  const others = await map(), meters = (await stats()).meters;
+  w.clock.t += 3600_000;
+  const own = await w.start(vili); // another walk of the same person, far from the wrong one
+  await vili.walk(own.id, south(500), 90);
+  const right = await map();
+  w.clock.t += 3600_000;
+  const wrong = await w.start(vili);
+  await vili.walk(wrong.id, HOME, 240);
+  const all = await map();
+  assert.ok(all.length > right.length);
+
+  assert.equal((await vili.call('GET', `${w.url}/walks`)).status, 403);
+  assert.equal((await vili.call('PATCH', `${w.url}/walks/${wrong.id}`, { counts: false })).status, 403);
+  const list = await w.anna.ok('GET', `${w.url}/walks`);
+  assert.deepEqual(list.map((x) => [x.id, x.name, x.counts]), [[wrong.id, 'Vili', true], [own.id, 'Vili', true], [b.id, 'Béla', true]]);
+  assert.ok(list[0].meters > 200);
+
+  const seen = await bela.stream(w.cid);
+  await w.anna.ok('PATCH', `${w.url}/walks/${wrong.id}`, { counts: false });
+  await seen.next('reload');
+  assert.deepEqual(await map(), right);
+  assert.ok((await stats()).meters < meters + 100);
+  // It is still being recorded: what comes later does not count either, but the route is kept.
+  await vili.walk(wrong.id, east(240), 60);
+  assert.deepEqual(await map(), right);
+  assert.equal((await w.anna.ok('GET', `${w.url}/walks`))[0].counts, false);
+  // A new walk of the same person at the same place counts.
+  w.clock.t += 60_000;
+  const again = await w.start(vili);
+  await vili.walk(again.id, HOME, 60);
+  assert.ok((await map()).length === right.length && (await map()).some((c) => c.split(',')[2] === '2'));
+  await w.anna.ok('PATCH', `${w.url}/walks/${again.id}`, { counts: false });
+  assert.deepEqual(await map(), right);
+  await w.anna.ok('PATCH', `${w.url}/walks/${wrong.id}`, { counts: true });
+  assert.ok((await map()).length > all.length, 'back, with what was walked in the meantime');
+  await w.anna.ok('PATCH', `${w.url}/walks/${wrong.id}`, { counts: false });
+  await w.anna.ok('PATCH', `${w.url}/walks/${own.id}`, { counts: false });
+  assert.deepEqual(await map(), others);
+});
+
+test('the team clears the searched ground inside an outline; late points do not bring it back, a new walk does', async (t) => {
+  const w = await world(t), vili = await w.person('Vili');
+  const map = async () => (await w.anna.ok('GET', `${w.url}/cells`)).map((c) => c.slice(0, 3).join()).sort();
+  const s = await w.start(vili), part = box(HOME, 100, 400);
+  await vili.walk(s.id, HOME, 240);
+  const before = await map(), late = [];
+  for (let d = 240; d <= 360; d += 7) { late.push({ ...east(d), acc: 8, t: w.clock.t }); w.clock.t += 6000; }
+  assert.equal((await vili.call('POST', `${w.url}/clear`, { polygon: part })).status, 403);
+  const { cells } = await w.anna.ok('POST', `${w.url}/clear`, { polygon: part }), left = await map();
+  assert.ok(cells > 0 && left.length === before.length - cells && left.length > 0);
+  assert.ok(left.every((c) => before.includes(c)));
+  w.clock.t += 60_000;
+  await vili.ok('POST', `/api/sessions/${s.id}/points`, { now: w.clock.t, points: late });
+  assert.deepEqual(await map(), left, 'walked before it was cleared');
+  // Taking the walk off and putting it back does not bring the cleared part back either.
+  await w.anna.ok('PATCH', `${w.url}/walks/${s.id}`, { counts: false });
+  assert.deepEqual(await map(), []);
+  await w.anna.ok('PATCH', `${w.url}/walks/${s.id}`, { counts: true });
+  assert.deepEqual(await map(), left);
+  w.clock.t += 60_000;
+  await vili.walk((await w.start(vili)).id, east(150), 100);
+  assert.ok((await map()).length > left.length);
+});
+
+test('a recorded track can be taken off too, and what was cleared is in the log', async (t) => {
+  const w = await world(t), points = [];
+  for (let d = 0; d <= 120; d += 7) points.push({ ...east(d), t: w.clock.t - 600_000 + d * 1000 });
+  await w.start(w.anna).then((s) => w.anna.walk(s.id, HOME, 60));
+  const own = await w.anna.ok('GET', `${w.url}/cells`);
+  await w.anna.ok('POST', `${w.url}/tracks`, { mode: 'foot', people: 1, points });
+  const track = (await w.anna.ok('GET', `${w.url}/walks`)).find((x) => x.track);
+  await w.anna.ok('PATCH', `${w.url}/walks/${track.id}`, { counts: false });
+  assert.deepEqual(await w.anna.ok('GET', `${w.url}/cells`), own);
+  await w.anna.ok('POST', `${w.url}/clear`, { polygon: box(HOME, -50, 200) });
+  assert.deepEqual(await w.anna.ok('GET', `${w.url}/cells`), []);
+  const log = (await w.anna.ok('GET', `${w.url}/log`)).map((r) => r.text);
+  assert.ok(log.includes('a walk does not count as searched: {detail}') && log.includes('removed searched ground from the map: {detail}'));
+});
+
 test('a drive is on the route but no ground counts, also from older apps', async (t) => {
   const w = await world(t), vol = await w.person('Vili'), s = await vol.ok('POST', `${w.url}/sessions`, { mode: 'car', people: 1 });
   await vol.walk(s.id, HOME, 200);

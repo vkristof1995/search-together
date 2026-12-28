@@ -248,7 +248,8 @@ function areas() {
   return html`${needed(list.length + tasks.length ? rows : [], add('need-new', t('Ask for something')))}${staff ? html`<p class="hint pad">${t('Click the map, or hold it on a phone, to mark an area or to ask for something there.')}</p>` : ''}
     ${zones.length ? html`<h2>${t('Marked on the map')}</h2><div class="group" id="zones">${few('zones', zones, 8, (z) => html`<div class="row t-${ZONES[z.kind].tone}"><button data-act="zone-goto" data-id="${z.id}"><span class="ic zone">${icon(ZONES[z.kind].icon)}</span><span class="t two"><b>${z.name}</b><small>${[ZONES[z.kind].label, z.note].filter(Boolean).join(' · ')}</small></span></button></div>`)}</div>` : ''}
     <h2>${t('Searched without the app')}</h2><div class="group">${few('grounds', [...grounds].sort((a, b) => (b.status === 'open') - (a.status === 'open')), 5, groundRow)}${active() ? html`<div class="row"><button class="add" data-act="add-ground">${t('Mark searched ground')}</button></div>` : ''}</div>
-    <p class="hint pad">${t('For neighbours, firefighters, or anyone who searched without a phone.')}</p>`;
+    <p class="hint pad">${t('For neighbours, firefighters, or anyone who searched without a phone.')}</p>
+    ${staff ? html`<h2>${t('Wrongly shown as searched')}</h2><div class="group">${add('walks', t('Choose a walk'))}${add('clear-ground', t('Mark an area'))}</div><p class="hint pad">${t('For example when somebody only drove through.')}</p>` : ''}`;
 }
 
 const jobText = (o) => {

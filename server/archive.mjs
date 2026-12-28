@@ -43,7 +43,7 @@ export function collect(db, cid) {
   const rows = (table, order = 't') => db.all(`SELECT * FROM ${table} WHERE case_id=? ORDER BY ${order}`, cid).map(({ case_id, ...r }) => r);
   const d = {
     case: withFacts(db.get('SELECT * FROM cases WHERE id=?', cid)), roles: rows('roles', 'role'), reports: rows('pins'), messages: rows('messages'), private_messages: rows('direct'), offers: rows('offers'), needs: rows('needs'), requests: rows('orders'),
-    areas: rows('areas'), zones: rows('zones'), grounds: rows('grounds'), tasks: rows('tasks'), contacts: rows('resources'), log: rows('log', 'id'),
+    areas: rows('areas'), zones: rows('zones'), grounds: rows('grounds'), cleared: rows('cleared'), tasks: rows('tasks'), contacts: rows('resources'), log: rows('log', 'id'),
     tracks: rows('sessions', 'started').map((s) => ({ ...s, points: db.all('SELECT t,lat,lng,acc FROM points WHERE session_id=? ORDER BY t', s.id) })),
     covered_grid: GRID, covered_cells: db.all('SELECT x,y,passes,t FROM cells WHERE case_id=?', cid),
   };

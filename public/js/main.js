@@ -590,6 +590,15 @@ const ACT = {
   'zone-edit'(id) { D.zoneForm(S.data.zones.find((x) => x.id === id)); },
   async 'zone-del'(id) { D.closeDialog(); if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/zones/${id}`); },
   async 'add-ground'() { if (await needMe(t('Tell us who is reporting it.'))) await outline((pts) => D.groundForm(pts), D.MAX_AREA); },
+  walks(id) { D.closeDialog(); return D.walks(id || undefined); },
+  async 'walk-count'(id, d) { await api('PATCH', `${url()}/walks/${id}`, { counts: !!d.v }); D.closeDialog(); await D.walks(d.user || undefined); },
+  async 'clear-ground'() {
+    await outline(async (polygon) => {
+      if (!await D.confirmBox(t('Remove the searched ground here?'), t('Everything walked in this area until now stops counting, and this can’t be undone. What somebody walks here from now on counts again. Ground marked by hand stays; delete it in the list.'), t('Remove'), 'red')) return;
+      await api('POST', `${url()}/clear`, { polygon });
+      toast(t('Removed from the map'));
+    }, D.MAX_ZONE);
+  },
   'ground-ok': (id) => api('PATCH', `${url()}/grounds/${id}`, {}),
   async 'ground-del'(id) { if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/grounds/${id}`); },
   'ground-goto'(id) { const g = S.data.grounds.find((x) => x.id === id); S.open = false; draw(); M.fit(g.polygon, 17); },

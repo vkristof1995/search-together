@@ -97,6 +97,16 @@ What counts as searched is in `public/geo.js`. Clients repeat it to colour the s
 
 `PATCH …/areas/:id` or `…/tasks/:id` with `{ status: "taken" | "done" | "open" }` takes, finishes or gives back a job. `PATCH …/pins/:id` `{ status: "done" }` settles my own SOS. `DELETE` works on my own pins, offers, messages and grounds.
 
+**Ground that is wrongly shown as searched**, for example of somebody who only drove through. For the team only, and only while the search is active.
+
+| | |
+|---|---|
+| `GET /api/cases/:id/walks` | `[{ id, user_id, name, mode, people, started, ended, meters, live, track, counts }]`, newest first, at most 2000. `ended`: the last position; `track`: from another device, added by `user_id`; `counts`: whether it counts as searched |
+| `PATCH /api/cases/:id/walks/:walk` `{ counts }` | `false` takes the walk off the searched ground, also what it still records; `true` puts it back. Its route is kept, and what others walked at the same place stays |
+| `POST /api/cases/:id/clear` `{ polygon }` | Takes off everything walked inside until now, at most 100 km². Answers `{ cells }`, how many squares went. It cannot be undone. Late points from before do not bring it back; what is walked there from now on counts. `grounds` marked by hand stay: `DELETE …/grounds/:id` |
+
+Everybody gets the event `reload` then, because `cells` can only add squares. So nothing else has to be done, but the client must replace its squares with the loaded ones, not add to them.
+
 `found` goes to the organisers only, unless `tell: true`. `state`: `alive`, `dead` or `unsure`; only the team and the sender ever get it, and unless it is `alive`, `tell` is ignored. Do not notify other volunteers in any other way: nobody should learn bad news from an alert.
 
 ## Finding somebody for what the team needs

@@ -8,7 +8,7 @@ import { gunzip as gunzipCb, gzip as gzipCb } from 'node:zlib';
 import { Zip, collect, factPhotos, photosOf, report } from './archive.mjs';
 import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
-import { mark, regrid } from './ground.mjs';
+import { clear, count, mark, regrid } from './ground.mjs';
 import { helpers, keepHelpers, mayThank, thanks } from './thanks.mjs';
 import { LEVELS, FLAGS, LAYERS, LAYER_SETTING, PRESETS, SHOWN, access, caseView, layersOf, levelOf, settingsOf, seesNeeds } from './privacy.mjs';
 import { createLoad } from './load.mjs';
@@ -181,7 +181,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       live: liveCount(cid),
       helpers: db.get('SELECT COALESCE(SUM(p),0) n FROM (SELECT MAX(people) p FROM sessions WHERE case_id=? AND last_t IS NOT NULL GROUP BY user_id)', cid).n
         + db.get("SELECT COALESCE(SUM(people),0) n FROM grounds WHERE case_id=? AND status='verified'", cid).n,
-      meters: Math.round(db.get('SELECT COALESCE(SUM(meters),0) n FROM sessions WHERE case_id=?', cid).n),
+      meters: Math.round(db.get('SELECT COALESCE(SUM(meters),0) n FROM sessions WHERE case_id=? AND off=0', cid).n),
       cells: db.get('SELECT COUNT(*) n FROM cells WHERE case_id=?', cid).n,
     }),
   };
@@ -1171,7 +1171,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         const step = walked(anchor, pt, marked.length > 0);
         anchor = step.anchor;
         meters += step.meters;
-        for (const c of mark(db, s.case_id, walker, marked, pt.t)) cells.set(c[0] * GRID + c[1], c);
+        if (!s.off) for (const c of mark(db, s.case_id, walker, marked, pt.t)) cells.set(c[0] * GRID + c[1], c);
         prev = pt;
       }
       if (prev) db.run('UPDATE sessions SET lat=?,lng=?,acc=?,last_t=?,client_t=?,meters=?,anchor=?,battery=? WHERE id=?', prev.lat, prev.lng, prev.acc, prev.t, clientT, meters, JSON.stringify(anchor), battery, s.id);
@@ -1380,6 +1380,28 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(db.run('DELETE FROM grounds WHERE id=? AND case_id=? AND (? OR user_id=?)', p.xid, c.id, staff ? 1 : 0, user.id).changes, 'It is already gone', 404);
     if (staff) log(c.id, user, 'removed ground searched without the app');
     changed(c.id, 'grounds', 'stats');
+  });
+
+  // Ground that was wrongly drawn as searched, such as by somebody who only drove through: one walk, or everything inside an outline.
+  on('GET', '/api/cases/:cid/walks', { staff: true }, ({ c }) => db.all(`SELECT s.id, s.user_id, u.name, s.mode, s.people, s.started, COALESCE(s.last_t, s.ended) AS ended, s.ended IS NULL AS open, s.meters, s.track, s.off
+    FROM sessions s JOIN people u ON u.id=s.user_id WHERE s.case_id=? AND EXISTS(SELECT 1 FROM points p WHERE p.session_id=s.id) ORDER BY s.started DESC LIMIT 2000`, c.id)
+    .map(({ off, open, track, ...s }) => ({ ...s, meters: Math.round(s.meters), live: !!open && s.ended > now() - LIVE_MS, track: !!track, counts: !off })));
+  // Squares can only be added to what the viewers have, in the apps too, so they load the ground again.
+  const redraw = (cid) => { rooms.get(cid)?.cells.clear(); forget(cid); reloadAll(cid); };
+  on('PATCH', '/api/cases/:cid/walks/:xid', { staff: true, open: true }, ({ c, p, user, body }) => {
+    const s = db.get('SELECT * FROM sessions WHERE id=? AND case_id=?', p.xid, c.id);
+    need(s, 'It is already gone', 404);
+    need(typeof body.counts === 'boolean', 'Invalid data');
+    if (body.counts === !s.off) return;
+    count(db, s, body.counts);
+    log(c.id, user, body.counts ? 'counted a walk as searched again: {detail}' : 'a walk does not count as searched: {detail}', `${(s.meters / 1000).toFixed(1)} km`, s.user_id);
+    redraw(c.id);
+  });
+  on('POST', '/api/cases/:cid/clear', { staff: true, open: true }, ({ c, user, body }) => {
+    const polygon = outline(body.polygon, MAX_ZONE), cells = clear(db, c.id, polygon, now());
+    log(c.id, user, 'removed searched ground from the map: {detail}', `${polygonKm2(JSON.parse(polygon)).toFixed(2)} km²`);
+    redraw(c.id);
+    return { cells };
   });
 
   // offers of help: one per person, sending it again replaces the old one

@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS cells(
 CREATE TABLE IF NOT EXISTS cell_users(
   case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, x INTEGER NOT NULL, y INTEGER NOT NULL,
   user_id TEXT NOT NULL, t INTEGER NOT NULL, PRIMARY KEY(case_id, x, y, user_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS cleared( -- the team said that nothing inside counts that was walked until t
+  id INTEGER PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, polygon TEXT NOT NULL, t INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS cleared_case ON cleared(case_id, t);
 CREATE TABLE IF NOT EXISTS pins(
   id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
   type TEXT NOT NULL, text TEXT NOT NULL, photo TEXT, lat REAL NOT NULL, lng REAL NOT NULL, staff INTEGER NOT NULL DEFAULT 0,
@@ -142,6 +145,7 @@ const ADDED = [
   ['cases', 'outcome', 'TEXT'], ['pins', 'state', 'TEXT'],
   ['sessions', 'anchor', 'TEXT'], // the point distance is counted from, see walked() in public/geo.js
   ['sessions', 'track', 'INTEGER NOT NULL DEFAULT 0'], // from another device, added by the team
+  ['sessions', 'off', 'INTEGER NOT NULL DEFAULT 0'], // the team said that it does not count as searched
   ['offers', 'base_lat', 'REAL'], ['offers', 'base_lng', 'REAL'], ['offers', 'km', 'INTEGER'], ['orders', 'times', 'INTEGER NOT NULL DEFAULT 1'],
   ['notices', 'about', 'TEXT'], ['needs', 'polygon', 'TEXT'],
 ];
