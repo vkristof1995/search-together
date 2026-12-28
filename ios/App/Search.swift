@@ -9,7 +9,54 @@ struct Search: View {
     @State private var follow = 0
     @State private var shown: String? // the walk that the map has moved to
     @State private var photo: UIImage?
-    @State private var sheet: Sheet?
+    /// What lies over the map. There is only one place for it, so that two sheets can never open at once, which crashes UIKit.
+    private enum Over: Identifiable {
+        case sheet(Sheet), pin(Pin), help(Help), need(String), area(String), zone(String), talk(String), order(Sending), here(Place)
+        var id: String {
+            switch self {
+            case .sheet(let x): "sheet \(x.rawValue)"
+            case .pin(let x): "pin \(x.id)"
+            case .help(let x): "help \(x.id)"
+            case .need(let x): "need \(x)"
+            case .area(let x): "area \(x)"
+            case .zone(let x): "zone \(x)"
+            case .talk(let x): "talk \(x)"
+            case .order(let x): "order \(x.id)"
+            case .here(let x): "here \(x.id)"
+            }
+        }
+    }
+    @State private var lying: Over?
+    /// Beside the map a report is part of the panel, otherwise it lies over the map like the rest.
+    private var top: Over? {
+        get { lying ?? (wide ? nil : pin.map(Over.pin)) }
+        nonmutating set { lying = newValue; if newValue == nil, !wide { pin = nil } }
+    }
+    /// Nothing is opening, closing or changing its place. Whatever comes by itself waits for that.
+    @State private var calm = false
+    /// The panel has come or gone, and this is how it is now. Until then nothing may be opened from either place.
+    @State private var settled: Bool?
+    private var sheet: Sheet? { get { if case .sheet(let x) = lying { x } else { nil } } nonmutating set { if let newValue { lying = .sheet(newValue) } else if sheet != nil { top = nil } } }
+    private var card: Bool {
+        switch top {
+        case .pin, .help, .need, .area, .zone, .here, .sheet(.chat), .sheet(.center), .sheet(.start), .sheet(.guide): true
+        default: false
+        }
+    }
+    /// The spot under the menu of a long press.
+    private var held: CLLocationCoordinate2D? { if case .here(let p) = lying { p.at } else { nil } }
+    /// The sign on the map that what is open belongs to.
+    private var marked: String? {
+        if let pin { return "pins \(pin.id)" }
+        return switch lying {
+        case .need(let id): "needs \(id)"
+        case .help(let o): "offers \(o.id)"
+        case .area(let id): "jobs \(id)"
+        case .zone(let id): "zones \(id)"
+        default: nil
+        }
+    }
+    private func open(_ x: Over) { lying = x }
     @State private var finishing = false
     @State private var size = CGSize.zero
     /// The panel of a narrow window is a sheet that stays: only the name, low over the map, half way, or the whole page.
@@ -34,17 +81,9 @@ struct Search: View {
     @State private var sketch = Sketch()
     private var draft: Outline? { get { sketch.outline } nonmutating set { sketch.outline = newValue } }
     @State private var sight = MapView.Aim()
-    @State private var help: Help?
-    @State private var need: Shown?
-    @State private var area: Shown?
-    @State private var zone: Shown?
-    private struct Shown: Identifiable { let id: String }
-    @State private var talk: Shown?
     @State private var aiming: Aiming? // the crosshair is on the map, to show where this person should go, or without one where help is needed
     private struct Aiming { let who: Help? }
     @State private var aim = MapView.Aim()
-    @State private var order: Sending?
-    @State private var here: Place? // a long press on the map
     private struct Place: Identifiable { let id = UUID(), at: CLLocationCoordinate2D }
     /// Where the report that is open belongs, if a place was chosen first.
     @State private var place: CLLocationCoordinate2D?
@@ -61,10 +100,10 @@ struct Search: View {
     enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, manage, what, edit, privacy, contact, close, layers, ground, center, guide, thanks, find, rules; var id: Self { self } }
 
     var body: some View {
-        pages(page, !narrow)
+        pages(page, settled == false && !narrow)
             .sheet(isPresented: Binding { narrow } set: { _ in }) { if let live = model.live { bottom(live).environment(model) } }
             .onChange(of: narrow, initial: true) { model.panel = narrow }
-            .task(id: model.live == nil ? nil : model.wish) { await grant() }
+            .task(id: model.live == nil || model.asking != nil ? nil : model.wish) { await grant() }
             // Whoever sets off sees where they are, wherever that is. After that the map is theirs.
             .onChange(of: model.live != nil && model.position != nil && model.walk?.caseId == model.caseId ? model.walk?.once : nil, initial: true) { _, off in if let off, off != shown { shown = off; follow += 1 } }
             .task(id: model.live?.info.thanks == true ? model.caseId : nil) { // once by itself, later from the panel
@@ -75,18 +114,26 @@ struct Search: View {
                 sheet = .thanks
             }
             .task(id: "\(model.live?.role ?? "") \(quiet)") { await welcome() }
-            .onDisappear { model.panel = false }
+            .onDisappear { (model.panel, model.covered) = (false, false) }
             .onChange(of: sheet) { _, now in if now == nil { (early, place) = (false, nil) } }
+            .task(id: "\(narrow) \(top?.id ?? "")") {
+                calm = false
+                try? await Task.sleep(for: .seconds(0.7))
+                if !Task.isCancelled { (settled, calm) = (narrow, true) }
+            }
+            .onChange(of: !calm || top != nil, initial: true) { _, now in model.covered = now }
+            // A question can't open while something else lies over the map. A card makes room for it, a form with something typed in stays.
+            .onChange(of: model.asking?.id) { _, now in if now != nil, card { top = nil } }
     }
     /// Opens what a notification or the centre was about, once nothing else is in the way.
     private func grant() async {
-        guard let wish = model.wish, let live = model.live else { return }
-        (sheet, help, need, order, talk, here) = (nil, nil, nil, nil, nil, nil)
+        guard let wish = model.wish, let live = model.live, model.asking == nil else { return }
+        top = nil
         try? await Task.sleep(for: .seconds(0.6)) // the panel, or what was open, is still moving
         guard !Task.isCancelled else { return }
         model.wish = nil
         switch wish {
-        case .talk(let with): talk = Shown(id: with)
+        case .talk(let with): open(.talk(with))
         case .about(let x): point(x, live)
         }
     }
@@ -102,19 +149,19 @@ struct Search: View {
         case "need", "order":
             guard let n = live.needs.first(where: { $0.id == x.id || x.id != nil && $0.mine?.id == x.id }) else { return list(live.staff ? .people : .details) }
             if let p = n.polygon, p.count > 2 { show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) } else { at(n.lat, n.lng) }
-            if live.staff { need = Shown(id: n.id) }
+            if live.staff { open(.need(n.id)) }
             else if n.mine == nil { list(.jobs) } // not asked in person, but there they may say that they go
             else { stop = .low } // the panel asks, or tells the way
         case "offer":
             guard let o = live.offers.first(where: { $0.id == x.id }) else { return list(.people) }
-            at(o.lat, o.lng); help = o
+            at(o.lat, o.lng); open(.help(o))
         case "area":
             guard let a = live.areas.first(where: { $0.id == x.id }) else { return list(.jobs) }
             if let p = a.polygon, p.count > 2 { show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }
-            area = Shown(id: a.id)
+            open(.area(a.id))
         case "zone":
             guard let z = live.zones.first(where: { $0.id == x.id }) else { return list(.jobs) }
-            show(z.polygon.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }); zone = Shown(id: z.id)
+            show(z.polygon.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }); open(.zone(z.id))
         case "walk":
             guard let s = live.searchers.first(where: { $0.id == x.id }) else { return list(.people) }
             at(s.lat, s.lng)
@@ -127,7 +174,7 @@ struct Search: View {
     }
     private var staff: Bool { model.live?.staff == true }
     /// Nothing is open or being asked.
-    private var quiet: Bool { model.live?.info.status == "active" && model.walk == nil && model.wish == nil && model.asking == nil && model.offer == nil && sheet == nil && talk == nil && pin == nil }
+    private var quiet: Bool { model.live?.info.status == "active" && model.walk == nil && model.wish == nil && model.asking == nil && model.offer == nil && lying == nil && pin == nil }
     /// The guide opens by itself once, and once more for who becomes part of the team.
     private func welcome() async {
         let key = staff ? "guideTeam" : "guide"
@@ -187,64 +234,66 @@ struct Search: View {
 
     /// The other pages and questions. They have to come from the topmost view, which is the panel's sheet in a narrow window.
     private func pages(_ view: some View, _ on: Bool) -> some View {
-        view.sheet(item: Binding { on ? sheet : nil } set: { sheet = $0 }) { s in
-            Group {
-                switch s {
-                case .start: Start().halfSheet()
-                case .report: Report(type: nil, place: place)
-                case .sos: Report(type: "sos")
-                case .found: Report(type: "found")
-                case .chat: Page(title: t("Chat")) { ChatView(goTo: { sheet = nil; show([$0]) }) }.halfSheet()
-                case .offer: Offer()
-                case .invite: Invite().halfSheet()
-                case .what: if let draft { What(o: draft, task: { search in
-                    let p = draft.polygon, k = Double(p.count)
-                    sheet = nil; self.draft = nil
-                    let next = Sending(who: nil, at: .init(latitude: p.map { $0[0] }.reduce(0, +) / k, longitude: p.map { $0[1] }.reduce(0, +) / k), area: nil, polygon: p, km2: draft.km2, search: search)
-                    Task { try? await Task.sleep(for: .seconds(0.6)); order = next } // one sheet has to close before the next opens
-                }, done: { sheet = nil; self.draft = nil }) }
-                case .manage: Manage(open: { sheet = $0 })
-                case .edit: CaseForm(old: model.live?.info)
-                case .center: Center()
-                case .thanks: Together()
-                case .guide: Guide(team: staff, both: staff, start: staff ? { lead($0) } : nil, admin: model.live?.role == "admin")
-                case .privacy: Privacy()
-                case .rules: RulesForm()
-                case .contact: ContactForm()
-                case .close: CloseForm()
-                case .layers: LayerForm { sheet = nil; mark(false, filter: true) }
-                case .find: Find { x in
-                    model.only = Set(x.map(\.key)); pin = nil
-                    show(x.compactMap { p in p.lat.flatMap { lat in p.lng.map { .init(latitude: lat, longitude: $0) } } })
-                }
-                case .ground: GroundForm(polygon: outline) { draft = nil }
-                }
-            }.environment(model).above { if s != .sos, s != .found { over { sheet = nil } } }
+        view.sheet(item: Binding { on ? top : nil } set: { top = $0 }) { x in
+            switch x {
+            case .sheet(let s): form(s).environment(model).above { if s != .sos, s != .found { over { sheet = nil } } }
+            case .pin(let p): ReportCard(id: p.id) { show([$0]) }.environment(model).halfSheet()
+            case .help(let o): HelpCard(id: o.id, goTo: { show([$0]) }, send: { o in show([.init(latitude: o.lat, longitude: o.lng)]); aiming = Aiming(who: o) }, show: { open(.need($0)) }).environment(model).halfSheet()
+            case .area(let id): AreaCard(id: id, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, start: { sheet = .start }).environment(model).halfSheet()
+            case .zone(let id): ZoneCard(id: id).environment(model).halfSheet()
+            case .need(let id): NeedCard(id: id) { show([$0]) }.environment(model).halfSheet()
+            case .talk(let with): TalkPage(with: with, name: "").environment(model).above { over { top = nil } }
+            case .order(let o): NeedForm(to: o) { mark(false, at: $0.at, need: $0) }.environment(model).above { over { top = nil } }.presentationDetents([.medium, .large])
+            case .here(let p): HereMenu(at: p.at, send: { o in if let live = model.live { send(o, p.at, live) } }, mark: { mark($0, at: p.at) }, report: { place = p.at; sheet = .report }).environment(model).halfSheet()
+            }
         }
-        .sheet(item: Binding { on && !wide ? pin : nil } set: { pin = $0 }) { p in ReportCard(id: p.id) { show([$0]) }.environment(model).halfSheet() }
-        .sheet(item: Binding { on ? help : nil } set: { help = $0 }) { o in HelpCard(id: o.id, goTo: { show([$0]) }, send: { o in show([.init(latitude: o.lat, longitude: o.lng)]); aiming = Aiming(who: o) }, show: { need = Shown(id: $0) }).environment(model).halfSheet() }
-        .sheet(item: Binding { on ? area : nil } set: { area = $0 }) { a in AreaCard(id: a.id, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, start: { sheet = .start }).environment(model).halfSheet() }
-        .sheet(item: Binding { on ? zone : nil } set: { zone = $0 }) { ZoneCard(id: $0.id).environment(model).halfSheet() }
-        .sheet(item: Binding { on ? need : nil } set: { need = $0 }) { n in NeedCard(id: n.id) { show([$0]) }.environment(model).halfSheet() }
-        .sheet(item: Binding { on ? talk : nil } set: { talk = $0 }) { TalkPage(with: $0.id, name: "").environment(model).above { over { talk = nil } } }
-        .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { o in NeedForm(to: o) { mark(false, at: $0.at, need: $0) }.environment(model).above { over { order = nil } }.presentationDetents([.medium, .large]) }
-        .sheet(item: Binding { on ? here : nil } set: { here = $0 }) { p in
-            HereMenu(at: p.at, send: { o in if let live = model.live { send(o, p.at, live) } }, mark: { mark($0, at: p.at) }, report: { place = p.at; sheet = .report }).environment(model).halfSheet()
-        }
-        .alert(t("Do you offer other help too?"), isPresented: Binding { on && model.volunteer && sheet == nil } set: { if !$0 { model.volunteer = false } }) {
+        .alert(t("Do you offer other help too?"), isPresented: Binding { on && calm && model.volunteer && top == nil } set: { if !$0 { model.volunteer = false } }) {
             Button(t("Yes, I offer help")) { sheet = .offer }
             Button(t("Now I only search"), role: .cancel) {}
         } message: { Text(t("Your search is being recorded already. If you have a dog, a drone or a car, or would go where you are needed, tell the team.")) }
-        .alert(t("Announcement"), isPresented: Binding { on && noticing } set: { noticing = $0 }) {
+        .alert(t("Announcement"), isPresented: Binding { on && calm && top == nil && noticing } set: { noticing = $0 }) {
             TextField(t("Announcement"), text: $text, axis: .vertical)
             Button(t("Save")) { let x = text; Task { await model.act("PATCH", "", ["notice": x]) } }
             Button(t("Cancel"), role: .cancel) {}
         } message: { Text((model.live?.settings?.place ?? 0) > 0 ? t("Only those who may see the exact place see it, and get it as a notification too.") : t("Everyone sees it highlighted at the top of the details.")) }
     }
 
+    @ViewBuilder private func form(_ s: Sheet) -> some View {
+        switch s {
+        case .start: Start().halfSheet()
+        case .report: Report(type: nil, place: place)
+        case .sos: Report(type: "sos")
+        case .found: Report(type: "found")
+        case .chat: Page(title: t("Chat")) { ChatView(goTo: { sheet = nil; show([$0]) }) }.halfSheet()
+        case .offer: Offer()
+        case .invite: Invite().halfSheet()
+        case .what: if let draft { What(o: draft, task: { search in
+            let p = draft.polygon, k = Double(p.count)
+            sheet = nil; self.draft = nil
+            let next = Sending(who: nil, at: .init(latitude: p.map { $0[0] }.reduce(0, +) / k, longitude: p.map { $0[1] }.reduce(0, +) / k), area: nil, polygon: p, km2: draft.km2, search: search)
+            Task { try? await Task.sleep(for: .seconds(0.6)); open(.order(next)) } // one sheet has to close before the next opens
+        }, done: { sheet = nil; self.draft = nil }) }
+        case .manage: Manage(open: { sheet = $0 })
+        case .edit: CaseForm(old: model.live?.info)
+        case .center: Center()
+        case .thanks: Together()
+        case .guide: Guide(team: staff, both: staff, start: staff ? { lead($0) } : nil, admin: model.live?.role == "admin")
+        case .privacy: Privacy()
+        case .rules: RulesForm()
+        case .contact: ContactForm()
+        case .close: CloseForm()
+        case .layers: LayerForm { sheet = nil; mark(false, filter: true) }
+        case .find: Find { x in
+            model.only = Set(x.map(\.key)); pin = nil
+            show(x.compactMap { p in p.lat.flatMap { lat in p.lng.map { .init(latitude: lat, longitude: $0) } } })
+        }
+        case .ground: GroundForm(polygon: outline) { draft = nil }
+        }
+    }
+
     private func bottom(_ live: Live) -> some View {
-        pages(stack(live), true)
-            .modifier(Asks(on: true))
+        pages(stack(live), settled == true && narrow)
+            .modifier(Asks(on: settled == true && narrow && calm && top == nil))
             .overlay(alignment: .top) { if stop == .full { Toast() } }
             .presentationDetents(detents, selection: detent)
             .onChange(of: [live.job?.mine?.status, model.gpsProblem]) { if stop == .small { stop = .low } } // somebody needs an answer, or something is wrong
@@ -313,7 +362,7 @@ struct Search: View {
         MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, grouped: model.grouped, follow: follow, tracks: model.walk?.caseId == live.info.id && !sketch.on && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || sketch.on || live.staff || model.only != nil, layers: model.layers,
                 covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: legend ? 64 : 0, right: beside) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .small && !busy ? small : stop == .low || busy || !half ? low : size.height / 2, right: 0),
                 focus: focus, sketch: sketch, onGrab: { draft?.move($0, lat: $1.latitude, lng: $1.longitude) }, sight: sight, onTap: sketch.kind != .free ? nil : { draft?.add(lat: $0.latitude, lng: $0.longitude) }, onPin: { id in pin = live.pins.first { $0.id == id } },
-                aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: busy ? nil : { area = Shown(id: $0) }, onZone: busy ? nil : { zone = Shown(id: $0) }, onHold: busy || live.info.status != "active" ? nil : { here = Place(at: $0) }, held: here?.at, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
+                aim: aiming == nil ? nil : aim, onHelp: { id in if let o = live.offers.first(where: { $0.id == id }) { open(.help(o)) } }, onNeed: !live.staff ? nil : { open(.need($0)) }, onArea: busy ? nil : { open(.area($0)) }, onZone: busy ? nil : { open(.zone($0)) }, onHold: busy || live.info.status != "active" ? nil : { open(.here(Place(at: $0))) }, held: held, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
             .ignoresSafeArea()
             .ignoresSafeArea(.keyboard)
             .accessibilityLabel(t("Map"))
@@ -326,7 +375,7 @@ struct Search: View {
             }
             .overlay(alignment: .bottom) { if legend { Legend().padding(.trailing, 10 + beside).padding(.leading, side + 20).padding(.bottom, 10) } }
             .overlay(alignment: .leading) { if wide, paneled { sidePanel(live).transition(.move(edge: .leading).combined(with: .opacity)) } }
-            .onChange(of: [pin.map { "pins \($0.id)" }, need.map { "needs \($0.id)" }, help.map { "offers \($0.id)" }, area.map { "jobs \($0.id)" }, zone.map { "zones \($0.id)" }]) { old, new in
+            .onChange(of: [marked]) { old, new in
                 if let key = zip(old, new).first(where: { $1 != nil && $0 != $1 })?.1 { model.opened = key }
             }
             .onChange(of: [pin?.id, live.job?.mine?.id, model.walk.map { _ in "walk" }]) { old, new in if zip(old, new).contains(where: { $1 != nil && $0 != $1 }) { paneled = true } }
@@ -402,7 +451,7 @@ struct Search: View {
                     if filtering { (model.only, model.area, draft) = (nil, o.polygon, nil); return }
                     if let n = needing {
                         let p = o.polygon, k = Double(p.count)
-                        order = Sending(who: n.who, at: .init(latitude: p.map { $0[0] }.reduce(0, +) / k, longitude: p.map { $0[1] }.reduce(0, +) / k), area: nil, polygon: p, km2: o.km2, kind: n.kind, text: n.text, count: n.count)
+                        open(.order(Sending(who: n.who, at: .init(latitude: p.map { $0[0] }.reduce(0, +) / k, longitude: p.map { $0[1] }.reduce(0, +) / k), area: nil, polygon: p, km2: o.km2, kind: n.kind, text: n.text, count: n.count)))
                         (draft, needing) = (nil, nil)
                     } else if clearing { sure = true } else if walkedBefore { sheet = .ground } else { sheet = .what } }.buttonStyle(.borderedProminent).disabled(!o.fits(most))
             }.buttonStyle(.bordered).buttonBorderShape(.capsule)
@@ -426,7 +475,7 @@ struct Search: View {
     }
     /// Dropped on an open area, it is about that area.
     private func send(_ o: Help?, _ at: CLLocationCoordinate2D, _ live: Live) {
-        order = Sending(who: o, at: at, area: live.areas.first { a in a.status == "open" && a.polygon.map { p in p.allSatisfy { $0.count == 2 } && Geo.inside(at.latitude, at.longitude, p) } == true })
+        open(.order(Sending(who: o, at: at, area: live.areas.first { a in a.status == "open" && a.polygon.map { p in p.allSatisfy { $0.count == 2 } && Geo.inside(at.latitude, at.longitude, p) } == true })))
     }
 
     private var tabs: [Section_] { model.live?.staff == true ? Section_.allCases : [.details, .jobs] }
@@ -450,8 +499,8 @@ struct Search: View {
         case .jobs: JobRows(live: live, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { mark($0) }, clear: { mark(false, clear: true) }, report: { p in
             if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
             pin = p
-        }, need: { need = Shown(id: $0) }, zone: { zone = Shown(id: $0) })
-        case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite }, help: { help = $0 })
+        }, need: { open(.need($0)) }, zone: { open(.zone($0)) })
+        case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite }, help: { open(.help($0)) })
         }
     }
     private func loadPhoto(_ name: String?) async {

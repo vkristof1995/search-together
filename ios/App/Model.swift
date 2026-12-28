@@ -43,6 +43,8 @@ import SwiftUI
     var toast: String?
     var asking: Ask?
     var panel = false // a search shows its panel as a sheet, so everything else has to open from that
+    /// Something lies over the search, or is just moving: a question has to wait.
+    var covered = false
     /// An invitation that waits until the person has a name or an account.
     private var invitation: String?
 

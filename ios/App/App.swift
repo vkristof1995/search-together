@@ -12,7 +12,7 @@ import SwiftUI
                 .environment(\.locale, Texts.locale)
                 .onOpenURL { model.opened($0) }
                 .onAppear { Telemetry.start(); Push.opened = { [model] in model.opened($0) } }
-                .modifier(Asks(on: !model.panel))
+                .modifier(Asks(on: !model.panel && !model.covered))
                 .overlay(alignment: .top) { Toast() }
                 .environment(model)
         }
