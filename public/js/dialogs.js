@@ -7,6 +7,7 @@ import { inbox as box, inboxView } from './inbox.js';
 import { areaCard, bubbles, contactCard, caseTitle, goLabel, manage as tools, needCard, takeCard, offerCard, pinCard } from './views.js';
 import { satellite } from './map.js';
 import { drawCard } from './card.js';
+import { LAYERS, chosen, given, nameOf } from './layers.js';
 
 const el = $('#dialog');
 let current = null;
@@ -337,12 +338,31 @@ export const area = (a) => dialog(a.name || areaState(a), areaCard(a));
 export const pin = (p) => dialog(PINS[p.type].long, pinCard(p));
 export const photo = (f) => dialog(t('Photo'), html`<img class="full" src="photos/${f}" alt="${t('Large photo')}">`);
 
-const layer = (id, label, hint = null) => check(id, label, hint, S.layers[id]);
+const LAYER = {
+  heat: [html`<i class="sw heat"></i>${t('Searched ground')}`, t('Searched only means that somebody walked there. The missing person can still be there.')],
+  people: [html`<i class="sw live"></i>${t('Searchers')}`], pins: [t('Reports')], areas: [t('Areas')], zones: [t('Zones')], rings: [t('Distance circles')], offers: [t('Offers of help')],
+};
 export const layers = (change) => {
+  const row = (id) => {
+    const [label, hint] = LAYER[id], v = given(id), box = check(id, label, v === 'must' ? t('The team always shows it.') : v === 'team' ? t('Only the team sees it') : hint, S.layers[id]);
+    return id === 'offers' && !isStaff() || (v === 'team' && !isStaff()) ? '' : v === 'must' ? html`<fieldset disabled>${box}</fieldset>` : box;
+  };
   const done = dialog(t('Map'), html`<div class="pick two maps"><label><input type="radio" name="base" value="" ${satellite ? '' : html`checked`}><span class="m1"><b>${t('Map')}</b></span></label><label><input type="radio" name="base" value="1" ${satellite ? html`checked` : ''}><span class="m2"><b>${t('Satellite')}</b></span></label></div>
-    <div class="group switches">${layer('heat', html`<i class="sw heat"></i>${t('Searched ground')}`, t('Searched only means that somebody walked there. The missing person can still be there.'))}${layer('recent', t('Only the last 24 hours'))}${layer('people', html`<i class="sw live"></i>${t('Searchers')}`)}${layer('pins', t('Reports'))}${layer('areas', t('Areas'))}${layer('rings', t('Distance circles'))}${S.data && isStaff() ? layer('offers', t('Offers of help')) : ''}</div>`);
+    <div class="group switches">${Object.keys(LAYER).map((k) => html`${row(k)}${k === 'heat' && S.layers.heat ? check('recent', t('Only the last 24 hours'), null, S.layers.recent) : ''}`)}</div>
+    ${S.data ? html`<div class="duo">${chosen() ? html`<button type="button" class="btn" data-act="layers-back">${t('Back to what the team set')}</button>` : ''}${isStaff() ? html`<button type="button" class="btn" data-act="layers-team">${t('What others see')}</button>` : ''}</div>` : ''}`);
   $('form', el).onchange = (e) => change(e.target.name, e.target.type === 'checkbox' ? e.target.checked : e.target.value);
   return done;
+};
+// For everybody in this search. Who may see something at all is a question for admins.
+export const teamLayers = () => {
+  const now = Object.fromEntries(Object.keys(LAYER).map((k) => [k, given(k) ?? (LAYERS[k] ? 'on' : 'off')])), WHO = ['heat', 'people', 'pins'];
+  const ways = { on: t('Shown at first'), off: t('Hidden at first'), must: t('Always shown'), team: t('Only the team') };
+  return dialog(t('What others see'), html`<p class="hint">${t('Everybody can change what is shown or hidden at first, on their own phone.')}</p>
+    <div class="group">${Object.keys(LAYER).filter((k) => k !== 'offers').map((k) => { const fixed = WHO.includes(k) && !isAdmin(); return html`<label class="sel"><span>${LAYER[k][0]}</span><select name="${k}" ${fixed && now[k] === 'team' ? html`disabled` : ''}>${Object.entries(ways).filter(([v]) => v !== 'team' || !fixed || now[k] === 'team').map(([v, label]) => html`<option value="${v}" ${now[k] === v ? html`selected` : ''}>${label}</option>`)}</select></label>`; })}</div>
+    ${submitBtn(t('Save'))}`, (d) => {
+    const body = Object.fromEntries(Object.keys(now).filter((k) => d[k] !== undefined && d[k] !== now[k]).map((k) => [nameOf(k), d[k]]));
+    return Object.keys(body).length ? api('POST', `/api/cases/${S.caseId}/layers`, body) : true;
+  });
 };
 const PHONE = /^[+\d][\d\s/()-]{5,}$/; // as on the server
 export function offerForm(old) {

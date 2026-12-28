@@ -12,6 +12,17 @@ export const FLAGS = ['review', 'hide_closed'];
 const REVEALS_PLACE = ['people', 'ground', 'reports', 'chat'];
 
 export const settingsOf = (c, preset) => ({ ...PRESETS[preset], ...JSON.parse(c.settings) });
+// What the map shows: 'on' or 'off' at first, which everybody may change for themselves; 'must' cannot be hidden; 'team' never
+// leaves the server for anybody else. What is missing is left to the apps. For three of them 'team' is not stored here but is
+// the setting of the same thing, so that there are no two switches for one question.
+export const LAYERS = ['heat', 'people', 'pins', 'jobs', 'offers', 'rings', 'zones'];
+export const SHOWN = ['on', 'off', 'must', 'team'];
+export const LAYER_SETTING = { heat: 'ground', people: 'people', pins: 'reports' };
+export function layersOf(c, preset) {
+  const { was, ...own } = JSON.parse(c.layers), s = settingsOf(c, preset);
+  for (const [k, setting] of Object.entries(LAYER_SETTING)) if (s[setting] === 3) own[k] = 'team';
+  return own;
+}
 export const levelOf = (user, role) => {
   if (role === 'admin' || role === 'moderator') return 3;
   if (!user || role === 'blocked') return 0;
@@ -23,13 +34,16 @@ export function access(c, level, preset, family = false) {
   const can = { review: s.review, details: !over || level === 3, names: level > 0 };
   for (const k of LEVELS) can[k] = level >= (over ? 3 : Math.max(s[k], REVEALS_PLACE.includes(k) ? s.place : 0, k === 'chat' ? 1 : 0));
   if (family) can.details = can.place = can.health = true;
+  const own = JSON.parse(c.layers), open = (k) => level === 3 || own[k] !== 'team';
+  can.jobs = can.ground && open('jobs');
+  can.zones = can.place && open('zones');
   return can;
 }
 // The case as a person with this access may see it. Without access to the place, only a ~5 km area is given,
 // and no announcement: "we meet at the mill" would tell it.
 // The outcome never leaves the server here: the team gets it with the settings.
 // Facts are free text of any kind, a licence plate too: never for strangers, and like an announcement they can give the place away.
-export function caseView({ settings, outcome, facts, ...c }, can, staff) {
+export function caseView({ settings, outcome, facts, layers, ...c }, can, staff) {
   const v = { ...c, listed: !!c.listed, demo: !!c.demo, facts: can.names && can.place && can.details ? JSON.parse(facts).filter((x) => staff || !x.staff) : [] };
   const about = (x) => Math.round(x * 20) / 20;
   if (!can.health) v.health = '';

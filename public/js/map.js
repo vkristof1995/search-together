@@ -345,7 +345,7 @@ export function drawArea(kind, onChange) {
 let zonePick = () => {};
 export function drawZones(onPick) {
   zonePick = onPick;
-  setShape('zones', (S.data?.zones ?? []).flatMap((z) => {
+  setShape('zones', (S.layers.zones || S.view === 'areas' ? S.data?.zones ?? [] : []).flatMap((z) => {
     // The name stands above it, where no marker covers it.
     const top = Math.max(...z.polygon.map((p) => p[0])), mid = z.polygon.filter((p) => top - p[0] < 1e-7).reduce((n, p, i, all) => n + p[1] / all.length, 0);
     return [polygon(z.polygon, { id: z.id, kind: z.kind }), { type: 'Feature', properties: { kind: z.kind, label: `${ZONES[z.kind].label}: ${z.name}` }, geometry: { type: 'Point', coordinates: [mid, top] } }];

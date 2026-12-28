@@ -10,7 +10,7 @@ import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
 import { mark, regrid } from './ground.mjs';
 import { helpers, keepHelpers, mayThank, thanks } from './thanks.mjs';
-import { LEVELS, FLAGS, PRESETS, access, caseView, levelOf, settingsOf } from './privacy.mjs';
+import { LEVELS, FLAGS, LAYERS, LAYER_SETTING, PRESETS, SHOWN, access, caseView, layersOf, levelOf, settingsOf } from './privacy.mjs';
 import { createLoad } from './load.mjs';
 import { createDispatch } from './dispatch.mjs';
 import { createNotifier } from './notify.mjs';
@@ -150,22 +150,22 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     return late && state !== 'open' ? null : { ...rest, checking: !!o.checking, status: late ? 'sent' : o.status };
   };
 
-  const seesNeeds = (can) => can.names && can.place && can.ground;
+  const seesNeeds = (can) => can.names && can.place && can.jobs;
   const views = {
-    case: (cid, user, staff, can) => { const c = getCase(cid, user); return { ...caseView(c, can, staff), ...(mayThank(db, c, user, staff) ? { thanks: true } : {}) }; },
+    case: (cid, user, staff, can) => { const c = getCase(cid, user); return { ...caseView(c, can, staff), layers: layersOf(c, privacy), ...(mayThank(db, c, user, staff) ? { thanks: true } : {}) }; },
     settings: (cid, user, staff) => { if (!staff) return null; const c = getCase(cid, user); return { ...settingsOf(c, privacy), ...(c.outcome ? { outcome: c.outcome } : {}) }; },
     pins: (cid, user, staff, can) => db.all(`${PIN} WHERE p.case_id=? ORDER BY p.t DESC`, cid).map((p) => pinView(p, user, staff, can)).filter(Boolean),
     // Links and notes can give the place away. A phone number stays: strangers need somebody to call.
     resources: (cid, user, staff, can) => (!can.details ? [] : db.all('SELECT id,kind,title,value,staff,t FROM resources WHERE case_id=? AND (staff=0 OR ?) ORDER BY t', cid, staff ? 1 : 0).filter((r) => can.place || r.kind === 'phone')
       .map((r) => ({ ...r, staff: !!r.staff }))),
-    areas: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT a.id,a.name,a.polygon,a.status,a.user_id,u.name AS who FROM areas a LEFT JOIN people u ON u.id=a.user_id WHERE a.case_id=? ORDER BY a.t', cid)
+    areas: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT a.id,a.name,a.polygon,a.status,a.user_id,u.name AS who FROM areas a LEFT JOIN people u ON u.id=a.user_id WHERE a.case_id=? AND (? OR a.user_id=?) ORDER BY a.t', cid, can.jobs ? 1 : 0, user?.id ?? '')
       .map((a) => ({ ...a, polygon: JSON.parse(a.polygon) })).map(claimView(user, can))),
     // Every zone tells where the search is. Where somebody might be found is only for those who may see what was searched.
-    zones: (cid, user, staff, can) => (!user || !can.place ? [] : db.all('SELECT id,kind,name,note,polygon,t FROM zones WHERE case_id=? ORDER BY t', cid)
+    zones: (cid, user, staff, can) => (!user || !can.zones ? [] : db.all('SELECT id,kind,name,note,polygon,t FROM zones WHERE case_id=? ORDER BY t', cid)
       .filter((z) => can.ground || z.kind !== 'likely').map((z) => ({ ...z, polygon: JSON.parse(z.polygon) }))),
     grounds: (cid, user, staff, can) => (!can.ground ? [] : db.all("SELECT id,user_id,polygon,people,note,status,t FROM grounds WHERE case_id=? AND (status='verified' OR ? OR user_id=?) ORDER BY t DESC", cid, staff ? 1 : 0, user?.id ?? ''))
       .map(({ user_id, ...g }) => ({ ...g, polygon: JSON.parse(g.polygon), mine: user_id === user?.id })),
-    tasks: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT k.id,k.text,k.status,k.user_id,u.name AS who FROM tasks k LEFT JOIN people u ON u.id=k.user_id WHERE k.case_id=? ORDER BY k.t', cid)
+    tasks: (cid, user, staff, can) => (!can.ground ? [] : db.all('SELECT k.id,k.text,k.status,k.user_id,u.name AS who FROM tasks k LEFT JOIN people u ON u.id=k.user_id WHERE k.case_id=? AND (? OR k.user_id=?) ORDER BY k.t', cid, can.jobs ? 1 : 0, user?.id ?? '')
       .map(claimView(user, can))),
     // Offers contain contact details: the team sees all of them, everyone else only their own.
     offers: (cid, user, staff) => (user ? db.all(`SELECT o.*, u.name, u.avatar FROM offers o JOIN people u ON u.id=o.user_id WHERE o.case_id=:c ${staff ? '' : 'AND o.user_id=:u'} ORDER BY o.t DESC`, staff ? { c: cid } : { c: cid, u: user.id })
@@ -827,6 +827,22 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     log(c.id, user, 'changed who can see what');
     reloadAll(c.id);
   });
+  // What the map shows. Only what was changed; null: as the apps do it by themselves.
+  on('POST', '/api/cases/:cid/layers', { staff: true }, ({ c, user, role, body }) => {
+    const own = JSON.parse(c.layers), s = settingsOf(c, privacy), before = layersOf(c, privacy);
+    for (const k of LAYERS.filter((x) => body[x] !== undefined)) {
+      const v = body[k] === null ? null : oneOf(body[k], SHOWN, k), setting = LAYER_SETTING[k];
+      if (setting && (v === 'team') !== (before[k] === 'team')) {
+        need(role === 'admin', 'Admin rights needed', 403);
+        if (v === 'team') { own.was = { ...own.was, [k]: s[setting] }; s[setting] = 3; } else s[setting] = own.was?.[k] ?? 2; // back to who saw it before
+      }
+      if (v === null || (setting && v === 'team')) delete own[k]; else own[k] = v;
+    }
+    db.run('UPDATE cases SET layers=?, settings=? WHERE id=?', JSON.stringify(own), JSON.stringify(s), c.id);
+    log(c.id, user, 'changed what the map shows');
+    const after = layersOf(getCase(c.id, user), privacy), hidden = (l) => LAYERS.filter((k) => l[k] === 'team').join();
+    if (hidden(before) !== hidden(after)) { dropCard(c); reloadAll(c.id); } else changed(c.id, 'case');
+  });
   // Asking the team for access to a protected search
   on('POST', '/api/cases/:cid/join', { user: true, open: true }, ({ c, user, role }) => {
     if (role) return;
@@ -1285,7 +1301,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // zones: marked by the team for anything but searching. Nobody takes them, and they do not count as searched.
   const MAX_ZONE = 100; // km²; where a phone was last heard of can be wide
   const middle = (polygon) => { const at = JSON.parse(polygon), mid = (i) => at.reduce((n, q) => n + q[i], 0) / at.length; return { lat: mid(0), lng: mid(1) }; };
-  const warn = (c, user, z) => notify.tell(c, { topic: 'safety', text: 'Danger near you. Look at the map.', near: middle(z.polygon), but: user.id, tag: `zone-${z.id}` });
+  // While only the team sees the zones, nobody is told about one either.
+  const warn = (c, user, z) => layersOf(c, privacy).zones !== 'team' && notify.tell(c, { topic: 'safety', text: 'Danger near you. Look at the map.', near: middle(z.polygon), but: user.id, tag: `zone-${z.id}` });
   const unwarn = (z) => db.run('DELETE FROM notices WHERE case_id=? AND tag=?', z.case_id, `zone-${z.id}`);
   on('POST', '/api/cases/:cid/zones', { staff: true, open: true }, ({ c, user, body }) => {
     const z = { id: id(), case_id: c.id, kind: oneOf(body.kind, ZONES, 'type'), name: text(body.name, 60, 'name', true), note: text(body.note, 200, 'description'), polygon: outline(body.polygon, MAX_ZONE), t: now() };
@@ -1327,7 +1344,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     on('PATCH', `/api/cases/:cid/${kind}/:xid`, { user: true, open: true }, ({ c, p, user, staff, can, body }) => {
       need(can.ground, 'The team has to approve you first', 403);
       const row = db.get(`SELECT * FROM ${kind} WHERE id=? AND case_id=?`, p.xid, c.id);
-      need(row, 'It is already gone', 404);
+      need(row && (can.jobs || row.user_id === user.id), 'It is already gone', 404);
       const status = oneOf(body.status, ['open', 'taken', 'done'], 'status');
       if (status === 'taken') need(row.status === 'open' || (row.status === 'taken' && row.user_id === user.id), 'Someone else took it in the meantime', 409);
       else need(staff || row.user_id === user.id, 'Someone else has taken this', 403);

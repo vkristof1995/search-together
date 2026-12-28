@@ -138,6 +138,7 @@ const ADDED = [
   // The team confirmed it at some time, so it stays public when it is settled.
   ['pins', 'checked', 'INTEGER NOT NULL DEFAULT 1'],
   // Found alive or not. Only the team ever learns it, and of a report also whoever sent it.
+  ['cases', 'layers', "TEXT NOT NULL DEFAULT '{}'"], // what the map shows, see layersOf() in privacy.mjs
   ['cases', 'outcome', 'TEXT'], ['pins', 'state', 'TEXT'],
   ['sessions', 'anchor', 'TEXT'], // the point distance is counted from, see walked() in public/geo.js
   ['sessions', 'track', 'INTEGER NOT NULL DEFAULT 0'], // from another device, added by the team

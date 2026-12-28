@@ -194,6 +194,41 @@ test('zones warn, close or point somewhere; only the team marks them, and nobody
   assert.equal((await zones(w.anna)).length, 1);
 });
 
+test('the team decides what the map shows; what is only for the team never leaves the server, except to whom it concerns', async (t) => {
+  const w = await world(t), mod = await w.person('Mod'), vol = await w.person('Vera'), other = await w.person('Olga'), box = [[47.7, 18.95], [47.7, 18.96], [47.71, 18.96]];
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: mod.me.id, role: 'moderator' });
+  await w.anna.ok('POST', `${w.url}/settings`, { ...SETTINGS, ground: 1 });
+  const get = (c) => c.ok('GET', w.url), set = (c, body) => c.call('POST', `${w.url}/layers`, body);
+  assert.deepEqual((await get(vol)).case.layers, {});
+  assert.equal((await set(vol, { heat: 'off' })).status, 403);
+  assert.equal((await set(mod, { heat: 'maybe' })).status, 400);
+  assert.equal((await set(mod, { heat: 'off', zones: 'must' })).status, 200);
+  assert.deepEqual((await get(vol)).case.layers, { heat: 'off', zones: 'must' });
+  // The same question as in "who sees what", so there is one answer, and only admins give it.
+  assert.equal((await set(mod, { heat: 'team' })).status, 403);
+  await w.anna.ok('POST', `${w.url}/layers`, { heat: 'team' });
+  assert.equal((await get(w.anna)).settings.ground, 3);
+  assert.equal((await get(vol)).can.ground, false);
+  assert.equal((await set(mod, { heat: 'on' })).status, 403);
+  await w.anna.ok('POST', `${w.url}/layers`, { heat: 'on' });
+  assert.equal((await get(w.anna)).settings.ground, 1, 'back to who saw it before');
+  await w.anna.ok('POST', `${w.url}/settings`, { people: 3 });
+  assert.equal((await get(vol)).case.layers.people, 'team');
+  // Jobs and zones only for the team: whoever took one keeps it.
+  for (const name of ['Mine', 'Free']) await w.anna.ok('POST', `${w.url}/areas`, { name, polygon: box });
+  await w.anna.ok('POST', `${w.url}/zones`, { kind: 'danger', name: 'Mine shaft', polygon: box });
+  const [mine, free] = (await get(vol)).areas;
+  await vol.ok('PATCH', `${w.url}/areas/${mine.id}`, { status: 'taken' });
+  await mod.ok('POST', `${w.url}/layers`, { jobs: 'team', zones: 'team' });
+  assert.deepEqual((await get(vol)).areas.map((a) => a.name), ['Mine']);
+  assert.deepEqual([(await get(other)).areas, (await get(other)).zones], [[], []]);
+  assert.equal((await other.call('PATCH', `${w.url}/areas/${free.id}`, { status: 'taken' })).status, 404);
+  await vol.ok('PATCH', `${w.url}/areas/${mine.id}`, { status: 'done' });
+  assert.equal((await get(mod)).areas.length, 2);
+  await mod.ok('POST', `${w.url}/layers`, { jobs: null, zones: null });
+  assert.deepEqual([(await get(other)).areas.length, (await get(other)).zones.length], [2, 1]);
+});
+
 test('standing still adds no distance, however the points are uploaded', async (t) => {
   const w = await world(t), s = await w.start(w.anna);
   const before = (await w.anna.walk(s.id, HOME, 120)).meters;

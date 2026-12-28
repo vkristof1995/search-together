@@ -9,6 +9,7 @@ import { duty, followDuty, myJob } from './duty.js';
 import { GRID, crosses, inPolygon } from '../geo.js';
 import { dismiss, flushOutbox, forget, outbox, recount, send, vital } from './outbox.js';
 import { inbox, loadInbox } from './inbox.js';
+import { choose, forgetChoice, setLayers } from './layers.js';
 
 // ---- rendering ----
 const put = (sel, content) => {
@@ -133,7 +134,7 @@ async function loadCase(now) {
     if (S.caseId !== id) return;
     S.stale = [data, cells, searchers].some((x) => old.has(x));
     S.data = Object.assign(data, { searchers, needs: data.needs ?? [], direct: data.direct ?? [], read: data.read ?? {} }); // a copy saved by an older version has none
-    named(data.case);
+    named(data.case); setLayers();
     S.cells.clear(); M.addCells(cells);
     drawMap(); draw(); drawAlert(); ensureCard();
     if (!S.stale && track.on?.caseId === id && track.on.sid && !data.mine.includes(track.on.sid)) flush(true).catch((e) => console.error(e));
@@ -198,7 +199,7 @@ function connect() {
   });
   on('searchers', (d) => { S.data.searchers = d; M.drawPeople(showPerson); draw(); });
   for (const k of ['stats', 'resources', 'tasks', 'team']) on(k, (d) => { S.data[k] = d; draw(); });
-  on('case', (d) => { if (d.notice_t !== S.data.case.notice_t) S.heard = false; S.data.case = named(d); M.drawCase(); draw(); ensureCard(); });
+  on('case', (d) => { if (d.notice_t !== S.data.case.notice_t) S.heard = false; S.data.case = named(d); setLayers(); drawMap(); draw(); ensureCard(); });
   on('settings', (d) => { S.data.settings = d; });
   on('grounds', (d) => { S.data.grounds = d; M.drawGrounds(); draw(); });
   on('pins', (d) => { S.data.pins = d; M.drawPins(showPin); draw(); drawAlert(); });
@@ -371,10 +372,11 @@ const ACT = {
   tab: (id) => showTab(id),
   layers: () => D.layers((name, on) => {
     if (name === 'base') { M.setSatellite(!!on); return; }
-    S.layers[name] = on;
-    localStorage.setItem('layers', JSON.stringify(S.layers));
+    choose(name, on);
     drawMap();
   }),
+  'layers-back'() { D.closeDialog(); forgetChoice(); drawMap(); },
+  'layers-team': () => D.teamLayers(),
   manage: D.manage,
   crew: (id) => { S.crew = id; draw(); drawMap(); },
   query: (word) => findOffers(S.query === word ? '' : word),

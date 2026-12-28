@@ -18,7 +18,7 @@ export const S = {
   config: {}, solo: false, // solo: opened from the link of one search, so the others stay out of the way
   overview: [], caseId: null, data: null, cells: new Map(), manual: new Set(), weather: null,
   view: 'info', open: false, channel: 'all', full: false, online: true, stale: false, lost: false, heard: false, busy: () => false, query: '', crew: 'ground',
-  layers: { heat: true, recent: false, people: true, pins: false, areas: false, rings: false, offers: false, ...JSON.parse(localStorage.getItem('layers') ?? '{}') },
+  layers: {}, // what the map shows now, see layers.js
 };
 export const $ = (sel, root = document) => root.querySelector(sel);
 

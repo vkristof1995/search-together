@@ -11,7 +11,7 @@ export const TOPICS = {
   notice: { usual: ['volunteer', 'family', 'staff'] },
   mine: { usual: ['volunteer', 'family', 'staff'] },
   safety: { can: 'reports', usual: ['volunteer', 'staff'] },
-  tasks: { can: 'ground', usual: ['volunteer'] },
+  tasks: { can: 'jobs', usual: ['volunteer'] },
   end: { usual: ['volunteer', 'staff'] },
   chat: { can: 'chat', usual: [] },
   reports: { can: 'reports', usual: [], offered: ['family', 'staff'] },

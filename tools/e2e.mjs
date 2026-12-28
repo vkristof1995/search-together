@@ -401,6 +401,25 @@ try {
     await desk.locator('#zones .row', { hasText: 'E2E mine' }).waitFor();
     assert.equal((await state()).zones[0].polygon.length, 48);
     await shot(desk, 'desktop-5-zone');
+    // The team decides what the others see; somebody's own choice comes first, unless it is always shown.
+    await act(desk, 'layers').click();
+    await shot(desk, 'desktop-5-layers');
+    await act(desk, 'layers-team').click();
+    await desk.locator('dialog [name=zones]').selectOption('must');
+    await desk.locator('dialog [name=rings]').selectOption('on');
+    await shot(desk, 'desktop-5-team-layers');
+    await submit(desk);
+    await desk.locator('dialog[open]').waitFor({ state: 'detached' });
+    await phone.waitForTimeout(1500);
+    await act(phone, 'layers').click();
+    assert.equal(await phone.locator('dialog [name=zones]').isDisabled(), true);
+    assert.equal(await phone.locator('dialog [name=rings]').isChecked(), false, 'they had switched it off themselves');
+    await shot(phone, 'phone-8-layers-set');
+    await act(phone, 'layers-back').click();
+    await act(phone, 'layers').click();
+    assert.equal(await phone.locator('dialog [name=rings]').isChecked(), true);
+    await phone.locator('dialog [name=rings]').uncheck();
+    await act(phone, 'close').click();
     await act(desk, 'add-ground').click();
     await draw(desk, [[820, 500], [960, 500], [960, 640], [820, 640]]);
     await desk.locator('dialog [name=note]').fill('E2E seniors');
