@@ -89,6 +89,8 @@ import SwiftUI
     private var stream: Task<Void, Never>?
 
     enum Ask: Identifiable { case join, terms, register, start, signIn, reset(String); var id: String { "\(self)" } }
+    /// Markers close together as one with their number. Everybody as they like it.
+    var grouped = UserDefaults.standard.bool(forKey: "grouped") { didSet { UserDefaults.standard.set(grouped, forKey: "grouped") } }
     /// What this person chose to see, search by search. The rest is up to the team, then to the app.
     private var chosen = UserDefaults.standard.dictionary(forKey: "chosenLayers") as? [String: [String: Bool]] ?? [:] {
         didSet { UserDefaults.standard.set(chosen, forKey: "chosenLayers") }

@@ -116,9 +116,9 @@ import okhttp3.Request
     Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
     Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
 }
-@Composable fun Toggle(label: String, value: Boolean, hint: String? = null, change: (Boolean) -> Unit) = Row(
+@Composable fun Toggle(label: String, value: Boolean, hint: String? = null, icon: ImageVector? = null, change: (Boolean) -> Unit) = Row(
     Modifier.fillMaxWidth().toggleable(value, role = Role.Switch, onValueChange = change).padding(vertical = 4.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
-) { Column(Modifier.weight(1f)) { Text(label, style = MaterialTheme.typography.bodyLarge); if (hint != null) Hint(hint) }; Switch(value, null) }
+) { if (icon != null) Icon(icon, null, tint = MaterialTheme.colorScheme.primary); Column(Modifier.weight(1f)) { Text(label, style = MaterialTheme.typography.bodyLarge); if (hint != null) Hint(hint) }; Switch(value, null) }
 @Composable fun Hint(text: String, modifier: Modifier = Modifier) = Text(text, modifier, MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
 @Composable fun Heading(text: String) = Text(text, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp).semantics { heading() }, MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
 @Composable fun Big(label: String, enabled: Boolean = true, danger: Boolean = false, busy: Boolean = false, onClick: () -> Unit) = Button(onClick, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled && !busy,

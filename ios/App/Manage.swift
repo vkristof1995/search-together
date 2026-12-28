@@ -427,6 +427,12 @@ struct LayerForm: View {
                         }.disabled(team[key] == "must")
                     }
                 } footer: { Text(t("Searched only means that somebody walked there. The missing person can still be there.")) }
+                Section {
+                    Toggle(isOn: Binding { model.grouped } set: { model.grouped = $0 }) {
+                        Text(t("Group markers that are close together"))
+                        Text(t("One circle shows how many there are, instead of small dots."))
+                    }
+                }
             }
         }.halfSheet()
     }

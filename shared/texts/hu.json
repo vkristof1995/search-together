@@ -1136,5 +1136,7 @@
   "Show all {n}": "Mind a {n} mutatása",
   "Name, or what they offer": "Név vagy amit felajánlott",
   "Nobody matches": "Nincs ilyen ember",
-  "Find by name or place": "Keresés név vagy hely szerint"
+  "Find by name or place": "Keresés név vagy hely szerint",
+  "Group markers that are close together": "Közeli jelölők összevonása",
+  "One circle shows how many there are, instead of small dots.": "Apró pöttyök helyett egy kör mutatja, hányan vannak ott."
 }

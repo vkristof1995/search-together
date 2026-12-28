@@ -10,6 +10,8 @@ struct MapView: UIViewRepresentable {
     var path: [[Fix]] = [] // where I went on this walk
     var photo: UIImage?
     var satellite = false
+    /// Many close together become one with their number. Otherwise they are tiny dots from far away.
+    var grouped = false
     var follow = 0 // changes when the map should jump to my position
     var tracks = false // during a walk the map goes along, except for a while after somebody has looked elsewhere
     var showJobs = false
@@ -148,7 +150,7 @@ struct MapView: UIViewRepresentable {
         let cross = UIImageView()
         private var spots: [String: Spot] = [:], shapes: [String: Shape] = [:], ways: [String: Way] = [:]
         private var held: String? // the one being dragged stays in the hand during live updates
-        private var heat: Heat?, drawnCells: [Int] = [], drawnPhoto: UIImage?, dark: Bool?, isDrawing: Bool?
+        private var heat: Heat?, drawnCells: [Int] = [], drawnPhoto: UIImage?, drawnGrouped = false, dark: Bool?, isDrawing: Bool?
 
         /// While an area is being drawn, corners tapped quickly must not count as a double tap that zooms, nor open a pin.
         func drawing(_ on: Bool, _ m: MKMapView) {
@@ -241,9 +243,15 @@ struct MapView: UIViewRepresentable {
             m.setCenter(to, animated: true)
         }
         private func touched(_ m: MKMapView) -> Bool { m.subviews.contains { ($0.gestureRecognizers ?? []).contains { [.began, .changed, .ended].contains($0.state) } } }
-        /// From far away the names of the areas would cover each other.
-        private func far(_ m: MKMapView) -> Bool { m.region.span.latitudeDelta > 0.12 }
-        private func names(_ m: MKMapView) { let far = far(m); for s in spots.values where s.kind == .area { if let v = m.view(for: s), v.isHidden != far { v.isHidden = far } } }
+        /// From far away the names of the areas would cover each other, and big markers too.
+        private func far(_ m: MKMapView) -> Bool { m.region.span.latitudeDelta > 0.06 }
+        private var wasFar: Bool?
+        private func names(_ m: MKMapView) { // called for every frame, so only a change goes through all of them
+            let far = far(m), grouped = view?.grouped == true
+            guard far != wasFar else { return }
+            wasFar = far
+            for s in spots.values { (m.view(for: s) as? SpotView)?.stand(far, grouped) }
+        }
         func mapView(_ m: MKMapView, regionWillChangeAnimated animated: Bool) { if view?.tracks == true, touched(m) { look(for: MapView.pause, m) } }
         func mapViewDidChangeVisibleRegion(_ m: MKMapView) { names(m);
             view?.center?.wrappedValue = m.centerCoordinate
@@ -259,7 +267,7 @@ struct MapView: UIViewRepresentable {
             v.onTap = { [weak self, weak m] s in if self?.isDrawing == true { return }; if let m { self?.look(for: MapView.pause, m) }; if let need = s.look.need { self?.view?.onNeed?(need) } else { self?.view?.onHelp?(String(s.id.dropFirst(6))) } }
             v.show(s, view?.photo)
             v.isEnabled = s.kind == .pin && isDrawing != true
-            v.isHidden = s.kind == .area && far(m)
+            v.stand(far(m), view?.grouped == true)
             return v
         }
         func mapView(_ m: MKMapView, rendererFor o: any MKOverlay) -> MKOverlayRenderer {
@@ -379,7 +387,7 @@ struct MapView: UIViewRepresentable {
             if v.center == nil { spot("seen", .seen, at(l.info.seen_lat, l.info.seen_lng), label: l.info.vague == true ? t("Somewhere around here") : t("Last seen here")) }
             if let me = v.me { spot("me", .me, at(me.lat, me.lng), UIColor(resource: .go), name: t("My position")) }
             // Many of a kind are drawn as one with their number until the map is close enough. A call for help never disappears in a crowd.
-            for (kind, all) in Dictionary(grouping: points.filter { [.offer, .person, .pin, .goal].contains($0.kind) && $0.look.color != UIColor(resource: .red) }, by: \.kind) where all.count > 12 { for s in all { s.look.crowd = "\(kind)" } }
+            for (kind, all) in Dictionary(grouping: points.filter { [.offer, .person, .pin, .goal].contains($0.kind) && $0.look.color != UIColor(resource: .red) }, by: \.kind) where v.grouped && all.count > 12 { for s in all { s.look.crowd = "\(kind)" } }
             place(points, m)
 
             // What has not changed stays, so that nothing flickers.
@@ -408,6 +416,7 @@ struct MapView: UIViewRepresentable {
         private func place(_ points: [Spot], _ m: MKMapView) {
             let wanted = Dictionary(points.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), newPhoto = drawnPhoto !== view?.photo
             drawnPhoto = view?.photo
+            if drawnGrouped != (view?.grouped == true) { drawnGrouped.toggle(); m.removeAnnotations(Array(spots.values)); spots = [:] } // everybody comes out of their group
             m.removeAnnotations(spots.filter { wanted[$0.key] == nil }.map(\.value))
             spots = spots.filter { wanted[$0.key] != nil }
             var fresh: [Spot] = []
@@ -490,6 +499,7 @@ private final class SpotView: MKAnnotationView {
         face.backgroundColor = s.look.icon == nil ? .systemRed : .clear
         face.tintColor = s.kind == .goal ? s.look.color : s.kind == .corner ? UIColor(resource: .solid) : .white
         face.layer.borderWidth = s.look.icon == nil ? 3 : 0
+        shape()
         label.isHidden = s.look.label == nil
         label.text = s.look.label
         label.bounds.size = label.sizeThatFits(CGSize(width: 400, height: 200)) // a used label would keep its old width
@@ -507,9 +517,22 @@ private final class SpotView: MKAnnotationView {
     @objc private func tapped() { if let s = annotation as? MapView.Spot { onTap?(s) } }
     override func accessibilityActivate() -> Bool { guard tap.isEnabled else { return super.accessibilityActivate() }; tapped(); return true }
     @objc private func held(_ g: UILongPressGestureRecognizer) { onHold?(g, self) }
+    /// Tiny from far away; a call for help and what there is only one of stay as they are.
+    private var tiny = false
+    func stand(_ far: Bool, _ grouped: Bool) {
+        guard let s = annotation as? MapView.Spot else { return }
+        isHidden = s.kind == .area && far
+        let small = far && !grouped && [.offer, .person, .pin, .goal].contains(s.kind) && s.look.color != UIColor(resource: .red)
+        if small != tiny { tiny = small; UIView.animate(withDuration: 0.2) { self.shape() } }
+    }
+    private func shape() {
+        let k: CGFloat = lifted ? 1.5 : tiny ? 0.28 : 1
+        for v in [dot, face] { v.transform = k == 1 ? .identity : CGAffineTransform(scaleX: k, y: k) }
+        face.alpha = tiny && !lifted ? 0 : 1
+    }
     var lifted = false { didSet {
         if lifted { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-        UIView.animate(withDuration: 0.15) { for v in [self.dot, self.face] { v.transform = self.lifted ? CGAffineTransform(scaleX: 1.5, y: 1.5) : .identity } }
+        UIView.animate(withDuration: 0.15) { self.shape() }
     } }
 }
 private final class Tag: UILabel {

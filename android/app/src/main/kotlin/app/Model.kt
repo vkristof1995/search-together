@@ -99,6 +99,9 @@ class Model(private val app: Application) {
     var found by mutableStateOf<Int?>(null); private set // people found so far, on the whole site
     /** Whether the server can reach Android phones, and whether this one is signed up. */
     var canPush by mutableStateOf(false); private set
+    private var together by mutableStateOf(saved.getBoolean("grouped", false))
+    /** Markers close together as one with their number. Everybody as they like it. */
+    var grouped get() = together; set(on) { together = on; saved.edit().putBoolean("grouped", on).apply() }
     var pushOn by mutableStateOf(saved.getBoolean("push", false)); private set
     private var pushedFor: String? = null
     var live by mutableStateOf<Live?>(null); private set

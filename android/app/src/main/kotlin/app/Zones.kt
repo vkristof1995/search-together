@@ -96,6 +96,8 @@ data class Layers(val heat: Boolean = true, val people: Boolean = true, val pins
         }
     }
 }
+/** As the markers look on the map. */
+private val layerIcons = mapOf("heat" to Icons.Default.Timeline, "people" to Icons.AutoMirrored.Filled.DirectionsWalk, "pins" to Icons.Default.Flag, "jobs" to Icons.Default.Checklist, "zones" to Icons.Default.Hexagon, "needs" to Icons.Default.LocationOn, "offers" to Icons.Default.Person)
 @Composable fun LayerForm(live: Live, desk: Desk, close: () -> Unit) {
     val model = LocalModel.current; val team = live.info.layers.orEmpty()
     Page(t("Map layers"), close) { padding ->
@@ -103,7 +105,9 @@ data class Layers(val heat: Boolean = true, val people: Boolean = true, val pins
             Toggle(t("Satellite"), desk.satellite) { desk.satellite = it }
             HorizontalDivider()
             for ((key, name) in Layers.all) if (live.staff || key != "offers" && team[key] != "team")
-                Toggle(t(name), model.layers[key], if (team[key] == "must") t("The team always shows it.") else if (team[key] == "team") t("Only the team sees it") else null) { if (team[key] == "must") model.toast = t("The team always shows it.") else model.show(key, it) }
+                Toggle(t(name), model.layers[key], if (team[key] == "must") t("The team always shows it.") else if (team[key] == "team") t("Only the team sees it") else null, layerIcons[key]) { if (team[key] == "must") model.toast = t("The team always shows it.") else model.show(key, it) }
+            HorizontalDivider()
+            Toggle(t("Group markers that are close together"), model.grouped, t("One circle shows how many there are, instead of small dots.")) { model.grouped = it }
             Hint(t("Searched only means that somebody walked there. The missing person can still be there."))
         }
     }
