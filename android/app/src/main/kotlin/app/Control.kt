@@ -206,7 +206,7 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
     val model = LocalModel.current; var asking by remember { mutableStateOf(false) }; var partly by remember { mutableStateOf(false) }; var marking by remember { mutableStateOf(false) }
     fun set(status: String) { model.launch { change(kind, j.id, status) }; if (status == "done" && share != null && share < 60) partly = true }
     if (partly) Confirm(t("Was the rest searched too?"), t("Phones recorded only {n}% of this area. If others searched it without the app, mark it as searched.", "n" to (share ?: 0)), t("Yes, mark it"), close = { partly = false }) { marking = true }
-    if (marking) GroundForm(live, j.polygon.orEmpty().map { LatLng(it[0], it[1]) }, {}) { marking = false }
+    if (marking) GroundForm(live, j.polygon.orEmpty(), {}) { marking = false }
     val state = when { j.status == "done" -> t("Done"); j.status != "taken" -> ""; j.mine -> t("You took it"); else -> j.who?.let(::who) ?: t("Taken") }
     val away = j.polygon?.takeIf { it.isNotEmpty() }?.let { p -> model.position?.let { t("{km} away", "km" to km(Geo.distance(it.lat, it.lng, p.sumOf { c -> c[0] } / p.size, p.sumOf { c -> c[1] } / p.size))) } }.orEmpty()
     val line = listOf(share?.let { t("{n}% covered", "n" to it) }.orEmpty(), state, away).filter { it.isNotEmpty() }.joinToString(" · ")

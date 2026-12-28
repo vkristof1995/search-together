@@ -158,10 +158,10 @@ import org.maplibre.android.geometry.LatLng
     }
 }
 
-fun JsonObjectBuilder.outline(corners: List<LatLng>) { putJsonArray("polygon") { for (c in corners) addJsonArray { add(c.latitude); add(c.longitude) } } }
+fun JsonObjectBuilder.outline(corners: List<List<Double>>) { putJsonArray("polygon") { for (c in corners) addJsonArray { c.forEach { add(it) } } } }
 
 /** Ground that others walked without the app, after its outline was drawn. */
-@Composable fun GroundForm(live: Live, corners: List<LatLng>, done: () -> Unit, close: () -> Unit) {
+@Composable fun GroundForm(live: Live, corners: List<List<Double>>, done: () -> Unit, close: () -> Unit) {
     val model = LocalModel.current
     var note by rememberSaveable { mutableStateOf("") }; var people by rememberSaveable { mutableIntStateOf(1) }; var at by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
     FormPage(t("Searched without the app"), t("Save"), close, note.isNotBlank() && corners.size > 2, {

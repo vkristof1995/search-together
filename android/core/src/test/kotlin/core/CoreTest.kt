@@ -61,6 +61,35 @@ class CoreTest {
         }
     }
 
+    @Test fun aRectangleIsPulledAndTurned() {
+        fun gap(a: List<Double>, b: List<Double>) = Geo.distance(a[0], a[1], b[0], b[1])
+        var o = Outline.start(Outline.Kind.BOX, 47.5, 19.0, 400.0)
+        assertEquals(400.0, gap(o.polygon[0], o.polygon[1]), 0.5); assertEquals(280.0, gap(o.polygon[1], o.polygon[2]), 0.5)
+        for (angle in listOf(0.0, 30.0, -100.0)) { // every corner stays under the finger, and the opposite one where it was
+            val a = Math.toRadians(angle); o = o.moved("turn", 47.5 + Math.cos(a) * 0.003, 19 + Math.sin(a) * 0.003 / Math.cos(Math.toRadians(47.5)))
+            assertEquals(angle, o.angle, 0.5)
+            for (i in 0..3) {
+                val c = o.polygon[i]; val to = listOf(c[0] + (c[0] - 47.5) * 0.5, c[1] + (c[1] - 19) * 0.5); val q = o.moved("$i", to[0], to[1])
+                assertTrue(gap(q.polygon[i], to) < 0.5 && gap(q.polygon[(i + 2) % 4], o.polygon[(i + 2) % 4]) < 0.5)
+                assertEquals(500.0, q.width, 1.0); assertEquals(350.0, q.height, 1.0)
+            }
+        }
+        assertEquals(0.0, o.moved("turn", 47.503, 19.0001).angle)
+    }
+    @Test fun aCircleHasARadiusAndCornersAreSetOneByOne() {
+        val c = Outline.start(Outline.Kind.CIRCLE, 47.5, 19.0, 600.0)
+        assertTrue(c.ready && c.polygon.size == 48 && c.polygon.all { abs(Geo.distance(47.5, 19.0, it[0], it[1]) - 300) < 0.5 })
+        val far = c.moved("middle", 47.6, 19.1).moved("edge", 47.61, 19.1)
+        assertEquals(Geo.distance(47.6, 19.1, 47.61, 19.1), far.radius, 0.5)
+        assertTrue(far.moved("edge", 47.62, 19.1).tooLarge)
+        assertEquals(300.0, Outline.start(Outline.Kind.BOX, 47.5, 19.0, 600.0).becoming(Outline.Kind.CIRCLE)?.radius); assertEquals(null, c.becoming(Outline.Kind.FREE))
+        var f = Outline.start(Outline.Kind.FREE, 47.5, 19.0, 400.0)
+        assertTrue(!f.ready && f.handles.isEmpty())
+        f = f.plus(47.5, 19.0).plus(47.51, 19.0).plus(47.51, 19.01)
+        assertTrue(f.ready); assertEquals(0.417, f.km2, 0.01); assertEquals(0.835, f.moved("2", 47.51, 19.02).km2, 0.01)
+        assertTrue(!f.undone().ready)
+    }
+
     @Test fun aWalkWithoutSignalSurvivesARestart() = runBlocking {
         val dir = folder(); val server = Fake().apply { fail = offline }
         val a = WalkStore(dir)

@@ -63,7 +63,7 @@ import org.maplibre.android.geometry.LatLng
 enum class Tab(val title: String) { DETAILS("Details"), REPORTS("Reports"), JOBS("Tasks"), PEOPLE("Helpers") }
 
 /** What is open on the search screen. The same for every layout, so nothing is lost when a phone is unfolded. */
-class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walked: MutableState<Boolean>, private val model: Model) {
+class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: MutableState<Boolean>, private val model: Model) {
     var page by page
     var tab by mutableStateOf(Tab.DETAILS)
     /** The report shown in place of the lists. */
@@ -72,7 +72,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walk
     var follow by mutableIntStateOf(0)
     var chat by mutableStateOf(false)
     var focus by mutableStateOf<Focus?>(null)
-    /** Corners of an outline being drawn: a new area, or with `walked` ground that was searched without the app. */
+    /** The outline being marked: a new area, or with `walked` ground that was searched without the app. */
     var draft by draft
     var walked by walked
     var query by mutableStateOf("")
@@ -93,7 +93,10 @@ class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walk
     fun look(vararg at: LatLng) { focus = Focus(at.toList()); sheet(true) }
     fun look(outline: List<List<Double>>) = look(*outline.filter { it.size == 2 }.map { LatLng(it[0], it[1]) }.toTypedArray())
     fun show(p: Pin) { pin = p.id; if (p.lat != null && p.lng != null) focus = Focus(listOf(LatLng(p.lat!!, p.lng!!))) }
-    fun draw(before: Boolean) { if (!model.joined) { model.asking = Model.Ask.JOIN; return }; walked = before; draft = emptyList(); sheet(true) }
+    fun draw(before: Boolean) { if (!model.joined) { model.asking = Model.Ask.JOIN; return }; walked = before; shape(Outline.Kind.BOX); sheet(true) }
+    /** What can be seen of the map. A new outline is there at once, in its middle. */
+    val sight = Aim()
+    fun shape(kind: Outline.Kind) { sight.at()?.let { draft = Outline.start(kind, it.latitude, it.longitude, (sight.across() ?: 600.0) * 0.5) } }
 }
 
 /** Where the window is folded, when it is. */
@@ -105,8 +108,8 @@ class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walk
 @Composable fun Search() {
     val model = LocalModel.current; val live = model.live
     val page = rememberSaveable(model.caseId) { mutableStateOf<String?>(null) } // a form that is open belongs to the search it was opened in
-    // An outline takes many taps, so it is kept like the form that follows it.
-    val corners = rememberSaveable(model.caseId, stateSaver = Saver<List<LatLng>?, DoubleArray>({ l -> l?.flatMap { listOf(it.latitude, it.longitude) }?.toDoubleArray() }, { a -> a.toList().chunked(2) { LatLng(it[0], it[1]) } })) { mutableStateOf<List<LatLng>?>(null) }
+    // An outline takes work, so it is kept like the form that follows it.
+    val corners = rememberSaveable(model.caseId, stateSaver = Saver<Outline?, String>({ o -> o?.let { json.encodeToString(it) } }, { json.decodeFromString<Outline>(it) })) { mutableStateOf<Outline?>(null) }
     val walked = rememberSaveable(model.caseId) { mutableStateOf(false) }
     val desk = remember(model.caseId) { Desk(page, corners, walked, model) }
     val free = model.walk == null
@@ -245,9 +248,9 @@ class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walk
         "track" -> TrackForm(close)
         "close" -> CloseForm(close)
         "backups" -> Backups(close)
-        "ground" -> GroundForm(live, desk.draft.orEmpty(), { desk.draft = null }, close)
+        "ground" -> GroundForm(live, desk.draft?.polygon.orEmpty(), { desk.draft = null }, close)
         "area" -> Prompt(t("New area"), t("Area name"), "", t("Save"), close = close) { name ->
-            val corners = desk.draft.orEmpty()
+            val corners = desk.draft?.polygon.orEmpty()
             model.launch { if (act("POST", "areas") { put("name", name); outline(corners) }) desk.draft = null }
         }
         "notice" -> Prompt(t("Announcement"), t("Announcement"), live.info.notice.orEmpty(), t("Save"), 3, true, t(if ((live.settings?.place ?: 0) > 0) "Only those who may see the exact place see it, and get it as a notification too." else "Everyone sees it highlighted at the top of the details."), close) { x -> model.launch { act("PATCH", "") { put("notice", x) } } }
@@ -272,7 +275,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
 @Composable private fun Map(desk: Desk, modifier: Modifier, bottom: Int) {
     val model = LocalModel.current; val live = model.live ?: return
     MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.draft != null || model.walk != null || live.staff, bottom, model.layers, desk.focus, desk.draft,
-        onTap = { desk.draft = desk.draft?.plus(it) }, onPin = { desk.pin = it; desk.sheet(false) },
+        onTap = { desk.draft = desk.draft?.plus(it.latitude, it.longitude) }, onGrab = { id, to -> desk.draft = desk.draft?.moved(id, to.latitude, to.longitude) }, sight = desk.sight, onPin = { desk.pin = it; desk.sheet(false) },
         aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, path = if (model.walk?.caseId == live.info.id) model.path else emptyList(), tracks = model.walk?.caseId == live.info.id && desk.draft == null && desk.aiming == null, onArea = if (desk.draft != null || desk.aiming != null) null else ({ desk.area = it }), onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
 }
 
@@ -396,16 +399,23 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun Drawing(desk: Desk, modifier: Modifier) {
-    val corners = desk.draft ?: return
+    val o = desk.draft ?: return
     ElevatedCard(modifier.widthIn(max = 520.dp), RoundedCornerShape(28.dp)) {
         Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
-            Text(if (corners.size < 3) t("Tap the corners of the area on the map.") else t("{n} corners. Save when the outline is complete.", "n" to corners.size), style = MaterialTheme.typography.titleMedium)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf(Outline.Kind.BOX to "Rectangle", Outline.Kind.CIRCLE to "Circle", Outline.Kind.FREE to "Draw").forEachIndexed { i, (k, name) -> SegmentedButton(o.kind == k, { if (k != o.kind) o.becoming(k)?.let { desk.draft = it } ?: desk.shape(k) }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(t(name), maxLines = 1) } }
+            }
+            Text(when (o.kind) { Outline.Kind.BOX -> "${km(o.width)} × ${km(o.height)}"; Outline.Kind.CIRCLE -> t("Radius {km}", "km" to km(o.radius))
+                else -> if (o.corners.size < 3) t("Tap the corners of the area on the map.") else t("{n} corners. Save when the outline is complete.", "n" to o.corners.size) }, style = MaterialTheme.typography.titleMedium)
+            if (o.tooLarge) Text(t("The area is too large (max. 10 km²). Split it up so people can take parts of it."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            else if (o.kind != Outline.Kind.FREE) Hint(t(if (o.kind == Outline.Kind.BOX) "Pull the corners, turn it with the arrow, move it by the middle." else "Pull the edge, move it by the middle."))
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                 TextButton({ desk.draft = null }) { Text(t("Cancel")) }
-                TextButton({ desk.draft = corners.dropLast(1) }, enabled = corners.isNotEmpty()) { Text(t("Undo")) }
+                if (o.kind == Outline.Kind.FREE) TextButton({ desk.draft = o.undone() }, enabled = o.corners.isNotEmpty()) { Text(t("Undo")) }
                 Spacer(Modifier.weight(1f))
-                Button({ desk.page = if (desk.walked) "ground" else "area" }, enabled = corners.size > 2) { Text(t("Save")) }
+                Button({ desk.page = if (desk.walked) "ground" else "area" }, enabled = o.ready) { Text(t("Save")) }
             }
         }
     }

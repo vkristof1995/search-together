@@ -10,7 +10,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
-- **Mark an area exactly.** Two ways, in the apps and on the web: a *circle*, whose middle is moved and whose edge has a handle for the radius, as in the reminders of the iPhone; and a *rectangle* that is there at once, whose corners are pulled and which can be turned. The size is always shown.
+- **Mark an area exactly: web part.** Done in both apps (rectangle that can be turned, circle, corners one by one); the web gets the same.
 - **Zones: the same circle and rectangle for other purposes.** After placing one, the team says what it is. They are a list of their own (`zones`), so that older apps do not take them for areas to search.
   - First: *danger* (cliff, mine, hunting, flood; the phone warns whoever walks in), *no entry* (private ground, police at work, a dog or drone team that must not be disturbed; warns too), *probably here* (last phone signal, where they might be; helps to decide where to look first), *meeting point* (parking, food, first aid; the team sees who has arrived).
   - Later: call the volunteers inside a circle, no signal here, a time from when to when a zone counts, and for disasters flood, fire, evacuation and places to work, together with the map layers of the team.

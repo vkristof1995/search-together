@@ -5,7 +5,9 @@ import { test } from 'node:test';
 // Both apps have the same functions. Whatever is new nearly always brings a text, so a text that only one app uses means that the other one was forgotten.
 // Only for what the other system does by itself, or says in its own way:
 const ONLY = {
-  ios: ['Large photo', 'It is already gone', 'As', 'I accept', 'My position'],
+  ios: ['Large photo', 'It is already gone', 'As', 'I accept', 'My position',
+    // Read aloud for what can be pulled on the map. The map of Android is one picture.
+    'Shape', 'Move', 'Turn', 'Size'],
   android: ['Description', 'This search is closed.', 'task', 'Next', 'Saved', 'asked', 'You', 'One more', 'One fewer',
     'Location is off on this phone. Turn it on in Settings.', 'Google Play services are missing or don’t answer, so this phone can’t get notifications.',
     // Only Android phones end apps by rules of their own (Steady.kt).

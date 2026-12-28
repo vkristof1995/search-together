@@ -27,7 +27,8 @@ struct Search: View {
     @State private var chat = false
     @State private var focus: MapView.Focus?
     @State private var pin: Pin?
-    @State private var draft: [CLLocationCoordinate2D]?
+    @State private var draft: Outline?
+    @State private var sight = MapView.Aim()
     @State private var help: Help?
     @State private var need: Shown?
     @State private var area: Shown?
@@ -98,7 +99,7 @@ struct Search: View {
             switch what {
             case .reports: section = .reports; if !wide { stop = .middle }
             case .people: section = .people; if !wide { stop = .middle }
-            case .area: walkedBefore = false; draft = []
+            case .area: mark(false)
             case .call: aiming = Aiming(who: nil)
             case .notice: text = model.live?.info.notice ?? ""; noticing = true
             case .messages: sheet = .center
@@ -223,14 +224,19 @@ struct Search: View {
     /// Shows a place on the map, which must not be hidden by the panel.
     private func show(_ at: [CLLocationCoordinate2D]) { focus = .init(at: at); if stop == .full { stop = .middle } }
 
-    private var outline: [[Double]] { (draft ?? []).map { [$0.latitude, $0.longitude] } }
+    private var outline: [[Double]] { draft?.polygon ?? [] }
+    /// A rectangle is there at once, in the middle of the map.
+    private func mark(_ before: Bool, _ kind: Outline.Kind = .box) {
+        guard let c = sight.at() else { return }
+        walkedBefore = before; draft = Outline(kind, lat: c.latitude, lng: c.longitude, size: (sight.across() ?? 600) * 0.5)
+    }
     /// Room for the chat as a third column.
     private var roomy: Bool { size.width >= 1000 }
 
     private func map(_ live: Live) -> some View {
         MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, follow: follow, tracks: model.walk?.caseId == live.info.id && draft == nil && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || draft != nil || live.staff, layers: model.layers,
                 covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .low || busy ? low : size.height / 2, right: 0),
-                focus: focus, draft: draft ?? [], onTap: draft == nil ? nil : { draft?.append($0) }, onPin: { id in pin = live.pins.first { $0.id == id } },
+                focus: focus, draft: draft, onGrab: { draft?.move($0, lat: $1.latitude, lng: $1.longitude) }, sight: sight, onTap: draft?.kind != .free ? nil : { draft?.add(lat: $0.latitude, lng: $0.longitude) }, onPin: { id in pin = live.pins.first { $0.id == id } },
                 aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: draft != nil || aiming != nil ? nil : { area = Shown(id: $0) }, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
             .ignoresSafeArea()
             .ignoresSafeArea(.keyboard)
@@ -262,7 +268,7 @@ struct Search: View {
             if let live = model.live, live.staff {
                 Menu(t("Coordination"), systemImage: "person.2.badge.gearshape") {
                     if !wide { Button(t("Coordination"), systemImage: "list.bullet") { if section == .details { section = .reports }; stop = .middle } }
-                    if live.info.status == "active" { Button(t("Draw an area on the map"), systemImage: "skew") { walkedBefore = false; draft = [] }.keyboardShortcut("d") }
+                    if live.info.status == "active" { Button(t("Draw an area on the map"), systemImage: "skew") { mark(false) }.keyboardShortcut("d") }
                     Button(t("Announcement"), systemImage: "megaphone") { text = live.info.notice ?? ""; noticing = true }
                     Button(t("Invite"), systemImage: "person.badge.plus") { sheet = .invite }.keyboardShortcut("i")
                     Section {
@@ -309,14 +315,20 @@ struct Search: View {
         }
     }
 
-    private func drawing(_ corners: [CLLocationCoordinate2D]) -> some View {
+    private func drawing(_ o: Outline) -> some View {
         VStack(spacing: 12) {
-            Text(corners.count < 3 ? t("Tap the corners of the area on the map.") : t("{n} corners. Save when the outline is complete.", ["n": corners.count])).font(.headline).multilineTextAlignment(.center)
+            Picker(t("Shape"), selection: Binding { o.kind } set: { if let same = o.becoming($0) { draft = same } else { mark(walkedBefore, $0) } }) {
+                Text(t("Rectangle")).tag(Outline.Kind.box); Text(t("Circle")).tag(Outline.Kind.circle); Text(t("Draw")).tag(Outline.Kind.free)
+            }.pickerStyle(.segmented)
+            Text(o.kind == .box ? "\(km(o.width)) × \(km(o.height))" : o.kind == .circle ? t("Radius {km}", ["km": km(o.radius)])
+                 : o.count < 3 ? t("Tap the corners of the area on the map.") : t("{n} corners. Save when the outline is complete.", ["n": o.count])).font(.headline).monospacedDigit().multilineTextAlignment(.center)
+            if o.tooLarge { Text(t("The area is too large (max. 10 km²). Split it up so people can take parts of it.")).font(.footnote).foregroundStyle(Color(.red)).multilineTextAlignment(.center) }
+            else if o.kind != .free { Text(t(o.kind == .box ? "Pull the corners, turn it with the arrow, move it by the middle." : "Pull the edge, move it by the middle.")).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
             HStack {
                 Button(t("Cancel")) { draft = nil }.keyboardShortcut(.cancelAction)
-                Button(t("Undo"), systemImage: "arrow.uturn.backward") { draft?.removeLast() }.disabled(corners.isEmpty).keyboardShortcut("z")
+                if o.kind == .free { Button(t("Undo"), systemImage: "arrow.uturn.backward") { draft?.undo() }.disabled(o.count == 0).keyboardShortcut("z") }
                 Spacer()
-                Button(t("Save")) { if walkedBefore { sheet = .ground } else { text = ""; naming = true } }.buttonStyle(.borderedProminent).disabled(corners.count < 3)
+                Button(t("Save")) { if walkedBefore { sheet = .ground } else { text = ""; naming = true } }.buttonStyle(.borderedProminent).disabled(!o.ready)
             }.buttonStyle(.bordered).buttonBorderShape(.capsule)
         }
     }
@@ -346,7 +358,7 @@ struct Search: View {
             if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
             pin = p
         }
-        case .jobs: JobRows(live: live, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { before in walkedBefore = before; draft = [] }, report: { p in
+        case .jobs: JobRows(live: live, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { mark($0) }, report: { p in
             if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
             pin = p
         }, need: { need = Shown(id: $0) })

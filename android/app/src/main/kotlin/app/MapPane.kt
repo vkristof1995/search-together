@@ -3,6 +3,7 @@ package app
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.*
+import androidx.core.graphics.drawable.toBitmap
 import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.Gravity
@@ -32,6 +33,7 @@ import core.Fix
 import core.Geo
 import core.Help
 import core.Live
+import core.Outline
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -65,14 +67,14 @@ import org.maplibre.geojson.Polygon
 /** A place or an outline to show. Every new one moves the map, even to the same place. */
 class Focus(val at: List<LatLng>)
 /** Tells where the crosshair is when somebody asks. */
-class Aim { var at: () -> LatLng? = { null } }
+class Aim { var at: () -> LatLng? = { null }; /** The shorter side of what can be seen, in meters. */ var across: () -> Double? = { null } }
 private class Held(val id: String, val at: LatLng)
 
-/** `draft`: the corners of an outline being drawn. Taps then go to `onTap`.
+/** `draft`: the outline being marked. Taps then go to `onTap`, and `onGrab` says where one of its handles was pulled.
  *  `onCenter`: the map picks a place, so it reports its center and leaves the photo out. `bottom`: pixels covered by the sheet. */
 @Composable fun MapPane(
     live: Live?, me: Fix?, modifier: Modifier = Modifier, photo: Bitmap? = null, satellite: Boolean = false, follow: Int = 0, showJobs: Boolean = false, bottom: Int = 0,
-    layers: Layers = Layers(), focus: Focus? = null, draft: List<LatLng>? = null, start: LatLng? = null, onTap: (LatLng) -> Unit = {}, onPin: (String) -> Unit = {},
+    layers: Layers = Layers(), focus: Focus? = null, draft: Outline? = null, onGrab: (String, LatLng) -> Unit = { _, _ -> }, sight: Aim? = null, start: LatLng? = null, onTap: (LatLng) -> Unit = {}, onPin: (String) -> Unit = {},
     onCenter: ((LatLng) -> Unit)? = null,
     /** A crosshair in the middle, to choose a place on the big map. */ aim: Aim? = null, onHelp: (String) -> Unit = {},
     /** For the team: something needed, or somebody on the way there without an offer. */ onNeed: ((String) -> Unit)? = null,
@@ -84,7 +86,7 @@ private class Held(val id: String, val at: LatLng)
     val context = LocalContext.current
     val density = LocalDensity.current
     val picks = onCenter != null
-    val report by rememberUpdatedState(onCenter); val tap by rememberUpdatedState(onTap); val pin by rememberUpdatedState(onPin); val drawing by rememberUpdatedState(draft != null)
+    val report by rememberUpdatedState(onCenter); val tap by rememberUpdatedState(onTap); val pin by rememberUpdatedState(onPin); val drawing by rememberUpdatedState(draft != null); val marked by rememberUpdatedState(draft); val grab by rememberUpdatedState(onGrab)
     val helped by rememberUpdatedState(onHelp); val needed by rememberUpdatedState(onNeed); val chosen by rememberUpdatedState(onArea); val drop by rememberUpdatedState(onDrop)
     val online = LocalModel.current.online
     LaunchedEffect(online) { if (online) Tiles.again() }
@@ -133,7 +135,15 @@ private class Held(val id: String, val at: LatLng)
                         MotionEvent.obtain(e).let { it.action = MotionEvent.ACTION_CANCEL; onTouchEvent(it); it.recycle() } // the map lets go
                     }
                 })
+                var pulled: Pair<String, PointF>? = null // a handle, and how far beside its middle the finger is, so that nothing jumps
                 @Suppress("ClickableViewAccessibility") setOnTouchListener { _, e ->
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN) pulled = marked?.handles?.map { h -> m.projection.toScreenLocation(LatLng(h.lat, h.lng)).let { h.id to PointF(it.x - e.x, it.y - e.y) } }
+                        ?.minByOrNull { it.second.length() }?.takeIf { it.second.length() < 30 * density.density }?.also { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); parent?.requestDisallowInterceptTouchEvent(true) }
+                    pulled?.let { (id, off) ->
+                        if (e.actionMasked == MotionEvent.ACTION_MOVE) grab(id, m.projection.fromScreenLocation(PointF(e.x + off.x, e.y + off.y)))
+                        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) pulled = null
+                        return@setOnTouchListener true
+                    }
                     if (e.actionMasked != MotionEvent.ACTION_DOWN) look(15_000)
                     if (drawing) taps.onTouchEvent(e) else holds.onTouchEvent(e)
                     val h = held
@@ -171,6 +181,10 @@ private class Held(val id: String, val at: LatLng)
         if (aim != null) Icon(Icons.Default.MyLocation, null, Modifier.align(Alignment.Center).padding(bottom = with(density) { bottom.toDp() }).size(48.dp), colorResource(R.color.go))
     }
     SideEffect { aim?.at = { map?.cameraPosition?.target } }
+    SideEffect {
+        sight?.at = { map?.cameraPosition?.target }
+        sight?.across = { map?.let { m -> m.projection.getMetersPerPixelAtLatitude(m.cameraPosition.target?.latitude ?: 0.0) * minOf(view.width, view.height - bottom) / density.density } }
+    }
 
     val name = if (satellite) "map-photo" else if (isSystemInDarkTheme()) "map-dark" else "map-light"
     // A photo from above is dark by day too, so what is drawn on it has the colours of the night.
@@ -252,8 +266,8 @@ private class Held(val id: String, val at: LatLng)
             val k = km * 1000 / 111_195.0
             polygon((0 until 72).map { val a = it * Math.PI / 36; listOf(c.seen_lat + k * sin(a), c.seen_lng + k * cos(a) / cos(Math.toRadians(c.seen_lat))) })
         } + rings.map { point(c.seen_lat + it * 1000 / 111_195.0, c.seen_lng).apply { addStringProperty("label", "$it km") } })
-        set("draft", if ((draft?.size ?: 0) > 2) listOf(polygon(draft!!.map { listOf(it.latitude, it.longitude) })) else emptyList())
-        set("corners", draft.orEmpty().map { point(it.latitude, it.longitude) })
+        set("draft", draft?.polygon?.takeIf { it.size > 2 }?.let { listOf(polygon(it)) }.orEmpty())
+        set("corners", draft?.handles.orEmpty().map { h -> point(h.lat, h.lng).apply { if (h.id == "middle" || h.id == "turn") addStringProperty("icon", h.id) } })
         set("me", listOfNotNull(me?.let { point(it.lat, it.lng) }))
     }
     LaunchedEffect(style, live?.cells, layers.heat, layers.recent, part) {
@@ -294,7 +308,7 @@ private fun layers(s: Style, context: Context) {
     dot("people", circleColor(switchCase(eq(get("live"), literal(true)), color(shade(R.color.live)), color(shade(R.color.gone)))), 7f)
     s.addLayer(label("area-name", "areas", "name", 14f))
     s.addLayer(FillLayer("draft", "draft").withProperties(fillColor(shade(R.color.go)), fillOpacity(0.2f)))
-    dot("corners", circleColor(shade(R.color.go)), 7f)
+    s.addLayer(LineLayer("draft-line", "draft").withProperties(lineColor(shade(R.color.go)), lineWidth(2f)))
     s.addLayer(CircleLayer("offers", "offers").withProperties(
         circleColor(match(get("job"), color(shade(R.color.teal)), stop("FREE", color(shade(R.color.green))), stop("ASKED", color(shade(R.color.asked))), stop("MOVING", color(shade(R.color.blue))))),
         circleRadius(switchCase(eq(get("movable"), literal(true)), literal(11f), literal(7f))), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
@@ -304,6 +318,10 @@ private fun layers(s: Style, context: Context) {
         textOffset(arrayOf(0f, 2f)), textColor(shade(R.color.ink)), textHaloColor(shade(R.color.solid)), textHaloWidth(2f), textAllowOverlap(true),
     ))
     dot("me", circleColor(shade(R.color.go)), 9f)
+    // What can be pulled is above everything else.
+    s.addLayer(CircleLayer("corners", "corners").withProperties(circleColor(shade(R.color.go)), circleRadius(switchCase(has("icon"), literal(16f), literal(10f))), circleStrokeColor(Color.WHITE), circleStrokeWidth(2.5f)))
+    for ((name, id) in listOf("middle" to R.drawable.move, "turn" to R.drawable.turn)) context.getDrawable(id)?.let { s.addImage(name, it.toBitmap()) }
+    s.addLayer(SymbolLayer("corner-icon", "corners").withProperties(iconImage(get("icon")), iconAllowOverlap(true), iconIgnorePlacement(true)).withFilter(has("icon")))
 }
 
 private fun round(photo: Bitmap?, density: Float, red: Int): Bitmap {

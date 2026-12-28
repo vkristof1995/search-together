@@ -16,7 +16,9 @@ struct MapView: UIViewRepresentable {
     var layers = Layers()
     var covered = UIEdgeInsets.zero // by the panel; the center of the map is the middle of the rest
     var focus: Focus? // a place or an outline to show, whenever it changes
-    var draft: [CLLocationCoordinate2D] = [] // corners of the area being drawn
+    var draft: Outline? // the area being marked
+    var onGrab: ((String, CLLocationCoordinate2D) -> Void)? // one of its handles was pulled there
+    var sight: Aim?
     var onTap: ((CLLocationCoordinate2D) -> Void)?
     var onPin: ((String) -> Void)?
     var center: Binding<CLLocationCoordinate2D>?
@@ -28,7 +30,11 @@ struct MapView: UIViewRepresentable {
     @Environment(\.colorScheme) private var scheme
 
     /// Tells where the crosshair is when somebody asks.
-    @MainActor final class Aim { var at: () -> CLLocationCoordinate2D? = { nil } }
+    @MainActor final class Aim {
+        var at: () -> CLLocationCoordinate2D? = { nil }
+        /// The shorter side of what can be seen, in meters.
+        var across: () -> Double? = { nil }
+    }
 
     struct Focus: Equatable {
         let id = UUID()
@@ -49,6 +55,11 @@ struct MapView: UIViewRepresentable {
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
         m.addGestureRecognizer(tap)
         context.coordinator.tap = tap
+        let grab = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.grabbed))
+        grab.minimumPressDuration = 0; grab.delegate = context.coordinator
+        m.addGestureRecognizer(grab)
+        context.coordinator.grab = grab
+        tap.delegate = context.coordinator
         // A tap on an area opens it. It waits for a second tap, which zooms.
         let press = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pressed)), twice = UITapGestureRecognizer()
         twice.numberOfTapsRequired = 2; twice.cancelsTouchesInView = false; press.cancelsTouchesInView = false
@@ -77,11 +88,15 @@ struct MapView: UIViewRepresentable {
             else { let plain = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted); plain.showsTraffic = false; m.preferredConfiguration = plain }
         }
         if m.layoutMargins != covered { m.layoutMargins = covered }
-        c.drawing(onTap != nil, m)
+        c.drawing(draft != nil, m)
         c.cross.isHidden = aim == nil
         let middle = { [weak m, covered] in m.map { CGPoint(x: (covered.left + $0.bounds.width - covered.right) / 2, y: (covered.top + $0.bounds.height - covered.bottom) / 2) } ?? .zero }
         c.cross.center = middle()
         aim?.at = { [weak m] in m.map { $0.convert(middle(), toCoordinateFrom: $0) } }
+        // What stays free once the panel is small, below the buttons and an alarm.
+        let free = { [weak m, covered] in m.map { CGRect(x: covered.left, y: 0, width: $0.bounds.width - covered.left - covered.right, height: $0.bounds.height).inset(by: UIEdgeInsets(top: 170, left: 0, bottom: min(covered.bottom, 230), right: 0)) } ?? .zero }
+        sight?.at = { [weak m] in m.map { let f = free(); return $0.convert(CGPoint(x: f.midX, y: f.midY), toCoordinateFrom: $0) } }
+        sight?.across = { [weak m] in m.map { let f = free(); return $0.visibleMapRect.width / MKMapPointsPerMeterAtLatitude($0.region.center.latitude) * min(f.width, f.height) / max(1, $0.bounds.width) } }
         if c.follow != follow, let me { go(m, CLLocationCoordinate2D(latitude: me.lat, longitude: me.lng)); c.look(for: 2, m) }
         c.follow = follow
         if let focus, focus != c.focus {
@@ -105,7 +120,7 @@ struct MapView: UIViewRepresentable {
 
     /// Something at one point. The kinds are listed from the bottom to the top.
     enum Kind: Int { case ring, area, goal, person, offer, pin, seen, corner, me }
-    struct Look: Equatable { var color: UIColor?, label: String?, name: String?, movable = false, need: String? }
+    struct Look: Equatable { var color: UIColor?, label: String?, name: String?, movable = false, need: String?, icon: String? }
     final class Spot: NSObject, MKAnnotation {
         @objc dynamic var coordinate: CLLocationCoordinate2D
         let id: String, kind: Kind
@@ -122,7 +137,8 @@ struct MapView: UIViewRepresentable {
     final class Way: MKPolyline { var id = "", dashed = false, own = false }
 
     @MainActor final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
-        var view: MapView?, satellite: Bool?, follow = 0, focus: Focus?, tap: UITapGestureRecognizer?
+        var view: MapView?, satellite: Bool?, follow = 0, focus: Focus?, tap: UITapGestureRecognizer?, grab: UILongPressGestureRecognizer?
+        private var pulled: (id: String, off: CGPoint)?
         let cross = UIImageView()
         private var spots: [String: Spot] = [:], shapes: [String: Shape] = [:], ways: [String: Way] = [:]
         private var held: String? // the one being dragged stays in the hand during live updates
@@ -134,12 +150,17 @@ struct MapView: UIViewRepresentable {
             isDrawing = on
             tap?.isEnabled = on
             func all(_ v: UIView, _ depth: Int) -> [UIGestureRecognizer] { (v.gestureRecognizers ?? []) + (depth == 0 ? [] : v.subviews.flatMap { all($0, depth - 1) }) }
-            for g in all(m, 2) where g !== tap && ((g as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 || (g as? UILongPressGestureRecognizer)?.numberOfTapsRequired == 1) { g.isEnabled = !on }
+            for g in all(m, 2) where g !== tap && g !== grab && ((g as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 || (g as? UILongPressGestureRecognizer)?.numberOfTapsRequired == 1) { g.isEnabled = !on }
             for s in spots.values { m.view(for: s)?.isEnabled = !on && s.kind == .pin }
         }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
         /// What stands on the map comes before the area under it.
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if g === grab || g === tap {
+                guard let m = g.view as? MKMapView, let near = handle(touch.location(in: m), m) else { return g === tap }
+                if g === grab { pulled = near }
+                return g === grab
+            }
             var v = touch.view
             while let x = v { if let a = x as? MKAnnotationView { return (a.annotation as? Spot)?.kind == .area }; v = x.superview }
             return true
@@ -148,6 +169,17 @@ struct MapView: UIViewRepresentable {
             guard isDrawing != true, let m = g.view as? MKMapView, let v = view, let open = v.onArea, v.showJobs, v.layers.jobs else { return }
             let p = m.convert(g.location(in: m), toCoordinateFrom: m)
             if let a = v.live?.areas.last(where: { a in a.polygon.map { p.latitude.isFinite && $0.allSatisfy { $0.count == 2 } && Geo.inside(p.latitude, p.longitude, $0) } == true }) { look(for: MapView.pause, m); open(a.id) }
+        }
+        /// The handle under the finger, and how far beside its middle the finger is, so that nothing jumps.
+        private func handle(_ p: CGPoint, _ m: MKMapView) -> (id: String, off: CGPoint)? {
+            let all = (view?.draft?.handles ?? []).map { h in let q = m.convert(CLLocationCoordinate2D(latitude: h.lat, longitude: h.lng), toPointTo: m); return (id: h.id, off: CGPoint(x: q.x - p.x, y: q.y - p.y)) }
+            return all.min { hypot($0.off.x, $0.off.y) < hypot($1.off.x, $1.off.y) }.flatMap { hypot($0.off.x, $0.off.y) < 30 ? $0 : nil }
+        }
+        @objc func grabbed(_ g: UILongPressGestureRecognizer) {
+            guard let m = g.view as? MKMapView, let (id, off) = pulled else { return }
+            if g.state == .began { m.isScrollEnabled = false; m.isZoomEnabled = false; UISelectionFeedbackGenerator().selectionChanged() }
+            if g.state == .changed { let p = g.location(in: m); view?.onGrab?(id, m.convert(CGPoint(x: p.x + off.x, y: p.y + off.y), toCoordinateFrom: m)) }
+            if [.ended, .cancelled, .failed].contains(g.state) { m.isScrollEnabled = true; m.isZoomEnabled = true; pulled = nil }
         }
         @objc func tapped(_ g: UITapGestureRecognizer) {
             guard let m = g.view as? MKMapView else { return }
@@ -299,8 +331,11 @@ struct MapView: UIViewRepresentable {
                     }
                 }
             }
-            outline("draft", v.draft, rank: 4, fill: UIColor(resource: .go).withAlphaComponent(0.2), line: UIColor(resource: .go), width: 2)
-            for (i, c) in v.draft.enumerated() { spot("corner \(i)", .corner, c, UIColor(resource: .go)) }
+            outline("draft", corners(v.draft?.polygon ?? []), rank: 4, fill: UIColor(resource: .go).withAlphaComponent(0.2), line: UIColor(resource: .go), width: 2)
+            for h in v.draft?.handles ?? [] {
+                points.append(Spot("corner \(h.id)", .corner, at(h.lat, h.lng), Look(color: UIColor(resource: .go), name: h.id == "middle" ? t("Move") : h.id == "turn" ? t("Turn") : t("Size"),
+                                   icon: h.id == "middle" ? "arrow.up.and.down.and.arrow.left.and.right" : h.id == "turn" ? "arrow.clockwise" : nil)))
+            }
             for s in l.searchers where on.people && !(v.me != nil && l.mine.contains(s.id)) { spot("person \(s.id)", .person, at(s.lat, s.lng), s.live ? UIColor(resource: .live) : UIColor(resource: .gone), name: t("Searchers")) }
             for p in l.pins where on.pins && p.hidden != true && p.status != "rejected" {
                 if let lat = p.lat, let lng = p.lng { spot(p.id, .pin, at(lat, lng), p.type == "sos" && ["open", "verified"].contains(p.status) ? UIColor(resource: .red) : UIColor(resource: .violet), name: t("Reports")) }
@@ -348,7 +383,7 @@ struct MapView: UIViewRepresentable {
             for (id, s) in wanted {
                 guard let old = spots[id] else { spots[id] = s; fresh.append(s); continue }
                 if id == held { continue }
-                if old.coordinate.latitude != s.coordinate.latitude || old.coordinate.longitude != s.coordinate.longitude { UIView.animate(withDuration: 0.3) { old.coordinate = s.coordinate } }
+                if old.coordinate.latitude != s.coordinate.latitude || old.coordinate.longitude != s.coordinate.longitude { UIView.animate(withDuration: s.kind == .corner ? 0 : 0.3) { old.coordinate = s.coordinate } }
                 if old.look != s.look || (newPhoto && s.kind == .seen) { old.look = s.look; (m.view(for: old) as? SpotView)?.show(old, view?.photo) }
             }
             m.addAnnotations(fresh)
@@ -376,7 +411,7 @@ private final class SpotView: MKAnnotationView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func show(_ s: MapView.Spot, _ photo: UIImage?) {
-        let size: CGFloat = switch s.kind { case .me: 22; case .pin, .goal: 20; case .offer: s.look.movable ? 26 : 18; case .person, .corner: 18; case .seen: 52; case .ring, .area: 0 }
+        let size: CGFloat = switch s.kind { case .me: 22; case .pin, .goal: 20; case .offer: s.look.movable ? 26 : 18; case .person: 18; case .corner: s.look.icon == nil ? 22 : 32; case .seen: 52; case .ring, .area: 0 }
         bounds = CGRect(x: 0, y: 0, width: max(size, 44), height: max(size, 44)) // big enough for a finger
         let middle = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
         dot.isHidden = s.kind == .seen || size == 0
@@ -388,10 +423,14 @@ private final class SpotView: MKAnnotationView {
         hold.isEnabled = s.look.movable
         tap.isEnabled = s.kind == .offer || s.look.need != nil
         dot.layer.shadowOpacity = 0.25; dot.layer.shadowRadius = 2; dot.layer.shadowOffset = CGSize(width: 0, height: 1)
-        face.isHidden = s.kind != .seen
+        face.isHidden = s.kind != .seen && s.look.icon == nil
         face.frame = middle
         face.layer.cornerRadius = size / 2
-        face.image = photo
+        face.image = s.look.icon.map { UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)) } ?? photo
+        face.contentMode = s.look.icon == nil ? .scaleAspectFill : .center
+        face.backgroundColor = s.look.icon == nil ? .systemRed : .clear
+        face.tintColor = UIColor(resource: .solid)
+        face.layer.borderWidth = s.look.icon == nil ? 3 : 0
         label.isHidden = s.look.label == nil
         label.text = s.look.label
         label.sizeToFit()

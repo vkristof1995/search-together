@@ -1063,5 +1063,15 @@
   "Recent apps": "Legutóbbi appok",
   "Lock this app in the list of recent apps, by pulling it down or holding it. Then cleaning up leaves it alone.": "Zárold ezt az appot a legutóbbi appok listájában: húzd lefelé, vagy tartsd rajta az ujjad. Így a takarítás nem állítja le.",
   "If your phone stops the app anyway, you get a notification, and one tap goes on.": "Ha a telefonod mégis leállítja az appot, értesítést kapsz, és egy koppintással folytathatod.",
-  "Set up": "Beállítom"
+  "Set up": "Beállítom",
+  "Shape": "Forma",
+  "Rectangle": "Téglalap",
+  "Circle": "Kör",
+  "Draw": "Rajz",
+  "Radius {km}": "Sugár: {km}",
+  "Move": "Mozgatás",
+  "Turn": "Forgatás",
+  "Size": "Méret",
+  "Pull the corners, turn it with the arrow, move it by the middle.": "Húzd a sarkait, a nyíllal forgathatod, a közepénél mozgathatod.",
+  "Pull the edge, move it by the middle.": "Húzd a szélét, a közepénél mozgathatod."
 }
