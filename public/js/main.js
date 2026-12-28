@@ -131,6 +131,7 @@ async function loadCase(now) {
     S.data = Object.assign(data, { searchers }); named(data.case);
     S.cells.clear(); M.addCells(cells);
     drawMap(); draw(); drawAlert(); ensureCard();
+    if (!S.stale && track.on?.caseId === id && track.on.sid && !data.mine.includes(track.on.sid)) flush(true).catch((e) => console.error(e));
   } finally {
     if (!--loading) { const list = held; held = null; for (const fn of list) fn(); }
   }

@@ -71,7 +71,8 @@ function keep({ coords: c, timestamp }) {
 }
 
 // Uploads jobs in order: finishes the old one before starting the next.
-export async function flush() {
+// ask: even if there is nothing to upload, to hear whether the walk was ended by closing the search or by a ban.
+export async function flush(ask) {
   if (sending || !owner) return;
   sending = true;
   try {
@@ -87,6 +88,7 @@ export async function flush() {
           j.queue.splice(0, points.length);
           save();
         }
+        if (ask === true && j === track.on) await api('POST', `/api/sessions/${j.sid}/points`, { now: Date.now(), points: [] });
         if (!owner || !j.done) break;
         await api('POST', `/api/sessions/${j.sid}/stop`);
       } catch (e) {
