@@ -181,7 +181,7 @@ struct NeedCard: View {
                                     Text(t(Self.said[p.status] ?? "") + (p.status == "sent" ? "" : " · \(when(p.changed_t))")).font(.footnote).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
-                                if let phone = live.offers.first(where: { $0.id == p.offer })?.phone ?? p.phone, !phone.isEmpty, let u = open(phone) { Link(destination: u) { Image(systemName: "phone") }.buttonStyle(.bordered).accessibilityLabel(t("Call")) }
+                                Reach(phone: live.offers.first { $0.id == p.offer }?.phone ?? p.phone)
                             }
                         } }
                     }
@@ -222,7 +222,7 @@ struct HelpCard: View {
                     }
                     Section {
                         if let u = open(o.phone) { Link(destination: u) { Label(t("Call"), systemImage: "phone") } }
-                        if let u = URL(string: "sms:\(o.phone.filter { $0.isNumber || $0 == "+" })") { Link(destination: u) { Label(t("Text message"), systemImage: "message") } }
+                        if let u = open(o.phone, "sms") { Link(destination: u) { Label(t("Text message"), systemImage: "message") } }
                         Button(t("On map"), systemImage: "map") { dismiss(); goTo(.init(latitude: o.lat, longitude: o.lng)) }
                         Button(o.status == "open" ? t("Mark as contacted") : t("Not contacted yet"), systemImage: o.status == "open" ? "checkmark.circle" : "circle") { Task { await model.change("offers", o.id, o.status == "open" ? "contacted" : "open") } }
                     }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -216,7 +217,15 @@ fun dial(number: String) = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", numbe
 @Composable fun starter(): (Intent) -> Unit { val context = LocalContext.current; return { runCatching { context.startActivity(it) } } }
 fun web(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
 fun shared(text: String): Intent = Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null)
-@Composable fun Call(number: String?) { val go = starter(); if (!number.isNullOrBlank()) FilledTonalIconButton({ go(dial(number)) }) { Icon(Icons.Default.Call, t("Call")) } }
+fun texting(number: String) = Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null))
+/** A text message or a call: two buttons at the end of a person's row. */
+@Composable fun Call(number: String?) {
+    val go = starter()
+    if (!number.isNullOrBlank()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FilledTonalIconButton({ go(texting(number)) }) { Icon(Icons.AutoMirrored.Filled.Message, t("Text message")) }
+        FilledTonalIconButton({ go(dial(number)) }) { Icon(Icons.Default.Call, t("Call")) }
+    }
+}
 
 /** The emergency number is always one tap away. */
 @Composable fun Emergency(modifier: Modifier = Modifier) {

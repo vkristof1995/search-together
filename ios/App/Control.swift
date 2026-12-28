@@ -10,7 +10,19 @@ enum Section_: String, CaseIterable, Identifiable {
     var title: String { switch self { case .details: t("Details"); case .reports: t("Reports"); case .jobs: t("Tasks"); case .people: t("Helpers") } }
 }
 
-func open(_ phone: String) -> URL? { URL(string: "tel:\(phone.filter { $0.isNumber || $0 == "+" })") }
+func open(_ phone: String, _ scheme: String = "tel") -> URL? { URL(string: "\(scheme):\(phone.filter { $0.isNumber || $0 == "+" })") }
+/// A text message or a call: two buttons at the end of a person's row.
+struct Reach: View {
+    let phone: String?
+    var body: some View {
+        if let phone, phone.contains(where: \.isNumber), let sms = open(phone, "sms"), let call = open(phone) {
+            HStack(spacing: 8) {
+                Link(destination: sms) { Image(systemName: "message") }.accessibilityLabel(t("Text message"))
+                Link(destination: call) { Image(systemName: "phone") }.accessibilityLabel(t("Call"))
+            }.buttonStyle(.bordered)
+        }
+    }
+}
 let roleNames = ["admin": "Admin", "moderator": "Moderator", "family": "Close relative", "trusted": "Approved volunteer", "pending": "Asking to join", "blocked": "Banned"]
 
 struct PinLook {
@@ -231,7 +243,7 @@ struct PeopleRows: View {
                             Spacer(minLength: 0)
                         }.contentShape(.rect)
                     }.buttonStyle(.plain)
-                    if let p = s.phone, !p.isEmpty, let u = open(p) { Link(destination: u) { Image(systemName: "phone") }.buttonStyle(.bordered).accessibilityLabel(t("Call")) }
+                    Reach(phone: s.phone)
                     if live.staff, let id = s.user_id { RoleMenu(live: live, id: id, current: live.team.first { $0.id == id }?.role, account: live.team.first { $0.id == id }?.account == 1, set: role) }
                 }
             }
@@ -243,7 +255,7 @@ struct PeopleRows: View {
                         Face(photo: m.avatar, size: 36)
                         VStack(alignment: .leading) { Text(who(m.name)); Text(t(roleNames[m.role ?? ""] ?? "Volunteer")).font(.footnote).foregroundStyle(.secondary) }
                         Spacer()
-                        if let p = m.phone, !p.isEmpty, let u = open(p) { Link(destination: u) { Image(systemName: "phone") }.buttonStyle(.bordered).accessibilityLabel(t("Call")) }
+                        Reach(phone: m.phone)
                         RoleMenu(live: live, id: m.id, current: m.role, account: m.account == 1, set: role)
                     }
                 }
@@ -276,7 +288,7 @@ struct PeopleRows: View {
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }.contentShape(.rect)
                     }.buttonStyle(.plain)
-                    if let u = open(o.phone) { Link(destination: u) { Image(systemName: "phone") }.buttonStyle(.bordered).accessibilityLabel(t("Call")) }
+                    Reach(phone: o.phone)
                 }
             }
         } header: { Text("\(t("Who offered help")) · \(live.offers.count)") } footer: { if ready { Text(t("Drag somebody on the map to where they are needed, or onto an area.")) } }

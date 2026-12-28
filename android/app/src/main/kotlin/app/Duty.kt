@@ -199,7 +199,7 @@ private fun away(live: Live, o: Help) = Geo.distance(live.info.seen_lat, live.in
             }
             Spacer(Modifier.height(8.dp))
             Go(t("Call"), Icons.Default.Call) { go(dial(o.phone)) }
-            Go(t("Text message"), Icons.AutoMirrored.Filled.Message) { go(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", o.phone, null))) }
+            Go(t("Text message"), Icons.AutoMirrored.Filled.Message) { go(texting(o.phone)) }
             Go(t("On map"), Icons.Default.Map) { close(); desk.look(LatLng(o.lat, o.lng)) }
             Go(t(if (o.status == "open") "Mark as contacted" else "Not contacted yet"), if (o.status == "open") Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked) { model.launch { change("offers", o.id, if (o.status == "open") "contacted" else "open") } }
         }
