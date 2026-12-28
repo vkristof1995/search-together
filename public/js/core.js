@@ -77,6 +77,10 @@ export function toast(msg, bad = false) {
 export const isStaff = () => S.data?.role === 'admin' || S.data?.role === 'moderator';
 export const isAdmin = () => S.data?.role === 'admin';
 export const wide = matchMedia('(min-width: 900px)');
+// The common chat is off unless the team turned it on. The team always has a channel of its own.
+export const commonChat = () => !!S.data?.can.chat && (!isStaff() || S.data.settings.chat < 3);
+export const hasChat = () => commonChat() || (!!S.data && isStaff());
+export const channel = () => (commonChat() ? S.channel : 'staff');
 export const ultra = matchMedia('(min-width: 1280px)');
 
 // ---- formatting ----
@@ -101,7 +105,7 @@ export const MODE_ICON = { foot: 'footprints', dog: 'dog', bike: 'bike', car: 'c
 
 export const PINS = {
   sighting: { label: t('I saw them'), long: t('Sighting'), icon: 'eye', tone: 'blue' },
-  clue: { label: t('Clue, object'), long: t('Clue, object'), icon: 'search', tone: 'violet' },
+  clue: { label: t('I found something'), long: t('Clue, object'), icon: 'search', tone: 'violet' },
   camera: { label: t('Camera'), long: t('Camera'), icon: 'cctv', tone: 'teal' },
   building: { label: t('Checked building'), long: t('Checked building'), icon: 'house', tone: 'green' },
   danger: { label: t('Danger'), long: t('Danger'), icon: 'triangle-alert', tone: 'red' },

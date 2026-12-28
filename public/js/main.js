@@ -1,5 +1,5 @@
 import { lang, t } from './i18n.js';
-import { $, PINS, ROOT, S, ZONES, api, html, icon, isAdmin, isStaff, km, matches, old, route, toast, uploadPhoto, ultra, when, who, wide } from './core.js';
+import { $, PINS, ROOT, S, ZONES, api, html, icon, isAdmin, isStaff, km, matches, old, route, toast, uploadPhoto, channel, hasChat, ultra, when, who, wide } from './core.js';
 import * as V from './views.js';
 import * as D from './dialogs.js';
 import * as M from './map.js';
@@ -16,18 +16,18 @@ const put = (sel, content) => {
   const el = $(sel), next = Array.isArray(content) ? content.join('') : String(content ?? '');
   if (el.last !== next) { el.last = next; el.innerHTML = next; }
 };
-const chatVisible = () => !!S.data && (ultra.matches || S.view === 'chat');
+const chatVisible = () => hasChat() && (ultra.matches || S.view === 'chat');
 function draw() {
   const has = !!S.data;
   document.body.classList.toggle('case', has);
-  if (ultra.matches && S.view === 'chat') S.view = 'info';
+  if (S.view === 'chat' && (ultra.matches || (has && !hasChat()))) S.view = 'info';
   put('#head', V.head()); put('#controls', V.controls()); put('#tabs', V.tabs());
   drawMain();
   const chat = $('#chat'), parent = ultra.matches ? $('#rail') : $('#side');
   if (chat.parentNode !== parent) parent.append(chat);
   chat.hidden = !chatVisible();
   $('#view').hidden = has && S.view === 'chat';
-  $('#rail').hidden = !has || !ultra.matches;
+  $('#rail').hidden = !hasChat() || !ultra.matches;
   if (!has) put('#view', S.caseId ? '' : V.home());
   else if (S.view !== 'chat') {
     const opened = !!$('#view details[open]');
@@ -67,7 +67,7 @@ function drawChat() {
   if (!$('#composer').firstChild) put('#composer', V.composer());
   if (box.last !== before && atEnd) requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
   if (!document.hidden) {
-    const what = S.channel === 'staff' ? 'staff' : 'chat', seen = Math.max(0, ...S.data.messages.filter((m) => m.staff === (what === 'staff')).map((m) => m.t));
+    const what = channel() === 'staff' ? 'staff' : 'chat', seen = Math.max(0, ...S.data.messages.filter((m) => m.staff === (what === 'staff')).map((m) => m.t));
     if (S.me && seen > (S.data.read[what] ?? 0)) { S.data.read[what] = seen; put('#tabs', V.tabs()); api('POST', `/api/cases/${S.caseId}/read`, { with: what, t: seen }).catch(() => {}); }
   }
 }
@@ -112,7 +112,7 @@ let wanted = null; // the place the open form is about
 const sendTo = async (id, pos, polygon) => {
   wanted = pos;
   const sent = await D.needForm(pos, !polygon && S.data.areas.find((a) => a.status === 'open' && inPolygon(pos.lat, pos.lng, a.polygon)), S.data.offers.find((o) => o.id === id), polygon);
-  if (sent) toast(t('We are looking for somebody. You can follow it here.'));
+  if (sent && !sent.area) toast(t('We are looking for somebody. You can follow it here.'));
 };
 const drawHelpers = () => M.drawOffers(showOffer, sendTo);
 M.onNeed(showNeed);
@@ -420,7 +420,7 @@ const ACT = {
   }),
   'layers-back'() { D.closeDialog(); forgetChoice(); drawMap(); },
   'layers-team': () => D.teamLayers(),
-  manage: D.manage,
+  manage: D.manage, settings: D.settings,
   crew: (id) => { S.crew = id; draw(); drawMap(); },
   query: (word) => findOffers(S.query === word ? '' : word),
   async offer() {
@@ -440,6 +440,7 @@ const ACT = {
   async 'need-area'() {
     const at = wanted;
     D.closeDialog();
+    await new Promise((ok) => setTimeout(ok)); // the drawing before it clears away first, or it would take this one with it
     await outline((polygon, pos) => sendTo(null, pos, polygon), D.MAX_ZONE, { at, then: () => { draw(); drawMap(); } });
   },
   'all-helpers'() { S.crew = 'offers'; showTab('people'); },
@@ -451,7 +452,7 @@ const ACT = {
     else if (what === 'send') { wanted = pos; await D.pickHelper(pos); }
     else if (what === 'area') await outline(D.areaForm, D.MAX_ZONE, { at: pos });
     else if (what === 'sos') await urgent('sos', pos);
-    else if (await needMe(t('Join with your name or anonymously to report.'))) { const r = await D.report(); if (r) await sendPin({ ...r.body, ...pos }, r.file); }
+    else if (await needMe(t('Join with your name or anonymously to report.'))) { wanted = pos; const r = await D.report(); if (r) await sendPin({ ...r.body, ...pos }, r.file); }
   },
   async 'here-who'(id) { const pos = wanted; D.closeDialog(); await sendTo(id, pos); },
   async inbox() {
@@ -533,7 +534,7 @@ const ACT = {
   async pocket() { $('#pocket').hidden = false; put('#pocket', pocketView()); await document.documentElement.requestFullscreen?.().catch(() => {}); },
   'notice-ok': () => { S.heard = true; drawMain(); layoutSheet(); },
   'gap-ok': () => { track.gap = 0; drawMain(); layoutSheet(); },
-  sos: () => urgent('sos'), found: () => urgent('found'),
+  sos: () => urgent('sos'), found: () => urgent('found', wanted), // found: from the form of a report, whose place is known
   async report() {
     if (!await needMe(t('Join with your name or anonymously to report.'))) return;
     S.open = false; draw();
@@ -542,7 +543,7 @@ const ACT = {
     let moved = !!track.pos || M.map.getZoom() >= 15;
     M.map.once('movestart', () => { moved = true; });
     if (!moved && await mayLocate()) locate(true).then((p) => { if (!moved && placing === mine && p.acc <= 100) M.jumpTo(p.lat, p.lng, 16, cross()); }, () => {});
-    const pos = await asked, r = pos && await D.report();
+    const pos = wanted = await asked, r = pos && await D.report();
     if (r) await sendPin({ ...r.body, ...pos }, r.file);
   },
   photo: (id) => D.photo(id),
@@ -566,7 +567,9 @@ const ACT = {
     if (a && p < 60 && await D.confirmBox(t('Was the rest searched too?'), t('Phones recorded only {n}% of this area. If others searched it without the app, mark it as searched.', { n: p }), t('Yes, mark it'))) await D.groundForm(a.polygon);
   } },
   async 'del-claim'(id, d) { if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/${d.kind}/${id}`); },
-  'draw-area': () => outline(D.areaForm, D.MAX_ZONE), shape: (id) => placing?.shape?.(id),
+  // One tap makes a zone of a report: it starts as a circle around it.
+  async 'pin-zone'(id) { const p = S.data.pins.find((x) => x.id === id); D.closeDialog(); M.goTo(p.lat, p.lng, 15); await outline((pts, at) => D.areaForm(pts, at, p.type === 'danger' ? 'danger' : 'likely'), D.MAX_ZONE, { at: { lat: p.lat, lng: p.lng } }); },
+  shape: (id) => placing?.shape?.(id),
   'zone-goto'(id) { const z = S.data.zones.find((x) => x.id === id); D.closeDialog(); S.open = false; draw(); M.fit(z.polygon, 17); },
   'zone-edit'(id) { D.zoneForm(S.data.zones.find((x) => x.id === id)); },
   async 'zone-del'(id) { D.closeDialog(); if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/zones/${id}`); },
@@ -578,7 +581,7 @@ const ACT = {
   'let-in': (id) => api('POST', `${url()}/roles`, { user_id: id, role: 'trusted' }), refuse: (id) => api('POST', `${url()}/roles`, { user_id: id, role: null }),
   privacy: D.privacy, 'area-undo': () => placing?.undo?.(),
   'place-ok': () => placing?.done($('#cross').hidden ? true : crossPos()), 'place-no': () => placing?.done(null),
-  'add-task': D.taskForm, 'add-resource': D.resourceForm, notice: D.noticeForm, team: D.team, log: D.logBox,
+  'add-resource': D.resourceForm, notice: D.noticeForm, team: D.team, log: D.logBox,
   async 'del-resource'(id) { if (await D.confirmBox(t('Delete it?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/resources/${id}`); },
   'edit-case': () => D.caseForm(S.data.case),
   async 'close-case'() {
@@ -612,7 +615,7 @@ async function urgent(type, at) {
   const known = track.pos, exact = known && Date.now() - known.t < 120_000 && known.acc <= 100;
   const allowed = !exact && await mayLocate();
   const cid = track.on?.caseId ?? S.caseId; // whoever is out searching needs their own team, whatever they are looking at
-  if (at) { const r = await D.urgent(type); if (r && await needMe()) await sendPin({ ...r.body, ...at }, null); return; }
+  if (at) { const r = await D.urgent(type); if (r) await sendPin({ ...r.body, ...at }, null); return; }
   const early = allowed ? locate(true).catch(() => null) : null;
   const r = await D.urgent(type);
   if (!r) return;
@@ -623,7 +626,7 @@ async function urgent(type, at) {
   if (pos) await sendPin({ ...r.body, ...(rough && { text: [r.body.text, rough].filter(Boolean).join('\n') }), lat: pos.lat, lng: pos.lng }, null, cid);
   else toast(t('Nothing was sent. Call 112!'), true);
 }
-const say = async (body, file) => { if (!await needMe()) return; if (!await send(`${url()}/messages`, { ...body, staff: S.channel === 'staff' }, file)) toast(t('No signal. Saved, and it will be sent automatically.')); };
+const say = async (body, file) => { if (!await needMe()) return; if (!await send(`${url()}/messages`, { ...body, staff: channel() === 'staff' }, file)) toast(t('No signal. Saved, and it will be sent automatically.')); };
 
 const fail = (e) => { console.error(e); toast(e.message, true); };
 document.addEventListener('click', async (e) => {

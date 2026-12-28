@@ -1,6 +1,6 @@
 // The bell: what I was notified of, and all my conversations. The list comes from the server, so it is the same on all my devices.
 import { lang, t } from './i18n.js';
-import { S, ago, api, face, html, icon, isStaff, when, who } from './core.js';
+import { S, ago, commonChat, api, face, html, icon, isStaff, when, who } from './core.js';
 
 export const inbox = { notices: [], talks: [], unread: { notices: 0, messages: 0 }, tab: 'notices', fresh: new Set() };
 export const waitingFor = () => inbox.unread.notices + inbox.unread.messages;
@@ -18,7 +18,7 @@ const line = ({ act, id, cid = '', pic, title, text, t: at, unread }) => html`<d
 function talks() {
   const rows = [], c = S.data, last = (staff) => c.messages.filter((m) => m.staff === staff).at(-1), say = (m) => (m ? `${m.mine ? t('You') : who(m.author)}: ${m.text || t('Photo')}` : t('No messages yet'));
   const unread = (what, staff) => c.messages.filter((m) => m.staff === staff && !m.mine && m.t > (c.read?.[what] ?? 0)).length;
-  if (c?.can.chat) rows.push({ act: 'inbox-chat', id: 'all', pic: html`<span class="ic">${icon('users-round')}</span>`, title: t('Common chat'), text: say(last(false)), t: last(false)?.t, unread: unread('chat', false) });
+  if (commonChat()) rows.push({ act: 'inbox-chat', id: 'all', pic: html`<span class="ic">${icon('users-round')}</span>`, title: t('Common chat'), text: say(last(false)), t: last(false)?.t, unread: unread('chat', false) });
   if (c && isStaff()) rows.push({ act: 'inbox-chat', id: 'staff', pic: html`<span class="ic">${icon('lock')}</span>`, title: t('Chat of the team'), text: say(last(true)), t: last(true)?.t, unread: unread('staff', true) });
   for (const x of inbox.talks) {
     const helper = x.with === S.me?.id;

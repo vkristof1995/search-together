@@ -147,12 +147,16 @@ try {
     await phone.locator('.me-dot').waitFor();
     await act(phone, 'report').click();
     await act(phone, 'place-ok').click();
+    assert.equal(await phone.locator('dialog [name=type]').count(), 3);
     await phone.locator('dialog textarea').fill('offline note');
     await shot(phone, 'phone-6-report');
     await submit(phone);
     await phone.locator('#toast.on').waitFor();
     await phone.waitForTimeout(3200);
     await shot(phone, 'phone-7-offline');
+    // Finding them is the first line of a report.
+    await act(phone, 'report').click();
+    await act(phone, 'place-ok').click();
     await act(phone, 'found').click();
     const tell = phone.locator('dialog [name=tell][value=""]');
     await phone.locator('dialog label', { has: phone.locator('[name=state][value=dead]') }).click();
@@ -174,16 +178,16 @@ try {
     assert.ok(pins[0].t < offlineAt, 'keeps the time it was written');
     assert.ok(distance(pins[0], here) < 3, 'a report starts where the person stands');
   });
-  await step('layers: satellite and distance circles', async () => {
+  await step('layers: satellite, and switching one off', async () => {
     await act(phone, 'layers').click();
     await shot(phone, 'phone-8-layers');
     await phone.locator('dialog [name=base][value="1"] + span').click();
-    await phone.locator('dialog [name=rings]').check();
+    await phone.locator('dialog [name=pins]').check();
     await act(phone, 'close').click();
     await shot(phone, 'phone-9-satellite');
     await act(phone, 'layers').click();
     await phone.locator('dialog [name=base][value=""] + span').click();
-    await phone.locator('dialog [name=rings]').uncheck();
+    await phone.locator('dialog [name=pins]').uncheck();
     await act(phone, 'close').click();
   });
 
@@ -198,7 +202,7 @@ try {
   });
   await step('other details with a picture; one is for the team only', async () => {
     const add = async (label, value) => { await desk.locator('[data-fact=add]').click(); const f = desk.locator('.fact-f').last(); await f.locator('[data-k=label]').fill(label); await f.locator('[data-k=value]').fill(value); return f; };
-    await act(desk, 'manage').click(); await act(desk, 'edit-case').click();
+    await act(desk, 'manage').click(); await act(desk, 'settings').click(); await act(desk, 'edit-case').click();
     const car = await add('Rendszám', 'ABC-123');
     await car.locator('[data-k=file]').setInputFiles(path.join(shots, 'phone-1-home.png'));
     await (await add('', 'x')).locator('[data-k=value]').waitFor();
@@ -215,7 +219,7 @@ try {
     await phone.locator('.fact.more img').waitFor({ state: 'attached' });
     assert.equal(await phone.locator('.fact.more').count(), 1);
     // Opened again and saved without a change, or with only one removed, the rest stays.
-    await act(desk, 'manage').click(); await act(desk, 'edit-case').click();
+    await act(desk, 'manage').click(); await act(desk, 'settings').click(); await act(desk, 'edit-case').click();
     await desk.locator('.fact-f [data-fact=drop]').last().click();
     await submit(desk);
     await desk.locator('dialog[open]').waitFor({ state: 'detached' });
@@ -405,10 +409,10 @@ try {
   });
   const draw = async (page, pts) => { await act(page, 'shape', '[data-id="free"]').click(); for (const [x, y] of pts) { await page.mouse.click(x, y); await page.waitForTimeout(400); } await act(page, 'place-ok').click(); };
   await step('areas, and ground searched without the app', async () => {
-    const before = await state();
+    const before = await state(), mark = async () => { await desk.mouse.click(820, 560, { button: 'right' }); await desk.locator('#here [data-id=area]').click(); await act(desk, 'place-ok').waitFor(); };
     await tab(desk, 'areas');
     await shot(desk, 'desktop-5-tasks');
-    await act(desk, 'draw-area').click();
+    await mark();
     await draw(desk, [[600, 200], [800, 220], [780, 350]]);
     await desk.locator('dialog input[name=name]').fill('E2E');
     await submit(desk);
@@ -430,7 +434,8 @@ try {
     // A rectangle is there at once; its corners are pulled, and it can be turned. Not everything on the map is searched.
     const pull = async (page, handle, dx, dy) => { const b = await handle.boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx, y + dy, { steps: 6 }); await page.mouse.up(); };
     const size = () => desk.locator('#placing p').innerText();
-    await act(desk, 'draw-area').click();
+    await mark();
+    await act(desk, 'shape', '[data-id="rect"]').click();
     await desk.locator('.handle').nth(5).waitFor();
     const first = await size(), corners = desk.locator('.handle:has(.corner)'), still = await corners.nth(0).boundingBox();
     await pull(desk, corners.nth(2), 60, -50);
@@ -454,23 +459,23 @@ try {
     assert.equal((await state()).zones[0].polygon.length, 48);
     await shot(desk, 'desktop-5-zone');
     // The team decides what the others see; somebody's own choice comes first, unless it is always shown.
-    await act(desk, 'layers').click();
-    await shot(desk, 'desktop-5-layers');
+    await act(desk, 'manage').click(); await act(desk, 'settings').click(); await act(desk, 'privacy').click();
+    await desk.locator('dialog summary').click();
     await act(desk, 'layers-team').click();
     await desk.locator('dialog [name=zones]').selectOption('must');
-    await desk.locator('dialog [name=rings]').selectOption('on');
+    await desk.locator('dialog [name=pins]').selectOption('on');
     await shot(desk, 'desktop-5-team-layers');
     await submit(desk);
     await desk.locator('dialog[open]').waitFor({ state: 'detached' });
     await phone.waitForTimeout(1500);
     await act(phone, 'layers').click();
     assert.equal(await phone.locator('dialog [name=zones]').isDisabled(), true);
-    assert.equal(await phone.locator('dialog [name=rings]').isChecked(), false, 'they had switched it off themselves');
+    assert.equal(await phone.locator('dialog [name=pins]').isChecked(), false, 'they had switched it off themselves');
     await shot(phone, 'phone-8-layers-set');
     await act(phone, 'layers-back').click();
     await act(phone, 'layers').click();
-    assert.equal(await phone.locator('dialog [name=rings]').isChecked(), true);
-    await phone.locator('dialog [name=rings]').uncheck();
+    assert.equal(await phone.locator('dialog [name=pins]').isChecked(), true);
+    await phone.locator('dialog [name=pins]').uncheck();
     await act(phone, 'close').click();
     await act(desk, 'add-ground').click();
     await draw(desk, [[820, 500], [960, 500], [960, 640], [820, 640]]);
@@ -498,6 +503,8 @@ try {
   await step('protected mode: a stranger sees neither place nor map until let in', async () => {
     await act(desk, 'manage').click();
     await shot(desk, 'desktop-8-manage');
+    await act(desk, 'settings').click();
+    await shot(desk, 'desktop-8-settings');
     await act(desk, 'privacy').click();
     await desk.locator('dialog [value=protected] + span').click();
     await shot(desk, 'desktop-8-privacy');
@@ -521,6 +528,7 @@ try {
   await step('team dialog and invitation', async () => {
     await tab(desk, 'info');
     await act(desk, 'manage').click();
+    await act(desk, 'settings').click();
     await act(desk, 'team').click();
     await shot(desk, 'desktop-10-team');
     await act(desk, 'invite').click();
@@ -577,6 +585,42 @@ try {
     await p.goto(`${base}/s/${ids[0]}`);
     await act(p, 'manage').waitFor();
     await p.context().close();
+  });
+  await step('one tap makes a zone of a report; an area to search comes from the same form as a request; the common chat can be off', async () => {
+    const pin = (await state()).pins.find((p) => ['sighting', 'clue'].includes(p.type) && p.status !== 'rejected'), zones = (await state()).zones.length;
+    await tab(desk, 'pins');
+    await desk.locator(`#view [data-act="pin-open"][data-id="${pin.id}"]`).first().click();
+    await act(desk, 'pin-zone').click();
+    await desk.locator('.handle').nth(1).waitFor();
+    await act(desk, 'place-ok').click();
+    assert.ok(await desk.locator('dialog .kinds [value=likely]').isChecked());
+    await desk.locator('dialog input[name=name]').fill('E2E likely');
+    await submit(desk);
+    await desk.locator('#zones .row', { hasText: 'E2E likely' }).waitFor();
+    const made = (await state()).zones;
+    assert.equal(made.length, zones + 1);
+    const z = made.find((x) => x.name === 'E2E likely').polygon;
+    assert.ok(distance(pin, { lat: z.reduce((n, p) => n + p[0], 0) / z.length, lng: z.reduce((n, p) => n + p[1], 0) / z.length }) < 5, 'around the report');
+    await desk.waitForTimeout(600);
+    await desk.locator('#view [data-act="need-new"]').click();
+    if (await act(desk, 'place-ok').isVisible()) await act(desk, 'place-ok').click();
+    await act(desk, 'need-area').click();
+    await desk.locator('.handle').nth(1).waitFor();
+    await act(desk, 'place-ok').click();
+    await desk.locator('dialog [name=text]').fill('E2E field');
+    await desk.locator('dialog [name=search]').check({ force: true });
+    await shot(desk, 'desktop-10-job');
+    await submit(desk);
+    await desk.locator('dialog[open]').waitFor({ state: 'detached' });
+    const after = await state();
+    assert.ok(after.areas.some((a) => a.name === 'E2E field') && !after.needs.some((n) => n.text === 'E2E field'), 'its progress is counted');
+    const set = (chat) => admin.call('POST', `${caseUrl}/settings`, { place: 0, health: 3, people: 1, ground: 0, reports: 1, chat, review: true, hide_closed: true });
+    await set(3);
+    await phone.locator('[data-act="tab"][data-id="chat"]').waitFor({ state: 'detached' });
+    await desk.locator('#rail [data-act="channel"]').first().waitFor({ state: 'detached' });
+    await shot(desk, 'desktop-10-team-chat');
+    await set(1);
+    await phone.locator('[data-act="tab"][data-id="chat"]').waitFor();
   });
   await step('chat reaches the other side live', async () => {
     await tab(phone, 'chat');
@@ -683,6 +727,7 @@ try {
     const before = (await admin.call('GET', `${caseUrl}/cells`)).length, from = Date.now() - 86400_000;
     const points = Array.from({ length: 40 }, (_, i) => `<trkpt lat="${home.lat + 0.012}" lon="${home.lng + i * 1e-4}"><time>${new Date(from + i * 6000).toISOString()}</time></trkpt>`).join('');
     await act(desk, 'manage').click();
+    await act(desk, 'settings').click();
     await act(desk, 'add-track').click();
     await desk.locator('dialog [name=gpx]').setInputFiles({ name: 'dog.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from(`<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>${points}</trkseg></trk></gpx>`) });
     await shot(desk, 'desktop-12b-track');

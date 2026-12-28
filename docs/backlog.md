@@ -32,10 +32,10 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 3. **Apply as moderator** when offering help. One tap of the team accepts it, without a link. The team can take rights away too. Moderators may accept too; an admin can only be changed by an admin.
 4. **Super admin** (today: operator). Must never need a developer: search and ban people on the whole site, sign them out, delete profiles and content, reset passwords, manage every search, complaints, announcements for everybody, settings, backups, server state, and a log of all this that cannot be edited.
 5. **Map layers from the team**: upload (GeoJSON, KML, GPX) or draw, for example where the flood is. Admins choose the colour, who sees it, and whether it always shows, can be hidden, or is off at first.
-6. **Analytics and crash reports through Firebase**, with consent under the GDPR.
-   - Nothing is sent, and no Firebase identifier is made, before the person says yes. Two separate choices, neither ticked in advance, both can be changed later in the profile.
+6. **Crash reports through Firebase**, with consent under the GDPR. No usage analytics.
+   - Nothing is sent, and no Firebase identifier is made, before the person says yes. Not ticked in advance, and it can be changed later in the profile.
    - It was asked whether crash reports can be compulsory. Consent that is forced is not valid, and Crashlytics stores an identifier on the phone, so the plan is to ask for it too. Apple and Google Play collect crashes by the choice made in the phone's own settings, which needs nothing from us.
-   - Never in either: names, places, texts, anything about the missing person.
+   - Never in them: names, places, texts, anything about the missing person.
    - The privacy notice and the store forms have to say the same. A lawyer should read it before a public release.
    - Must stay optional for whoever runs their own server.
    - *Built into both apps, but switched off in every build until the privacy notice tells about it (`TELEMETRY` build settings).*

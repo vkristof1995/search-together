@@ -1,10 +1,10 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
-import { MODES, polygonKm2 } from '../geo.js';
+import { MODES, SEARCHING, polygonKm2 } from '../geo.js';
 import { lang, setLang, t } from './i18n.js';
 import { $, MODE_ICON, PINS, ROOT, S, ZONES, ago, api, areaState, face, HELP, html, icon, isAdmin, isStaff, km, maxKmh, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { distance } from '../geo.js';
 import { inbox as box, inboxView } from './inbox.js';
-import { areaCard, bubbles, contactCard, caseTitle, freeHelpers, goLabel, manage as tools, needCard, takeCard, offerCard, pinCard } from './views.js';
+import { areaCard, bubbles, contactCard, caseTitle, freeHelpers, goLabel, manage as tools, settings as more, needCard, takeCard, offerCard, pinCard } from './views.js';
 import { satellite } from './map.js';
 import { drawCard } from './card.js';
 import { LAYERS, chosen, given, nameOf } from './layers.js';
@@ -304,7 +304,7 @@ const caseDialog = (c, pos, once = onceKey()) => dialog(c ? t('Edit details') : 
 
 // ---- searching, reporting ----
 export const startSearch = () => dialog(t('Ready to search?'), html`
-  <div class="pick four">${Object.entries(MODES).map(([id, m], i) => html`<label><input type="radio" name="mode" value="${id}" ${i ? '' : html`checked`}><span>${icon(MODE_ICON[id])}<b>${t(m.label)}</b><small>${t('up to {n} km/h', { n: maxKmh(id) })}</small></span></label>`)}</div>
+  <div class="pick three">${SEARCHING.map((id) => [id, MODES[id]]).map(([id, m], i) => html`<label><input type="radio" name="mode" value="${id}" ${i ? '' : html`checked`}><span>${icon(MODE_ICON[id])}<b>${t(m.label)}</b><small>${t('up to {n} km/h', { n: maxKmh(id) })}</small></span></label>`)}</div>
   <p class="hint">${t('If you go faster, only your route is recorded. The ground does not count as searched, because nobody sees enough at that speed.')}</p>
   ${field('people', t('How many of you are there?'), { value: 1, type: 'number', req: true, hint: t('One phone is enough for a group.') })}
   <ul class="plain">
@@ -313,14 +313,15 @@ export const startSearch = () => dialog(t('Ready to search?'), html`
     <li>${icon('eye')}<span><b>${t('Your location is on the map')}</b> ${t('until you press Finish.')}</span></li></ul>
   ${submitBtn(t('Go'), 'go')}`, (d) => ({ mode: d.mode, people: Math.min(500, Math.max(1, Math.round(Number(d.people)) || 1)) }));
 
-const REPORTS = ['sighting', 'clue', 'camera', 'building', 'danger', 'meeting', 'other'];
+const REPORTS = ['sighting', 'clue', 'danger']; // older ones stay readable, see PINS
 export const report = () => dialog(t('What are you reporting?'), html`
+  <button type="button" class="btn big green" data-act="found">${icon('heart')}<span>${t('I found them')}</span></button>
   <div class="pick three">${REPORTS.map((id, i) => html`<label class="t-${PINS[id].tone}"><input type="radio" name="type" value="${id}" ${i ? '' : html`checked`}><span>${icon(PINS[id].icon)}<b>${PINS[id].label}</b></span></label>`)}</div>
   ${field('text', t('Description'), { max: 1500, rows: 3, req: true, ph: t('When, which way were they going, what were they wearing?') })}
   ${photoField(t('Add a photo'))}
   ${check('staff', t('Only visible to the team'), t('For sensitive details, such as someone’s home.'))}
   ${submitBtn(t('Submit'))}`, async (d) => {
-  if (['sighting', 'clue', 'other'].includes(d.type) && !d.text.trim()) throw new Error(t('Missing field: {field}', { field: t('description') }));
+  if (['sighting', 'clue'].includes(d.type) && !d.text.trim()) throw new Error(t('Missing field: {field}', { field: t('description') }));
   return { body: { type: d.type, text: d.text, staff: !!d.staff }, file: fileOf(d) && await shrink(fileOf(d)) };
 });
 export const STATE = { alive: t('Alive'), dead: t('Not alive'), unsure: t('Not sure') };
@@ -340,7 +341,7 @@ export const photo = (f) => dialog(t('Photo'), html`<img class="full" src="photo
 
 const LAYER = {
   heat: [html`<i class="sw heat"></i>${t('Searched ground')}`, t('Searched only means that somebody walked there. The missing person can still be there.')],
-  people: [html`<i class="sw live"></i>${t('Searchers')}`], pins: [t('Reports')], areas: [t('Areas')], zones: [t('Zones')], needs: [t('Requests and who goes where'), t('The places where help is needed, and the lines to those who were asked or are on the way.')], rings: [t('Distance circles')], offers: [t('Offers of help')],
+  people: [html`<i class="sw live"></i>${t('Searchers')}`], pins: [t('Reports')], areas: [t('Areas')], zones: [t('Zones')], needs: [t('Requests and who goes where'), t('The places where help is needed, and the lines to those who were asked or are on the way.')], offers: [t('Offers of help')],
 };
 export const layers = (change) => {
   const row = (id) => {
@@ -348,8 +349,8 @@ export const layers = (change) => {
     return id === 'offers' && !isStaff() || (v === 'team' && !isStaff()) ? '' : v === 'must' ? html`<fieldset disabled>${box}</fieldset>` : box;
   };
   const done = dialog(t('Map'), html`<div class="pick two maps"><label><input type="radio" name="base" value="" ${satellite ? '' : html`checked`}><span class="m1"><b>${t('Map')}</b></span></label><label><input type="radio" name="base" value="1" ${satellite ? html`checked` : ''}><span class="m2"><b>${t('Satellite')}</b></span></label></div>
-    <div class="group switches">${Object.keys(LAYER).map((k) => html`${row(k)}${k === 'heat' && S.layers.heat ? check('recent', t('Only the last 24 hours'), null, S.layers.recent) : ''}`)}</div>
-    ${S.data ? html`<div class="duo">${chosen() ? html`<button type="button" class="btn" data-act="layers-back">${t('Back to what the team set')}</button>` : ''}${isStaff() ? html`<button type="button" class="btn" data-act="layers-team">${t('What others see')}</button>` : ''}</div>` : ''}`);
+    <div class="group switches">${Object.keys(LAYER).map((k) => row(k))}</div>
+    ${S.data && chosen() ? html`<button type="button" class="btn" data-act="layers-back">${t('Back to what the team set')}</button>` : ''}`);
   $('form', el).onchange = (e) => change(e.target.name, e.target.type === 'checkbox' ? e.target.checked : e.target.value);
   return done;
 };
@@ -392,8 +393,8 @@ export function needForm(pos, area, o, outline) {
   const done = dialog(o ? t('Send {name}', { name: who(o.name) }) : t('What do you need there?'), html`${o ? html`<p class="hint">${o.text} · ${t('{km} away', { km: km(distance(o, pos)) })}</p>` : html`<div class="chips"><button type="button" data-kind="" aria-pressed="true">${icon('users-round')}${t('Anybody')}</button>${HELP.map((h) => html`<button type="button" data-kind="${h.id}" aria-pressed="false">${icon(h.icon)}${h.label}</button>`)}</div>`}<input type="hidden" name="kind" value="">
     ${field('text', t('What should they do there?'), { value: area?.name, req: true, ph: t('Look around the old mill') })}
     ${o || outline ? '' : html`<button type="button" class="btn" data-act="need-area">${t('Mark an area instead of a point')}</button>`}
-    ${area ? check('area', t('Search the whole area “{name}”', { name: area.name }), t('When they are done, the area counts as done.'), true) : ''}${o ? '' : field('count', t('How many people are needed?'), { value: 1, type: 'number', req: true })}${submitBtn(o ? t('Send request') : t('Find somebody'), 'go')}<p class="hint">${o ? t('If they cannot go or do not answer in 10 minutes, somebody else is asked.') : t('The 20 nearest are asked at once, and 20 more every 3 minutes until enough have accepted.')}</p>`,
-  (d) => api('POST', `/api/cases/${S.caseId}/needs`, { offer: o?.id, kind: d.kind, text: d.text, count: Math.round(Number(d.count)) || 1, area: d.area ? area.id : undefined, lat: pos.lat, lng: pos.lng, polygon: outline }));
+    ${outline && polygonKm2(outline) <= MAX_AREA ? check('search', t('Area to search'), t('Volunteers can take it, and you see how much of it is covered.')) : ''}${area ? check('area', t('Search the whole area “{name}”', { name: area.name }), t('When they are done, the area counts as done.'), true) : ''}${o ? '' : field('count', t('How many people are needed?'), { value: 1, type: 'number', req: true })}${submitBtn(o ? t('Send request') : t('Find somebody'), 'go')}<p class="hint">${o ? t('If they cannot go or do not answer in 10 minutes, somebody else is asked.') : t('Everybody close by is told at once. The 20 nearest are also asked in person, and 20 more every 3 minutes until enough have accepted.')}</p>`,
+  (d) => (d.search ? api('POST', `/api/cases/${S.caseId}/areas`, { name: d.text.slice(0, 60), polygon: outline }) : api('POST', `/api/cases/${S.caseId}/needs`, { offer: o?.id, kind: d.kind, text: d.text, count: Math.round(Number(d.count)) || 1, area: d.area ? area.id : undefined, lat: pos.lat, lng: pos.lng, polygon: outline })).then(() => (d.search ? { area: true } : true)));
   // Another text is another errand: "look into the well" doesn't finish the area.
   if (area) $('[name=text]', el).oninput = (e) => { $('[name=area]', el).checked = e.target.value.trim() === area.name; };
   if (!o) $('.chips', el).onclick = (e) => {
@@ -439,20 +440,21 @@ export async function share(link, copyText) {
 }
 
 // ---- who sees what ----
-const SEES = { place: t('Exact place last seen'), health: t('Health'), people: t('Where searchers are'), ground: t('Searched ground, tasks'), reports: t('Reports'), chat: t('Chat') };
+const SEES = { place: t('Exact place last seen'), health: t('Health'), people: t('Where searchers are'), ground: t('Searched ground, tasks'), reports: t('Reports'), chat: t('Common chat') };
 const PRIVACY = {
-  open: [t('Open'), t('For a well-known, simple search'), { place: 0, health: 0, people: 0, ground: 0, reports: 0, chat: 1, review: false, hide_closed: true }],
-  balanced: [t('Balanced'), t('Health and unchecked reports stay with the team'), { place: 0, health: 3, people: 1, ground: 0, reports: 1, chat: 1, review: true, hide_closed: true }],
-  protected: [t('Protected'), t('If someone may want to harm them: strangers see neither the place nor the map'), { place: 2, health: 3, people: 3, ground: 2, reports: 2, chat: 2, review: true, hide_closed: true }],
+  open: [t('Open'), t('For a well-known, simple search'), { place: 0, health: 0, people: 0, ground: 0, reports: 0, review: false, hide_closed: true }],
+  balanced: [t('Balanced'), t('Health and unchecked reports stay with the team'), { place: 0, health: 3, people: 1, ground: 0, reports: 1, review: true, hide_closed: true }],
+  protected: [t('Protected'), t('If someone may want to harm them: strangers see neither the place nor the map'), { place: 2, health: 3, people: 3, ground: 2, reports: 2, review: true, hide_closed: true }],
 };
 export function privacy() {
   const cur = S.data.settings, same = (p) => Object.entries(p).every(([k, v]) => cur[k] === v), preset = Object.keys(PRIVACY).find((k) => same(PRIVACY[k][2]));
   const levels = [t('Everyone'), t('Joined volunteers'), t('Approved volunteers'), t('Team')];
   const done = dialog(t('Who sees what'), html`<div class="pick one">${Object.entries(PRIVACY).map(([id, [label, hint]]) => html`<label><input type="radio" name="preset" value="${id}" ${preset === id ? html`checked` : ''}><span><b>${label}</b><small>${hint}</small></span></label>`)}</div>
-    <details class="group" ${preset ? '' : html`open`}><summary>${t('Fine-tune')}${icon('chevron-down')}</summary>
-      ${Object.entries(SEES).map(([k, label]) => html`<label class="sel"><span>${label}</span><select name="${k}">${levels.map((l, i) => (k === 'chat' && !i ? '' : html`<option value="${i}" ${cur[k] === i ? html`selected` : ''}>${l}</option>`))}</select></label>`)}
+    <details class="group" ${preset ? '' : html`open`}><summary>${t('Advanced')}${icon('chevron-down')}</summary>
+      ${Object.entries(SEES).map(([k, label]) => html`<label class="sel"><span>${label}</span><select name="${k}">${levels.map((l, i) => (k === 'chat' && !i ? '' : html`<option value="${i}" ${cur[k] === i ? html`selected` : ''}>${k === 'chat' && i === 3 ? t('Off') : l}</option>`))}</select></label>`)}
       <div class="sel">${check('review', t('The team checks reports first'), t('Volunteers see a sighting only after it is confirmed.'), cur.review)}</div>
-      <div class="sel">${check('hide_closed', t('Hide everything once closed'), t('Name, photo and map disappear for everyone but the team.'), cur.hide_closed)}</div></details>
+      <div class="sel">${check('hide_closed', t('Hide everything once closed'), t('Name, photo and map disappear for everyone but the team.'), cur.hide_closed)}</div>
+      <div class="row"><button type="button" data-act="layers-team"><span class="t"><b>${t('What others see')}</b></span>${icon('chevron-right')}</button></div></details>
     <p class="hint">${t('Anyone can join, even anonymously. If someone dangerous may be watching, choose “approved volunteers”.')}</p>
     ${submitBtn(t('Save'))}`, (d) => {
     const s = { review: !!d.review, hide_closed: !!d.hide_closed };
@@ -480,7 +482,6 @@ export const resourceForm = () => dialog(t('New contact'), html`
 (d) => api('POST', `/api/cases/${S.caseId}/resources`, { ...d, staff: !!d.staff }));
 export const noticeForm = () => dialog(t('Announcement'), html`<p>${S.data.settings?.place ? t('Only those who may see the exact place see it, and get it as a notification too.') : html`${t('Everyone sees it highlighted at the top of the details.')} ${t('Everyone who takes part gets it as a notification too.')}`}</p>${field('notice', t('Text'), { value: S.data.case.notice, max: 500, rows: 3, hint: t('Leave empty to remove it.') })}${submitBtn(t('Publish'))}`,
   (d) => api('PATCH', `/api/cases/${S.caseId}`, { notice: d.notice }));
-export const taskForm = () => dialog(t('New task'), html`${field('text', t('What needs doing?'), { req: true, ph: t('Posters to the train station') })}${submitBtn(t('Post it'))}`, (d) => api('POST', `/api/cases/${S.caseId}/tasks`, d));
 // One question for everything that is marked on the map. An area to search is kept apart from the zones, because people take it.
 export const MAX_AREA = 10, MAX_ZONE = 100; // km², as on the server
 const kindPick = (now, search) => html`<div class="pick one kinds">${[...(search ? [['search', { label: t('Area to search'), hint: t('Volunteers can take it.'), icon: 'footprints', tone: 'blue' }]] : []), ...Object.entries(ZONES)].map(([id, z], i) => html`<label class="t-${z.tone}"><input type="radio" name="kind" value="${id}" ${(now ? id === now : !i) ? html`checked` : ''}><span>${icon(z.icon)}<b>${z.label}</b><small>${z.hint}</small></span></label>`)}</div>`;
@@ -488,7 +489,7 @@ const noteField = (value = '') => html`<div class="zone-note">${field('note', t(
 export const zone = (z) => dialog(z.name, html`<p class="hint">${ZONES[z.kind].label}${z.note ? '' : ` · ${ZONES[z.kind].hint}`}</p>${z.note ? html`<p>${z.note}</p>` : ''}
   ${isStaff() ? html`<div class="duo"><button type="button" class="btn" data-act="zone-edit" data-id="${z.id}">${t('Edit')}</button><button type="button" class="btn" data-act="zone-del" data-id="${z.id}">${t('Delete')}</button></div>` : ''}`);
 export const zoneForm = (z) => dialog(t('Edit'), html`${kindPick(z.kind, false)}${field('name', t('Name'), { value: z.name, max: 60, req: true })}${noteField(z.note)}${submitBtn(t('Save'))}`, (d) => api('PATCH', `/api/cases/${S.caseId}/zones/${z.id}`, d));
-export const areaForm = (polygon) => dialog(t('What is this?'), html`${kindPick('', polygonKm2(polygon) <= MAX_AREA)}${field('name', t('Name'), { max: 60, req: true, ph: t('Creek, north side') })}${noteField()}${submitBtn(t('Save'))}`, ({ kind, note, name }) => (kind === 'search'
+export const areaForm = (polygon, at, kind = '') => dialog(t('What is this?'), html`${kindPick(kind, polygonKm2(polygon) <= MAX_AREA)}${field('name', t('Name'), { max: 60, req: true, ph: t('Creek, north side') })}${noteField()}${submitBtn(t('Save'))}`, ({ kind, note, name }) => (kind === 'search'
   ? api('POST', `/api/cases/${S.caseId}/areas`, { name, polygon }) : api('POST', `/api/cases/${S.caseId}/zones`, { kind, name, note, polygon })));
 // Handheld GPS units, sports watches and dog collars save their track as a GPX file.
 const readGpx = async (file) => {
@@ -502,7 +503,7 @@ const readGpx = async (file) => {
 };
 export function trackForm() {
   const done = dialog(t('Add a recorded track'), html`<p>${t('From a handheld GPS, a sports watch or a dog collar. The ground it covered appears on the map.')}</p>
-  <div class="pick four">${Object.entries(MODES).map(([id, m], i) => html`<label><input type="radio" name="mode" value="${id}" ${i ? '' : html`checked`}><span>${icon(MODE_ICON[id])}<b>${t(m.label)}</b></span></label>`)}</div>
+  <div class="pick three">${SEARCHING.map((id) => [id, MODES[id]]).map(([id, m], i) => html`<label><input type="radio" name="mode" value="${id}" ${i ? '' : html`checked`}><span>${icon(MODE_ICON[id])}<b>${t(m.label)}</b></span></label>`)}</div>
   <label class="btn big"><span>${t('Choose a GPX file')}</span><input type="file" name="gpx" accept=".gpx,application/gpx+xml" hidden></label>
   ${submitBtn(t('Add'))}`, async (d) => {
   if (!d.gpx?.size) throw new Error(t('Choose a GPX file'));
@@ -563,6 +564,7 @@ export async function backups(list) {
 }
 
 export const manage = () => dialog(t('Coordination'), tools(S.data.case));
+export const settings = () => dialog(t('Settings'), more(S.data.case));
 const ROLE = { admin: 'Admin', moderator: t('Moderator'), family: t('Close relative'), trusted: t('Approved volunteer'), pending: t('Asking to join'), blocked: t('Banned') };
 export const team = async () => {
   const open = await api('GET', `/api/cases/${S.caseId}/invites`);

@@ -67,7 +67,7 @@ Each line can be changed on its own. The operator can choose the preset for new 
 ## Terms and privacy notice
 
 - `/terms` and `/privacy` are built in, in English and Hungarian (`public/js/legal.js`). Nobody can send anything before accepting them; the server enforces it and stores which version was accepted and when. When `TERMS` in `server/app.mjs` changes, everybody is asked again.
-- **Crash reports and usage data** go to Google only from the phone apps, only if the operator built them with a Firebase project, and only after the person said yes to each. The notice describes both. How long usage data is kept is set in the operator's Google account: look it up, and write it into the notice before switching it on.
+- **Crash reports** go to Google only from the phone apps, only if the operator built them with a Firebase project, and only after the person said yes. How people use the app is not measured.
 - Whoever runs a public site is the data controller under the GDPR. Set `OPERATOR`, `OPERATOR_EMAIL` and `HOSTING`, see [deployment](deployment.md).
 - The texts were written with care but not by a lawyer. Have them checked before a public launch, above all the legal basis for publishing the photo and health data of a missing person.
 

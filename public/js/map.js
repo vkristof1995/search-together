@@ -20,7 +20,7 @@ export const setSatellite = (on) => { satellite = on; localStorage.setItem('sate
 night.addEventListener('change', () => map.setStyle(style(), { diff: false }));
 
 // ---- our own layers, added again whenever the base style changes ----
-const shapes = { rings: [], grounds: [], zones: [], areas: [], draft: [], crowd: [], orders: [], path: [] };
+const shapes = { grounds: [], zones: [], areas: [], draft: [], crowd: [], orders: [], path: [] };
 const collection = (features) => ({ type: 'FeatureCollection', features });
 let ready = false;
 map.on('style.load', () => {
@@ -36,8 +36,6 @@ map.on('style.load', () => {
   map.addLayer({ id: 'zone-line', type: 'line', source: 'zones', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': tone, 'line-width': 2.5, 'line-dasharray': [3, 1.5] }, layout: { 'line-join': 'round' } }, 'overlay-anchor');
   map.addLayer({ id: 'area-fill', type: 'fill', source: 'areas', paint: { 'fill-color': color, 'fill-opacity': ['case', ['get', 'mine'], 0.16, 0.07] } }, 'overlay-anchor');
   map.addLayer({ id: 'area-line', type: 'line', source: 'areas', paint: { 'line-color': color, 'line-width': ['case', ['get', 'mine'], 3, 1.5], 'line-opacity': ['case', ['get', 'mine'], 1, 0.6] }, layout: { 'line-join': 'round' } }, 'overlay-anchor');
-  map.addLayer({ id: 'ring', type: 'line', source: 'rings', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': dark ? '#ffffff' : '#1d1d1f', 'line-width': 1.5, 'line-opacity': 0.5, 'line-dasharray': [3, 3] } }, 'overlay-anchor');
-  map.addLayer({ id: 'ring-l', type: 'symbol', source: 'rings', filter: ['==', ['geometry-type'], 'Point'], layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 13 }, paint: { 'text-color': dark ? '#ffffff' : '#1d1d1f', 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 } });
   map.addLayer({ id: 'draft-fill', type: 'fill', source: 'draft', paint: { 'fill-color': COLORS.go[0], 'fill-opacity': 0.15 } });
   map.addLayer({ id: 'draft-line', type: 'line', source: 'draft', paint: { 'line-color': COLORS.go[0], 'line-width': 2.5 } });
   map.addLayer({
@@ -69,7 +67,7 @@ export const heat = {
   soon() { this.timer ||= setTimeout(() => { this.timer = 0; this.draw(); }, 250); },
   draw() {
     if (!ready) return;
-    const since = S.layers.recent ? Date.now() - 86400_000 : 0, cells = S.layers.heat ? [...S.cells.values()].filter((c) => c[3] >= since) : [];
+    const cells = S.layers.heat ? [...S.cells.values()] : [];
     if (!cells.length) { if (map.getLayer('heat')) { map.removeLayer('heat'); map.removeSource('heat'); } return; }
     // Zoomed out, several squares are merged so that narrow strips stay visible.
     let k = this.k = mergeLevel();
@@ -129,10 +127,6 @@ export function drawOverview(onPick) {
 export function drawCase() {
   clear('seen');
   const c = S.data?.case;
-  setShape('rings', c && S.layers.rings ? [1, 3, 5].flatMap((r) => {
-    const dLat = r / 111.195, dLng = dLat / Math.cos((c.seen_lat * Math.PI) / 180), at = (i) => [c.seen_lat + dLat * Math.sin((i * Math.PI) / 48), c.seen_lng + dLng * Math.cos((i * Math.PI) / 48)];
-    return [polygon(Array.from({ length: 96 }, (_, i) => at(i))), { type: 'Feature', properties: { label: `${r} km` }, geometry: { type: 'Point', coordinates: [c.seen_lng, c.seen_lat + dLat] } }];
-  }) : []);
   if (c) groups.seen.push(mark(c.seen_lat, c.seen_lng, html`<div class="case-mk ${c.vague ? 'vague' : ''}">${face(c)}<span>${c.vague ? t('Somewhere around here') : t('Last seen here')}</span></div>`, { title: t('Last seen here: {name}', { name: c.name }), z: 4 }));
 }
 
@@ -147,7 +141,7 @@ export function drawPins(onPick) {
   }
 }
 export function drawGrounds() {
-  const since = S.layers.recent ? Date.now() - 86400_000 : 0, list = (S.data?.grounds ?? []).filter((g) => g.t >= since);
+  const list = S.data?.grounds ?? [];
   setShape('grounds', S.layers.heat ? list.map((g) => polygon(g.polygon, { status: g.status })) : []);
   S.manual = new Set(list.filter((g) => g.status === 'verified').flatMap((g) => polygonCells(g.polygon).map(([x, y]) => x * GRID + y)));
 }
