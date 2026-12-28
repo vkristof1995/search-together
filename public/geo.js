@@ -79,6 +79,19 @@ export function polygonKm2(poly) {
   return (Math.abs(s) / 2) * ((rad * R) / 1000) ** 2;
 }
 
+// Do two sides of the outline cross? Then its area means nothing.
+export function crosses(poly) {
+  const n = poly.length, side = (a, b, c) => Math.sign((b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]));
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue; // neighbours
+      const a = poly[i], b = poly[i + 1], c = poly[j], d = poly[(j + 1) % n];
+      if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) return true;
+    }
+  }
+  return false;
+}
+
 // All cells whose center lies in the polygon.
 export function polygonCells(poly) {
   const lats = poly.map((p) => p[0]), lngs = poly.map((p) => p[1]);
