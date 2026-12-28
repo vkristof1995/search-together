@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import core.*
+import java.text.Normalizer
 import kotlinx.serialization.json.put
 import org.maplibre.android.geometry.LatLng
 
@@ -111,12 +112,14 @@ fun LazyListScope.resources(live: Live, desk: Desk) {
         }
     }
     item("query") { if (live.offers.isEmpty()) Text(t("Offers appear here as people volunteer."), Modifier.padding(16.dp)) else Box(Modifier.padding(horizontal = 16.dp)) { Field(desk.query, { desk.query = it }, t("What do you need?")) } }
-    items(live.offers.filter { it.text.contains(desk.query.trim(), true) }.sortedWith(compareBy<Help> { if (it.job != null) 0 else if (it.status == "contacted") 2 else 1 }.thenBy { away(live, it) }), { "offer" + it.id }) { o ->
+    items(live.offers.filter { desk.query.trim().fold() in it.text.fold() }.sortedWith(compareBy<Help> { if (it.job != null) 0 else if (it.status == "contacted") 2 else 1 }.thenBy { away(live, it) }), { "offer" + it.id }) { o ->
         Item({ Text(o.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.help = o.id },
             supportingContent = { Text(who(o.name) + " · " + if (o.job != null) doing(o) else km(away(live, o)) + if (o.status == "contacted") " · " + t("contacted") else "") },
             leadingContent = { Icon(Icons.Default.Circle, null, Modifier.size(14.dp), shade(o.job)) }, trailingContent = { Call(o.phone) })
     }
 }
+/** Without accents: "dron" also finds "drón". */
+private fun String.fold() = Normalizer.normalize(this, Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").lowercase()
 private fun away(live: Live, o: Help) = Geo.distance(live.info.seen_lat, live.info.seen_lng, o.lat, o.lng)
 
 /** Somebody who offered help, with everything the team can do about it. */

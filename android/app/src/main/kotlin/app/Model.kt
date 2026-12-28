@@ -374,7 +374,7 @@ class Model(private val app: Application) {
     private suspend fun take(p: Fix) {
         if (walk == null && duty.isEmpty()) return
         position = p
-        gpsProblem = null
+        gpsProblem = if (has(Manifest.permission.ACCESS_FINE_LOCATION)) null else t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.")
         launch { tellTeam() }
         if (walk == null) return
         val r = recorder ?: return

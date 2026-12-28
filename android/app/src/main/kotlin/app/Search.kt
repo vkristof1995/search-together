@@ -81,7 +81,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     /** Moves the sheet of a phone out of the way of the map (true), or up. */
     var sheet: (away: Boolean) -> Unit = {}
 
-    fun open(to: String) { if (model.joined || to == "layers") page = to else model.asking = Model.Ask.JOIN }
+    fun open(to: String) { if (model.joined || to in listOf("layers", "sos", "found")) page = to else model.asking = Model.Ask.JOIN }
     fun look(vararg at: LatLng) { focus = Focus(at.toList()); sheet(true) }
     fun look(outline: List<List<Double>>) = look(*outline.filter { it.size == 2 }.map { LatLng(it[0], it[1]) }.toTypedArray())
     fun show(p: Pin) { pin = p.id; if (p.lat != null && p.lng != null) focus = Focus(listOf(LatLng(p.lat!!, p.lng!!))) }
@@ -96,7 +96,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
 
 @Composable fun Search() {
     val model = LocalModel.current; val live = model.live
-    val page = rememberSaveable { mutableStateOf<String?>(null) }
+    val page = rememberSaveable(model.caseId) { mutableStateOf<String?>(null) } // a form that is open belongs to the search it was opened in
     val desk = remember(model.caseId) { Desk(page, model) }
     val free = model.walk == null
     val leave = { if (free) model.leave() }
@@ -201,6 +201,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
         }
         "notice" -> Prompt(t("Announcement"), t("Announcement"), live.info.notice.orEmpty(), t("Save"), 3, true, close) { x -> model.launch { act("PATCH", "") { put("notice", x) } } }
     }
+    if (desk.page != null && desk.page != "sos" && desk.page != "found") Box(Modifier.fillMaxSize()) { Alarm(live, desk, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp).padding(bottom = 72.dp)) }
 }
 
 private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean {
@@ -324,14 +325,15 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
 /** Somebody needs help, or somebody was found: nobody may miss it, whatever else is open. */
 @Composable private fun Alarm(live: Live, desk: Desk, modifier: Modifier) {
     val model = LocalModel.current
-    val p = live.pins.firstOrNull { (it.status == "open" && (it.type == "sos" || it.type == "found") || it.status == "verified" && it.type == "sos") && it.id !in model.muted && System.currentTimeMillis() - it.t < 12 * 3_600_000 } ?: return
+    val all = live.pins.filter { (it.status == "open" && (it.type == "sos" || it.type == "found") || it.status == "verified" && it.type == "sos") && it.id !in model.muted && System.currentTimeMillis() - it.t < 12 * 3_600_000 }
+    val p = all.firstOrNull { it.type == "sos" } ?: all.firstOrNull() ?: return // whoever needs help comes first
     val sos = p.type == "sos"; val c = MaterialTheme.colorScheme
     Surface(modifier.widthIn(max = 560.dp).semantics { liveRegion = LiveRegionMode.Assertive }, RoundedCornerShape(28.dp), if (sos) c.error else c.tertiaryContainer, if (sos) c.onError else c.onTertiaryContainer, shadowElevation = 6.dp) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (sos) Icons.Default.Sos else Icons.Default.Favorite, null)
-            Text(if (sos) t("{who} needs help", "who" to (p.author?.let(::who) ?: t("A searcher"))) else if (p.quiet) t("Found? Only the organisers know") else t("Someone reported finding them"), Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.titleSmall)
+            Text((if (sos) t("{who} needs help", "who" to (p.author?.let(::who) ?: t("A searcher"))) else if (p.quiet) t("Found? Only the organisers know") else t("Someone reported finding them")) + if (all.size > 1) " (+${all.size - 1})" else "", Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.titleSmall)
             Call(p.phone)
-            if (!p.hidden) TextButton({ desk.show(p); desk.sheet(false) }, colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)) { Text(t("Show")) }
+            if (!p.hidden) TextButton({ desk.page = null; desk.show(p); desk.sheet(false) }, colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)) { Text(t("Show")) }
             IconButton({ model.muted += p.id }) { Icon(Icons.Default.Close, t("Hide")) }
         }
     }
@@ -389,7 +391,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             Action(Icons.Default.Sos, t("Help"), c.error, c.onError) { open("sos") }
         }
         val note = when {
-            !model.online -> t(if (walk == null) "Can’t reach the server" else "No signal, your phone is recording")
+            !model.online -> if (walk == null) t("Can’t reach the server") else t("No signal · {n} points waiting on your phone", "n" to model.waiting)
             walk == null && model.waiting + model.unsent > 0 -> t("Waiting to be sent: {n}", "n" to model.waiting + model.unsent)
             else -> null
         }
@@ -419,7 +421,12 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         Spacer(Modifier.weight(1f))
         Button({ asking = true }, Modifier.heightIn(min = 56.dp), colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError)) { Text(t("Finish"), style = MaterialTheme.typography.titleMedium) }
     }
-    if (model.gpsProblem == null) Hint(t(if (model.position == null) "Looking for GPS signal…" else "Your walk is recorded even when the screen is off."))
+    val at = model.position
+    // Nobody may believe that ground was searched when nothing was recorded.
+    if (model.gpsProblem == null) if (at == null) Hint(t("Looking for GPS signal…"))
+        else if (walk.started + seconds * 1000 - at.t > 25_000) Text(t("No GPS signal. Move out under the open sky."), color = MaterialTheme.colorScheme.error)
+        else if (at.acc > 40) Text(t("Weak GPS (±{acc} m), this doesn’t count as searched", "acc" to at.acc.toInt()), color = MaterialTheme.colorScheme.error)
+        else Hint(t("Your walk is recorded even when the screen is off."))
     if (model.gap > 1) Text(t("Recording was interrupted for {n} min. That part is not on the map.", "n" to model.gap), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     if (asking) Confirm(t("Finish searching?"), t("Your location disappears from the map, the covered strip stays."), t("Finish"), close = { asking = false }) { model.launch { finish() } }
 }

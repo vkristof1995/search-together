@@ -1,13 +1,19 @@
 package app
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
+import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -34,30 +40,47 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import core.Geo
 import core.Live
 import core.Message
 import java.io.File
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.put
 import org.maplibre.android.geometry.LatLng
 
 /** What anybody can send: reports, messages and offers of help. */
 
+/** Whoever shows it keeps the place, outside of the page: turning the phone builds the page again. */
 @Composable fun Place(live: Live?, start: LatLng, change: (LatLng) -> Unit) {
     val me = LocalModel.current.position
-    LaunchedEffect(Unit) { change(start) }
+    val from = remember { start }
+    LaunchedEffect(Unit) { change(from) }
     Box(Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(16.dp)), Alignment.Center) {
-        MapPane(live, me, Modifier.fillMaxSize(), start = start, onCenter = change)
+        MapPane(live, me, Modifier.fillMaxSize(), start = from, onCenter = change)
         Icon(Icons.Default.LocationOn, null, Modifier.size(44.dp).offset(y = (-20).dp), tint = MaterialTheme.colorScheme.error)
     }
     Hint(t("Drag the map to the exact place."))
 }
 @Composable private fun here(live: Live) = LocalModel.current.position?.let { LatLng(it.lat, it.lng) } ?: LatLng(live.info.seen_lat, live.info.seen_lng)
 
+private const val FINE = Manifest.permission.ACCESS_FINE_LOCATION
+/** Where this phone is, for somebody who is not out searching: at once a place of the last two minutes, if there is one, then what GPS says. */
+@SuppressLint("MissingPermission") // asked by the caller
+private fun places(context: Context) = callbackFlow {
+    val gps = context.getSystemService(LocationManager::class.java); val from = gps.getProviders(true)
+    val hear = LocationListener { if (it.accuracy <= (if (it.provider == LocationManager.GPS_PROVIDER) 50 else 100)) trySend(LatLng(it.latitude, it.longitude)) }
+    from.mapNotNull { gps.getLastKnownLocation(it) }.filter { System.currentTimeMillis() - it.time < 120_000 }.minByOrNull { it.accuracy }?.let(hear::onLocationChanged)
+    if (LocationManager.GPS_PROVIDER in from) gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0f, hear, Looper.getMainLooper())
+    awaitClose { gps.removeUpdates(hear) }
+}
+
 /** Two ways to get a photo: from the gallery, and with the camera where there is one. */
 @Composable private fun photos(use: (ByteArray) -> Unit): Pair<() -> Unit, (() -> Unit)?> {
     val model = LocalModel.current; val context = LocalContext.current; val scope = rememberCoroutineScope(); val file = remember { File(context.cacheDir, "camera/photo.jpg") }
-    fun take(uri: Uri) = scope.launch { val x = shrink(context, uri); file.delete(); if (x == null) model.toast = t("Server error") else use(x) }
+    fun take(uri: Uri) = scope.launch { val x = shrink(context, uri); file.delete(); if (x == null) model.toast = t("This picture can’t be opened") else use(x) }
     val pick = rememberLauncherForActivityResult(PickVisualMedia()) { it?.let(::take) }
     val camera = rememberLauncherForActivityResult(TakePicture()) { if (it) take(Uri.fromFile(file)) }
     return Pair({ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) null else { ->
@@ -75,8 +98,15 @@ private val kinds = listOf(
     val model = LocalModel.current
     var type by rememberSaveable { mutableStateOf(fixed) }
     var text by rememberSaveable { mutableStateOf("") }; var staff by rememberSaveable { mutableStateOf(false) }; var tell by rememberSaveable { mutableStateOf(false) }
-    var photo by rememberPhoto(); var at by remember { mutableStateOf<LatLng?>(null) }; var busy by remember { mutableStateOf(false) }
+    var photo by rememberPhoto(); var at by rememberSaveable { mutableStateOf<LatLng?>(null) }; var busy by remember { mutableStateOf(false) }
     val (pick, camera) = photos { photo = it }
+    // Help has to come to where this person is, not to where the missing person was last seen.
+    val context = LocalContext.current; val urgent = fixed == "sos" || fixed == "found"; val seen = LatLng(live.info.seen_lat, live.info.seen_lng)
+    var mine by rememberSaveable { mutableStateOf(model.position?.let { LatLng(it.lat, it.lng) }) }; var looking by remember { mutableStateOf(false) }; var tries by remember { mutableIntStateOf(0) }
+    fun apart(a: LatLng?, b: LatLng?) = a != null && b != null && Geo.distance(a.latitude, a.longitude, b.latitude, b.longitude) > 5
+    fun moved() = apart(at, mine ?: seen) // by hand
+    val ask = rememberLauncherForActivityResult(RequestPermission()) { tries++ }
+    LaunchedEffect(tries) { if (urgent && mine == null && context.checkSelfPermission(FINE) == PackageManager.PERMISSION_GRANTED) { looking = true; withTimeoutOrNull(15_000) { places(context).collect { if (!moved() && (mine == null || apart(it, mine))) { at = null; mine = it } } }; looking = false } }
 
     Page(t(when (type) { "sos" -> "Are you in trouble?"; "found" -> "I found them"; else -> "What are you reporting?" }), close) { padding ->
         val kind = type
@@ -84,15 +114,21 @@ private val kinds = listOf(
         else Form(padding) {
             val now = kind == "sos" || kind == "found"
             if (now) { Emergency(); Hint(t(if (kind == "sos") "Call 112 first. If you also report it here, other searchers can see where you are." else "Call 112 first and stay with them. Only the organisers see the exact place.")) }
-            Place(live, here(live)) { at = it }
+            if (now && !model.joined) { Hint(t("Join with your name or anonymously to report.")); FilledTonalButton({ model.asking = Model.Ask.JOIN }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text(t("Join")) }; return@Form } // 112 is above, before any question
+            if (!now) Place(live, at ?: here(live)) { at = it }
+            else {
+                if (mine == null) Text(t(if (looking) "Looking for GPS signal…" else "No GPS signal. Show on the map where you are."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium)
+                if (mine == null && !looking) FilledTonalButton({ ask.launch(FINE) }) { Icon(Icons.Default.MyLocation, null); Spacer(Modifier.width(8.dp)); Text(t("Where am I?")) }
+                key(mine) { Place(live, at ?: mine ?: seen) { at = it } }
+            }
             Field(text, { text = it }, t(if (now) "What happened?" else "When, which way were they going, what were they wearing?"), lines = 3)
-            if (kind != "sos") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (kind != "sos") FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(pick) { Icon(if (photo == null) Icons.Default.Image else Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t(if (photo == null) "Add a photo" else "Photo attached to the report")) }
                 if (camera != null) FilledTonalButton(camera) { Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(8.dp)); Text(t("Camera")) }
             }
-            if (kind == "found") Toggle(t("Tell everyone"), tell, if (tell) null else t("Only the organisers and the sender know about this.")) { tell = it }
+            if (kind == "found") Toggle(t("Tell everyone"), tell, t(if (tell) "Only if they are well. Searchers see that somebody was found, but not where." else "Only the organisers and the sender know about this.")) { tell = it }
             else if (kind != "sos") Toggle(t("Only visible to the team"), staff) { staff = it }
-            Big(t("Send"), !busy && at != null && (kind !in listOf("sighting", "clue", "other") || text.isNotBlank()), kind == "sos") {
+            Big(t("Send"), !busy && at != null && (!now || mine != null || moved()) && (kind !in listOf("sighting", "clue", "other") || text.isNotBlank()), kind == "sos") {
                 val place = at ?: return@Big
                 busy = true
                 model.launch {
@@ -163,7 +199,7 @@ fun copy(context: Context, text: String) = context.getSystemService(ClipboardMan
 @Composable fun Offer(live: Live, close: () -> Unit) {
     val model = LocalModel.current; val old = live.offers.firstOrNull { it.mine }
     var text by rememberSaveable { mutableStateOf(old?.text.orEmpty()) }; var phone by rememberSaveable { mutableStateOf(old?.phone ?: model.me?.phone.orEmpty()) }
-    var at by remember { mutableStateOf<LatLng?>(null) }; var ready by rememberSaveable { mutableStateOf(old?.ready == true) }; val hear = switcher {}
+    var at by rememberSaveable { mutableStateOf<LatLng?>(null) }; var ready by rememberSaveable { mutableStateOf(old?.ready == true) }; val hear = switcher {}
     Page(t(if (old == null) "Offer other help" else "Your offer of help"), close) { padding ->
         Form(padding) {
             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
@@ -173,7 +209,7 @@ fun copy(context: Context, text: String) = context.getSystemService(ClipboardMan
             Field(text, { text = it }, t("Dog, boat, transport, camera footage, anything"), lines = 2)
             Field(phone, { phone = it }, t("Phone number"), KeyboardType.Phone, hint = t("Only the team sees it, so they can call you. Deleted when the search ends."))
             Toggle(t("The team may send me where I am needed"), ready, t(AVAILABLE)) { ready = it }
-            Place(live, old?.let { LatLng(it.lat, it.lng) } ?: here(live)) { at = it }
+            Place(live, at ?: old?.let { LatLng(it.lat, it.lng) } ?: here(live)) { at = it }
             Big(t("Send"), text.isNotBlank() && phone.isNotBlank() && at != null) { val p = at ?: return@Big; model.launch { send("offers") { put("text", text); put("phone", phone); put("lat", p.latitude); put("lng", p.longitude); put("ready", ready) }
                 if (unsent == 0 && online) toast = t(if (ready) "Thank you! You will be asked when you are needed." else "Thank you! The team will contact you.")
                 if (ready && canPush && !pushOn) hear() // a request has to be heard

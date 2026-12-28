@@ -40,9 +40,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(state)
         enableEdgeToEdge()
         loadTexts(this) // the language may have changed since the process started
-        if (state == null) link(intent)
+        if (state == null) link(intent) else state.getString("search")?.let { if (model.caseId == null) model.open(it) } // the system had ended the app, for example while the camera was open
         setContent { CompositionLocalProvider(LocalModel provides model) { Theme { Root(); AskForNotifications(); AskForPlace() } } }
     }
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("search", model.caseId) }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); link(intent) }
     /** From a link, or from a notification that was tapped. */
     private fun link(i: Intent) { (i.data ?: i.getStringExtra("url")?.takeIf { it.startsWith("/") }?.let(Uri::parse))?.let(model::opened) }

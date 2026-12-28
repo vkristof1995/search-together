@@ -59,5 +59,5 @@ dependencies {
     implementation("androidx.window:window:1.5.1") // where a folding phone folds
     implementation("com.google.zxing:core:3.6.0") // QR codes
     implementation("com.google.firebase:firebase-messaging:26.0.3")
-    implementation("org.maplibre.gl:android-sdk:13.8.1")
+    implementation("org.maplibre.gl:android-sdk-opengl:13.8.1") // the other build needs Vulkan, which older phones do not have
 }

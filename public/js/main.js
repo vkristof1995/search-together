@@ -215,11 +215,11 @@ function drawAlert() {
     put('#alert', html`${icon('siren')}<b>${t('This has not been sent yet, so nobody knows about it. Call 112!')}</b><a class="btn sm" href="tel:112">${t('Call 112')}</a>`);
     return;
   }
-  const p = S.data?.pins.find((x) => (x.status === 'open' ? x.type === 'sos' || x.type === 'found' : x.type === 'sos' && x.status === 'verified') && !muted.has(x.id) && Date.now() - x.t < 12 * 3600_000);
+  const all = S.data?.pins.filter((x) => (x.status === 'open' ? x.type === 'sos' || x.type === 'found' : x.type === 'sos' && x.status === 'verified') && !muted.has(x.id) && Date.now() - x.t < 12 * 3600_000) ?? [], p = all.find((x) => x.type === 'sos') ?? all[0]; // whoever needs help comes first
   $('#alert').hidden = !p;
   if (!p) return;
   $('#alert').className = p.type;
-  put('#alert', html`${icon(PINS[p.type].icon)}<b>${p.type === 'sos' ? t('{who} needs help', { who: who(p.author) ?? t('A searcher') }) : p.quiet ? t('Found? Only the organisers know') : t('Someone reported finding them')}</b>
+  put('#alert', html`${icon(PINS[p.type].icon)}<b>${p.type === 'sos' ? t('{who} needs help', { who: who(p.author) ?? t('A searcher') }) : p.quiet ? t('Found? Only the organisers know') : t('Someone reported finding them')}${all.length > 1 ? ` (+${all.length - 1})` : ''}</b>
     ${p.phone ? html`<a class="btn sm" href="tel:${p.phone.replace(/[^+\d]/g, '')}">${t('Call')}</a>` : ''}${p.hidden ? '' : html`<button class="btn sm" data-act="pin-goto" data-id="${p.id}">${t('Show')}</button>`}<button class="mini" data-act="mute" data-id="${p.id}" aria-label="${t('Hide')}">${icon('x')}</button>`);
 }
 

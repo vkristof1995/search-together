@@ -48,7 +48,7 @@ import org.maplibre.android.geometry.LatLng
             else context.getSystemService(LocationManager::class.java).run { getProviders(true).firstNotNullOfOrNull { getLastKnownLocation(it) } }
         if (old != null) LatLng(old.seen_lat, old.seen_lng) else here?.let { LatLng(it.latitude, it.longitude) } ?: LatLng(47.4979, 19.0402)
     }
-    var at by remember { mutableStateOf(start) }
+    var at by rememberSaveable { mutableStateOf(start) }
     FormPage(t(if (old == null) "Someone is missing" else "Edit details"), t(if (old == null) "Start the search" else "Save"), close, name.isNotBlank() && (old != null || allowed), {
         model.attempt {
             val picture = photo?.let { model.upload(it) }
@@ -72,7 +72,7 @@ import org.maplibre.android.geometry.LatLng
         Field(age, { age = it }, t("Age"), KeyboardType.Number)
         WhenField(t("Last seen"), seen) { seen = it }
         Field(place, { place = it }, t("Town, street, landmark"))
-        Place(null, start) { at = it }
+        Place(null, at) { at = it }
         Field(clothing, { clothing = it }, t("Clothing"), lines = 2)
         Field(text, { text = it }, t("Height, hair, distinguishing marks, where they may be heading"), lines = 3)
         Field(police, { police = it }, t("Police case number"))
