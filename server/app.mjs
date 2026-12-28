@@ -8,6 +8,7 @@ import { gunzip as gunzipCb, gzip as gzipCb } from 'node:zlib';
 import { Zip, collect, photosOf, report } from './archive.mjs';
 import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
+import { mark, regrid } from './ground.mjs';
 import { LEVELS, FLAGS, PRESETS, access, caseView, levelOf, settingsOf } from './privacy.mjs';
 import { createDispatch } from './dispatch.mjs';
 import { createNotifier } from './notify.mjs';
@@ -16,7 +17,7 @@ import { baseOf, sharePage, withBase } from './share.mjs';
 import { translator } from './text.mjs';
 import { fetchWeather } from './weather.mjs';
 import { KINDS } from '../public/help.js';
-import { GRID, MODES, REPASS_S, crosses, distance, roughly, polygonKm2, searchedCells } from '../public/geo.js';
+import { GRID, MODES, crosses, distance, roughly, polygonKm2, searchedCells } from '../public/geo.js';
 
 const PUBLIC = path.join(import.meta.dirname, '..', 'public');
 const MIME = {
@@ -88,6 +89,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const archiveDir = path.join(dataDir, 'archives');
   for (const d of [photoDir, archiveDir]) await mkdir(d, { recursive: true });
   const db = openDb(path.join(dataDir, 'db.sqlite'));
+  regrid(db);
   const streams = new Set(); // { res, caseId, userId, token }
   const rooms = new Map(); // case id → the streams watching it, and what they were told last
   const tr = translator(lang);
@@ -411,7 +413,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // Approved searches that ended with somebody found, also those deleted since.
   const COUNTS = "status='found' AND listed=1 AND demo=0";
   const foundSoFar = () => db.get(`SELECT (SELECT count(*) FROM cases WHERE ${COUNTS}) + coalesce((SELECT n FROM totals WHERE name='found'), 0) AS n`).n;
-  on('GET', '/api/config', {}, () => ({ found: foundSoFar(), push: pusher?.info ?? {}, httpsUrl, mail: !!mail, lanPort: lan?.port ?? null, terms: TERMS, operator }));
+  on('GET', '/api/config', {}, () => ({ found: foundSoFar(), push: pusher?.info ?? {}, httpsUrl, mail: !!mail, lanPort: lan?.port ?? null, terms: TERMS, grid: GRID, operator }));
   on('GET', '/api/me', {}, ({ user }) => (user ? meView(user) : { id: null }));
   on('POST', '/api/me', {}, ({ req, user, body, res, ip }) => {
     const anon = body.anon ? 1 : 0, phone = text(body.phone, 30, 'phone number');
@@ -1113,14 +1115,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         db.insert('points', { session_id: s.id, t: pt.t, lat: pt.lat, lng: pt.lng, acc: pt.acc });
         const marked = searchedCells(prev, pt, s.mode);
         if (marked.length) meters += distance(prev, pt);
-        for (const [x, y] of marked) {
-          const seen = db.get('SELECT t FROM cell_users WHERE case_id=? AND x=? AND y=? AND user_id=?', s.case_id, x, y, walker);
-          if (seen && pt.t - seen.t < 60_000) continue; // still standing on it
-          db.run('INSERT OR REPLACE INTO cell_users VALUES(?,?,?,?,?)', s.case_id, x, y, walker, pt.t);
-          if (seen && pt.t - seen.t <= REPASS_S * 1000) continue;
-          const r = db.get('INSERT INTO cells VALUES(?,?,?,1,?) ON CONFLICT DO UPDATE SET passes=passes+1, t=MAX(t,excluded.t) RETURNING passes', s.case_id, x, y, pt.t);
-          cells.set(x * GRID + y, [x, y, r.passes]);
-        }
+        for (const c of mark(db, s.case_id, walker, marked, pt.t)) cells.set(c[0] * GRID + c[1], c);
         prev = pt;
       }
       if (prev) db.run('UPDATE sessions SET lat=?,lng=?,acc=?,last_t=?,client_t=?,meters=?,battery=? WHERE id=?', prev.lat, prev.lng, prev.acc, prev.t, clientT, meters, battery, s.id);

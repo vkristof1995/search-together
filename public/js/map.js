@@ -88,7 +88,7 @@ export const heat = {
     map.addLayer({ id: 'heat', type: 'raster', source: 'heat', paint: { 'raster-fade-duration': 0 } }, 'ground-line');
   },
 };
-const mergeLevel = () => Math.max(0, Math.round(14 - map.getZoom()));
+const mergeLevel = () => Math.max(0, Math.round(15 - map.getZoom()));
 map.on('zoomend', () => { if (S.cells.size && heat.k !== mergeLevel()) heat.soon(); });
 // Compact form of a live update: every square is given by its distance from the previous one.
 export const addMoved = ({ t: at, c }) => {

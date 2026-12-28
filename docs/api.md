@@ -33,7 +33,7 @@ A photo can be attached once. If the answer to a request with a photo is lost, s
 
 | | |
 |---|---|
-| `GET /api/config` | `terms` (version to accept), `httpsUrl`, `mail`, `operator`, `push` (what this server can send to: `web` is the public VAPID key, `ios` is true, `android` holds the Firebase options the app starts with), `found` (people found so far: approved searches closed as found, without samples, also after their deletion) |
+| `GET /api/config` | `terms` (version to accept), `grid` (how fine the covered ground is stored, see `cells`), `httpsUrl`, `mail`, `operator`, `push` (what this server can send to: `web` is the public VAPID key, `ios` is true, `android` holds the Firebase options the app starts with), `found` (people found so far: approved searches closed as found, without samples, also after their deletion) |
 | `GET /api/me` | Profile; `id: null` when not joined. `terms: false` means they have to be accepted |
 | `POST /api/me` | Join or edit: `{ name \| anon: true, phone?, avatar?, terms }`. Always send every field: what is missing is cleared |
 | `POST /api/me/terms` | `{ terms }` |
@@ -56,7 +56,7 @@ The terms themselves are the pages `/terms` and `/privacy`.
 |---|---|
 | `GET /api/overview` | List of searches |
 | `GET /api/cases/:id` | Everything about one search except the two lists below |
-| `GET /api/cases/:id/cells` | Covered ground: `[[x, y, passes, t], …]` |
+| `GET /api/cases/:id/cells` | Covered ground: `[[x, y, passes, t], …]`, squares of a Mercator grid with `grid` squares around the world (see `/api/config`). Do not draw them with another `grid` |
 | `GET /api/cases/:id/searchers` | People on the ground |
 | `GET /api/cases/:id/weather` | |
 | `POST /api/cases/:id/join` | Ask to be approved, in a protected search |

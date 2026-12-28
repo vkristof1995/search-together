@@ -6,7 +6,7 @@ import * as M from './map.js';
 import { flush, forgetLeft, gpsProblem, left, locate, resume, start, stop, track, waiting } from './track.js';
 import { drawCard } from './card.js';
 import { duty, followDuty, myJob } from './duty.js';
-import { crosses, inPolygon } from '../geo.js';
+import { GRID, crosses, inPolygon } from '../geo.js';
 import { dismiss, flushOutbox, forget, outbox, recount, send, vital } from './outbox.js';
 import { inbox, loadInbox } from './inbox.js';
 
@@ -599,7 +599,7 @@ track.change = () => {
   if (track.pos && !centered && track.on?.caseId === S.caseId) { centered = true; M.drawPeople(showPerson); M.goTo(track.pos.lat, track.pos.lng); }
 };
 duty.moved = () => M.showMe(duty.pos);
-track.cells = (cells, at) => { if (track.on?.caseId === S.caseId) M.addCells(cells.filter(([x, y]) => !S.cells.has(x * 2 ** 21 + y)).map(([x, y]) => [x, y, 1, at])); };
+track.cells = (cells, at) => { if (track.on?.caseId === S.caseId) M.addCells(cells.filter(([x, y]) => !S.cells.has(x * GRID + y)).map(([x, y]) => [x, y, 1, at])); };
 track.taken = () => { M.showMe(null); draw(); toast(t('Tracking continues in your other tab.')); };
 track.dropped = (msg) => { M.showMe(null); draw(); toast(t('Tracking stopped: {error}', { error: msg }), true); };
 outbox.change = () => { draw(); drawAlert(); };

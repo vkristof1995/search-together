@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, openSync, writeSync } from 'node:fs';
 import { crc32, deflateRawSync } from 'node:zlib';
+import { GRID } from '../public/geo.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -43,7 +44,7 @@ export function collect(db, cid) {
     case: db.get('SELECT * FROM cases WHERE id=?', cid), roles: rows('roles', 'role'), reports: rows('pins'), messages: rows('messages'), private_messages: rows('direct'), offers: rows('offers'), needs: rows('needs'), requests: rows('orders'),
     areas: rows('areas'), grounds: rows('grounds'), tasks: rows('tasks'), contacts: rows('resources'), log: rows('log', 'id'),
     tracks: rows('sessions', 'started').map((s) => ({ ...s, points: db.all('SELECT t,lat,lng,acc FROM points WHERE session_id=? ORDER BY t', s.id) })),
-    covered_cells: db.all('SELECT x,y,passes,t FROM cells WHERE case_id=?', cid),
+    covered_grid: GRID, covered_cells: db.all('SELECT x,y,passes,t FROM cells WHERE case_id=?', cid),
   };
   const ids = new Set([...d.roles, ...d.reports, ...d.messages, ...d.private_messages, ...d.offers, ...d.needs, ...d.requests, ...d.areas, ...d.grounds, ...d.tasks, ...d.log, ...d.tracks].flatMap((r) => [r.user_id, r.target_id, r.with_id]).filter(Boolean));
   d.people = [...ids].map((u) => db.get('SELECT id,name,phone FROM people WHERE id=?', u)).filter(Boolean);

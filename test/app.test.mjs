@@ -61,6 +61,20 @@ async function world(t, opts = {}) {
   return { app, base, dataDir, clock, client, person, anna, cid, url, start: (c, mode = 'foot') => c.ok('POST', `${url}/sessions`, { mode }) };
 }
 
+// What a server makes of the same data after `change`, started twice to see that nothing is converted again.
+async function createAgain(t, w, change) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'search-together-')), file = path.join(dir, 'db.sqlite');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let db = new DatabaseSync(path.join(w.dataDir, 'db.sqlite'));
+  db.exec(`VACUUM INTO '${file}'`); db.close();
+  db = new DatabaseSync(file); change(db); db.close();
+  for (let i = 0; i < 2; i++) await (await createApp({ dataDir: dir, adminKey: 'secret', limits: false, weather: async () => null })).close();
+  db = new DatabaseSync(file);
+  const cells = db.prepare('SELECT x, y, passes, t FROM cells').all();
+  db.close();
+  return cells;
+}
+
 async function listen(url, cookie, signal) {
   const r = await fetch(url, { headers: { cookie }, signal });
   const events = [], waiting = new Set();
@@ -116,10 +130,10 @@ test('a walk shows up as a covered strip, skipped ground does not', async (t) =>
   const set = new Set(cells.map((c) => `${c[0]},${c[1]}`)), has = (p) => set.has(toCell(p.lat, p.lng).join());
   assert.ok(has(east(150)));
   assert.ok(!has(east(500)));
-  assert.ok(!has({ ...HOME, lat: HOME.lat + 0.001 }), '110 m away');
+  for (const side of [1, -1]) assert.ok(!has({ ...east(150), lat: HOME.lat + side * 0.00012 }), 'nobody saw 13 m to the side');
   const strip = (d) => [[HOME.lat - d, HOME.lng], [HOME.lat - d, east(300).lng], [HOME.lat + d, east(300).lng], [HOME.lat + d, HOME.lng]];
   const covered = (p) => polygonCoverage(p, (x, y) => set.has(`${x},${y}`));
-  assert.ok(covered(strip(0.0001)) > 0.9);
+  assert.ok(covered(strip(0.00005)) > 0.9);
   assert.ok(covered(strip(0.002)) < 0.2);
 });
 
@@ -1084,6 +1098,23 @@ test('a database from before the close relatives keeps its roles', async (t) => 
   old.exec("DROP TABLE roles; CREATE TABLE roles(case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('admin','moderator','trusted','pending','blocked')), PRIMARY KEY(case_id, user_id)); INSERT INTO roles VALUES('c','u','trusted')");
   old.close();
   for (let i = 0; i < 2; i++) { db = openDb(file); assert.equal(db.get('SELECT role FROM roles').role, i ? 'family' : 'trusted'); db.run("UPDATE roles SET role='family'"); db.close(); }
+});
+
+test('ground from before the finer grid is worked out again, and kept where the walk is gone', async (t) => {
+  const w = await world(t), s = await w.start(w.anna);
+  await w.anna.walk(s.id, HOME, 120);
+  const cells = async () => (await w.anna.ok('GET', `${w.url}/cells`)).map((c) => c.join()).sort(), fresh = await cells();
+  const again = await createAgain(t, w, (db) => {
+    const { t: last } = db.prepare('SELECT MAX(t) t FROM points').get();
+    db.exec('DELETE FROM cells; PRAGMA user_version=0');
+    const [x, y] = toCell(HOME.lat, HOME.lng).map((v) => v >> 1), add = db.prepare('INSERT INTO cells VALUES(?,?,?,?,?)');
+    add.run(w.cid, x, y - 1, 1, last); // from the walk above, wider than anybody sees
+    add.run(w.cid, x + 500, y, 3, last - 1); // from a walk that was deleted
+  });
+  const far = toCell(HOME.lat, HOME.lng).map((v) => v >> 1).map((v) => v * 2), kept = [[0, 0], [0, 1], [1, 0], [1, 1]].map(([a, b]) => [far[0] + 1000 + a, far[1] + b, 3]);
+  const got = again.map((c) => [c.x, c.y, c.passes, c.t].join()).sort();
+  assert.deepEqual(got.filter((c) => fresh.includes(c)), fresh);
+  assert.deepEqual(got.filter((c) => !fresh.includes(c)).map((c) => c.split(',').slice(0, 3).map(Number)), kept);
 });
 
 test('the home page counts everybody found so far, also after the search is deleted', async (t) => {

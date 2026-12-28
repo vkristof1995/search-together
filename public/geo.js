@@ -1,29 +1,27 @@
 // Spatial logic shared by the server and the browser.
-// Covered ground is stored as squares of a Mercator grid, about 13 m wide at 47° latitude.
+// Covered ground is stored as squares of a Mercator grid, about 6.5 m wide at 47° latitude.
 
-export const GRID = 2 ** 21;
+export const GRID = 2 ** 22;
 const R = 6371008.8;
 const rad = Math.PI / 180;
 
 // radius: how far a searcher sees to each side (m); maxSpeed: faster than this is travelling, not searching (m/s)
 export const MODES = {
-  foot: { label: 'On foot', radius: 15, maxSpeed: 4 },
-  dog: { label: 'With a dog', radius: 20, maxSpeed: 5 },
-  bike: { label: 'By bike', radius: 10, maxSpeed: 9 },
-  car: { label: 'By car', radius: 10, maxSpeed: 14 },
+  foot: { label: 'On foot', radius: 8, maxSpeed: 4 },
+  dog: { label: 'With a dog', radius: 15, maxSpeed: 5 },
+  bike: { label: 'By bike', radius: 6, maxSpeed: 9 },
+  car: { label: 'By car', radius: 6, maxSpeed: 14 },
 };
 export const MAX_ACC = 40; // less accurate GPS points don’t count as coverage
 export const MAX_GAP_S = 120; // longer gaps are not bridged
 export const MAX_GAP_M = 250;
 export const REPASS_S = 30 * 60; // after this long, the same person counts as a new pass
 
-export const toCell = (lat, lng) => {
+const onGrid = (lat, lng) => {
   const s = Math.sin(lat * rad);
-  return [
-    Math.floor((lng / 360 + 0.5) * GRID),
-    Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * GRID),
-  ];
+  return [(lng / 360 + 0.5) * GRID, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * GRID];
 };
+export const toCell = (lat, lng) => onGrid(lat, lng).map(Math.floor);
 export const cellCenter = (x, y) => [
   Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / GRID))) / rad,
   ((x + 0.5) / GRID - 0.5) * 360,
@@ -38,17 +36,17 @@ export function distance(a, b) {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-// Cells within `radius` meters of the segment a–b.
+// Cells whose center is within `radius` meters of the segment a–b, and always the ones under it.
 export function cellsAlong(a, b, radius) {
   const m = cellMeters((a.lat + b.lat) / 2);
-  const [ax, ay] = toCell(a.lat, a.lng), [bx, by] = toCell(b.lat, b.lng);
-  const r = radius / m, pad = Math.ceil(r);
+  const [ax, ay] = onGrid(a.lat, a.lng), [bx, by] = onGrid(b.lat, b.lng);
+  const r = Math.max(radius / m, 0.71); // half a diagonal
   const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
   const out = [];
-  for (let y = Math.min(ay, by) - pad; y <= Math.max(ay, by) + pad; y++) {
-    for (let x = Math.min(ax, bx) - pad; x <= Math.max(ax, bx) + pad; x++) {
-      const t = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
-      if (Math.hypot(x - ax - t * dx, y - ay - t * dy) <= Math.max(r, 0.71)) out.push([x, y]);
+  for (let y = Math.floor(Math.min(ay, by) - r); y <= Math.max(ay, by) + r; y++) {
+    for (let x = Math.floor(Math.min(ax, bx) - r); x <= Math.max(ax, bx) + r; x++) {
+      const px = x + 0.5 - ax, py = y + 0.5 - ay, t = len2 ? Math.max(0, Math.min(1, (px * dx + py * dy) / len2)) : 0;
+      if (Math.hypot(px - t * dx, py - t * dy) <= r) out.push([x, y]);
     }
   }
   return out;
