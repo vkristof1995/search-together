@@ -102,6 +102,9 @@ CREATE TABLE IF NOT EXISTS notices(
   topic TEXT NOT NULL, tag TEXT, text TEXT NOT NULL, params TEXT NOT NULL, urgent INTEGER NOT NULL, order_id TEXT, t INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS notices_user ON notices(user_id, id);
 CREATE INDEX IF NOT EXISTS notices_tag ON notices(case_id, tag, user_id);
+-- Who accepted a request of the team, kept after closing, when the requests are deleted.
+CREATE TABLE IF NOT EXISTS helped(
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id), PRIMARY KEY(case_id, user_id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY, case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id),
   target_id TEXT REFERENCES users(id), text TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', t INTEGER NOT NULL);
@@ -131,6 +134,9 @@ const ADDED = [
   ['offers', 'ready', 'INTEGER NOT NULL DEFAULT 0'], ['offers', 'at_t', 'INTEGER'],
   // The team confirmed it at some time, so it stays public when it is settled.
   ['pins', 'checked', 'INTEGER NOT NULL DEFAULT 1'],
+  // Found alive or not. Only the team ever learns it, and of a report also whoever sent it.
+  ['cases', 'outcome', 'TEXT'], ['pins', 'state', 'TEXT'],
+  ['sessions', 'track', 'INTEGER NOT NULL DEFAULT 0'], // from another device, added by the team
   ['offers', 'base_lat', 'REAL'], ['offers', 'base_lng', 'REAL'], ['offers', 'km', 'INTEGER'], ['orders', 'times', 'INTEGER NOT NULL DEFAULT 1'],
 ];
 

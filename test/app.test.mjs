@@ -298,6 +298,102 @@ test('in a protected search, what the team writes does not give the place away',
   assert.doesNotMatch(JSON.stringify(await friend.ok('GET', '/api/me/notices')), /mill/, 'also what they were told before');
 });
 
+// Everything somebody can get about the search, as one text.
+const seenBy = async (w, c) => JSON.stringify([await c.ok('GET', w.url), await c.ok('GET', `${w.url}/public`), await c.ok('GET', '/api/me/notices'), await c.ok('GET', '/api/overview'), await c.ok('GET', '/api/config'), (await c.call('GET', `/s/${w.cid}`)).data])
+  .replaceAll(w.cid, 'ID').replace(/127\.0\.0\.1:\d+/g, 'HOST').replace(/"(id|t|closed_t|case)":("[^"]*"|\d+)/g, '');
+
+test('bad news stays with the team: nobody else can tell it from a search closed without a reason', async (t) => {
+  const end = async (body) => {
+    const sent = [], w = await world(t, { pusher: { info: { web: 'key' }, send: async (d, m) => { sent.push(m); return true; } } }), vol = await w.person('Vili'), mum = await w.person('Mum'), mod = await w.person('Mári');
+    await w.anna.ok('POST', `${w.url}/roles`, { user_id: mod.me.id, role: 'moderator' });
+    const s = await w.start(vol);
+    await vol.walk(s.id, HOME, 120);
+    await w.anna.ok('POST', `${w.url}/roles`, { user_id: mum.me.id, role: 'family' });
+    const ecdh = createECDH('prime256v1');
+    await vol.ok('POST', '/api/me/push', { kind: 'web', address: 'https://fcm.googleapis.com/fcm/send/x', p256dh: ecdh.generateKeys('base64url'), auth: randomBytes(16).toString('base64url') });
+    const live = await vol.stream(w.cid);
+    await mod.ok('POST', `${w.url}/status`, body);
+    await live.next('reload');
+    return { w, vol, mum, mod, sent, live };
+  };
+  const dead = await end({ status: 'closed', outcome: 'dead' }), quiet = await end({ status: 'closed' });
+  for (const who of ['vol', 'mum']) {
+    assert.equal(await seenBy(dead.w, dead[who]), await seenBy(quiet.w, quiet[who]), who);
+    assert.equal((await dead[who].call('GET', `${dead.w.url}/thanks`)).status, 404);
+  }
+  assert.doesNotMatch(JSON.stringify([dead.sent, dead.live.events]), /dead|alive|outcome/i);
+  assert.ok(dead.sent.length > 0);
+  assert.deepEqual(dead.sent.map((m) => m.body), quiet.sent.map((m) => m.body));
+  assert.equal((await dead.mod.ok('GET', dead.w.url)).settings.outcome, 'dead');
+  assert.match(JSON.stringify(await dead.mod.ok('GET', `${dead.w.url}/log`)), /not alive/);
+  assert.equal((await dead.w.client().ok('GET', '/api/config')).found, 0);
+  for (const body of [{ status: 'found', outcome: 'dead' }, { status: 'closed', outcome: 'alive' }, { status: 'active', outcome: 'alive' }]) assert.equal((await dead.w.anna.call('POST', `${dead.w.url}/status`, body)).status, 400);
+  await dead.w.anna.ok('POST', `${dead.w.url}/status`, { status: 'active' });
+  assert.equal((await dead.w.anna.ok('GET', dead.w.url)).settings.outcome, undefined);
+});
+
+test('whether they are alive is told to the team only, and bad news cannot be told to everyone', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga');
+  for (const c of [vol, other]) await c.ok('POST', `${w.url}/sessions`, { mode: 'foot' });
+  const pin = async (state) => (await vol.ok('POST', `${w.url}/pins`, { type: 'found', text: '', state, tell: true, ...HOME })).id;
+  const of = async (c, id) => (await c.ok('GET', w.url)).pins.find((p) => p.id === id);
+  for (const state of ['dead', 'unsure']) {
+    const p = await pin(state);
+    assert.equal((await of(w.anna, p)).state, state);
+    assert.equal((await of(vol, p)).state, state, 'whoever sent it');
+    assert.equal(await of(other, p), undefined, 'nobody else, although the phone asked to tell everyone');
+    assert.equal((await w.anna.call('POST', `${w.url}/pins/${p}/tell`, {})).status, 409);
+  }
+  const good = await of(other, await pin('alive'));
+  assert.ok(good.hidden);
+  assert.equal(good.state, undefined);
+  for (const c of [w.anna, other]) assert.doesNotMatch(JSON.stringify(await c.ok('GET', '/api/me/notices')), /alive|dead|unsure/i);
+  assert.equal((await of(vol, await pin('?'))).state, undefined, 'never refused for this');
+});
+
+test('found alive: everybody who helped sees what they did together, also after the tracks are gone', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), anon = await w.person('Titkos'), idle = await w.person('Ida'), bad = await w.person('Rossz'), driver = await w.person('Dóra');
+  await anon.ok('POST', '/api/me', { anon: true });
+  const go = async (c, m) => { const s = await w.start(c); await c.walk(s.id, HOME, m); await c.ok('POST', `/api/sessions/${s.id}/stop`); };
+  await go(vol, 600); await go(vol, 300); await go(anon, 200); await go(bad, 400);
+  await w.anna.ok('POST', `${w.url}/roles`, { user_id: bad.me.id, role: 'blocked' });
+  await vol.ok('POST', `${w.url}/pins`, { type: 'clue', text: 'a glove', ...HOME });
+  await driver.ok('POST', `${w.url}/offers`, { text: 'car', phone: '+36301234567', ready: true, ...HOME });
+  await w.anna.ok('POST', `${w.url}/needs`, { text: 'Bring water', ...HOME });
+  const order = (await driver.ok('GET', w.url)).needs[0].mine;
+  await driver.ok('PATCH', `${w.url}/orders/${order.id}`, { status: 'accepted' });
+  const track = Array.from({ length: 30 }, (_, i) => ({ ...east(i * 7), t: w.clock.t - 3600_000 + i * 6000 }));
+  await w.anna.ok('POST', `${w.url}/tracks`, { mode: 'dog', people: 1, points: track });
+  assert.equal((await vol.call('GET', `${w.url}/thanks`)).status, 404, 'not while it is going on');
+
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'found', outcome: 'alive' });
+  assert.equal((await vol.ok('GET', w.url)).case.thanks, true);
+  const r = await vol.ok('GET', `${w.url}/thanks`);
+  assert.ok(Math.abs(r.mine.meters - 900) < 40, `${r.mine.meters} m`);
+  assert.deepEqual([r.mine.walks, r.mine.reports], [2, 1]);
+  assert.ok(r.total.meters > r.mine.meters + 550 && r.total.km2 > 0 && r.total.ms >= r.mine.ms && r.mine.ms > 600_000);
+  assert.deepEqual(r.people.map((p) => [p.name, p.mine]), [['Vili', true]], 'neither the anonymous one, nor the banned one, nor whoever added the track of the dog');
+  assert.doesNotMatch(JSON.stringify(r), /Titkos|Anonymous|Rossz/);
+  assert.equal((await driver.call('GET', `${w.url}/thanks`)).status, 200, 'whoever accepted a request helped too');
+  for (const c of [idle, bad, w.client()]) {
+    assert.equal((await c.call('GET', `${w.url}/thanks`)).status, 404);
+    assert.equal((await c.ok('GET', w.url)).case.thanks, undefined);
+  }
+  assert.match(JSON.stringify(await vol.ok('GET', '/api/me/notices')), /Found alive/);
+  await vol.ok('DELETE', '/api/me', { password: PASS });
+  assert.deepEqual((await w.anna.ok('GET', `${w.url}/thanks`)).people, [], 'a deleted profile is gone from here too');
+});
+
+test('a protected search thanks without names', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), s = await w.start(vol);
+  await w.anna.ok('POST', `${w.url}/settings`, { place: 2, people: 3 });
+  await vol.walk(s.id, HOME, 200);
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'found', outcome: 'alive' });
+  const r = await vol.ok('GET', `${w.url}/thanks`);
+  assert.ok(r.mine.meters > 150);
+  assert.deepEqual(r.people, []);
+});
+
 test('an admin of one search cannot edit another', async (t) => {
   const w = await world(t), bela = await w.person('Béla');
   await bela.ok('POST', '/api/cases', { name: 'Another', seen_at: w.clock.t, seen_lat: 47, seen_lng: 19 });

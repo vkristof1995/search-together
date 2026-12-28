@@ -9,6 +9,7 @@ import { Zip, collect, photosOf, report } from './archive.mjs';
 import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
 import { mark, regrid } from './ground.mjs';
+import { helpers, keepHelpers, mayThank, thanks } from './thanks.mjs';
 import { LEVELS, FLAGS, PRESETS, access, caseView, levelOf, settingsOf } from './privacy.mjs';
 import { createDispatch } from './dispatch.mjs';
 import { createNotifier } from './notify.mjs';
@@ -118,13 +119,13 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const MSG = 'SELECT m.*, u.name AS author, u.avatar FROM messages m JOIN people u ON u.id=m.user_id';
   // Place, text and photo of "found" and team-only reports go to the team and the author only.
   // staff: 0 = public, 1 = team only (others learn that somebody was found), QUIET = nobody else learns anything.
-  const pinView = ({ user_id, case_id, author, avatar, phone, checked, ...p }, user, staff, can) => {
+  const pinView = ({ user_id, case_id, author, avatar, phone, checked, state, ...p }, user, staff, can) => {
     const mine = user?.id === user_id;
     if (!staff && !mine && (!can.reports || (can.review && (p.status === 'done' ? !checked : p.status !== 'verified') && p.type !== 'found' && !SAFETY.includes(p.type)))) return null;
     if (p.staff && !staff && !mine) {
       return p.type === 'found' && p.staff !== QUIET ? { id: p.id, type: p.type, status: p.status, t: p.t, hidden: true } : null;
     }
-    return { ...p, staff: !!p.staff, quiet: p.staff === QUIET, mine, waiting: mine && !staff && can.review && p.status === 'open' && !SAFETY.includes(p.type) && p.type !== 'found', author: can.names ? author : null, avatar: can.names ? avatar : null, ...(staff ? { phone } : {}) };
+    return { ...p, staff: !!p.staff, quiet: p.staff === QUIET, mine, waiting: mine && !staff && can.review && p.status === 'open' && !SAFETY.includes(p.type) && p.type !== 'found', author: can.names ? author : null, avatar: can.names ? avatar : null, ...(state && (staff || mine) ? { state } : {}), ...(staff ? { phone } : {}) };
   };
   const msgView = ({ case_id, user_id, ...m }, user, staff, roles) => ({
     ...m, staff: !!m.staff, mine: user_id === user.id, role: roles.get(user_id) ?? null, ...(staff ? { user_id } : {}),
@@ -148,8 +149,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   };
 
   const views = {
-    case: (cid, user, staff, can) => caseView(getCase(cid, user), can, staff),
-    settings: (cid, user, staff) => (staff ? settingsOf(getCase(cid, user), privacy) : null),
+    case: (cid, user, staff, can) => { const c = getCase(cid, user); return { ...caseView(c, can, staff), ...(mayThank(db, c, user, staff) ? { thanks: true } : {}) }; },
+    settings: (cid, user, staff) => { if (!staff) return null; const c = getCase(cid, user); return { ...settingsOf(c, privacy), ...(c.outcome ? { outcome: c.outcome } : {}) }; },
     pins: (cid, user, staff, can) => db.all(`${PIN} WHERE p.case_id=? ORDER BY p.t DESC`, cid).map((p) => pinView(p, user, staff, can)).filter(Boolean),
     // Links and notes can give the place away. A phone number stays: strangers need somebody to call.
     resources: (cid, user, staff, can) => (!can.details ? [] : db.all('SELECT id,kind,title,value,staff,t FROM resources WHERE case_id=? AND (staff=0 OR ?) ORDER BY t', cid, staff ? 1 : 0).filter((r) => can.place || r.kind === 'phone')
@@ -218,7 +219,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const changed = (cid, ...kinds) => {
     if (!watching(cid).size) return;
     for (const k of kinds) {
-      const own = new Set(PERSONAL.includes(k) ? db.all(`SELECT DISTINCT user_id FROM ${k === 'needs' ? 'orders' : k} WHERE case_id=?`, cid).map((r) => r.user_id) : []), made = new Map();
+      const own = new Set(PERSONAL.includes(k) ? db.all(`SELECT DISTINCT user_id FROM ${k === 'needs' ? 'orders' : k} WHERE case_id=?`, cid).map((r) => r.user_id) : k === 'case' && db.get('SELECT outcome FROM cases WHERE id=?', cid)?.outcome === 'alive' ? helpers(db, cid) : []), made = new Map();
       eachStream(cid, (s, user, staff, role, can) => {
         const make = () => frame(k, views[k](cid, user, staff, can));
         if (own.has(s.userId)) { write(s, make()); return; }
@@ -445,7 +446,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     res.setHeader('Content-Disposition', 'attachment; filename="my-data.json"');
     const { pass, ...profile } = db.get('SELECT * FROM users WHERE id=?', user.id), mine = (table) => db.all(`SELECT * FROM ${table} WHERE user_id=?`, user.id);
     return {
-      profile, devices: db.all('SELECT device, last_t FROM tokens WHERE user_id=?', user.id), roles: mine('roles'), reports: mine('pins'), messages: mine('messages'), private_messages: db.all('SELECT * FROM direct WHERE with_id=? OR user_id=?', user.id, user.id), notices: mine('notices'), read: mine('reads'), offers: mine('offers'), requests: mine('orders'), needs: mine('needs'), grounds: mine('grounds'), notifications: mine('follows'), nearby: mine('nearby'),
+      profile, devices: db.all('SELECT device, last_t FROM tokens WHERE user_id=?', user.id), roles: mine('roles'), reports: mine('pins'), messages: mine('messages'), private_messages: db.all('SELECT * FROM direct WHERE with_id=? OR user_id=?', user.id, user.id), notices: mine('notices'), read: mine('reads'), offers: mine('offers'), requests: mine('orders'), helped: mine('helped'), needs: mine('needs'), grounds: mine('grounds'), notifications: mine('follows'), nearby: mine('nearby'),
       searches: mine('sessions').map((s) => ({ ...s, points: db.all('SELECT t, lat, lng, acc FROM points WHERE session_id=? ORDER BY t', s.id) })),
     };
   });
@@ -589,7 +590,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.tx(() => {
       db.run('DELETE FROM points WHERE session_id IN (SELECT id FROM sessions WHERE user_id=?)', user.id);
       db.run('UPDATE sessions SET ended=COALESCE(ended,?), lat=NULL, lng=NULL WHERE user_id=?', now(), user.id);
-      for (const table of ['cell_users', 'roles', 'orders', 'offers', 'links', 'follows', 'nearby', 'notices', 'reads']) db.run(`DELETE FROM ${table} WHERE user_id=?`, user.id);
+      for (const table of ['cell_users', 'roles', 'orders', 'offers', 'links', 'follows', 'nearby', 'notices', 'reads', 'helped']) db.run(`DELETE FROM ${table} WHERE user_id=?`, user.id);
       db.run('DELETE FROM direct WHERE with_id=?', user.id);
       db.run("UPDATE users SET name='', anon=1, avatar=NULL, phone='', admin=0, email=NULL, pass=NULL, verified=0 WHERE id=?", user.id);
     });
@@ -849,7 +850,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const archiveFile = (a) => path.join(archiveDir, `${a.id}.zip`);
   const saving = new Set();
   // Saves everything, then runs after() in the same step: nothing can arrive or change in between.
-  const archive = async (c, user, after = () => {}) => {
+  const archive = async (c, user, after = () => {}, end = {}) => {
     need(!saving.has(c.id), 'The backup is already being made', 409);
     saving.add(c.id);
     const a = { id: id() }, at = now(), zip = new Zip(archiveFile(a), at), done = new Set();
@@ -858,6 +859,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       for (const f of photosOf(db, c)) photo(f, await readFile(path.join(photoDir, f)).catch(() => null));
       const by = db.get('SELECT name FROM people WHERE id=?', user.id).name;
       const d = collect(db, c.id);
+      Object.assign(d.case, end); // how it is just being closed
       for (const f of photosOf(db, d.case)) if (!done.has(f) && existsSync(path.join(photoDir, f))) photo(f, readFileSync(path.join(photoDir, f)));
       zip.add('report.html', report(d, { t: tr, lang, by, at }));
       zip.add('data.json', JSON.stringify({ format: 1, saved_at: new Date(at).toISOString(), saved_by: by, ...d }, null, 1));
@@ -878,11 +880,15 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     // Moderators can end a search that is going on, nothing else.
     if (!admin && status === c.status) return; // somebody else was faster, or the answer got lost
     need(admin || c.status === 'active', 'Admin rights needed', 403);
+    // Found alive or not. Whatever does not fit is refused, so that bad news is never shown as "found".
+    const outcome = body.outcome === undefined || body.outcome === null ? null : oneOf(body.outcome, ['alive', 'dead'], 'outcome');
+    need(!outcome || status === { alive: 'found', dead: 'closed' }[outcome], 'Invalid data');
     // Closing settles every report and stops everyone, so nobody would look for whoever is in trouble.
     need(status === 'active' || !db.get("SELECT 1 FROM pins WHERE case_id=? AND type='sos' AND status IN ('open','verified')", c.id), 'Somebody is still calling for help. Settle that first.', 409);
     const apply = () => {
-      db.run('UPDATE cases SET status=?, closed_t=? WHERE id=?', status, status === 'active' ? null : now(), c.id);
+      db.run('UPDATE cases SET status=?, outcome=?, closed_t=? WHERE id=?', status, outcome, status === 'active' ? null : now(), c.id);
       if (status !== 'active') {
+        keepHelpers(db, c.id);
         // Once closed, nobody needs to know who went where: only the anonymous coverage map stays.
         stopSessions(c.id);
         db.run('DELETE FROM points WHERE session_id IN (SELECT id FROM sessions WHERE case_id=?)', c.id);
@@ -891,14 +897,19 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         db.run('UPDATE sessions SET lat=NULL, lng=NULL WHERE case_id=?', c.id);
         db.run("UPDATE pins SET status='done' WHERE case_id=? AND type IN ('sos','found')", c.id);
       }
-      log(c.id, user, { active: 'reopened the search', found: 'closed the search: found', closed: 'closed the search' }[status]);
+      log(c.id, user, { alive: 'closed the search: found alive', dead: 'closed the search: found, not alive' }[outcome] ?? { active: 'reopened the search', found: 'closed the search: found', closed: 'closed the search' }[status]);
     };
     // The tracks are deleted for good, so only an admin can do that without a backup.
-    if ((body.backup || !admin) && status !== 'active') await archive(c, user, apply); else db.tx(apply);
+    if ((body.backup || !admin) && status !== 'active') await archive(c, user, apply, { status, outcome }); else db.tx(apply);
     dropCard(c);
     reloadAll(c.id);
     // Rights as they were a moment ago: closing hides the search from most of the people who helped.
-    if (status !== c.status) notify.tell(c.status === 'active' ? c : { ...c, status }, { topic: status === 'active' ? 'notice' : 'end', text: { active: 'The search goes on. Can you help again?', found: 'Found. The search is over. Thank you for your help.', closed: 'The search is over. Thank you for your help.' }[status], but: user.id });
+    // "Not alive" gets the same words as closed without a reason, here and everywhere else.
+    if (status !== c.status || (outcome === 'alive' && c.outcome !== 'alive')) notify.tell(c.status === 'active' ? c : { ...c, status }, { topic: status === 'active' ? 'notice' : 'end', text: { active: 'The search goes on. Can you help again?', found: outcome === 'alive' ? 'Found alive. Thank you for your help!' : 'Found. The search is over. Thank you for your help.', closed: 'The search is over. Thank you for your help.' }[status], but: user.id });
+  });
+  on('GET', '/api/cases/:cid/thanks', {}, ({ c, user, role, staff }) => {
+    need(mayThank(db, c, user, staff), 'Not found', 404);
+    return thanks(db, c, user, role, privacy, views.stats(c.id).helpers);
   });
   on('GET', '/api/cases/:cid/archives', { caseAdmin: true }, ({ c }) => archives(c.id));
   on('POST', '/api/cases/:cid/archives', { caseAdmin: true }, async ({ c, user }) => {
@@ -1142,7 +1153,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const started = points[0].t, ended = points.at(-1).t;
     need(ended <= now() + 60_000 && started > now() - 60 * DAY, 'The track must be from the last 60 days');
     need(!db.get('SELECT 1 FROM sessions WHERE case_id=? AND started=? AND ended=?', c.id, started, ended), 'This track was already added', 409);
-    const s = { id: id(), case_id: c.id, user_id: user.id, mode: oneOf(body.mode, Object.keys(MODES), 'mode'), people: headcount(body.people), started, ended };
+    const s = { id: id(), case_id: c.id, user_id: user.id, mode: oneOf(body.mode, Object.keys(MODES), 'mode'), people: headcount(body.people), started, ended, track: 1 };
     db.insert('sessions', s);
     const meters = record(s, points, { walker: `track:${s.id}` });
     db.run('UPDATE sessions SET lat=NULL, lng=NULL WHERE id=?', s.id);
@@ -1167,9 +1178,11 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     // These are never refused for something that does not matter now: a phone with a wrong clock, too long a text.
     if (urgent) Object.assign(body, { late: Math.min(MAX_LATE, Number(body.late) || 0), text: String(body.text ?? '').trim().slice(0, 1500) });
     need(user.terms === TERMS || urgent, 'Accept the terms first', 428); // new terms must not hold up a call for help
+    // Whether they are alive goes to the team only. Unless they surely are, nobody else is told anything.
+    const state = type === 'found' && ['alive', 'dead', 'unsure'].includes(body.state) ? body.state : null, tell = body.tell === true && (!state || state === 'alive');
     const pin = {
-      id: key, case_id: c.id, user_id: user.id, type, text: text(body.text, 1500, 'description', ['sighting', 'clue', 'other'].includes(type)),
-      photo: urgent && !db.get('SELECT 1 FROM uploads WHERE photo=? AND user_id=?', String(body.photo), user.id) ? null : photoOf(body.photo, user), ...pos, staff: type === 'found' ? (body.tell === true ? 1 : QUIET) : body.staff && type !== 'sos' ? 1 : 0, t: now() - lateness(body.late),
+      state, id: key, case_id: c.id, user_id: user.id, type, text: text(body.text, 1500, 'description', ['sighting', 'clue', 'other'].includes(type)),
+      photo: urgent && !db.get('SELECT 1 FROM uploads WHERE photo=? AND user_id=?', String(body.photo), user.id) ? null : photoOf(body.photo, user), ...pos, staff: type === 'found' ? (tell ? 1 : QUIET) : body.staff && type !== 'sos' ? 1 : 0, t: now() - lateness(body.late),
     };
     if (staff && !pin.staff && !SAFETY.includes(type)) pin.status = 'verified'; // the team’s own reports need no check
     pin.checked = pin.status === 'verified' ? 1 : 0;
@@ -1200,6 +1213,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   on('POST', '/api/cases/:cid/pins/:xid/tell', { staff: true }, ({ c, p, user }) => {
     const pin = getPin(c, p.xid);
     need(pin.type === 'found' && pin.staff === QUIET, 'Everyone knows already', 409);
+    need(!pin.state || pin.state === 'alive', 'Only when it is certain that they are alive', 409);
     db.run('UPDATE pins SET staff=1 WHERE id=?', pin.id);
     log(c.id, user, 'told everyone that somebody was found');
     changed(c.id, 'pins');

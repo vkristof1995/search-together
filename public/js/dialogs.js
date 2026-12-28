@@ -296,14 +296,17 @@ export const report = () => dialog(t('What are you reporting?'), html`
   if (['sighting', 'clue', 'other'].includes(d.type) && !d.text.trim()) throw new Error(t('Missing field: {field}', { field: t('description') }));
   return { body: { type: d.type, text: d.text, staff: !!d.staff }, file: fileOf(d) && await shrink(fileOf(d)) };
 });
+export const STATE = { alive: t('Alive'), dead: t('Not alive'), unsure: t('Not sure') };
 export const urgent = (type) => dialog(type === 'sos' ? t('Are you in trouble?') : t('Did you find them?'), html`
   <a class="btn big red" href="tel:112">${icon('phone')}<span>${t('Call 112')}</span></a>
   <p>${type === 'sos' ? t('Call 112 first. If you also report it here, other searchers can see where you are.') : t('Call 112 first and stay with them. Only the organisers see the exact place.')}</p>
-  ${type === 'found' ? html`<h2>${t('Who should know now?')}</h2><div class="pick one">
+  ${type === 'found' ? html`<div class="pick three">${Object.entries(STATE).map(([id, label]) => html`<label><input type="radio" name="state" value="${id}"><span><b>${label}</b></span></label>`)}</div>
+    <p class="hint">${t('Only the organisers learn this. No notification tells it.')}</p>
+    <div class="alive-only"><h2>${t('Who should know now?')}</h2><div class="pick one">
     <label><input type="radio" name="tell" value="" checked><span><b>${t('Only the organisers')}</b><small>${t('They tell the family first, then the others.')}</small></span></label>
-    <label><input type="radio" name="tell" value="1"><span><b>${t('Everyone')}</b><small>${t('Only if they are well. Searchers see that somebody was found, but not where.')}</small></span></label></div>` : ''}
+    <label><input type="radio" name="tell" value="1"><span><b>${t('Everyone')}</b><small>${t('Only if they are well. Searchers see that somebody was found, but not where.')}</small></span></label></div></div>` : ''}
   ${field('text', t('What happened?'), { max: 1500, rows: 2 })}
-  ${submitBtn(type === 'sos' ? t('Ask searchers for help') : t('Report that I found them'), type === 'sos' ? 'solid' : 'green')}`, (d) => ({ body: { type, text: d.text, ...(type === 'found' ? { tell: !!d.tell } : {}) }, file: null }));
+  ${submitBtn(type === 'sos' ? t('Ask searchers for help') : t('Report that I found them'), type === 'sos' ? 'solid' : 'green')}`, (d) => ({ body: { type, text: d.text, ...(type === 'found' ? { state: d.state, tell: d.state === 'alive' && !!d.tell } : {}) }, file: null }));
 export const pin = (p) => dialog(PINS[p.type].long, pinCard(p));
 export const photo = (f) => dialog(t('Photo'), html`<img class="full" src="photos/${f}" alt="${t('Large photo')}">`);
 
@@ -453,13 +456,27 @@ const closing = () => dialog(t('Close the search'), html`<p>${t('GPS tracking st
   ${S.data.searchers.length ? html`<p class="warn">${t('Still out there: {n}. Tell them first that it is over.', { n: S.data.searchers.reduce((n, s) => n + s.people, 0) })}</p>` : ''}
   ${isAdmin() ? check('backup', t('Save everything first'), t('Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.'), true)
     : html`<p>${t('Everything is saved first. Only an admin can open the saved file or reopen the search.')}</p>`}
-  <button class="btn big green" name="status" value="found">${icon('heart')}<span>${t('Found')}</span></button><button class="btn big" name="status" value="closed">${t('Close without a reason')}</button>
-  <p class="hint">${t('Everyone sees “Found” or “Closed”. If the news is bad, choose the second one, and tell the family first.')}</p>`,
-(d) => ({ status: d.status, backup: !isAdmin() || !!d.backup }));
+  <button class="btn big green" name="end" value="alive">${icon('heart')}<span>${t('Found alive')}</span></button><button class="btn big" name="end" value="dead">${t('Found, not alive')}</button><button class="btn big" name="end" value="">${t('Close without a reason')}</button>
+  <p class="hint">${t('Only the team sees that somebody was not found alive. Everybody else reads the same as when you give no reason.')}</p>`,
+(d) => ({ status: d.end === 'alive' ? 'found' : 'closed', ...(d.end && { outcome: d.end }), backup: !isAdmin() || !!d.backup }));
 export async function closeForm() {
   const d = await closing();
-  return d && dialog(t('Close the search?'), html`<p>${t('Everyone will see: {what}', { what: d.status === 'found' ? t('Found') : t('Closed') })}</p><p>${t('It ends for everyone at once, and everybody who helped is told.')}</p>${submitBtn(t('Close the search'), 'red')}`,
-    async () => { await api('POST', `/api/cases/${S.caseId}/status`, d); return d; });
+  return d && dialog(t('Close the search?'), html`<p>${t('Everyone will see: {what}', { what: d.status === 'found' ? t('Found') : t('Closed') })}</p><p>${t('It ends for everyone at once, and everybody who helped is told.')}</p>${d.outcome === 'alive' ? html`<p>${t('Whoever helped also sees what you did together.')}</p>` : ''}${d.outcome === 'dead' ? check('family', t('The family has been told in person')) : ''}${submitBtn(t('Close the search'), 'red')}`,
+    async ({ family }) => {
+      if (d.outcome === 'dead' && !family) throw new Error(t('Tell the family in person first.'));
+      await api('POST', `/api/cases/${S.caseId}/status`, d);
+      return d;
+    });
+}
+
+// The good end: what everybody did together.
+export async function thanks() {
+  const { mine, total, people } = await api('GET', `/api/cases/${S.caseId}/thanks`), h = (ms) => (ms < 3600_000 ? t('{n} min', { n: Math.round(ms / 60_000) }) : t('{n} hours', { n: (ms / 3600_000).toLocaleString(lang, { maximumFractionDigits: 1 }) }));
+  const fact = (v, label) => html`<div><b>${v}</b><small>${label}</small></div>`, max = people[0]?.meters;
+  return dialog(t('Found alive'), html`<p>${t('Thank you! You did this together.')}</p>
+    <div class="sums">${fact(km(total.meters), t('covered together'))}${fact(total.helpers, t('people helped'))}${fact(h(total.ms), t('of searching'))}${fact(`${total.km2.toLocaleString(lang)} km²`, t('searched'))}</div>
+    ${mine.walks || mine.reports ? html`<h2>${t('Your part')}</h2><div class="sums">${mine.walks ? html`${fact(km(mine.meters), t('covered'))}${fact(h(mine.ms), t('of searching'))}` : ''}${mine.reports ? fact(mine.reports, t('reports')) : ''}</div>` : ''}
+    ${people.length ? html`<h2>${t('Who walked how much')}</h2><div class="group">${people.map((p) => html`<div class="row"><div class="cell">${face(p)}<span class="t two"><b>${who(p.name)}${p.mine ? ` · ${t('You')}` : ''}</b><i class="bar"><i style="width:${Math.max(2, (p.meters / max) * 100)}%"></i></i></span><small>${km(p.meters)}</small></div></div>`)}</div><p class="hint">${t('Those who helped anonymously are only in the sums.')}</p>` : ''}`);
 }
 
 // Backups of a closed search. Deleting is only offered once the saved file has been checked.

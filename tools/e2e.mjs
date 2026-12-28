@@ -133,7 +133,11 @@ try {
     await phone.waitForTimeout(3200);
     await shot(phone, 'phone-7-offline');
     await act(phone, 'found').click();
-    assert.ok(await phone.locator('dialog [name=tell][value=""]').isChecked(), 'discreet by default');
+    const tell = phone.locator('dialog [name=tell][value=""]');
+    await phone.locator('dialog label', { has: phone.locator('[name=state][value=dead]') }).click();
+    assert.ok(await phone.locator('.alive-only').isHidden(), 'bad news cannot be told to everyone');
+    await phone.locator('dialog label', { has: phone.locator('[name=state][value=alive]') }).click();
+    assert.ok(await phone.locator('.alive-only').isVisible() && await tell.isChecked(), 'discreet by default');
     await shot(phone, 'phone-13-found');
     await act(phone, 'close').click();
     await act(phone, 'stop').click();
@@ -539,7 +543,13 @@ try {
     await act(desk, 'close-case').click();
     await desk.locator('dialog [name=backup]').waitFor();
     await shot(desk, 'desktop-13-close');
-    await desk.locator('dialog [value=found]').click();
+    await desk.locator('dialog [name=end][value=dead]').click();
+    await desk.locator('dialog .btn.red').click();
+    await desk.waitForFunction(() => document.querySelector('dialog .err')?.textContent);
+    assert.equal((await state()).case.status, 'active', 'not before the family has been told');
+    await act(desk, 'close').click();
+    await act(desk, 'close-case').click();
+    await desk.locator('dialog [value=alive]').click();
     await desk.locator('dialog .btn.red').click(); // it asks once more
     const [file] = await Promise.all([desk.waitForEvent('download'), desk.locator('dialog a[download]').click()]);
     const saved = path.join(dataDir, 'saved.zip');
