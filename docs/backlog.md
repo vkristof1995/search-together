@@ -8,10 +8,11 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
-- **iOS catches up with the rest of the fixes of 28 December** ([run record](acceptance/runs/2026-12-28.md), section iOS): only changed fields sent when a search or its settings are edited, the locked map in the other forms too, the switch for a whole area in the form for a need, thanks after closing, how many are still out before closing.
+- **iOS catches up with the rest of the fixes of 28 December** ([run record](acceptance/runs/2026-12-28.md), section iOS): only changed fields sent when a search or its settings are edited, the locked map in the other forms too, the switch for a whole area in the form for a need.
+- **The team closes, and four more decisions**: "I found them" is only a signal; admins and moderators close the search, after one more question, and a moderator never without a backup. Moderators may make and remove moderators, only admins touch admins and relatives. Closed without a reason has its own words, without "found". In a protected search strangers see neither the announcement nor the contacts. The map says that searched only means somebody walked there. *Done in both apps; server and web are being written.*
 - **Remove wrongly "searched" ground**, for example of somebody who drove through by car. Nobody can do it now, not even by banning them.
 2. **Moderation against noise.** The point gets lost when everybody writes and reports. The team can mute one person (chat and reports separately, for a time), delete all they wrote, slow the chat down or let only the team write, pin messages, limit reports per person, merge and bulk-handle similar reports. Calls for help and "found" always get through to the team.
-3. **Apply as moderator** when offering help. One tap of the team accepts it, without a link. The team can take rights away too. An admin can only be changed by an admin.
+3. **Apply as moderator** when offering help. One tap of the team accepts it, without a link. The team can take rights away too. Moderators may accept too; an admin can only be changed by an admin.
 4. **Super admin** (today: operator). Must never need a developer: search and ban people on the whole site, sign them out, delete profiles and content, reset passwords, manage every search, complaints, announcements for everybody, settings, backups, server state, and a log of all this that cannot be edited.
 5. **Map layers from the team**: upload (GeoJSON, KML, GPX) or draw, for example where the flood is. Admins choose the colour, who sees it, and whether it always shows, can be hidden, or is off at first.
 6. **Analytics and crash reports through Firebase**, with consent under the GDPR.

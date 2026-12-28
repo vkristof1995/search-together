@@ -170,15 +170,18 @@ fun JsonObjectBuilder.outline(corners: List<LatLng>) { putJsonArray("polygon") {
 
 @Composable fun CloseForm(close: () -> Unit) {
     val model = LocalModel.current; var backup by rememberSaveable { mutableStateOf(true) }; var busy by remember { mutableStateOf(false) }
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     fun end(status: String) { busy = true; model.launch { if (act("POST", "status") { put("status", status); put("backup", backup) }) close(); busy = false } }
+    chosen?.let { s -> Confirm(t(if (s == "found") "Found" else "Close without a reason"), t("GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains."), t("Close the search"), danger = true, close = { chosen = null }) { end(s) } }
     Page(t("Close the search"), close) { padding ->
         Form(padding) {
             Text(t("GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains."))
             val out = model.live?.searchers.orEmpty().sumOf { it.people }
             if (out > 0) Text(t("Still out there: {n}. Tell them first that it is over.", "n" to out), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium)
-            Toggle(t("Save everything first"), backup, t("Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.")) { backup = it }
-            Big(t("Found"), !busy) { end("found") }
-            OutlinedButton({ end("closed") }, Modifier.fillMaxWidth().heightIn(min = 56.dp), !busy) { Text(t("Close without a reason"), style = MaterialTheme.typography.titleMedium) }
+            // Closing deletes the tracks. Only an admin may do that without a backup, and only an admin can download it.
+            if (model.live?.role == "admin") Toggle(t("Save everything first"), backup, t("Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.")) { backup = it }
+            Big(t("Found"), !busy) { chosen = "found" }
+            OutlinedButton({ chosen = "closed" }, Modifier.fillMaxWidth().heightIn(min = 56.dp), !busy) { Text(t("Close without a reason"), style = MaterialTheme.typography.titleMedium) }
             Hint(t("Everyone sees “Found” or “Closed”. If the news is bad, choose the second one, and tell the family first."))
         }
     }
@@ -227,7 +230,7 @@ fun JsonObjectBuilder.outline(corners: List<LatLng>) { putJsonArray("polygon") {
         Form(padding) {
             Toggle(t("Satellite"), desk.satellite) { desk.satellite = it }
             HorizontalDivider()
-            Toggle(t("Searched ground"), l.heat) { model.show(l.copy(heat = it)) }
+            Toggle(t("Searched ground"), l.heat, t("Searched only means that somebody walked there. The missing person can still be there.")) { model.show(l.copy(heat = it)) }
             Toggle(t("Only the last 24 hours"), l.recent) { model.show(l.copy(recent = it)) }
             Toggle(t("Searchers"), l.people) { model.show(l.copy(people = it)) }
             Toggle(t("Reports"), l.pins) { model.show(l.copy(pins = it)) }

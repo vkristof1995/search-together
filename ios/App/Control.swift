@@ -324,21 +324,19 @@ struct PeopleRows: View {
     private func role(_ id: String, _ role: String?) { Task { await model.act("POST", "roles", ["user_id": id, "role": role as (any Sendable)? ?? NSNull()]) } }
 }
 
-/// Gives somebody who is already here another role in this search. Moderators may only approve and ban; the team belongs to the admins.
+/// Gives somebody who is already here another role in this search. Moderators also make moderators; admins and relatives belong to the admins.
 struct RoleMenu: View {
     let live: Live, id: String, current: String?, account: Bool, set: (String, String?) -> Void
     @State private var banning = false
     var body: some View {
         let admin = live.role == "admin", team = current == "admin" || current == "moderator"
-        if admin || !(team || current == "family") {
+        if admin || !(current == "admin" || current == "family") {
             Menu {
-                if admin {
-                    Section(account ? "" : t("They can only join the team once they have registered.")) {
-                        if current != "admin" { Button(t("Make admin"), systemImage: "key") { set(id, "admin") }.disabled(!account) }
-                        if current != "moderator" { Button(t("Make moderator"), systemImage: "person.badge.shield.checkmark") { set(id, "moderator") }.disabled(!account) }
-                    }
-                    if current != "family" { Button(t("Mark as close relative"), systemImage: "heart") { set(id, "family") } }
+                Section(account ? "" : t("They can only join the team once they have registered.")) {
+                    if admin, current != "admin" { Button(t("Make admin"), systemImage: "key") { set(id, "admin") }.disabled(!account) }
+                    if current != "moderator" { Button(t("Make moderator"), systemImage: "person.badge.shield.checkmark") { set(id, "moderator") }.disabled(!account) }
                 }
+                if admin, current != "family" { Button(t("Mark as close relative"), systemImage: "heart") { set(id, "family") } }
                 if current != "trusted", !team { Button(t("Approve as volunteer"), systemImage: "checkmark") { set(id, "trusted") } }
                 if current != nil { Button(current == "blocked" ? t("Lift the ban") : t("Make regular volunteer"), systemImage: "person") { set(id, nil) } }
                 if current != "blocked" { Button(t("Ban from this search"), systemImage: "nosign", role: .destructive) { banning = true } }
@@ -367,7 +365,7 @@ struct Invite: View {
             Form {
                 Section {
                     Picker(t("As"), selection: $role) {
-                        ForEach(model.live?.role == "admin" ? ["volunteer", "trusted", "family", "moderator", "admin"] : ["volunteer", "trusted"], id: \.self) { Text(t(roleNames[$0] ?? "Volunteer")).tag($0) }
+                        ForEach(model.live?.role == "admin" ? ["volunteer", "trusted", "family", "moderator", "admin"] : ["volunteer", "trusted", "moderator"], id: \.self) { Text(t(roleNames[$0] ?? "Volunteer")).tag($0) }
                     }
                 } footer: { Text(t(Self.hints[role]!)) }
                 Section {

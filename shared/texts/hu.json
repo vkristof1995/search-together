@@ -962,5 +962,7 @@
   "Google (Firebase) processes them for us. You can change this any time in your profile.": "Az adatokat a Google (Firebase) dolgozza fel nekünk. A profilodban bármikor átállíthatod.",
   "You can let the app send crash reports and usage data. Nothing is sent unless you say yes.": "Megengedheted, hogy az app hibajelentéseket és használati adatokat küldjön. Amíg nem engeded, semmi nem megy ki.",
   "No, thanks": "Köszönöm, nem",
-  "Choose": "Választok"
+  "Choose": "Választok",
+  "The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.": "A szervezők lezárták a keresést, már senkinek nem kell elindulnia. Köszönjük a segítségedet.",
+  "Searched only means that somebody walked there. The missing person can still be there.": "Az „átnézve” csak annyit jelent, hogy valaki járt ott. Az eltűnt ettől még lehet ott."
 }

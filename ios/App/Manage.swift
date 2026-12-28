@@ -224,16 +224,25 @@ struct CloseForm: View {
     @Environment(\.dismiss) private var dismiss
     @State private var backup = true
     @State private var busy = false
+    @State private var chosen: String?
     var body: some View {
         Page(title: t("Close the search")) {
             Form {
                 Section { Text(t("GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains.")) }
-                Section { Toggle(t("Save everything first"), isOn: $backup) } footer: { Text(t("Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.")) }
+                let out = model.live?.searchers.reduce(0) { $0 + ($1.people ?? 1) } ?? 0
+                if out > 0 { Section { Text(t("Still out there: {n}. Tell them first that it is over.", ["n": out])).font(.headline).foregroundStyle(.red) } }
+                // Closing deletes the tracks. Only an admin may do that without a backup, and only an admin can download it.
+                let admin = model.live?.role == "admin"
+                Section { Toggle(t("Save everything first"), isOn: $backup).disabled(!admin) } footer: { if admin { Text(t("Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.")) } }
                 Section {
-                    Button(t("Found"), systemImage: "heart") { close("found") }.tint(Color(.green))
-                    Button(t("Close without a reason"), systemImage: "xmark.circle") { close("closed") }
+                    Button(t("Found"), systemImage: "heart") { chosen = "found" }.tint(Color(.green))
+                    Button(t("Close without a reason"), systemImage: "xmark.circle") { chosen = "closed" }
                 } footer: { Text(t("Everyone sees “Found” or “Closed”. If the news is bad, choose the second one, and tell the family first.")) }
             }.disabled(busy).overlay(alignment: .top) { Toast() }
+                .alert(chosen == "found" ? t("Found") : t("Close without a reason"), isPresented: Binding { chosen != nil } set: { if !$0 { chosen = nil } }, presenting: chosen) { status in
+                    Button(t("Close the search"), role: .destructive) { close(status) }
+                    Button(t("Cancel"), role: .cancel) {}
+                } message: { _ in Text(t("GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains.")) }
         }
     }
     private func close(_ status: String) { busy = true; Task { if await model.act("POST", "status", ["status": status, "backup": backup]) { dismiss() }; busy = false } }
@@ -306,8 +315,10 @@ struct LayerForm: View {
         @Bindable var model = model
         Page(title: t("Map layers")) {
             Form {
-                Toggle(t("Searched ground"), isOn: $model.layers.heat)
-                Toggle(t("Only the last 24 hours"), isOn: $model.layers.recent)
+                Section {
+                    Toggle(t("Searched ground"), isOn: $model.layers.heat)
+                    Toggle(t("Only the last 24 hours"), isOn: $model.layers.recent)
+                } footer: { Text(t("Searched only means that somebody walked there. The missing person can still be there.")) }
                 Toggle(t("Searchers"), isOn: $model.layers.people)
                 Toggle(t("Reports"), isOn: $model.layers.pins)
                 Toggle(t("Areas"), isOn: $model.layers.jobs)

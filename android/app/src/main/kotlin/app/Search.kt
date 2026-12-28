@@ -355,10 +355,10 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             line("How it works", Icons.AutoMirrored.Filled.Help) { desk.open("guide") }
             line("Log", Icons.Default.History) { desk.open("log") }
             if (active) line("Add a recorded track", Icons.Default.Route) { desk.open("track") }
+            HorizontalDivider()
+            if (active) line("Close the search", Icons.Default.CheckCircle) { desk.open("close") }
             if (admin) {
-                HorizontalDivider()
-                if (active) line("Close the search", Icons.Default.CheckCircle) { desk.open("close") }
-                else { line("Backup and deletion", Icons.Default.Archive) { desk.open("backups") }; line("Reopen", Icons.Default.Refresh) { model.launch { act("POST", "status") { put("status", "active") } } } }
+                if (!active) { line("Backup and deletion", Icons.Default.Archive) { desk.open("backups") }; line("Reopen", Icons.Default.Refresh) { model.launch { act("POST", "status") { put("status", "active") } } } }
             }
             if (model.me?.admin == true) { val listed = live.info.listed == true; line(if (listed) "Remove from list" else "Approve", Icons.Default.Checklist) { model.launch { act("POST", "listed") { put("listed", !listed) } } } }
         }

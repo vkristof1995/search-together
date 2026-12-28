@@ -258,19 +258,19 @@ struct Search: View {
                         if live.role == "admin" { Button(t("Who sees what"), systemImage: "eye") { sheet = .privacy } }
                     }
                     Section {
-                        Button(t("How it works"), systemImage: "questionmark.circle") { sheet = .guide }
-                        Button(t("Log"), systemImage: "clock.arrow.circlepath") { sheet = .log }
-                        if live.info.status == "active" { Button(t("Add a recorded track"), systemImage: "point.topleft.down.to.point.bottomright.curvepath") { sheet = .track } }
-                    }
-                    if live.role == "admin" {
-                        Section {
-                            if live.info.status == "active" { Button(t("Close the search"), systemImage: "checkmark.circle") { sheet = .close } }
-                            else {
+                        if live.info.status == "active" { Button(t("Close the search"), systemImage: "checkmark.circle") { sheet = .close } }
+                        if live.role == "admin" {
+                            if live.info.status != "active" {
                                 Button(t("Backup and deletion"), systemImage: "archivebox") { sheet = .backups }
                                 Button(t("Reopen"), systemImage: "arrow.counterclockwise") { Task { await model.act("POST", "status", ["status": "active"]) } }
                             }
                             if model.me?.admin == true { Button(live.info.listed == true ? t("Remove from list") : t("Approve"), systemImage: "list.bullet.rectangle") { Task { await model.act("POST", "listed", ["listed": live.info.listed != true]) } } }
                         }
+                    }
+                    Section {
+                        Button(t("How it works"), systemImage: "questionmark.circle") { sheet = .guide }
+                        Button(t("Log"), systemImage: "clock.arrow.circlepath") { sheet = .log }
+                        if live.info.status == "active" { Button(t("Add a recorded track"), systemImage: "point.topleft.down.to.point.bottomright.curvepath") { sheet = .track } }
                     }
                 }
             }
@@ -373,6 +373,7 @@ struct Search: View {
             }
             if model.unheard { Unheard().padding(14).background(Color(.red).opacity(0.12), in: .rect(cornerRadius: 22)) }
             if model.left { Left() }
+            if live.info.status != "active" { Text(live.info.status == "found" ? t("Thank you to everyone who helped.") : t("The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.")).fixedSize(horizontal: false, vertical: true) }
             gpsWarning
             DutyCard(live: live, goTo: { show([$0]) }, search: { sheet = .start })
             // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.

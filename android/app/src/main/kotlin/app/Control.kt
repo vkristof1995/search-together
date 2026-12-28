@@ -36,7 +36,7 @@ fun LazyListScope.details(live: Live, desk: Desk) {
         Row(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp)) { Icon(Icons.Default.Campaign, null); Text(c.notice!!, style = MaterialTheme.typography.titleMedium) }
     } }
     if (c.status != "active") item { Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.tertiaryContainer)) {
-        Column(Modifier.padding(16.dp)) { Text(t(if (c.status == "found") "Found" else "This search is closed."), style = MaterialTheme.typography.titleMedium); Text(t("Thank you to everyone who helped.")) }
+        Column(Modifier.padding(16.dp)) { Text(t(if (c.status == "found") "Found" else "This search is closed."), style = MaterialTheme.typography.titleMedium); Text(t(if (c.status == "found") "Thank you to everyone who helped." else "The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.")) }
     } }
     if (c.vague && c.status == "active") item { Item({ Text(t("Some details are protected")) }, supportingContent = { Text(t("For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.", "name" to c.name)) }, leadingContent = { Icon(Icons.Default.Lock, null) }) }
     if (c.listed == false) item { Item({ Text(t("Only reachable by link")) }, supportingContent = { Text(t("It appears on the public list once the site operator approves it. You can share the link in the meantime.")) }, leadingContent = { Icon(Icons.Default.Link, null) }) }
@@ -214,21 +214,19 @@ fun LazyListScope.people(live: Live, desk: Desk) {
     item { Go(t("Invite"), Icons.Default.PersonAdd) { desk.open("invite") } }
 }
 
-/** Gives somebody who is already here another role in this search. Moderators may only approve and ban; the team belongs to the admins. */
+/** Gives somebody who is already here another role in this search. Moderators also make moderators; admins and relatives belong to the admins. */
 @Composable private fun RoleMenu(live: Live, id: String, current: String?, account: Boolean) {
     val model = LocalModel.current; val admin = live.role == "admin"; val team = current == "admin" || current == "moderator"
     var open by remember { mutableStateOf(false) }; var banning by remember { mutableStateOf(false) }
-    if (!admin && (team || current == "family")) return
+    if (!admin && (current == "admin" || current == "family")) return
     Box {
         IconButton({ open = true }) { Icon(Icons.Default.MoreVert, t("Change role")) }
         DropdownMenu(open, { open = false }) {
             @Composable fun line(label: String, role: String?, enabled: Boolean = true) = DropdownMenuItem({ Text(t(label)) }, { open = false; if (role == "blocked") banning = true else model.role(id, role) }, enabled = enabled)
-            if (admin) {
-                if (current != "admin") line("Make admin", "admin", account)
-                if (current != "moderator") line("Make moderator", "moderator", account)
-                if (current != "family") line("Mark as close relative", "family")
-                if (!account) Hint(t("They can only join the team once they have registered."), Modifier.padding(horizontal = 12.dp).widthIn(max = 240.dp))
-            }
+            if (admin && current != "admin") line("Make admin", "admin", account)
+            if (current != "moderator") line("Make moderator", "moderator", account)
+            if (admin && current != "family") line("Mark as close relative", "family")
+            if (!account) Hint(t("They can only join the team once they have registered."), Modifier.padding(horizontal = 12.dp).widthIn(max = 240.dp))
             if (current != "trusted" && !team) line("Approve as volunteer", "trusted")
             if (current != null) line(if (current == "blocked") "Lift the ban" else "Make regular volunteer", null)
             if (current != "blocked") line("Ban from this search", "blocked")
@@ -254,7 +252,7 @@ private val hints = mapOf("volunteer" to "Anyone can use it, as often as needed.
     if (mailing) Prompt(t("E-mail"), t("E-mail"), "", t("Send"), close = { mailing = false }) { to -> val r = role; model.launch { if (act("POST", "invites") { put("role", r); put("email", to) }) { toast = t("Invitation sent"); load() } } }
     Page(t("Invite"), close) { padding ->
         Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 16.dp)) {
-            for (r in if (live.role == "admin") listOf("volunteer", "trusted", "family", "moderator", "admin") else listOf("volunteer", "trusted"))
+            for (r in if (live.role == "admin") listOf("volunteer", "trusted", "family", "moderator", "admin") else listOf("volunteer", "trusted", "moderator"))
                 Item({ Text(t(roleNames[r] ?: "Volunteer")) }, Modifier.clickable { role = r }, supportingContent = { Text(t(hints[r]!!)) }, leadingContent = { RadioButton(r == role, { role = r }) })
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             val url = links[role]
