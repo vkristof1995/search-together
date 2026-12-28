@@ -10,6 +10,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
+- **Requests for help in the task list too.** At the top of the tasks: open calls for help from searchers, in red, and below them what the team needs somewhere. Everybody who has joined and may see the place can read these and take one on with "I'm going", not only those who were asked. No more notifications than today. *Server and web are asked for; the apps come after that.*
 - **Found alive, or not: the apps.** *Server and web are done; the same screens are missing in iOS and Android.* Whoever reports "I found them" can say alive, not alive, or not sure; only the team learns it, and no notification ever tells it.
   - *Alive*: everybody who helped gets a notification, and the app shows a thank-you with numbers: how far they walked, how far everybody walked together, hours, helpers, area, and who walked how much. Anonymous helpers stay anonymous.
   - *Not alive*: the team is asked first whether the family has been told in person. Everybody else only learns, in the same neutral words as for "closed without a reason", that the search has ended. No numbers, no celebration, not in the public counter. Only the team sees the outcome.
