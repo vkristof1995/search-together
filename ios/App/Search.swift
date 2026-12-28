@@ -297,10 +297,15 @@ struct Search: View {
     }
     /// Room for the chat as a third column.
     private var roomy: Bool { size.width >= 1000 }
+    /// Room for the filter beside the map, also with the chat open.
+    private var airy: Bool { size.width >= (chat && model.live?.chats == true ? 1300 : 1000) }
+    @AppStorage("filters") private var filters = true
+    /// What the filter takes from the map.
+    private var beside: Double { airy && filters ? Filters.width + 10 : 0 }
 
     private func map(_ live: Live) -> some View {
         MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, grouped: model.grouped, follow: follow, tracks: model.walk?.caseId == live.info.id && !sketch.on && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || sketch.on || live.staff || model.only != nil, layers: model.layers,
-                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .small && !busy ? small : stop == .low || busy || !half ? low : size.height / 2, right: 0),
+                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: beside) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .small && !busy ? small : stop == .low || busy || !half ? low : size.height / 2, right: 0),
                 focus: focus, sketch: sketch, onGrab: { draft?.move($0, lat: $1.latitude, lng: $1.longitude) }, sight: sight, onTap: sketch.kind != .free ? nil : { draft?.add(lat: $0.latitude, lng: $0.longitude) }, onPin: { id in pin = live.pins.first { $0.id == id } },
                 aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: busy ? nil : { area = Shown(id: $0) }, onZone: busy ? nil : { zone = Shown(id: $0) }, onHold: busy || live.info.status != "active" ? nil : { here = Place(at: $0) }, held: here?.at, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
             .ignoresSafeArea()
@@ -308,13 +313,14 @@ struct Search: View {
             .accessibilityLabel(t("Map"))
             .task(id: live.info.photo) { await loadPhoto(live.info.photo) }
             .overlay(alignment: .bottom) {
-                if wide, sketch.on { Own { if let o = sketch.outline { drawing(o) } }.padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10).padding(.leading, side + 20).padding(.bottom, 10) }
+                if wide, sketch.on { Own { if let o = sketch.outline { drawing(o) } }.padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10 + beside).padding(.leading, side + 20).padding(.bottom, 10) }
             }
             .overlay(alignment: .bottom) {
-                if wide, let aiming { targeting(aiming, live).padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10).padding(.leading, side + 20).padding(.bottom, 10) }
+                if wide, let aiming { targeting(aiming, live).padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10 + beside).padding(.leading, side + 20).padding(.bottom, 10) }
             }
             .overlay(alignment: .leading) { if wide { sidePanel(live) } }
-            .overlay(alignment: .top) { VStack(spacing: 8) { alarm(live); OnlyThese() }.padding(.horizontal, 10).padding(.leading, wide ? side + 10 : 0).padding(.top, 6) }
+            .overlay(alignment: .topTrailing) { if beside > 0 { Filters { withAnimation { filters = false } }.padding(.trailing, 10).padding(.vertical, 6) } }
+            .overlay(alignment: .top) { VStack(spacing: 8) { alarm(live); OnlyThese() }.padding(.horizontal, 10).padding(.leading, wide ? side + 10 : 0).padding(.trailing, beside).padding(.top, 6) }
             .task(id: "\(live.info.id) \(live.info.card ?? "")") { await model.drawCard() }
     }
 
@@ -325,7 +331,7 @@ struct Search: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu(t("Map layers"), systemImage: model.layers.less ? "line.3.horizontal.decrease.circle.fill" : "square.3.layers.3d") {
                 Button(satellite ? t("Map") : t("Satellite"), systemImage: satellite ? "map" : "globe.europe.africa") { satellite.toggle() }.keyboardShortcut("k")
-                Button(t("Map layers"), systemImage: "square.3.layers.3d") { sheet = .layers }
+                Button(t("Map layers"), systemImage: "square.3.layers.3d") { if airy { withAnimation { filters.toggle() } } else { sheet = .layers } }
             }
             Bell { sheet = .center }
             if model.position != nil { Button(t("On map"), systemImage: "location") { follow += 1 }.keyboardShortcut("l") }

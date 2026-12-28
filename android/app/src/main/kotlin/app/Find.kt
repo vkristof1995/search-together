@@ -6,7 +6,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.*
@@ -17,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import core.*
@@ -94,20 +99,18 @@ private fun icon(x: Found) = x.tags.firstOrNull().orEmpty().substringAfter('.', 
 /** As the markers look on the map. */
 val layerIcons = mapOf("heat" to Icons.Default.Timeline, "people" to Icons.AutoMirrored.Filled.DirectionsWalk, "pins" to Icons.Default.Flag, "jobs" to Icons.Default.Checklist, "zones" to Icons.Default.Hexagon, "needs" to Icons.Default.LocationOn, "offers" to Icons.Default.Person, "team" to Icons.Default.Group)
 @Composable fun LayerForm(live: Live, desk: Desk, close: () -> Unit) {
-    val model = LocalModel.current; val team = live.info.layers.orEmpty(); var open by rememberSaveable { mutableStateOf<String?>(null) }
-    val count = remember(live) { live.find("") { it }.flatMap { it.tags }.groupingBy { it }.eachCount() }
+    val model = LocalModel.current; var open by rememberSaveable { mutableStateOf<String?>(null) }
+    val count = remember(live) { counts(live) }
     Page(t("Map layers"), close) { padding ->
         Form(padding) {
             Toggle(t("Satellite"), desk.satellite) { desk.satellite = it }
             HorizontalDivider()
             if (model.layers.less) FilledTonalButton({ model.showAll() }, Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text(t("Show everything")) }
-            for ((key, name) in Layers.all) if (live.staff || key != "offers" && team[key] != "team") {
-                val must = team[key] == "must"; val on = model.layers[key]
-                // Only what there is now, or what was switched off.
-                val parts = if (must) emptyList() else Layers.parts[key].orEmpty().filter { (k) -> key == "heat" || k == "needs:ways" && live.staff || k in count || !model.layers[k] }
+            for ((key, name, team, parts) in kinds(live, model.layers, count)) {
+                val must = team == "must"; val on = model.layers[key]
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { Toggle(t(name), on, if (must) t("The team always shows it.") else if (team[key] == "team") t("Only the team sees it") else null, layerIcons[key]) { if (must) model.toast = t("The team always shows it.") else model.show(key, it) } }
+                        Box(Modifier.weight(1f)) { Toggle(t(name), on, if (must) t("The team always shows it.") else if (team == "team") t("Only the team sees it") else null, layerIcons[key]) { if (must) model.toast = t("The team always shows it.") else model.show(key, it) } }
                         if (parts.isEmpty()) Spacer(Modifier.width(48.dp)) else IconButton({ open = if (open == key) null else key }) { Icon(if (open == key) Icons.Default.ExpandLess else Icons.Default.ExpandMore, t(name) + ": " + t("Details")) }
                     }
                     if (open == key && on) Column(Modifier.padding(start = 40.dp, end = 48.dp)) { for ((k, label) in parts) Toggle(t(label) + (count[k]?.let { "  $it" } ?: ""), model.layers[k]) { model.show(k, it) } }
@@ -119,3 +122,44 @@ val layerIcons = mapOf("heat" to Icons.Default.Timeline, "people" to Icons.AutoM
         }
     }
 }
+
+/** How many there are of everything that can be shown. */
+private fun counts(live: Live) = live.find("") { it }.flatMap { it.tags }.groupingBy { it }.eachCount()
+private data class Kind(val key: String, val name: String, val team: String?, val parts: List<Pair<String, String>>)
+/** What this person can filter. Of the parts only what there is now, or what was switched off. */
+private fun kinds(live: Live, layers: Layers, count: Map<String, Int>): List<Kind> {
+    val team = live.info.layers.orEmpty()
+    return Layers.all.filter { (key) -> live.staff || key != "offers" && team[key] != "team" }.map { (key, name) ->
+        Kind(key, name, team[key], if (team[key] == "must") emptyList() else Layers.parts[key].orEmpty().filter { (k) -> key == "heat" || k == "needs:ways" && live.staff || k in count || !layers[k] })
+    }
+}
+
+val FILTERS = 280.dp
+/** The same filter standing beside the map on a big screen: everything is one tap away. */
+@Composable fun Filters(live: Live, desk: Desk, modifier: Modifier) {
+    val model = LocalModel.current; val count = remember(live) { counts(live) }
+    ElevatedCard(modifier.width(FILTERS), RoundedCornerShape(28.dp)) {
+        Row(Modifier.padding(start = 20.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(t("Map layers"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            IconButton({ model.filters = false }) { Icon(Icons.Default.Close, t("Hide")) }
+        }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+            if (model.layers.less) TextButton({ model.showAll() }, Modifier.padding(start = 8.dp)) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text(t("Show everything")) }
+            for ((key, name, team, parts) in kinds(live, model.layers, count)) {
+                Check(t(name), model.layers[key], icon = layerIcons[key], enabled = team != "must") { model.show(key, it) }
+                if (model.layers[key]) for ((k, label) in parts) Check(t(label), model.layers[k], count[k], inset = 28) { model.show(k, it) }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            Check(t("Satellite"), desk.satellite) { desk.satellite = it }
+            Check(t("Group markers that are close together"), model.grouped) { model.grouped = it }
+            Hint(t("Searched only means that somebody walked there. The missing person can still be there."), Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        }
+    }
+}
+@Composable private fun Check(label: String, on: Boolean, count: Int? = null, icon: ImageVector? = null, inset: Int = 0, enabled: Boolean = true, change: (Boolean) -> Unit) =
+    Row(Modifier.fillMaxWidth().toggleable(on, enabled = enabled, role = Role.Checkbox, onValueChange = change).heightIn(min = 44.dp).padding(start = (20 + inset).dp, end = 20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Checkbox(on, null, enabled = enabled)
+        if (icon != null) Icon(icon, null, Modifier.size(20.dp))
+        Text(label, Modifier.weight(1f), style = if (icon != null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
+        if (count != null) Text("$count", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }

@@ -199,11 +199,14 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
             onDispose { model.keys = { false } }
         }
         @Composable fun over(modifier: Modifier) = Box(modifier) {
+            val airy = total >= if (desk.chat && live.chats) 1360.dp else 1000.dp; val beside = if (airy && model.filters) FILTERS + 12.dp else 0.dp
             map(Modifier.fillMaxSize(), 0)
-            Tools(live, desk, roomy, Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End)).padding(12.dp))
-            Drawing(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
-            Targeting(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
-            Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(start = 12.dp, end = 72.dp, top = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) { Alarm(live, desk, Modifier); OnlyThese() }
+            if (beside > 0.dp) Filters(live, desk, Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)).padding(top = 12.dp, end = 72.dp, bottom = 12.dp))
+            Tools(live, desk, roomy, airy, Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End)).padding(12.dp))
+            val low = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp).padding(end = if (beside > 0.dp) beside + 60.dp else 0.dp)
+            Drawing(desk, low)
+            Targeting(desk, low)
+            Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(start = 12.dp, end = 72.dp + beside, top = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) { Alarm(live, desk, Modifier); OnlyThese() }
         }
         @Composable fun pane(modifier: Modifier) = Pane(live, desk, shares, if (free) leave else null, !(desk.chat && live.chats && roomy), modifier)
         LaunchedEffect(wide || fold != null) { if (wide || fold != null) desk.sheet = {} }
@@ -350,7 +353,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
                 Row {
                     if (leave != null) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), onClick = leave)
                     Box(Modifier.weight(1f).padding(horizontal = 8.dp), Alignment.TopCenter) { OnlyThese() }
-                    Tools(live, desk, false)
+                    Tools(live, desk, false, false)
                 }
             }
             Drawing(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
@@ -416,7 +419,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
 @Composable private fun Round(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
     SmallFloatingActionButton(onClick, modifier.size(48.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) { Icon(icon, label) }
 
-@Composable private fun Tools(live: Live, desk: Desk, roomy: Boolean, modifier: Modifier = Modifier) = Column(modifier, Arrangement.spacedBy(12.dp)) {
+@Composable private fun Tools(live: Live, desk: Desk, roomy: Boolean, airy: Boolean, modifier: Modifier = Modifier) = Column(modifier, Arrangement.spacedBy(12.dp)) {
     val model = LocalModel.current; val active = live.info.status == "active"
     var menu by remember { mutableStateOf(false) }
     if (live.staff) Box {
@@ -431,7 +434,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             else if (live.role == "admin") line("Reopen", Icons.Default.Refresh) { model.launch { act("POST", "status") { put("status", "active") } } }
         }
     }
-    Round(if (model.layers.less) Icons.Default.FilterList else Icons.Default.Layers, t("Map layers")) { desk.open("layers") }
+    Round(if (model.layers.less) Icons.Default.FilterList else Icons.Default.Layers, t("Map layers")) { if (airy) model.filters = !model.filters else desk.open("layers") }
     SmallFloatingActionButton({ desk.open("center") }, Modifier.size(48.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) { Bell() }
     if (roomy && live.chats) Round(Icons.AutoMirrored.Filled.Chat, t("Chat")) { desk.chat = !desk.chat }
     if (model.position != null) Round(Icons.Default.MyLocation, t("On map")) { desk.follow++ }

@@ -104,6 +104,9 @@ class Model(private val app: Application) {
     var canPush by mutableStateOf(false); private set
     private var together by mutableStateOf(saved.getBoolean("grouped", false))
     /** Markers close together as one with their number. Everybody as they like it. */
+    private var beside by mutableStateOf(saved.getBoolean("filters", true))
+    /** The filter stands beside the map on a big screen. */
+    var filters get() = beside; set(on) { beside = on; saved.edit().putBoolean("filters", on).apply() }
     var grouped get() = together; set(on) { together = on; saved.edit().putBoolean("grouped", on).apply() }
     var pushOn by mutableStateOf(saved.getBoolean("push", false)); private set
     private var pushedFor: String? = null
