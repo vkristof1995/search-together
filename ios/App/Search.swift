@@ -227,6 +227,10 @@ struct Search: View {
         .sheet(item: Binding { on ? here : nil } set: { here = $0 }) { p in
             HereMenu(at: p.at, send: { o in if let live = model.live { send(o, p.at, live) } }, mark: { mark($0, at: p.at) }, report: { place = p.at; sheet = .report }).environment(model).halfSheet()
         }
+        .alert(t("Do you offer other help too?"), isPresented: Binding { on && model.volunteer && sheet == nil } set: { if !$0 { model.volunteer = false } }) {
+            Button(t("Yes, I offer help")) { sheet = .offer }
+            Button(t("Now I only search"), role: .cancel) {}
+        } message: { Text(t("Your search is being recorded already. If you have a dog, a drone or a car, or would go where you are needed, tell the team.")) }
         .alert(t("Announcement"), isPresented: Binding { on && noticing } set: { noticing = $0 }) {
             TextField(t("Announcement"), text: $text, axis: .vertical)
             Button(t("Save")) { let x = text; Task { await model.act("PATCH", "", ["notice": x]) } }

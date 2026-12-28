@@ -125,6 +125,8 @@ import SwiftUI
     /// What to open once the search is there: a conversation or a report, from a notification or from the centre.
     enum Wish: Equatable { case talk(String), about(About) }
     var wish: Wish?
+    /// Whoever has just started to search is asked once in each search whether they offer other help too.
+    var volunteer = false
     /// The conversation on the screen. What arrives in it needs no banner.
     var talking: String?
     /// The form for a new search is open.
@@ -522,6 +524,12 @@ import SwiftUI
         (recorder, meters, gap, gpsProblem) = (Recorder(mode: mode), 0, 0, nil)
         runGPS()
         await sync()
+        let key = "offer \(caseId)"
+        guard let live, live.info.id == caseId, !live.staff, live.duty == nil, !live.offers.contains(where: { $0.mine }), !UserDefaults.standard.bool(forKey: key) else { return }
+        try? await Task.sleep(for: .seconds(1)) // the page that started it has to close first
+        guard walk != nil, self.caseId == caseId else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        volunteer = true
     }
     func finish() async {
         try? await walks.finish()

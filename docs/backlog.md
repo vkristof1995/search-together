@@ -6,7 +6,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
-- **Offer help when starting to search**: whoever starts searching is asked by the app, without looking for it, whether they also offer their help (the offer there is already), or only search now. Both apps, then the web.
+- **Offer help when starting to search** on the web: the apps ask it once in each search, a moment after the recording starts, unless the person is in the team or has offered something (same texts in `shared/texts/hu.json`).
 - **Drawing an area stutters when there are hundreds of markers**: dragging the slider of a circle or rectangle, its corners, or the whole area. It has to follow the finger. Both apps have it; the web draws only the outline anyway, to be tried on a phone.
 1. **Guide**: a very short introduction for searchers at first use, and a hands-on one for the team that opens each function. Both can be opened again. The team's one is also the description of what a moderator does. *In both apps; the web comes later.*
 
@@ -43,6 +43,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- Whoever starts to search is asked whether they offer other help too, or only search now (both apps).
 - Wrongly searched ground can be taken off the map by the team: one walk (this can be undone), or everything inside an outline (both apps and the web).
 - One search over everything in a case, and a map filter by every kind and state there is (both apps and the web; `find.js` on the web, `Find` in the core of the apps).
 - Tiny dots from far away, close by the marker with its icon; grouping with numbers only for those who switch it on (both apps and the web).

@@ -181,6 +181,8 @@ class Model(private val app: Application) {
     /** What to open once the search is there: a conversation or a report. */
     sealed interface Wish { data class Talk(val with: String) : Wish; data class Open(val about: About) : Wish }
     var wish by mutableStateOf<Wish?>(null)
+    /** Whoever has just started to search is asked once in each search whether they offer other help too. */
+    var volunteer by mutableStateOf(false)
     /** The conversation on the screen. What arrives in it needs no notification. */
     var talking: String? = null
     fun reading(with: String?) = visible && with != null && talking == with
@@ -521,6 +523,8 @@ class Model(private val app: Application) {
         recorder = Recorder(mode); shown(recorder); gap = 0; gpsProblem = null
         runGps()
         sync()
+        val l = live
+        if (l != null && l.info.id == id && !l.staff && l.duty == null && l.offers.none { it.mine } && walk != null && caseId == id && firstTime("offer $id")) volunteer = true
     }
     suspend fun finish() {
         attempt { withContext(Dispatchers.IO) { walks.finish() } }

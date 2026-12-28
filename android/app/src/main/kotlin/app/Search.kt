@@ -261,6 +261,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     val quiet = live.info.status == "active" && model.walk == null && model.wish == null && model.asking == null && model.offer == null && desk.page == null && desk.talk == null && desk.pin == null
     LaunchedEffect(live.staff, quiet) { delay(1000); if (quiet && model.firstTime(if (live.staff) "guideTeam" else "guide")) desk.page = "guide" }
     val close = { desk.page = null }
+    if (model.volunteer && desk.page == null) Confirm(t("Do you offer other help too?"), t("Your search is being recorded already. If you have a dog, a drone or a car, or would go where you are needed, tell the team."), t("Yes, I offer help"), close = { model.volunteer = false }, no = t("Now I only search")) { desk.page = "offer" }
     when (desk.page) {
         "start" -> Start(close)
         "report" -> Report(live, null, desk.place, { desk.page = "found" }, close)
