@@ -183,9 +183,9 @@ export function drawOffers(onPick, onSend) {
     m.setOffset([(nth % 5) * 30, Math.floor(nth / 5) * 30]).setLngLat([o.lng, o.lat]).setDraggable(!!o.ready && S.data.case.status === 'active');
     if (m.content !== content) { m.content = content; m.getElement().innerHTML = content; }
   }
-  // Where help is needed, and who is asked or on the way. Whoever was asked sees where to, on every tab.
+  // Where help is needed, and who is asked or on the way. Volunteers see where to go on every tab, the team when it looks at its helpers or tasks.
   const as = (type, coordinates, properties) => ({ type: 'Feature', properties, geometry: { type, coordinates } });
-  setShape('orders', needs.filter((n) => shown || n.mine).flatMap((n) => {
+  setShape('orders', needs.filter((n) => shown || n.mine || !isStaff() || S.view === 'areas').flatMap((n) => {
     const goal = [n.lng, n.lat], busy = shown ? n.people.filter((p) => ['sent', 'accepted'].includes(p.status)).map((p) => [p, ids.get(p.offer ?? p.id)]).filter(([, at]) => at) : [];
     return [...busy.map(([p, at]) => as('LineString', [[at.lng, at.lat], goal], { status: p.status })), as('Point', goal, { id: n.id, status: n.status === 'taken' ? 'accepted' : 'sent' })];
   }));

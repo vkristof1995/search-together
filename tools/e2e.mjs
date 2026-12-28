@@ -315,6 +315,17 @@ try {
     await act(phone, 'available-off').click();
     await phone.locator('.row.duty').waitFor({ state: 'detached' });
     assert.deepEqual([(await mine()).id, (await mine()).ready, (await mine()).order.status], [id, false, 'declined']);
+    // It is in the list of tasks too, for everybody.
+    await tab(phone, 'areas');
+    await phone.locator('#needed .row', { hasText: 'Vigyetek teát' }).locator('.btn').waitFor();
+    await shot(phone, 'phone-10-needed');
+    await phone.locator('#needed .row', { hasText: 'Vigyetek teát' }).locator('.btn').click();
+    await shot(phone, 'phone-10-take');
+    await submit(phone);
+    await act(phone, 'order-done').waitFor();
+    assert.ok((await state()).needs.find((n) => n.text.startsWith('Vigyetek')).going === 1);
+    await act(phone, 'order-done').click();
+    await phone.locator('#needed .row', { hasText: 'Vigyetek teát' }).waitFor({ state: 'detached' });
   });
   await step('the team writes to one helper in private; the bell shows it, and the answer arrives', async () => {
     await desk.locator('[name=query]').fill('furesz');

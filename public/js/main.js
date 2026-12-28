@@ -90,7 +90,7 @@ function findOffers(query) {
   const hits = S.data.offers.filter((o) => query && matches(o, query));
   if (hits.length && wide.matches) M.fit([[S.data.case.seen_lat, S.data.case.seen_lng], ...hits.map((o) => [o.lat, o.lng])], 14);
 }
-const showNeed = (id) => { const n = S.data?.needs.find((x) => x.id === id); if (n && isStaff() && !placing) D.need(n); };
+const showNeed = (id) => { const n = S.data?.needs.find((x) => x.id === id); if (n && !placing) { if (isStaff()) D.need(n); else if (n.mine?.status !== 'accepted') ACT['need-take'](id); } };
 const showOffer = (id, guest) => (guest ? showNeed(id) : D.offer(S.data.offers.find((o) => o.id === id)));
 const sendTo = async (id, pos) => {
   const sent = await D.needForm(pos, S.data.areas.find((a) => a.status === 'open' && inPolygon(pos.lat, pos.lng, a.polygon)), S.data.offers.find((o) => o.id === id));
@@ -419,6 +419,12 @@ const ACT = {
   contact(id) { const p = S.data.needs.flatMap((n) => n.people ?? []).find((x) => x.id === id); if (p) D.contact(p); },
   'need-open'(id) { D.closeDialog(); showNeed(id); },
   'need-goto'(id) { const n = S.data.needs.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); M.goTo(n.lat, n.lng, 14); },
+  'need-see'(id) { const n = S.data.needs.find((x) => x.id === id); S.open = false; draw(); M.goTo(n.lat, n.lng, 15); },
+  async 'need-take'(id) {
+    if (!await needMe(t('You can help with your name or anonymously.'))) return;
+    const n = S.data.needs.find((x) => x.id === id);
+    if (n) await D.take(n); else toast(t('It is already settled'), true);
+  },
   async 'need-next'(id) { D.closeDialog(); await api('POST', `${url()}/needs/${id}/next`); },
   async 'need-done'(id) { D.closeDialog(); await api('PATCH', `${url()}/needs/${id}`, { status: 'done' }); },
   async 'need-off'(id) { D.closeDialog(); await api('DELETE', `${url()}/needs/${id}`); },

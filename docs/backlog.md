@@ -10,7 +10,6 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
-- **Requests for help in the task list too.** At the top of the tasks: open calls for help from searchers, in red, and below them what the team needs somewhere. Everybody who has joined and may see the place can read these and take one on with "I'm going", not only those who were asked. No more notifications than today. *Server and web are asked for; the apps come after that.*
 - **New promo video.** The old one shows neither the apps nor what is new. Screen recordings of the iOS app and of the control centre on the web, cut together; recorded only after the three items above, so that it is not out of date at once.
 - **Tidy up the apps, once everything else asked for is done.** Built step by step, they have grown wild: the same thing can be reached in several places (offering something is both a big button at the top and a row at the bottom of the details). Go through every screen on iOS, Android and web, list what is there twice, keep one place for each thing, remove or fold away the rest. The first screen of a search should hold only what somebody needs right now.
 - **Found alive, or not: the apps.** *Server and web are done; the same screens are missing in iOS and Android.* Whoever reports "I found them" can say alive, not alive, or not sure; only the team learns it, and no notification ever tells it.
@@ -47,9 +46,10 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
-- The strip of searched ground shows beside the blue line, also where it is one square wide (apps; the web line follows).
-- Three clear names in the apps: SOS, asking for something, offering something; the Hungarian texts everywhere (the English ones on the web follow).
-- Areas on the map say what they are and how they stand, and open with a tap in the apps (the web follows).
+- The strip of searched ground shows beside the blue line, also where it is one square wide (both apps and the web).
+- Three clear names: SOS, asking for something, offering something (both apps and the web)
+- Areas on the map say what they are and how they stand, and open with a tap (both apps and the web)
+- What the team needs, and calls for help, are at the top of the tasks, and anybody who may see the tasks can take them (both apps and the web)
 - Battery saver during a walk (both apps): a switch, and by itself at 20% or when the phone saves power. The position is measured every 4 to 10 seconds and sent about once a minute; the searched strip stays whole. *How much longer a real phone lasts was not measured yet.*
 - Other details about the person, with any name and value, also with a photo, also for the team only (both apps and the web)
 - Found alive or not: only the team learns it, closing asks first whether the family knows, and after good news everybody who helped sees what they did together

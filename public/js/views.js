@@ -202,12 +202,22 @@ function claimRow(kind, x) {
 }
 const groundRow = (g) => html`<div class="row"><button data-act="ground-goto" data-id="${g.id}"><span class="t two"><b>${g.note}</b><small>${t('{n} people', { n: g.people })} · ${when(g.t)}${g.status === 'open' && !isStaff() ? ` · ${t('the team is checking')}` : ''}</small></span></button>
   ${g.status === 'open' && isStaff() ? html`<button class="btn sm" data-act="ground-ok" data-id="${g.id}">${t('Confirm')}</button>` : ''}${isStaff() || g.mine ? html`<button class="mini" data-act="ground-del" data-id="${g.id}" aria-label="${t('Delete')}">${icon('trash-2')}</button>` : ''}</div>`;
+// What is needed, for everybody who may see the tasks: whoever is in trouble first, then what the team is looking for people for.
+const goingText = (n) => (n.count > 1 ? t('{count} people needed, {n} going so far', { count: n.count, n: n.going }) : n.going ? t('{n} going already', { n: n.going }) : `${kindOf(n.kind)?.label ?? t('Anybody')} · ${ago(n.t)}`);
+export const goLabel = (n) => (n.status === 'taken' ? t('I’m going too') : t('I’m going'));
+export const takeCard = (n) => html`<p class="hint">${goingText(n)}</p><p>${t('If you go, the team sees where you are until you are done.')}</p>`;
+function needed() {
+  if (!active()) return '';
+  const sos = S.data.pins.filter((p) => p.type === 'sos' && !p.hidden && ['open', 'verified'].includes(p.status)), list = S.data.needs.filter((n) => n.status !== 'done').sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.t - a.t);
+  return sos.length || list.length ? html`<h2>${t('What is needed')}</h2><div class="group" id="needed">${sos.map((p) => html`<div class="row"><button data-act="pin-goto" data-id="${p.id}"><span class="ic sos">${icon('siren')}</span><span class="t two"><b>${t('{who} needs help', { who: who(p.author) ?? t('A searcher') })}</b><small>${[p.text, ago(p.t)].filter(Boolean).join(' · ')}</small></span></button></div>`)}
+    ${list.map((n) => html`<div class="row"><button data-act="need-see" data-id="${n.id}"><span class="ic job ${jobTone[n.status]}">${icon(needIcon(n))}</span><span class="t two"><b>${n.text}</b><small>${n.mine?.status === 'accepted' ? t('On your way') : goingText(n)}</small></span></button>${n.mine?.status === 'accepted' ? '' : html`<button class="btn sm" data-act="need-take" data-id="${n.id}">${goLabel(n)}</button>`}</div>`)}</div>` : '';
+}
 function areas() {
   const { areas: list, tasks, grounds, can } = S.data, staff = isStaff() && active();
   if (!can.ground) return empty('lock', t('Only for approved volunteers'), t('Ask to join, and the team will let you in.'));
   if (!list.length && !tasks.length && !grounds.length && !active()) return empty('list-checks', t('No tasks'), t('When the team posts one, you can take it on here.'));
   const add = (act, label) => staff && html`<div class="row"><button class="add" data-act="${act}">${label}</button></div>`;
-  return html`${list.length || staff ? html`<h2>${t('Search an area')}</h2><div class="group">${list.map((a) => claimRow('areas', a))}${add('draw-area', t('Draw an area on the map'))}</div>` : ''}
+  return html`${needed()}${list.length || staff ? html`<h2>${t('Search an area')}</h2><div class="group">${list.map((a) => claimRow('areas', a))}${add('draw-area', t('Draw an area on the map'))}</div>` : ''}
     ${tasks.length || staff ? html`<h2>${t('Help in other ways')}</h2><div class="group">${tasks.map((k) => claimRow('tasks', k))}${add('add-task', t('Add a task'))}</div>` : ''}
     <h2>${t('Searched without the app')}</h2><div class="group">${grounds.map(groundRow)}${active() ? html`<div class="row"><button class="add" data-act="add-ground">${t('Mark searched ground')}</button></div>` : ''}</div>
     <p class="hint pad">${t('For neighbours, firefighters, or anyone who searched without a phone.')}</p>`;

@@ -31,6 +31,7 @@ Each line can be changed on its own. The operator can choose the preset for new 
 ## Always
 
 - "I found them": by default only the team and the sender know, so the family is not told by a phone alert. The sender can choose to tell everyone, or the team can do it later. Others then learn that somebody was found, never where.
+- What the team needs somewhere, with its place, is in the list of tasks of everybody who joined and may see the exact place. They see how many are going, not who.
 - Phone numbers are visible to the team only. Offers of help are deleted when the search ends.
 - Anonymous helpers show up as a number, for the team as well. Their position is still on the map while they search.
 - When a search closes, GPS tracks are deleted. Only the coverage grid stays, which does not say who went where.

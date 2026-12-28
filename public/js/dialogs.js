@@ -4,7 +4,7 @@ import { lang, setLang, t } from './i18n.js';
 import { $, MODE_ICON, PINS, ROOT, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, km, maxKmh, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { distance } from '../geo.js';
 import { inbox as box, inboxView } from './inbox.js';
-import { bubbles, contactCard, caseTitle, manage as tools, needCard, offerCard, pinCard } from './views.js';
+import { bubbles, contactCard, caseTitle, goLabel, manage as tools, needCard, takeCard, offerCard, pinCard } from './views.js';
 import { satellite } from './map.js';
 import { drawCard } from './card.js';
 
@@ -383,6 +383,7 @@ export function needForm(pos, area, o) {
   return done;
 }
 export const need = (n) => dialog(n.text, needCard(n));
+export const take = (n) => dialog(n.text, html`${takeCard(n)}${submitBtn(goLabel(n), 'go')}`, () => api('POST', `/api/cases/${S.caseId}/needs/${n.id}/take`, {}));
 // Somebody who can be sent has to hear about it.
 export const deaf = async () => !await subscribed();
 
