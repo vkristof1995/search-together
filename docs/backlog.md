@@ -6,13 +6,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
-- **From a live test (28 December), before everything else:**
-  1. A new offer of help reaches the team as a push at once, not only inside the app. (Main admins without a role in the search were left out.)
-  2. The map layers can also hide where people were sent (the lines and the goals).
-  3. Everything in the notification center opens what it is about and shows it on the map; for example an accepted request must not end on the start screen.
-  4. A request for something goes to everybody nearby, not only to those who have offered help.
-  5. The team sees at once, on the first screen of a search, who has offered help, and can send them somewhere from there.
-- **Simplify the whole software** (*agreed with the user on 28 December; server and web in the other session*). Older data stays readable, older app builds keep working.
+- **Simplify the whole software** (*agreed with the user on 28 December; both apps and the server are done; points 1 to 7 and 10 to 12 are missing on the web*). Older data stays readable, older app builds keep working.
   1. One job instead of area + request: what, where (point, circle, rectangle, drawing), how many people. One form, one list.
   2. One way of marking the map: the team makes zones, searchers only report, and the team turns a report into a zone with one tap.
   3. Three kinds of report: I saw them, I found something, danger.
@@ -25,22 +19,13 @@ What was asked for and is not finished. Whoever finishes something moves it to *
   10. Log, backup, GPX and operator key are only on the web.
   11. No distance circles, no "only the last 24 hours".
   12. No usage analytics, only crash reports, with consent.
-- **Long press on the map puts down a point**, and a menu offers everything that can be done at a place: ask for something here, send somebody here, report something here, mark an area or a zone here (circle or rectangle), call for help. Everybody sees only what they may do. Right after the five points above; on iOS, Android and the web. On a computer a right click does the same, and so does a plain click on an empty place of the map.
-- **A request can be for an area, not only for a point**: a circle, a rectangle or free corners, marked like an area to search (for example "fill sandbags along here", "search this field"). Everybody who is asked sees the outline on the map; the way leads to its middle. Server, iOS, Android and web.
 
 1. **Guide**: a very short introduction for searchers at first use, and a hands-on one for the team that opens each function. Both can be opened again. The team's one is also the description of what a moderator does. *In both apps; the web comes later.*
 
 ## Next
 
-- **Zones: the same circle and rectangle for other purposes** (*server and web are done; the apps are missing*). After placing one, the team says what it is. They are a list of their own (`zones`), so that older apps do not take them for areas to search.
-  - First: *danger* (cliff, mine, hunting, flood; the phone warns whoever walks in), *no entry* (private ground, police at work, a dog or drone team that must not be disturbed; warns too), *probably here* (last phone signal, where they might be; helps to decide where to look first), *meeting point* (parking, food, first aid; the team sees who has arrived).
-  - Later: call the volunteers inside a circle, no signal here, a time from when to when a zone counts, and for disasters flood, fire, evacuation and places to work, together with the map layers of the team.
-- **The team decides which map layers people see** (*server and web are done; the apps are missing*). For every layer of a search one of four: *shown at first*, *hidden at first* (everybody may change both for themselves), *always shown* (nobody can hide it, for example a danger), *only the team* (the server does not send it to anybody else). A change by the team reaches everybody who has not chosen otherwise, and one tap goes back to what the team recommends. For searchers, searched ground and reports, "only the team" is the same setting as in "Who sees what", not a second one. Holds for zones and later for uploaded layers too.
+- **Zones, later**: call the volunteers inside a circle, no signal here, a time from when to when a zone counts, and for disasters flood, fire, evacuation and places to work, together with the map layers of the team.
 - **New promo video: on hold** until the apps have been tidied up, because much will still change. The old one shows neither the apps nor what is new. Screen recordings of the iOS app and of the control centre on the web, cut together; recorded only after the three items above, so that it is not out of date at once.
-- **Tidy up the apps, once everything else asked for is done.** Built step by step, they have grown wild: the same thing can be reached in several places (offering something is both a big button at the top and a row at the bottom of the details). Go through every screen on iOS, Android and web, list what is there twice, keep one place for each thing, remove or fold away the rest. The first screen of a search should hold only what somebody needs right now. While somebody is on the way and records at the same time, the panel hides most of the map on a phone.
-- **Found alive, or not: the apps.** *Server and web are done; the same screens are missing in iOS and Android.* Whoever reports "I found them" can say alive, not alive, or not sure; only the team learns it, and no notification ever tells it.
-  - *Alive*: everybody who helped gets a notification, and the app shows a thank-you with numbers: how far they walked, how far everybody walked together, hours, helpers, area, and who walked how much. Anonymous helpers stay anonymous.
-  - *Not alive*: the team is asked first whether the family has been told in person. Everybody else only learns, in the same neutral words as for "closed without a reason", that the search has ended. No numbers, no celebration, not in the public counter. Only the team sees the outcome.
 - **A call for help is expensive in a very big search.** Telling everybody takes the server 0.3 to 0.5 ms for each person, all at once, so with 3000 people everything else waits for a second or more. Check the rights of the whole group together, or do it in small parts.
 - **Remove wrongly "searched" ground**, for example of somebody who drove through by car. Nobody can do it now, not even by banning them.
 2. **Moderation against noise.** The point gets lost when everybody writes and reports. The team can mute one person (chat and reports separately, for a time), delete all they wrote, slow the chat down or let only the team write, pin messages, limit reports per person, merge and bulk-handle similar reports. Calls for help and "found" always get through to the team.
@@ -71,6 +56,12 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- The apps have been simplified: one form and one list for everything there is to do, three kinds of report, three presets with an "Advanced" page, a short coordination menu, one thing that stands out on the first screen, no distance circles, no car as a way of searching, the common chat off until the team turns it on.
+- Zones in both apps: danger, no entry, probably here, meeting point. The phone warns whoever walks into the first two. A report becomes a zone with one tap.
+- The team decides which map layers people see, and everybody can change what is not fixed (both apps and the web).
+- Holding a finger on the map (right click on a computer) offers everything that can be done at that place, and a request can be for an area (both apps and the web).
+- From the live test of 28 December: a push to every main admin for a new offer, lines to the goals can be hidden, every notification opens what it is about, requests reach everybody nearby, offers of help are on the first screen of the team.
+- Found alive, or not: how it is reported, closed and told, and the thank-you with numbers (both apps and the web).
 - Android phones that end apps in the background (Xiaomi, Huawei, Honor, Samsung, Oppo, Realme, OnePlus, Vivo and others): the exemption is asked for with the first walk, a sheet leads through the settings of the maker, a silent GPS is asked anew, and a notification says at once when recording has stopped (`Steady.kt`). Tried by ending the app on an emulator; still to be tried on real phones of these makers.
 - The searched strip is a little wider: 12 m to each side on foot, 18 with a dog, 10 by bike or car.
 - Standing still adds no distance: one rule for the server, the web and both apps, with shared test cases
