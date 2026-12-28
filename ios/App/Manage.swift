@@ -63,7 +63,7 @@ struct FactFields: View {
                 Button(t("Delete"), role: .destructive) { facts.removeAll { $0.id == d.id } }
             } header: { if d.id == facts.first?.id { Text(t("Other details")) } }
         }
-        Section { Button(t("Add a detail"), systemImage: "plus") { facts.append(FactDraft()) } } footer: { Text(t("Anything that can help, for example a licence plate with a photo of the car.")) }
+        Section { Button(t("Add a detail"), systemImage: "plus") { facts.append(FactDraft()) } } footer: { Text(t("Anything that can help, for example a licence plate with a photo of the car.") + " " + t("Shown to those who have joined the search, not on the public page, poster or shared picture.")) }
     }
 }
 /// The picture goes up as soon as it is chosen, so the form only remembers its name.

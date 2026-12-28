@@ -39,7 +39,7 @@ import org.maplibre.android.geometry.LatLng
 @Composable private fun FactFields(facts: List<Fact>, change: (List<Fact>) -> Unit) {
     val model = LocalModel.current; val now by rememberUpdatedState(facts)
     Text(t("Other details"), style = MaterialTheme.typography.titleMedium)
-    Hint(t("Anything that can help, for example a licence plate with a photo of the car."))
+    Hint(t("Anything that can help, for example a licence plate with a photo of the car.") + " " + t("Shown to those who have joined the search, not on the public page, poster or shared picture."))
     facts.forEachIndexed { i, f -> key(i) {
         fun set(x: Fact) = change(now.toMutableList().also { if (i < it.size) it[i] = x })
         Card { Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
