@@ -30,7 +30,8 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
   const freeArea = (n, userId) => db.run("UPDATE areas SET status='open', user_id=NULL WHERE id=? AND user_id=? AND status='taken'", n.area_id, userId);
 
   // ---- who ----
-  // The next ones to ask, at most so many. asked: volunteers were asked just now, so the others have to wait.
+  // The next ones to ask, at most so many. asked: volunteers were asked just now, so the others have to wait. some: somebody has this question open.
+  // Nobody gets a second question while the first is open, unless there is nobody else at all; then only as many as are needed.
   const heardOf = (n) => new Set(db.all('SELECT user_id FROM notices WHERE case_id=? AND tag=?', n.case_id, `near-${n.id}`).map((x) => x.user_id));
   // Everybody close by who was not asked themselves, is not on the way already and has not heard of it yet.
   const callNear = (c, n, reached) => {
@@ -41,7 +42,7 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
     if (people.length) notify.near(c, n, people);
     return people.length;
   };
-  const candidates = (c, n, max, asked, reached) => {
+  const candidates = (c, n, max, asked, some, reached) => {
     const kind = KINDS.find((k) => k.label === n.kind), words = kind && LANGS.flatMap((tr) => wordsOf(kind, tr)), fits = (text) => !words || mentions(text, words);
     const offers = new Map(db.all('SELECT * FROM offers WHERE case_id=?', c.id).map((o) => [o.user_id, o]));
     // Everything anybody was asked in this search, read once.
@@ -63,15 +64,18 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
       ready.push({ user: o.user_id, away, hears: () => fresh || notify.hears(o.user_id) });
     }
     ready.sort((a, b) => a.away - b.away);
-    const best = first(ready);
+    const open = (p) => (past.get(p.user) ?? []).some((o) => o.status === 'sent');
+    const best = first(ready.filter((p) => !open(p)));
     if (best.length || asked) return best;
+    const twice = some ? [] : first(ready.filter(open)).slice(0, n.count);
+    if (twice.length) return twice;
     const tired = (u) => (past.get(u) ?? []).some((o) => o.status === 'sent' || (['missed', 'declined'].includes(o.status) && o.changed_t > now() - REST));
     const heard = heardOf(n);
     const others = reached().filter((p) => !heard.has(p.user) && !offers.get(p.user)?.ready && !tired(p.user))
       .map((p) => ({ ...p, fits: !!words && fits(offers.get(p.user)?.text ?? '') }))
       .sort((a, b) => b.fits - a.fits || (a.away === b.away ? 0 : a.away - b.away));
     const more = first(others);
-    return more.length ? more : first(ready.map(({ user }) => ({ user }))); // their phone cannot ring, but they may have a look
+    return more.length ? more : first(ready.filter((p) => !open(p)).map(({ user }) => ({ user }))); // their phone cannot ring, but they may have a look
   };
 
   // ---- asking ----
@@ -95,7 +99,7 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
     const room = Math.max(WAVE, EACH * n.count) * Math.min(WAVES, 1 + Math.floor((now() - n.changed_t) / START)) - asked;
     if (room <= 0) return;
     let all = null;
-    const reached = () => (all ??= notify.reach(c, n)), users = candidates(c, n, room, last > now() - START, reached);
+    const reached = () => (all ??= notify.reach(c, n)), users = candidates(c, n, room, last > now() - START, asked > 0, reached);
     if (users.length) { wait.delete(nid); ask(c, n, users); }
     const called = callNear(c, n, reached);
     if (users.length) return;

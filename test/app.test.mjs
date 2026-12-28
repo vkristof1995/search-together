@@ -797,6 +797,19 @@ test('the nearest are asked together, more of them while nobody accepts, and eve
   assert.deepEqual([(await w.state(id)).status, await w.asked(id), await w.mine(all[22])], ['done', [], null]);
 });
 
+test('many requests at once are spread over the helpers: a second question only when nobody else is left', async (t) => {
+  const w = await dispatchWorld(t), ids = [];
+  for (let i = 0; i < 45; i++) await w.offer(`p${i}`, east(300 + i * 100));
+  for (let i = 0; i < 4; i++) ids.push(await w.need({ text: `Need ${i}` }));
+  const all = async () => (await Promise.all(ids.map(w.asked)));
+  const [a, b, c, d] = await all();
+  assert.deepEqual([a.length, b.length, c.length], [20, 20, 5]);
+  assert.equal(new Set([...a, ...b, ...c]).size, 45, 'everybody has one question');
+  assert.equal(d.length, 1, 'nobody is free for the last one, so only as many are asked twice as it needs');
+  for (let i = 0; i < 3; i++) w.later(1);
+  assert.equal((await all()).flat().length, 46, 'and it does not get more with time');
+});
+
 test('the team says how many people it needs, and others are asked until so many accepted', async (t) => {
   const w = await dispatchWorld(t), a = await w.offer('a', HOME), b = await w.offer('b', east(500)), id = await w.need({ count: 3 });
   await w.say(a, 'accepted');
