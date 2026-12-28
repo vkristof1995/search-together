@@ -146,9 +146,9 @@ import okhttp3.Request
 @Composable fun Confirm(title: String, text: String?, button: String, danger: Boolean = false, close: () -> Unit, act: () -> Unit) = AlertDialog(close, title = { Text(title) }, text = text?.let { { Text(it) } },
     confirmButton = { TextButton({ close(); act() }) { Text(button, color = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified) } }, dismissButton = { TextButton(close) { Text(t("Cancel")) } })
 /** Asks for one short text. */
-@Composable fun Prompt(title: String, label: String, start: String, button: String, lines: Int = 1, empty: Boolean = false, close: () -> Unit, done: (String) -> Unit) {
+@Composable fun Prompt(title: String, label: String, start: String, button: String, lines: Int = 1, empty: Boolean = false, hint: String? = null, close: () -> Unit, done: (String) -> Unit) {
     var text by remember { mutableStateOf(start) }
-    AlertDialog(close, title = { Text(title) }, text = { Field(text, { text = it }, label, lines = lines) },
+    AlertDialog(close, title = { Text(title) }, text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { if (hint != null) Hint(hint); Field(text, { text = it }, label, lines = lines) } },
         confirmButton = { TextButton({ close(); done(text.trim()) }, enabled = empty || text.isNotBlank()) { Text(button) } }, dismissButton = { TextButton(close) { Text(t("Cancel")) } })
 }
 

@@ -195,6 +195,7 @@ struct ContactForm: View {
             TextField(t("Facebook group, detective, shelter…"), text: $title)
             TextField(t("Link, number or text"), text: $value, axis: kind == "note" ? .vertical : .horizontal).keyboardType(kind == "link" ? .URL : kind == "phone" ? .phonePad : .default).textInputAutocapitalization(kind == "link" ? .never : nil)
             Toggle(t("Only visible to the team"), isOn: $staff)
+            if (model.live?.settings?.place ?? 0) > 0 { Text(t("Everyone sees a phone number; links and information only those who may see the exact place.")).font(.footnote).foregroundStyle(.secondary) }
         }.halfSheet()
     }
 }

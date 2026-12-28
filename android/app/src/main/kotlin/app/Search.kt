@@ -247,7 +247,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walk
             val corners = desk.draft.orEmpty()
             model.launch { if (act("POST", "areas") { put("name", name); outline(corners) }) desk.draft = null }
         }
-        "notice" -> Prompt(t("Announcement"), t("Announcement"), live.info.notice.orEmpty(), t("Save"), 3, true, close) { x -> model.launch { act("PATCH", "") { put("notice", x) } } }
+        "notice" -> Prompt(t("Announcement"), t("Announcement"), live.info.notice.orEmpty(), t("Save"), 3, true, t(if ((live.settings?.place ?: 0) > 0) "Only those who may see the exact place see it, and get it as a notification too." else "Everyone sees it highlighted at the top of the details."), close) { x -> model.launch { act("PATCH", "") { put("notice", x) } } }
     }
     if (desk.page != null && desk.page != "sos" && desk.page != "found") Box(Modifier.fillMaxSize()) { Alarm(live, desk, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp).padding(bottom = 104.dp)) }
 }

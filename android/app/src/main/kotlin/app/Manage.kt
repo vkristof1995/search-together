@@ -126,6 +126,7 @@ import org.maplibre.android.geometry.LatLng
         Field(title, { title = it }, t("Facebook group, detective, shelter…"))
         Field(value, { value = it }, t("Link, number or text"), when (kind) { "link" -> KeyboardType.Uri; "phone" -> KeyboardType.Phone; else -> KeyboardType.Text }, if (kind == "note") 3 else 1)
         Toggle(t("Only visible to the team"), staff) { staff = it }
+        if ((model.live?.settings?.place ?: 0) > 0) Hint(t("Everyone sees a phone number; links and information only those who may see the exact place."))
     }
 }
 

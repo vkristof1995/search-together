@@ -181,7 +181,7 @@ struct Search: View {
             TextField(t("Announcement"), text: $text, axis: .vertical)
             Button(t("Save")) { let x = text; Task { await model.act("PATCH", "", ["notice": x]) } }
             Button(t("Cancel"), role: .cancel) {}
-        }
+        } message: { Text((model.live?.settings?.place ?? 0) > 0 ? t("Only those who may see the exact place see it, and get it as a notification too.") : t("Everyone sees it highlighted at the top of the details.")) }
     }
 
     private func bottom(_ live: Live) -> some View {
