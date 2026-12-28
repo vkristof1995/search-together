@@ -1,0 +1,20 @@
+# FIND: finding somebody for what the team needs
+
+Everybody is a volunteer: the team asks, the person decides, every time.
+
+| ID | When | Then | Where |
+|---|---|---|---|
+| FIND-01 | The team says what is needed and where, without naming anybody | The nearest who are available get a request together; the team sees how many were asked and how long they still have | both |
+| FIND-02 | Somebody says "I'm going" | The team sees who, and how far they still are; the person sees the way there, "Done", and how to give it back | both |
+| FIND-03 | Somebody else said yes first | The others read that somebody is going already, before they answer; they may go too, with a button that says so | both |
+| FIND-04 | Three people are needed | More are asked until three have accepted; whoever is asked sees how many are needed and how many are going | both |
+| FIND-05 | Somebody says no, or does not answer for 10 minutes | Somebody else is asked, without the team doing anything | both |
+| FIND-06 | Nobody can be found | The team is told, and the search for somebody goes on | both |
+| FIND-07 | A dog is needed | Only people who offered one are asked first; nobody is asked beyond the distance they gave | both |
+| FIND-08 | Somebody has been on the way for an hour | They are asked whether they are still on it; without an answer the team is told to check on them, and somebody else is asked | both |
+| FIND-09 | The team calls it off while somebody is on the way | They are told at once, also with the app open; whoever gave it back themselves is not told that | both |
+| FIND-10 | **A request waits for an answer, and its reader is in trouble, or finds the missing person** | "Help" and "I found them" are on the screen, without answering first | both |
+| FIND-11 | Somebody only waits to be asked | The team sees about where they are (a kilometre), exactly only from the yes until they are done | both |
+| FIND-12 | Somebody is banned while on the way | The request goes from their screen, their place is no longer told, and somebody else is looked for | both |
+| FIND-13 | A request is answered in the notification | It counts without opening the app; if it could not be sent, the person learns that | both |
+| FIND-14 | Whoever is recording a walk opens a message or a notification of another search | The walk stays on the screen, and the app says whom they are searching for | app |

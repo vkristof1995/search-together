@@ -8,12 +8,13 @@ What people do and what they must see, in plain words, one file per topic. They 
 | [02-searching](02-searching.md) | WALK | Recording a walk, what counts as searched |
 | [03-no-signal](03-no-signal.md) | OFF | Weak or no signal, an empty battery, a closed app |
 | [04-reports-and-help](04-reports-and-help.md) | REP | Reports, calls for help, "I found them", offers, chat |
-| [05-control-room](05-control-room.md) | CTRL | Starting and running a search, areas, tasks, sending helpers |
+| [05-control-room](05-control-room.md) | CTRL | Starting and running a search, areas, tasks |
 | [06-who-sees-what](06-who-sees-what.md) | PRIV | Privacy settings, roles, bans |
 | [07-accounts](07-accounts.md) | ACC | Accounts, invitations, devices, leaving |
 | [08-sharing-and-paper](08-sharing-and-paper.md) | SHARE | Link preview, poster, paper map, GPX |
 | [09-ending](09-ending.md) | END | Closing, backup, deleting, restoring |
 | [10-look-and-access](10-look-and-access.md) | LOOK | Languages, dark mode, large text, small and wide screens |
+| [11-finding-somebody](11-finding-somebody.md) | FIND | Asking the nearest volunteers to go somewhere |
 | [runs/](runs/) | – | One record for each run: what passed, failed or could not be checked |
 
 **Where:** `web`, `app` (Android and iOS alike), or `both`.
