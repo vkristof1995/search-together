@@ -6,6 +6,7 @@ import { isMine, track, waiting } from './track.js';
 import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
 import { bell } from './inbox.js';
+import { less } from './layers.js';
 import { distance } from '../geo.js';
 
 const btn = (act, label, { ic, cls = '', id = '' } = {}) => html`<button class="btn ${cls}" data-act="${act}" data-id="${id}">${ic && icon(ic)}<span>${label}</span></button>`;
@@ -20,7 +21,7 @@ const searching = (n) => (n ? html`<i class="on"></i>${t('{n} searching now', { 
 
 export const controls = () => html`
   ${circle('profile', 'user-round', t('Profile'))}${bell()}
-  <div class="pill"><button data-act="layers" aria-label="${t('Map layers')}">${icon('layers')}</button>
+  <div class="pill"><button data-act="layers" aria-label="${t('Map layers')}">${icon(S.data && less() ? 'list-filter' : 'layers')}</button>
   <button data-act="locate" aria-label="${t('Where am I?')}">${icon('navigation')}</button></div>`;
 
 // ---- header and the one main action ----
@@ -118,11 +119,13 @@ const resource = (r) => {
 };
 
 const offerTitle = () => (isStaff() && newOffers() ? t('{n} new offers of help', { n: newOffers() }) : S.data.offers.some((o) => o.mine) ? t('Your offer of help') : t('Offer other help'));
+// Looks like a field, opens the search over everything. Those who only search get it when there is much to find.
+const finder = () => { const d = S.data; return isStaff() || d.pins.length + d.needs.length + d.areas.length > 8 ? html`<button class="finder" data-act="find">${icon('search')}<span>${t('Find a person, request, report…')}</span></button>` : ''; };
 function info() {
   const { case: c, stats, resources } = S.data, staff = isStaff(), w = S.weather;
   const km2 = ((S.data.can.ground ? S.cells.size + [...S.manual].filter((k) => !S.cells.has(k)).length : stats.cells) * cellMeters(c.seen_lat) ** 2) / 1e6;
   const fact = (label, v) => v && html`<div class="fact"><small>${label}</small><p>${v}</p></div>`;
-  return html`
+  return html`${finder()}
     ${c.status === 'found' ? html`<div class="notice good"><b>${t('Found')}</b><p>${t('Thank you to everyone who helped.')}</p>${c.thanks ? btn('thanks', t('What you did together'), { cls: 'go' }) : ''}</div>` : c.status === 'closed' ? html`<div class="notice"><b>${t('This search is closed.')}</b><p>${t('The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.')}</p>${S.data.settings?.outcome === 'dead' ? html`<small>${icon('lock')} ${t('Found, not alive')} · ${t('Only visible to the team')}</small>` : ''}</div>` : ''}
     ${!c.listed ? html`<div class="notice"><b>${t('Only reachable by link')}</b><p>${t('It appears on the public list once the site operator approves it. You can share the link in the meantime.')}</p>${S.me?.admin ? btn('approve', t('Approve'), { cls: 'go' }) : ''}</div>` : ''}
     ${c.vague && active() ? html`<div class="notice"><b>${t('Some details are protected')}</b><p>${t('For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.', { name: c.name })}</p></div>` : ''}

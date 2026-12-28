@@ -6,8 +6,9 @@ import { distance } from '../geo.js';
 import { inbox as box, inboxView } from './inbox.js';
 import { areaCard, bubbles, contactCard, caseTitle, freeHelpers, goLabel, manage as tools, settings as more, needCard, takeCard, offerCard, pinCard } from './views.js';
 import { grouped, satellite } from './map.js';
+import { PARTS, SORTS, everything, said } from './find.js';
 import { drawCard } from './card.js';
-import { LAYERS, chosen, given, nameOf } from './layers.js';
+import { LAYERS, chosen, given, nameOf, less, partOn } from './layers.js';
 
 const el = $('#dialog');
 let current = null;
@@ -344,13 +345,20 @@ const LAYER = {
   people: [html`<i class="sw live"></i>${t('Searchers')}`], pins: [t('Reports')], areas: [t('Areas')], zones: [t('Zones')], needs: [t('Requests and who goes where'), t('The places where help is needed, and the lines to those who were asked or are on the way.')], offers: [t('Offers of help')],
 };
 export const layers = (change) => {
+  // Every kind and state there is now, with how many there are; and what was switched off.
+  const all = S.data ? everything() : [], parts = (id) => {
+    if (!S.data || given(id) === 'must') return '';
+    const list = Object.entries(PARTS[id]).map(([k, label]) => [k, label, all.filter((x) => x.tags.includes(k)).length, partOn(k, id)]).filter(([k, , n, on]) => n || !on || id === 'heat' || (k === 'needs:ways' && isStaff()));
+    return list.length > 1 || list.some(([, , , on]) => !on) ? html`<details class="parts"><summary>${t('Fine-tune')}${icon('chevron-down')}</summary>${list.map(([k, label, n, on]) => check(k, n ? html`${label} <i>${n}</i>` : label, null, on))}</details>` : '';
+  };
   const row = (id) => {
     const [label, hint] = LAYER[id], v = given(id), box = check(id, label, v === 'must' ? t('The team always shows it.') : v === 'team' ? t('Only the team sees it') : hint, S.layers[id]);
-    return id === 'offers' && !isStaff() || (v === 'team' && !isStaff()) ? '' : v === 'must' ? html`<fieldset disabled>${box}</fieldset>` : box;
+    return id === 'offers' && !isStaff() || (v === 'team' && !isStaff()) ? '' : v === 'must' ? html`<fieldset disabled>${box}</fieldset>` : html`${box}${parts(id)}`;
   };
   const done = dialog(t('Map'), html`<div class="pick two maps"><label><input type="radio" name="base" value="" ${satellite ? '' : html`checked`}><span class="m1"><b>${t('Map')}</b></span></label><label><input type="radio" name="base" value="1" ${satellite ? html`checked` : ''}><span class="m2"><b>${t('Satellite')}</b></span></label></div>
     <div class="group switches">${Object.keys(LAYER).map((k) => row(k))}</div>
     <div class="group switches">${check('grouped', t('Group markers that are close together'), t('One circle shows how many there are, instead of small dots.'), grouped)}</div>
+    ${S.data && less() ? html`<button type="button" class="btn" data-act="show-all">${t('Show everything')}</button>` : ''}
     ${S.data && chosen() ? html`<button type="button" class="btn" data-act="layers-back">${t('Back to what the team set')}</button>` : ''}`);
   $('form', el).onchange = (e) => change(e.target.name, e.target.type === 'checkbox' ? e.target.checked : e.target.value);
   return done;
@@ -406,6 +414,37 @@ export function needForm(pos, area, o, outline) {
   };
   return done;
 }
+const stay = (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }; // it only puts the keyboard away
+// One search over everything. What is found can be opened, or shown on the map alone.
+export function find(open, only) {
+  const all = everything();
+  let words = '', sort = null, tag = null, found = [];
+  const chip = (act, id, label, ic, n, on) => html`<button type="button" data-f="${act}" data-id="${id}" aria-pressed="${String(on)}">${ic ? icon(ic) : ''}${label} <i>${n}</i></button>`;
+  const row = (x) => html`<div class="row"><button type="button" data-f="open" data-id="${x.sort} ${x.id}"><span class="ic ${x.tags.includes('pins.sos') ? 'sos' : ''}">${icon(x.icon)}</span><span class="t two"><b>${x.title}</b>${x.text ? html`<small>${x.text}</small>` : ''}</span>${icon('chevron-right')}</button></div>`;
+  const draw = () => {
+    const hits = said(all, words), of = (s) => hits.filter((x) => x.sort === s), parts = Object.entries(PARTS[sort] ?? {}).map(([k, label]) => [k, label, of(sort).filter((x) => x.tags.includes(k)).length]).filter(([k, , n]) => n || k === tag);
+    found = hits.filter((x) => (!sort || x.sort === sort) && (!tag || x.tags.includes(tag)));
+    const placed = found.filter((x) => x.at).length;
+    $('#found', el).innerHTML = html`<div class="chips">${chip('sort', '', t('All'), null, hits.length, !sort)}${Object.entries(SORTS).filter(([s]) => s === sort || of(s).length).map(([s, [label, ic]]) => chip('sort', s, label, ic, of(s).length, s === sort))}</div>
+      ${parts.length > 1 ? html`<div class="chips small">${parts.map(([k, label, n]) => chip('tag', k, label, null, n, k === tag))}</div>` : ''}
+      ${found.length ? Object.entries(SORTS).map(([s, [label]]) => { const list = found.filter((x) => x.sort === s); return list.length ? html`${sort ? '' : html`<h2>${label} · ${list.length}</h2>`}<div class="group">${list.slice(0, sort ? 200 : list.length > 5 ? 4 : 5).map(row)}${!sort && list.length > 5 ? html`<div class="row"><button type="button" class="add" data-f="sort" data-id="${s}">${t('Show all {n}', { n: list.length })}</button></div>` : ''}</div>` : ''; }) : html`<p class="hint pad">${t('Nothing like this.')}</p>`}
+      ${placed && (words || sort) ? html`<button type="button" class="btn solid big only" data-f="only">${icon('map-pin')}<span>${t('Only these on the map ({n})', { n: placed })}</span></button>` : ''}`;
+  };
+  const label = t('Name, word, phone number'), done = dialog(t('Find'), html`<label class="search">${icon('search')}<input name="words" type="search" placeholder="${label}" aria-label="${label}" autocomplete="off" enterkeyhint="search"></label><div id="found"></div>`);
+  draw();
+  $('[name=words]', el).focus();
+  $('[name=words]', el).onkeydown = stay;
+  $('[name=words]', el).oninput = (e) => { words = e.target.value.trim(); draw(); };
+  $('#found', el).onclick = (e) => {
+    const b = e.target.closest('[data-f]'), id = b?.dataset.id;
+    if (!b) return;
+    if (b.dataset.f === 'sort') { sort = id && id !== sort ? id : null; tag = null; draw(); el.scrollTop = 0; }
+    else if (b.dataset.f === 'tag') { tag = id === tag ? null : id; draw(); }
+    else if (b.dataset.f === 'only') { closeDialog(); only(found.filter((x) => x.at)); }
+    else { const x = all.find((y) => `${y.sort} ${y.id}` === id); closeDialog(); open(x); }
+  };
+  return done;
+}
 // Whom to send to this place, nearest first.
 const NEAREST = 20;
 export function pickHelper(pos) {
@@ -414,6 +453,7 @@ export function pickHelper(pos) {
     return all.length ? html`${all.slice(0, NEAREST).map((o) => html`<div class="row"><button type="button" data-act="here-who" data-id="${o.id}"><span class="ic job free">${icon('user-round')}</span><span class="t two"><b>${who(o.name)}</b><small>${o.text}</small></span><span class="count">${km(distance(pos, o))}</span></button></div>`)}${all.length > NEAREST ? html`<p class="hint pad">${t('and {n} more on the map', { n: all.length - NEAREST })}</p>` : ''}` : html`<p class="hint pad">${t('Nobody matches')}</p>`;
   };
   const label = t('Name, or what they offer'), done = dialog(t('Send somebody here'), html`<label class="search">${icon('search')}<input name="words" type="search" placeholder="${label}" aria-label="${label}" autocomplete="off"></label><div class="group" id="whom">${rows('')}</div>`);
+  $('[name=words]', el).onkeydown = stay;
   $('[name=words]', el).oninput = (e) => { $('#whom', el).innerHTML = rows(e.target.value.trim()); };
   return done;
 }

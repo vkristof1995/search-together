@@ -7,7 +7,6 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 ## In progress
 
 - **Drawing an area stutters when there are hundreds of markers**: dragging the slider of a circle or rectangle, its corners, or the whole area. It has to follow the finger. Both apps have it; the web draws only the outline anyway, to be tried on a phone.
-- **Find and filter everything**: one search on the first page of a case, above all for the team: people, offers, requests, tasks, reports, zones, by name or word. The map can be filtered in detail, by every type there is (kind of report, kind of request, kind of help, state), not only by whole layers. The more people, the more it is needed. *Done in both apps (`find` and `Layers` in the core of each), the web is left.*
 1. **Guide**: a very short introduction for searchers at first use, and a hands-on one for the team that opens each function. Both can be opened again. The team's one is also the description of what a moderator does. *In both apps; the web comes later.*
 
 ## Next
@@ -44,6 +43,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- One search over everything in a case, and a map filter by every kind and state there is (both apps and the web; `find.js` on the web, `Find` in the core of the apps).
 - Tiny dots from far away, close by the marker with its icon; grouping with numbers only for those who switch it on (both apps and the web).
 - Markers on the map, and the rows of the lists, are told apart by icons, not only by colour (both apps and the web).
 - **Very many people, in both apps and on the web**: somebody is chosen from a list with search, the nearest first; long lists show their beginning, free people and open tasks come first, finished ones are folded; many markers become one with a number; no lines to everybody who was only asked. Tried with 450 people. The server asks nobody a second thing while the first question is open, unless there is nobody else.

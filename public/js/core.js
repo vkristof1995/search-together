@@ -19,6 +19,7 @@ export const S = {
   overview: [], caseId: null, data: null, cells: new Map(), manual: new Set(), weather: null,
   view: 'info', open: false, channel: 'all', full: false, online: true, stale: false, lost: false, heard: false, busy: () => false, query: '', crew: 'ground', more: new Set(), // more: the long lists that were opened
   layers: {}, // what the map shows now, see layers.js
+  only: null, // { ids: Set of 'sort id', name }: the map shows only these, for instance what was just found
 };
 export const $ = (sel, root = document) => root.querySelector(sel);
 

@@ -399,6 +399,44 @@ try {
       await phone.locator('#here').waitFor({ state: 'hidden' });
     }
   });
+  await step('one search over everything; only what was found on the map; every kind of report can be switched off', async () => {
+    const all = (await state()).pins.filter((p) => !p.hidden && p.status !== 'rejected'), pins = desk.locator('.maplibregl-marker .pin:not(.offer, .goal)');
+    await tab(desk, 'info');
+    await act(desk, 'find').click();
+    await shot(desk, 'desktop-4-find');
+    await desk.locator('dialog [name=words]').fill('furesz');
+    await desk.locator('#found .row').first().waitFor();
+    assert.equal(await desk.locator('#found .row').count(), 1, 'accents do not matter');
+    await desk.locator('dialog [name=words]').press('Enter');
+    assert.ok(await desk.locator('dialog[open]').isVisible());
+    await desk.locator('dialog [name=words]').fill('');
+    await desk.locator('#found [data-f=sort][data-id=pins]').first().click();
+    await shot(desk, 'desktop-4-find-reports');
+    await desk.locator('#found [data-f=only]').click();
+    await act(desk, 'only-off').waitFor();
+    assert.ok(await pins.count() > 1 && await desk.locator('.mk .person').count() === 0, 'nothing but the reports');
+    await shot(desk, 'desktop-4-only');
+    await act(desk, 'only-off').click();
+    await desk.locator('.mk .person').first().waitFor();
+    // Somebody opened from the search is the only one left, with their name.
+    await act(desk, 'find').click();
+    await desk.locator('#found [data-f=open][data-id^="people "]').first().click();
+    await act(desk, 'only-off').waitFor();
+    assert.equal(await desk.locator('.mk .person').count(), 1);
+    await act(desk, 'only-off').click();
+    // The filter: a kind that is switched off is gone from the map until everything is shown again.
+    await tab(desk, 'pins');
+    const before = await pins.count(), kind = all.find((p) => p.type !== 'sos').type;
+    await act(desk, 'layers').click();
+    await desk.locator('dialog .parts:has([name="pins.sighting"]) summary').click();
+    await shot(desk, 'desktop-4-filter');
+    await desk.locator(`dialog [name="pins.${kind}"]`).uncheck();
+    await act(desk, 'close').click();
+    assert.equal(await pins.count(), before - all.filter((p) => p.type === kind).length);
+    await act(desk, 'layers').click();
+    await act(desk, 'show-all').click();
+    assert.equal(await pins.count(), before);
+  });
   await step('without the live stream the page goes on with ordinary requests, and shows no outage', async () => {
     const ctx = await browser.newContext({ locale: lang, serviceWorkers: 'block' }); await ctx.addCookies([{ name: 'st', value: admin.cookie.split('=')[1], url: base }]);
     await ctx.route('**/stream', (r) => r.abort());

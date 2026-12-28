@@ -9,7 +9,7 @@ import { duty, followDuty, myJob } from './duty.js';
 import { GRID, crosses, inPolygon } from '../geo.js';
 import { dismiss, flushOutbox, forget, outbox, recount, send, vital } from './outbox.js';
 import { inbox, loadInbox } from './inbox.js';
-import { choose, forgetChoice, setLayers } from './layers.js';
+import { choose, forgetChoice, setLayers, partOn, showAll } from './layers.js';
 
 // ---- rendering ----
 const put = (sel, content) => {
@@ -71,7 +71,8 @@ function drawChat() {
     if (S.me && seen > (S.data.read[what] ?? 0)) { S.data.read[what] = seen; put('#tabs', V.tabs()); api('POST', `/api/cases/${S.caseId}/read`, { with: what, t: seen }).catch(() => {}); }
   }
 }
-const drawMap = () => { M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawZones(showZone); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
+const drawOnly = () => { const o = S.only; $('#only').hidden = !o; put('#only', o ? html`<button data-act="only-off" title="${t('Show everything')}">${icon('list-filter')}<span>${o.name ? t('Only {name} on the map', { name: o.name }) : t('Only {n} on the map', { n: o.ids.size })}</span>${icon('x')}</button>` : ''); };
+const drawMap = () => { drawOnly(); put('#controls', V.controls()); M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawZones(showZone); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
 
 function showTab(view, open = true) {
   S.view = view; S.open = open;
@@ -172,7 +173,7 @@ const mapped = new Set();
 async function openCase(id, push = true) {
   D.closeDialog(); placing?.done(null);
   es?.close(); es = null;
-  Object.assign(S, { caseId: id, data: null, stale: false, fitted: false, weather: null, channel: 'all', view: 'info', open: !id, full: false, query: '', more: new Set() });
+  Object.assign(S, { caseId: id, data: null, stale: false, fitted: false, weather: null, channel: 'all', view: 'info', open: !id, full: false, query: '', more: new Set(), only: null });
   S.cells.clear();
   drawAlert(); // the bar of the previous search must not stay
   // Whoever came from the list can go back to it, also after a reload. From a shared link there is nothing to go back to.
@@ -418,6 +419,18 @@ const ACT = {
     if (name === 'base') { M.setSatellite(!!on); return; }
     choose(name, on);
     drawMap();
+  }),
+  'show-all'() { D.closeDialog(); showAll(); drawMap(); },
+  'only-off'() { S.only = null; drawMap(); },
+  find: () => D.find((x) => {
+    if (x.kind === 'team') { ACT.member(x.id); return; }
+    // Among a hundred alike nobody would know which one it is, and a filtered one would not be there at all.
+    S.only = x.at && (x.sort === 'people' || !x.tags.every((k) => partOn(k, x.sort))) ? { ids: new Set([`${x.sort} ${x.id}`]), name: x.title } : null;
+    showAbout(x);
+  }, (list) => {
+    S.only = { ids: new Set(list.map((x) => `${x.sort} ${x.id}`)), name: list.length === 1 ? list[0].title : null };
+    S.open = false; draw(); drawMap();
+    M.fit(list.map((x) => [x.at.lat, x.at.lng]), 16);
   }),
   'layers-back'() { D.closeDialog(); forgetChoice(); drawMap(); },
   'layers-team': () => D.teamLayers(),

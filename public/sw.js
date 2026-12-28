@@ -5,7 +5,7 @@ const ROOT = self.registration.scope, HOME = new URL(ROOT).pathname;
 const OURS = `search-together ${HOME} `, SHELL = `${OURS}shell-1`, DATA = `${OURS}data-1`, TILES = `${OURS}tiles-1`, MAX_TILES = 1500;
 const BEFORE = ['shell-1', 'data-1', 'tiles-1']; // the names until December 2026
 const FILES = ['', 'app.css', 'colors.css', 'geo.js', 'help.js', 'icons.svg', 'icon.svg', 'manifest.webmanifest',
-  ...['i18n', 'hu', 'colors', 'core', 'style', 'card', 'map', 'track', 'outbox', 'duty', 'inbox', 'views', 'dialogs', 'main'].map((f) => `js/${f}.js`),
+  ...['i18n', 'hu', 'colors', 'core', 'find', 'layers', 'style', 'card', 'map', 'track', 'outbox', 'duty', 'inbox', 'views', 'dialogs', 'main'].map((f) => `js/${f}.js`),
   'vendor/maplibre/maplibre-gl.mjs', 'vendor/maplibre/maplibre-gl-shared.mjs', 'vendor/maplibre/maplibre-gl-worker.mjs', 'vendor/maplibre/maplibre-gl.css', 'vendor/qrcode.js',
   'vendor/fonts/inter-latin-wght-normal.woff2', 'vendor/fonts/inter-latin-ext-wght-normal.woff2'].map((f) => ROOT + f);
 const TILE = /^https:\/\/(tiles\.openfreemap\.org\/.+\.(pbf|png)|server\.arcgisonline\.com\/)/;

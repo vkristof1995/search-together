@@ -41,6 +41,10 @@ b { font-weight: 600; } small { font-size: 0.875rem; color: var(--mut); } em { f
 .me-dot { display: block; width: 22px; height: 22px; border-radius: 50%; background: var(--go); border: 3.5px solid #fff; box-shadow: 0 0 0 10px rgb(10 108 255 / .18), 0 2px 8px rgb(0 0 0 / .3); }
 .handle { padding: 12px; cursor: grab; touch-action: none; } .handle:active { cursor: grabbing; } .grip { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--go); color: #fff; border: 3px solid #fff; box-shadow: 0 2px 8px rgb(0 0 0 / .3); } .grip.small { width: 32px; height: 32px; background: #fff; color: var(--go); border: 0; } .grip .i { width: 18px; height: 18px; }
 .spot .i { width: 44px; height: 44px; fill: var(--go); color: #fff; stroke-width: 1.6; filter: drop-shadow(0 2px 5px rgb(0 0 0 / .4)); display: block; }
+.finder { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 0 14px; border-radius: 23px; background: var(--card); color: var(--mut); text-align: left; } .finder .i { width: 18px; height: 18px; flex: none; }
+#only { position: fixed; z-index: 9; top: calc(12px + var(--st)); left: 12px; right: 68px; display: flex; justify-content: center; pointer-events: none; } #only[hidden], #alert:not([hidden]) ~ #only { display: none; } #only button { pointer-events: auto; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 22px; font-weight: 600; font-size: .9375rem; background: var(--glass); -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%); box-shadow: var(--shadow); } #only .i { width: 17px; height: 17px; flex: none; }
+.chips i { font-style: normal; opacity: .6; } .chips.small button { min-height: 34px; padding: 0 12px; font-size: .875rem; } #found { display: grid; gap: 12px; } #found .only { position: sticky; bottom: 14px; z-index: 2; }
+.parts { margin: 0 16px; } .parts summary { display: flex; align-items: center; gap: 6px; padding: 4px 0 12px; color: var(--go); font-size: .9375rem; cursor: pointer; list-style: none; } .parts summary .i { width: 16px; height: 16px; } .parts[open] summary .i { rotate: 180deg; } .parts .check { padding: 8px 0; } .parts .check b { font-weight: 500; } .parts i { font-style: normal; color: var(--mut); }
 #here { position: fixed; z-index: 30; min-width: 216px; padding: 6px; border-radius: 24px; display: grid; background: var(--glass); -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%); box-shadow: var(--shadow); } #here[hidden] { display: none; }
 #here button { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; border-radius: 18px; font-weight: 600; text-align: left; } #here button:is(:hover, :focus-visible) { background: var(--fill, rgb(128 128 128 / .16)); } #here .bad { color: var(--red); }
 #placing .seg { margin-bottom: 2px; } #placing p.err { color: var(--red); }
@@ -131,10 +135,10 @@ form:has([name=mode][value=login]:checked) .reg, form:has([name=mode][value=regi
 
 @media (min-width: 900px) {
   #side { left: 12px; right: auto; top: 12px; bottom: 12px; width: 370px; height: auto; max-height: none; border-radius: 28px; } #grip { height: 12px; } #grip::before { display: none; } #head, #grip { touch-action: auto; cursor: auto; }
-  #controls { top: 16px; right: 16px; } .maplibregl-ctrl-top-left { top: auto; bottom: 4px; left: 388px; position: absolute; } #alert { left: 396px; right: auto; min-width: 380px; }
+  #controls { top: 16px; right: 16px; } #only { top: 16px; left: 396px; right: 80px; } .maplibregl-ctrl-top-left { top: auto; bottom: 4px; left: 388px; position: absolute; } #alert { left: 396px; right: auto; min-width: 380px; }
   dialog { width: 460px; margin: auto; border-radius: 32px; max-height: 88vh; } dialog[open] { animation-name: pop; } @keyframes pop { from { scale: .94; opacity: 0; } } #placing { left: 50%; right: auto; translate: -50% 0; width: 400px; bottom: 24px; }
 }
-@media (min-width: 1280px) { .case #controls { right: 358px; } }
+@media (min-width: 1280px) { .case #controls { right: 358px; } .case #only { right: 420px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 @media (prefers-reduced-transparency: reduce) { :root { --glass: var(--solid); --card: light-dark(#fff, #333338); } }
 .sum { font: 0.8125rem/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
