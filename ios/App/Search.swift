@@ -151,13 +151,13 @@ struct Search: View {
                 case .layers: LayerForm()
                 case .ground: GroundForm(polygon: outline) { draft = nil }
                 }
-            }.environment(model)
+            }.environment(model).safeAreaInset(edge: .bottom) { if s != .sos, s != .found { over { sheet = nil } } }
         }
         .sheet(item: Binding { on && !wide ? pin : nil } set: { pin = $0 }) { p in ReportCard(id: p.id) { show([$0]) }.environment(model).halfSheet() }
         .sheet(item: Binding { on ? help : nil } set: { help = $0 }) { o in HelpCard(id: o.id, goTo: { show([$0]) }, send: { o in show([.init(latitude: o.lat, longitude: o.lng)]); aiming = Aiming(who: o) }, show: { need = Shown(id: $0) }).environment(model).halfSheet() }
         .sheet(item: Binding { on ? need : nil } set: { need = $0 }) { n in NeedCard(id: n.id) { show([$0]) }.environment(model).halfSheet() }
-        .sheet(item: Binding { on ? talk : nil } set: { talk = $0 }) { TalkPage(with: $0.id, name: "").environment(model) }
-        .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { NeedForm(to: $0).environment(model).presentationDetents([.medium, .large]) }
+        .sheet(item: Binding { on ? talk : nil } set: { talk = $0 }) { TalkPage(with: $0.id, name: "").environment(model).safeAreaInset(edge: .bottom) { over { talk = nil } } }
+        .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { NeedForm(to: $0).environment(model).safeAreaInset(edge: .bottom) { over { order = nil } }.presentationDetents([.medium, .large]) }
         .alert(t("New area"), isPresented: Binding { on && naming } set: { naming = $0 }) {
             TextField(t("Area name"), text: $text)
             Button(t("Save")) {
@@ -277,8 +277,10 @@ struct Search: View {
         }
     }
 
+    /// The alarm on a page that covers the map. `close`: the page has to go before the report can come.
+    @ViewBuilder private func over(_ close: @escaping () -> Void) -> some View { if let live = model.live { alarm(live, close).padding(.horizontal, 12).padding(.bottom, 8) } }
     /// Somebody needs help, or somebody was found: nobody may miss it, whatever else is open.
-    @ViewBuilder private func alarm(_ live: Live) -> some View {
+    @ViewBuilder private func alarm(_ live: Live, _ close: (() -> Void)? = nil) -> some View {
         let all = live.pins.filter { ($0.status == "open" && ($0.type == "sos" || $0.type == "found") || $0.status == "verified" && $0.type == "sos") && !model.muted.contains($0.id) && nowMs() - $0.t < 12 * 3_600_000 }
         if let p = all.first(where: { $0.type == "sos" }) ?? all.first { // whoever needs help comes first
             HStack(spacing: 10) {
@@ -286,7 +288,7 @@ struct Search: View {
                 Text((p.type == "sos" ? t("{who} needs help", ["who": p.author.map { who($0) } ?? t("A searcher")]) : p.quiet == true ? t("Found? Only the organisers know") : t("Someone reported finding them")) + (all.count > 1 ? " (+\(all.count - 1))" : "")).font(.headline)
                 Spacer(minLength: 0)
                 if let n = p.phone, !n.isEmpty { Call(phone: n).labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle) }
-                if p.hidden != true { Button(t("Show")) { if let lat = p.lat, let lng = p.lng { focus = .init(at: [.init(latitude: lat, longitude: lng)]) }; pin = p }.buttonStyle(.bordered).buttonBorderShape(.capsule) }
+                if p.hidden != true { Button(t("Show")) { if let lat = p.lat, let lng = p.lng { focus = .init(at: [.init(latitude: lat, longitude: lng)]) }; if let close { close(); Task { try? await Task.sleep(for: .seconds(0.6)); pin = p } } else { pin = p } }.buttonStyle(.bordered).buttonBorderShape(.capsule) }
                 Button(t("Hide"), systemImage: "xmark") { model.muted.insert(p.id) }.labelStyle(.iconOnly).frame(width: 36, height: 44).contentShape(.rect)
             }
             .foregroundStyle(.white).tint(.white).padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 6)
@@ -549,7 +551,7 @@ struct Report: View {
         .sheet(isPresented: $joining) { Join().environment(model) }
         .task(id: tries) { await locate() }
         .onDisappear { model.stopLooking() }
-        .onChange(of: picked) { _, item in Task { if let d = try? await item?.loadTransferable(type: Data.self), let i = UIImage(data: d) { photo = shrink(i) } } }
+        .onChange(of: picked) { _, item in Task { if let d = await picture(item, model) { photo = d } } }
     }
     @ViewBuilder private func fields(_ type: String) -> some View {
         Section {
@@ -650,6 +652,9 @@ struct DetailRows: View {
     var body: some View {
         let c = live.info
         if let n = c.notice, !n.isEmpty { Section { Label(n, systemImage: "megaphone.fill").font(.headline) } }
+        if c.vague == true, c.status == "active" {
+            Section { VStack(alignment: .leading, spacing: 4) { Label(t("Some details are protected"), systemImage: "lock.fill").font(.headline); Text(t("For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.", ["name": c.name])).font(.subheadline) } }
+        }
         if c.listed == false {
             Section { VStack(alignment: .leading, spacing: 4) { Text(t("Only reachable by link")).font(.headline); Text(t("It appears on the public list once the site operator approves it. You can share the link in the meantime.")).font(.subheadline) } }
         }
@@ -666,8 +671,10 @@ struct DetailRows: View {
             weather = (try? await model.server.get("/api/cases/\(c.id)/weather", as: Answer.self))?.weather
         }
         Section {
-            ShareLink(item: model.server.url("/s/\(c.id)"), subject: Text(t("Help find {name}", ["name": c.name])), message: Text(t("Help find {name}", ["name": c.name]))) { Label(t("Share"), systemImage: "square.and.arrow.up") }
-            Link(destination: model.server.url("/poster/\(c.id)")) { Label(t("Poster"), systemImage: "printer") }
+            if !c.name.isEmpty { // the name may not be public any more
+                ShareLink(item: model.server.url("/s/\(c.id)"), subject: Text(t("Help find {name}", ["name": c.name])), message: Text(t("Help find {name}", ["name": c.name]))) { Label(t("Share"), systemImage: "square.and.arrow.up") }
+                Link(destination: model.server.url("/poster/\(c.id)")) { Label(t("Poster"), systemImage: "printer") }
+            }
             if live.staff { FileButton(title: t("GPX for rescue teams"), icon: "square.and.arrow.down", path: "/api/cases/\(c.id)/gpx", name: "search.gpx") }
         }
         Section {
@@ -700,7 +707,7 @@ struct DetailRows: View {
                         if let x = p.text, !x.isEmpty { Text(x) }
                         if let f = p.photo { AsyncImage(url: model.server.url("/photos/\(f)")) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 220).clipShape(.rect(cornerRadius: 12)) }
                         Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "")).font(.footnote).foregroundStyle(.secondary)
-                        if p.type == "sos", p.mine == true, p.status == "open" { Button(t("Done")) { Task { await model.change("pins", p.id, "done") } }.buttonStyle(.bordered) }
+                        if p.type == "sos", p.mine == true, ["open", "verified"].contains(p.status) { Button(t("Done")) { Task { await model.change("pins", p.id, "done") } }.buttonStyle(.bordered) }
                     }
                 }
             }
@@ -776,7 +783,7 @@ struct ChatView: View {
                 }.padding(10).background(.bar)
             }
             .photosPicker(isPresented: $picking, selection: $picked, matching: .images)
-            .onChange(of: picked) { _, item in Task { if let d = try? await item?.loadTransferable(type: Data.self), let i = UIImage(data: d) { say([:], photo: shrink(i)); picked = nil } } }
+            .onChange(of: picked) { _, item in Task { if let d = await picture(item, model) { say([:], photo: d) }; picked = nil } }
             .fullScreenCover(isPresented: $camera) { Camera { i in say([:], photo: shrink(i)) }.ignoresSafeArea() }
         } else { ContentUnavailableView(t("The team has to approve you first"), systemImage: "bubble.left") }
     }
@@ -800,7 +807,6 @@ struct Offer: View {
     @State private var ready = false
     @State private var km = 25 // 0: anywhere
     @State private var center = CLLocationCoordinate2D()
-    @State private var focus: MapView.Focus?
     var body: some View {
         Page(title: model.live?.offers.contains { $0.mine } == true ? t("Your offer of help") : t("I can help")) {
             Form {
@@ -818,8 +824,7 @@ struct Offer: View {
                 } footer: { Text(t(AVAILABLE)) }
                 if let live = model.live {
                     Section {
-                        MapView(live: live, me: model.position, focus: focus, center: $center).frame(height: 200).listRowInsets(EdgeInsets())
-                            .overlay { Image(systemName: "mappin").font(.largeTitle).foregroundStyle(.red).offset(y: -16).allowsHitTesting(false) }
+                        PlaceField(center: $center, live: live)
                     } footer: { Text(t("Show roughly where you are or can help.")) }
                 }
                 Button(t("Send")) {
@@ -838,7 +843,7 @@ struct Offer: View {
                 ready = old?.ready == true
                 if ready { km = old?.km ?? 0 }
                 (text, phone) = (old?.text ?? text, old?.phone ?? model.me?.phone ?? "")
-                if let c = model.live?.info { center = CLLocationCoordinate2D(latitude: old?.base_lat ?? old?.lat ?? model.position?.lat ?? c.seen_lat, longitude: old?.base_lng ?? old?.lng ?? model.position?.lng ?? c.seen_lng); focus = .init(at: [center]) }
+                if let c = model.live?.info { center = CLLocationCoordinate2D(latitude: old?.base_lat ?? old?.lat ?? model.position?.lat ?? c.seen_lat, longitude: old?.base_lng ?? old?.lng ?? model.position?.lng ?? c.seen_lng) }
             }
         }
     }

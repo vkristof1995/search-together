@@ -55,7 +55,7 @@ import kotlinx.serialization.json.put
 
 @Composable fun Terms(close: () -> Unit) {
     val model = LocalModel.current; val scope = rememberCoroutineScope()
-    AlertDialog(close, title = { Text(t("Terms and privacy")) }, text = { TermsLinks() },
+    AlertDialog(close, title = { Text(t("Terms and privacy")) }, text = { Column { Text(t("They have changed. Please read them before you go on.")); TermsLinks() } },
         confirmButton = { TextButton({ scope.launch { if (model.acceptTerms()) close() } }) { Text(t("I accept the terms and the privacy notice")) } },
         dismissButton = { TextButton(close) { Text(t("Cancel")) } })
 }

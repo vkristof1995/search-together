@@ -246,10 +246,12 @@ struct NeedForm: View {
     @State private var kind = ""
     @State private var text = ""
     @State private var count = 1
+    /// The whole area, not something else to do in it.
+    @State private var whole = false
     var body: some View {
-        FormPage(title: to.who.map { who($0.name) } ?? t("What do you need there?"), button: t("Send"), ready: !text.trimmingCharacters(in: .whitespaces).isEmpty, submit: {
+        FormPage(title: to.who.map { t("Send {name}", ["name": who($0.name)]) } ?? t("What do you need there?"), button: to.who == nil ? t("Find somebody") : t("Send request"), ready: !text.trimmingCharacters(in: .whitespaces).isEmpty, submit: {
             var body: [String: any Sendable] = ["kind": kind, "text": text, "count": count, "lat": to.at.latitude, "lng": to.at.longitude]
-            if let a = to.area { body["area"] = a.id }
+            if let a = to.area, whole { body["area"] = a.id }
             if let o = to.who { body["offer"] = o.id }
             guard await model.act("POST", "needs", body) else { return false }
             model.toast = t("We are looking for somebody. You can follow it here.")
@@ -263,8 +265,11 @@ struct NeedForm: View {
             }
             Section { TextField(t("Look around the old mill"), text: $text, axis: .vertical).lineLimit(2...5) } header: { Text(t("What should they do there?")) }
                 footer: { Text(to.who == nil ? "" : t("If they cannot go or do not answer in 10 minutes, somebody else is asked.")) }
+            if let a = to.area { Section { Toggle(t("Search the whole area “{name}”", ["name": a.name ?? ""]), isOn: $whole) } footer: { Text(t("When they are done, the area counts as done.")) } }
             if let o = to.who { Section { Text("\(o.text) · \(t("{km} away", ["km": km(Geo.distance(o.lat, o.lng, to.at.latitude, to.at.longitude))]))").foregroundStyle(.secondary) } }
             else { Section { Stepper(value: $count, in: 1...50) { LabeledContent(t("How many people are needed?"), value: "\(count)") } } footer: { Text(t("The 20 nearest are asked at once, and 20 more every 3 minutes until enough have accepted.")) } }
-        }.onAppear { if text.isEmpty { text = to.area?.name ?? "" } }
+        }.onAppear { if text.isEmpty, let a = to.area { (text, whole) = (a.name ?? "", true) } }
+            // Another text is another errand: "look into the well" doesn't finish the area.
+            .onChange(of: text) { old, now in if !old.isEmpty { whole = to.area != nil && now.trimmingCharacters(in: .whitespaces) == to.area?.name } }
     }
 }

@@ -44,16 +44,32 @@ struct PhotoField: View {
                 Text(label)
             }
         }
-        .onChange(of: picked) { _, item in Task { if let d = try? await item?.loadTransferable(type: Data.self), let i = UIImage(data: d) { photo = shrink(i) } } }
+        .onChange(of: picked) { _, item in Task { if let d = await picture(item, model) { photo = d } } }
     }
 }
 
+/// It stands in a form that scrolls. A finger that only wants to go on must not move the place, by kilometres and without a word.
 struct PlaceField: View {
+    @Environment(Model.self) private var model
     @Binding var center: CLLocationCoordinate2D
+    var live: Live?
+    @State private var moving = false
+    @State private var focus: MapView.Focus?
     var body: some View {
-        PlaceMap(center: $center).frame(height: 240).listRowInsets(EdgeInsets())
+        MapView(live: live, me: live == nil ? nil : model.position, focus: focus, center: Binding { center } set: { if moving { center = $0 } })
+            .frame(height: 240).listRowInsets(EdgeInsets()).allowsHitTesting(moving)
             .overlay { Image(systemName: "mappin").font(.largeTitle).foregroundStyle(.red).offset(y: -16).allowsHitTesting(false) }
+            .overlay(alignment: .bottom) { if !moving { Button(t("Change the place")) { moving = true }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(12) } }
+            .task { try? await Task.sleep(for: .seconds(0.3)); if !moving { focus = .init(at: [center]) } } // the form learns the place a moment later
     }
+}
+
+/// A chosen picture, small and without metadata. Says so when it can't be read.
+@MainActor func picture(_ item: PhotosPickerItem?, _ model: Model) async -> Data? {
+    guard let item else { return nil }
+    if let d = try? await item.loadTransferable(type: Data.self), let i = UIImage(data: d), let x = shrink(i) { return x }
+    model.toast = t("This picture can’t be opened")
+    return nil
 }
 
 /// Starts a new search (`old` is nil) or changes the details of one.
@@ -71,6 +87,9 @@ struct CaseForm: View {
     @State private var photo: Data?
     @State private var center = CLLocationCoordinate2D(latitude: 47.4979, longitude: 19.0402)
     @State private var allowed = false
+    /// As it was when the form was opened: somebody else may change it in the meantime.
+    @State private var first: Case?
+    @State private var once = onceKey() // sent again after a lost answer, it is still one search
     var body: some View {
         FormPage(title: old == nil ? t("Someone is missing") : t("Edit details"), button: old == nil ? t("Start the search") : t("Save"), ready: !name.trimmingCharacters(in: .whitespaces).isEmpty && (old != nil || allowed), submit: save) {
             if old == nil { Section { Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets()) } footer: { Text(t("Don’t wait. This site supports the police search, it doesn’t replace it.")) } }
@@ -96,7 +115,9 @@ struct CaseForm: View {
             }
         }
         .task {
+            if first != nil { return }
             if let c = old {
+                first = c
                 (name, age, seen, place) = (c.name, c.age.map(String.init) ?? "", Date(timeIntervalSince1970: c.seen_at / 1000), c.seen_place)
                 (clothing, text, health, police) = (c.clothing, c.description, c.health, c.police_ref)
                 center = .init(latitude: c.seen_lat, longitude: c.seen_lng)
@@ -108,7 +129,14 @@ struct CaseForm: View {
         return await model.attempt {
             var b: [String: any Sendable] = ["name": name, "age": Int(age).map { $0 as any Sendable } ?? NSNull(), "seen_at": (min(seen, .now).timeIntervalSince1970 * 1000).rounded(), "seen_lat": center.latitude, "seen_lng": center.longitude,
                                              "seen_place": place, "clothing": clothing, "description": text, "health": health, "police_ref": police]
+            if let c = first { // only what was changed here, so that two people can edit at the same time
+                let same: [String: Bool] = ["name": name == c.name, "age": Int(age) == c.age, "seen_at": abs(seen.timeIntervalSince1970 * 1000 - c.seen_at) < 1000, "seen_place": place == c.seen_place, "clothing": clothing == c.clothing,
+                                            "description": text == c.description, "health": health == c.health, "police_ref": police == c.police_ref]
+                for (k, equal) in same where equal { b[k] = nil }
+                if Geo.distance(center.latitude, center.longitude, c.seen_lat, c.seen_lng) < 1 { b["seen_lat"] = nil; b["seen_lng"] = nil }
+            } else { b["once"] = once }
             if let photo { b["photo"] = try await model.upload(photo) }
+            if b.isEmpty { return }
             if let old { try await model.server.post("/api/cases/\(old.id)", b, method: "PATCH") }
             else { let m: Made = try model.server.decode(await model.server.post("/api/cases", b)); await model.refresh(); model.open(m.id) }
         }
@@ -118,14 +146,22 @@ struct CaseForm: View {
 struct Privacy: View {
     @Environment(Model.self) private var model
     @State private var s = Settings.balanced
+    @State private var first: Settings?
+    /// One of the three as a whole.
+    @State private var picked: Settings?
     private let presets: [(String, String, Settings)] = [("Open", "For a well-known, simple search", .open), ("Balanced", "Health and unchecked reports stay with the team", .balanced), ("Protected", "If someone may want to harm them: strangers see neither the place nor the map", .protected)]
     var body: some View {
         FormPage(title: t("Who sees what"), button: t("Save"), submit: {
-            await model.act("POST", "settings", ["place": s.place, "health": s.health, "people": s.people, "ground": s.ground, "reports": s.reports, "chat": s.chat, "review": s.review, "hide_closed": s.hide_closed])
+            // Only what was changed: another admin may have protected the place while this was open.
+            func values(_ s: Settings) -> [String: Int] { ["place": s.place, "health": s.health, "people": s.people, "ground": s.ground, "reports": s.reports, "chat": s.chat, "review": s.review ? 1 : 0, "hide_closed": s.hide_closed ? 1 : 0] }
+            let old = first.map(values) ?? [:]
+            var body: [String: any Sendable] = [:]
+            for (k, v) in values(s) where picked == s || old[k] != v { body[k] = ["review", "hide_closed"].contains(k) ? v == 1 : v }
+            return body.isEmpty ? true : await model.act("POST", "settings", body)
         }) {
             Section {
                 ForEach(presets, id: \.0) { name, hint, preset in
-                    Button { s = preset } label: {
+                    Button { (s, picked) = (preset, preset) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) { Text(t(name)).font(.headline); Text(t(hint)).font(.footnote).foregroundStyle(.secondary) }
                             Spacer()
@@ -140,7 +176,7 @@ struct Privacy: View {
             }
             Section { Toggle(t("The team checks reports first"), isOn: $s.review) } footer: { Text(t("Volunteers see a sighting only after it is confirmed.")) }
             Section { Toggle(t("Hide everything once closed"), isOn: $s.hide_closed) } footer: { Text(t("Name, photo and map disappear for everyone but the team.")) }
-        }.onAppear { s = model.live?.settings ?? s }
+        }.onAppear { if first == nil { first = model.live?.settings; s = first ?? s } }
     }
     private func level(_ name: String, _ value: Binding<Int>, from: Int = 0) -> some View {
         Picker(t(name), selection: value) { ForEach(from..<4, id: \.self) { Text(t(["Everyone", "Joined volunteers", "Approved volunteers", "Team"][$0])).tag($0) } }

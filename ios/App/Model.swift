@@ -103,7 +103,7 @@ import SwiftUI
         Task { while true { await call(); try? await Task.sleep(for: .seconds(5)) } }
         Task {
             await resumeWalk()
-            while true { await sync(); await tellTeam(); if !online, caseId == nil, visible { await refresh() }; try? await Task.sleep(for: .seconds(8)) }
+            while true { await sync(); await tellTeam(); if visible, me == nil || (!online && caseId == nil) { await refresh() }; try? await Task.sleep(for: .seconds(8)) }
         }
     }
 

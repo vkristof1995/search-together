@@ -436,13 +436,3 @@ private final class HeatRenderer: MKOverlayRenderer {
         c.draw(picture, in: r)
     }
 }
-
-/// Only a map, to choose a place before the search exists.
-struct PlaceMap: View {
-    @Binding var center: CLLocationCoordinate2D
-    @State private var focus: MapView.Focus?
-    var body: some View {
-        MapView(live: nil, focus: focus, center: $center)
-            .task { try? await Task.sleep(for: .seconds(0.3)); focus = .init(at: [center]) } // the form learns the place a moment later
-    }
-}

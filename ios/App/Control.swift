@@ -53,7 +53,7 @@ struct ReportRows: View {
     private func row(_ p: Pin) -> some View {
         Button { show(p) } label: {
             HStack(spacing: 12) {
-                Image(systemName: PinLook.icons[p.type] ?? "info.circle").font(.title3).foregroundStyle(p.type == "sos" ? Color(.red) : Color(.violet)).frame(width: 32)
+                Image(systemName: PinLook.icons[p.type] ?? "info.circle").font(.title3).foregroundStyle(p.type == "sos" && ["open", "verified"].contains(p.status) ? Color(.red) : Color(.violet)).frame(width: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(p.text.flatMap { $0.isEmpty ? nil : $0 } ?? t(PinLook.names[p.type] ?? "Other")).lineLimit(2)
                     Text("\(when(p.t)) · \(t(PinLook.states[p.status] ?? ""))").font(.footnote).foregroundStyle(.secondary)
@@ -342,7 +342,10 @@ struct RoleMenu: View {
                 if current != "blocked" { Button(t("Ban from this search"), systemImage: "nosign", role: .destructive) { banning = true } }
             } label: { Image(systemName: "ellipsis.circle").font(.title3) }
                 .accessibilityLabel(t("Change role"))
-                .confirmationDialog(t("Ban from this search"), isPresented: $banning, titleVisibility: .visible) { Button(t("Ban from this search"), role: .destructive) { set(id, "blocked") } }
+                .confirmationDialog(t("Ban from this search"), isPresented: $banning, titleVisibility: .visible) { Button(t("Ban from this search"), role: .destructive) { set(id, "blocked") } } message: {
+                    let name = live.team.first { $0.id == id }?.name ?? live.searchers.first { $0.user_id == id }?.name
+                    Text([name.map { who($0) }, current == "trusted" ? t("A ban also ends the invitation link of the approved volunteers. Make a new one for the others.") : nil].compactMap { $0 }.joined(separator: "\n"))
+                }
         }
     }
 }
