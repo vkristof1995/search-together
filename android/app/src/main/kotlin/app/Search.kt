@@ -338,7 +338,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     var peek by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current; val state = rememberBottomSheetScaffoldState(rememberStandardBottomSheetState(skipHiddenState = false)); val scope = rememberCoroutineScope(); val list = rememberLazyListState()
     val screen = LocalWindowInfo.current.containerSize.height
-    LaunchedEffect(desk, screen) { desk.sheet = { away -> scope.launch { if (away) { list.scrollToItem(0); if (peek > screen * 0.4) state.bottomSheetState.hide() else state.bottomSheetState.partialExpand() } else state.bottomSheetState.expand() } } }
+    LaunchedEffect(desk, screen) { desk.sheet = { away -> scope.launch { if (away) { list.scrollToItem(0); if (peek > screen * 0.4) state.bottomSheetState.hide() else state.bottomSheetState.partialExpand() } else { state.bottomSheetState.expand(); list.animateScrollToItem(1) } } } }
     BackHandler(state.bottomSheetState.currentValue == SheetValue.Expanded) { scope.launch { list.scrollToItem(0); state.bottomSheetState.partialExpand() } }
     val drawing = desk.drawing || desk.aiming != null; val model = LocalModel.current
     // Pushed down, only the name is left. The panel comes back when somebody needs an answer, or something is wrong.

@@ -6,6 +6,12 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
+- **Filter by a place.** A rectangle, a circle or a drawn outline on the map: only what is inside is shown, for example every searcher in it. Together with the other filters.
+- **Every filter works on the lists too,** not only on the map: searchers, reports, tasks, requests, offers. The list says that it is filtered, with one tap to show everything. Waiting calls for help are never hidden.
+- **The red bar of a call for help covers the newest message** in the chat on Android.
+- **Searched ground hardly shows on a green forest** in the light map: walked once it is a pale green on pale green. Another colour or an outline, on all platforms alike.
+- **Nobody needs approval to search or help.** That is so with the default settings already; only a protected search asks. "Asking to join" must not show up anywhere else, also not from before the settings were changed.
+- **Approval is for moderators.** Whoever offers help can apply as a moderator; one tap of the team accepts it. With a short description of what a moderator does. Server first, then the web and both apps.
 - **Side panels can be folded away.** On the web both the chat and the panel on the left; the choice is remembered. Then the panel on the left in the apps on tablets too (the chat can be hidden there already).
 - **Announcements in plain sight.** They were only in the menu behind the gear. Now a button beside "New task" on the first screen of the team, in both apps; the web comes next.
 - **Markers are not grouped at first.** That is the default everywhere; the apps forget an older choice once.
