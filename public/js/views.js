@@ -7,6 +7,8 @@ import { outbox } from './outbox.js';
 import { distance } from '../geo.js';
 
 const btn = (act, label, { ic, cls = '', id = '' } = {}) => html`<button class="btn ${cls}" data-act="${act}" data-id="${id}">${ic && icon(ic)}<span>${label}</span></button>`;
+// The apps have an address of their own (searchtogether://…), because the same app can belong to any server.
+export const inApp = (path) => (/Android|iPhone|iPad/.test(navigator.userAgent) ? html`<a class="btn big" href="searchtogether://${path}"><span>${t('I have the app: open it there')}</span></a>` : '');
 const circle = (act, ic, label, cls = '') => html`<button class="circle ${cls}" data-act="${act}" aria-label="${label}">${icon(ic)}</button>`;
 const empty = (ic, title, text) => html`<div class="empty">${icon(ic)}<b>${title}</b><p>${text}</p></div>`;
 const active = () => S.data.case.status === 'active';
@@ -122,6 +124,7 @@ function info() {
       ${staff ? html`<div class="row"><button class="add" data-act="add-resource">${t('Add a link or phone number')}</button></div>` : ''}</div>
     ${btn('follow', t('Notifications'), { ic: 'bell', cls: 'big' })}
     <div class="duo">${btn('share', t('Share'))}<a class="btn" href="poster/${c.id}" target="_blank"><span>${t('Poster')}</span></a></div>
+    ${inApp(`s/${c.id}`)}
     <details class="group"><summary>${t('How to search safely')}${icon('chevron-down')}</summary><ul>
       <li>${t('Don’t go alone, and tell someone where you are heading.')}</li>
       <li>${t('Take a charged phone, a torch, water and a high-visibility vest.')}</li>

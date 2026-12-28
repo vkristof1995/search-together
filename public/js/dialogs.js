@@ -50,7 +50,7 @@ el.addEventListener('change', (e) => {
   box.querySelector('img, svg').outerHTML = `<img src="${URL.createObjectURL(e.target.files[0])}" alt="">`;
 });
 
-export const confirmBox = (title, text, label, cls = 'solid') => dialog(title, html`<p>${text}</p>${submitBtn(label, cls)}`, () => true);
+export const confirmBox = (title, text, label, cls = 'solid', more = '') => dialog(title, html`<p>${text}</p>${submitBtn(label, cls)}${more}`, () => true);
 
 // ---- terms ----
 // Nothing personal is sent before this is ticked; the server refuses it too.

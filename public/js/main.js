@@ -493,19 +493,19 @@ const linked = () => /^\/s\/([\w-]+)/.exec(route())?.[1] ?? null;
 addEventListener('popstate', () => openCase(linked(), false));
 async function acceptLink(code) {
   history.replaceState(null, '', ROOT);
-  const l = await api('GET', `/api/links/${code}`);
+  const l = await api('GET', `/api/links/${code}`), app = V.inApp(`join/${code}`);
   if (l.kind === 'reset') {
     if (!await D.newPassword((d) => api('POST', `/api/links/${code}`, { password: d.password }))) return null;
     await refreshMe(); toast(t('Password changed')); return null;
   }
   if (l.kind === 'device') {
-    if (busy() || !await D.confirmBox(t('Sign in on this device'), t('You’ll use the same profile that created the link.'), t('Join'))) return null;
+    if (busy() || !await D.confirmBox(t('Sign in on this device'), t('You’ll use the same profile that created the link.'), t('Join'), 'solid', app)) return null;
   } else if (l.kind === 'operator') {
-    if (!await D.confirmBox(t('Invitation'), t('You will be an operator of this site, with access to every search.'), t('Accept'))) return null;
+    if (!await D.confirmBox(t('Invitation'), t('You will be an operator of this site, with access to every search.'), t('Accept'), 'solid', app)) return null;
     if (!await needAccount(t('Operators need an account.'))) return null;
   } else if (l.kind === 'invite') {
     const role = { admin: 'admin', moderator: t('moderator'), family: t('close relative'), trusted: t('approved volunteer') }[l.role];
-    if (!await D.confirmBox(t('Invitation'), t('You will be {role} in the search for {name}.', { role, name: l.case_name }), t('Accept'))) return null;
+    if (!await D.confirmBox(t('Invitation'), t('You will be {role} in the search for {name}.', { role, name: l.case_name }), t('Accept'), 'solid', app)) return null;
     if (!await (l.role === 'trusted' || l.role === 'family' ? needMe(t('Choose how the team sees you.')) : needAccount(t('Members of the team need an account.')))) return null;
   }
   const r = await api('POST', `/api/links/${code}`);
