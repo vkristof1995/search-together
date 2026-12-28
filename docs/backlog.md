@@ -6,6 +6,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
+- **Everything must also work with very many people** (hundreds of helpers, requests, reports). Choosing somebody from a menu, rows of chips and long lists that are fine with three become unusable. Go through every screen of both apps and the web: search field, the nearest and available ones first, groups that fold, a limit with "show all".
 1. **Guide**: a very short introduction for searchers at first use, and a hands-on one for the team that opens each function. Both can be opened again. The team's one is also the description of what a moderator does. *In both apps; the web comes later.*
 
 ## Next

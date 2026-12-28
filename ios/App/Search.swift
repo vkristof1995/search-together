@@ -12,10 +12,12 @@ struct Search: View {
     @State private var sheet: Sheet?
     @State private var finishing = false
     @State private var size = CGSize.zero
-    /// The panel of a narrow window is a sheet that stays: low over the map, half way, or the whole page.
-    private enum Stop { case low, middle, full }
+    /// The panel of a narrow window is a sheet that stays: only the name, low over the map, half way, or the whole page.
+    private enum Stop { case small, low, middle, full }
     @State private var stop = Stop.low
-    @State private var low = 200.0 // height of what always shows
+    @State private var low = 200.0 // height of what one can do now
+    @State private var head = 52.0 // height of the name
+    @State private var slim = false
     @State private var raised = false
 
     /// Enough room for the panel beside the map: iPad, Mac, an unfolded Duo, a phone on its side. Decided by the window, not the device.
@@ -230,23 +232,32 @@ struct Search: View {
             .modifier(Asks(on: true))
             .overlay(alignment: .top) { if stop == .full { Toast() } }
             .presentationDetents(detents, selection: detent)
+            .onChange(of: [live.job?.mine?.status, model.gpsProblem]) { if stop == .small { stop = .low } } // somebody needs an answer, or something is wrong
             .presentationBackgroundInteraction(busy ? .enabled : .enabled(upThrough: half ? .medium : .height(low)))
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled()
             .sheetGlass()
     }
-    private var detents: Set<PresentationDetent> { busy ? [.height(low)] : half ? [.height(low), .medium, .large] : [.height(low), .large] }
+    private var detents: Set<PresentationDetent> { busy ? [.height(low)] : half ? [.height(small), .height(low), .medium, .large] : [.height(small), .height(low), .large] }
+    /// With something to do the panel takes most of the screen, so it can be pushed down until only the name is left.
+    private var small: Double { head + 44 }
     /// Only useful if it shows more than what always shows.
     private var half: Bool { low < size.height * 0.45 }
     /// Pulled all the way up, the lists get the room, and only the name stays over them.
     private var short: Bool { !wide && !busy && stop == .full }
+    /// Pushed down, only the name and the main buttons are left under the map.
+    private var tiny: Bool { !wide && !busy && stop == .small }
+    private func round(_ name: String, _ icon: String, _ color: Color, _ ink: Color = .white, _ tap: @escaping () -> Void) -> some View {
+        Button(action: tap) { Image(systemName: icon).font(.title3.weight(.semibold)).foregroundStyle(ink).frame(width: 50, height: 50).background(color, in: .circle) }.buttonStyle(.plain).accessibilityLabel(t(name))
+    }
     /// The map is waiting for a place, so the panel only holds the buttons for that.
     private var busy: Bool { draft != nil || aiming != nil }
     private var detent: Binding<PresentationDetent> {
         Binding {
+            if !busy, stop == .small { return .height(small) }
             if busy || stop == .low || stop == .middle && !half { return .height(low) }
             return stop == .middle ? .medium : .large
-        } set: { stop = $0 == .large ? .full : $0 == .medium ? .middle : .low }
+        } set: { stop = $0 == .large ? .full : $0 == .medium ? .middle : !busy && $0 == .height(small) ? .small : .low }
     }
     private func stack(_ live: Live) -> some View {
         VStack(spacing: 0) {
@@ -261,10 +272,10 @@ struct Search: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top) // in the low position the list does not fit, and must not push the rest up
         .solid(stop == .full)
-        .onGeometryChange(for: Double.self) { $0.size.height } action: { raised = $0 > low + 30 }
+        .onGeometryChange(for: Double.self) { $0.size.height } action: { (raised, slim) = ($0 > low + 30, !busy && $0 < small + 30) }
     }
     /// Shows a place on the map, which must not be hidden by the panel.
-    private func show(_ at: [CLLocationCoordinate2D]) { focus = .init(at: at); if stop == .full { stop = .middle } }
+    private func show(_ at: [CLLocationCoordinate2D]) { focus = .init(at: at); if stop == .full || stop == .low && !half { stop = half ? .middle : .small } }
 
     private var outline: [[Double]] { draft?.polygon ?? [] }
     /// A rectangle is there at once, in the middle of the map.
@@ -278,7 +289,7 @@ struct Search: View {
 
     private func map(_ live: Live) -> some View {
         MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, follow: follow, tracks: model.walk?.caseId == live.info.id && draft == nil && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || draft != nil || live.staff, layers: model.layers,
-                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .low || busy || !half ? low : size.height / 2, right: 0),
+                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .small && !busy ? small : stop == .low || busy || !half ? low : size.height / 2, right: 0),
                 focus: focus, draft: draft, onGrab: { draft?.move($0, lat: $1.latitude, lng: $1.longitude) }, sight: sight, onTap: draft?.kind != .free ? nil : { draft?.add(lat: $0.latitude, lng: $0.longitude) }, onPin: { id in pin = live.pins.first { $0.id == id } },
                 aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: draft != nil || aiming != nil ? nil : { area = Shown(id: $0) }, onZone: draft != nil || aiming != nil ? nil : { zone = Shown(id: $0) }, onHold: draft != nil || aiming != nil || live.info.status != "active" ? nil : { here = Place(at: $0) }, held: here?.at, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
             .ignoresSafeArea()
@@ -425,22 +436,29 @@ struct Search: View {
 
     private func panel(_ live: Live) -> some View {
         VStack(spacing: 14) {
+          VStack(spacing: 14) {
             HStack(spacing: 12) {
-                Button { stop = stop != .low ? .low : half ? .middle : .full } label: {
+                Button { stop = stop != .low ? .low : half ? .middle : .small } label: {
                     HStack(spacing: 12) {
                         Face(photo: live.info.photo, size: 52)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(live.info.name.isEmpty ? t("Closed search") : live.info.name).font(.title3.bold()).lineLimit(2) // the name may not be public any more
+                            Text(live.info.name.isEmpty ? t("Closed search") : live.info.name).font(.title3.bold()).lineLimit(tiny ? 1 : 2).minimumScaleFactor(tiny ? 0.7 : 1) // the name may not be public any more
                             Text(live.info.status == "active" ? t("{n} searching now", ["n": live.stats.live]) : live.info.status == "found" ? t("Found") : t("Closed")).font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
-                        if !wide { Image(systemName: stop == .low ? "chevron.up" : "chevron.down").foregroundStyle(.tertiary).accessibilityHidden(true) }
+                        if !wide, !tiny { Image(systemName: stop == .low && half ? "chevron.up" : "chevron.down").foregroundStyle(.tertiary).accessibilityHidden(true) }
                     }.contentShape(.rect)
                 }.buttonStyle(.plain).allowsHitTesting(!wide).accessibilityHint(wide ? "" : t("Details"))
+                if tiny, live.info.status == "active" {
+                    if model.walk == nil, live.can.ground || !model.joined, live.role != "pending" { round("Search", "figure.walk", .accentColor) { if model.joined { sheet = .start } else { model.asking = .join } } }
+                    round("Report", "plus", Color(.tertiarySystemFill), .primary) { sheet = .report }
+                    round("SOS", "light.beacon.max", .red) { sheet = .sos }
+                }
                 if short, live.info.status == "active" { Button { sheet = .sos } label: { Text(t("SOS")).font(.headline) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(.red) }
             }
             if model.unheard { Unheard().padding(14).background(Color(.red).opacity(0.12), in: .rect(cornerRadius: 22)) }
-            if !short { rest(live) }
+          }.onGeometryChange(for: Double.self) { $0.size.height.rounded() } action: { head = $0 }
+            if !short { VStack(spacing: 14) { rest(live) }.opacity(slim ? 0 : 1).accessibilityHidden(slim) }
         }
     }
     @ViewBuilder private func rest(_ live: Live) -> some View {

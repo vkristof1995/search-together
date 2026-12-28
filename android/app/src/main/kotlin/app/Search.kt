@@ -24,6 +24,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
@@ -305,10 +311,15 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun Phone(live: Live, desk: Desk, shares: Map<String, Int>, leave: (() -> Unit)?, map: @Composable (Modifier, Int) -> Unit) {
     var peek by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current; val state = rememberBottomSheetScaffoldState(); val scope = rememberCoroutineScope(); val list = rememberLazyListState()
-    LaunchedEffect(desk) { desk.sheet = { away -> scope.launch { if (away) { list.scrollToItem(0); state.bottomSheetState.partialExpand() } else state.bottomSheetState.expand() } } }
-    BackHandler(state.bottomSheetState.currentValue == SheetValue.Expanded) { desk.sheet(true) }
-    val drawing = desk.draft != null || desk.aiming != null; val bar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val density = LocalDensity.current; val state = rememberBottomSheetScaffoldState(rememberStandardBottomSheetState(skipHiddenState = false)); val scope = rememberCoroutineScope(); val list = rememberLazyListState()
+    val screen = LocalWindowInfo.current.containerSize.height
+    LaunchedEffect(desk, screen) { desk.sheet = { away -> scope.launch { if (away) { list.scrollToItem(0); if (peek > screen * 0.4) state.bottomSheetState.hide() else state.bottomSheetState.partialExpand() } else state.bottomSheetState.expand() } } }
+    BackHandler(state.bottomSheetState.currentValue == SheetValue.Expanded) { scope.launch { list.scrollToItem(0); state.bottomSheetState.partialExpand() } }
+    val drawing = desk.draft != null || desk.aiming != null; val model = LocalModel.current
+    // Pushed down, only the name is left. The panel comes back when somebody needs an answer, or something is wrong.
+    val away = state.bottomSheetState.targetValue == SheetValue.Hidden && !drawing
+    LaunchedEffect(drawing, live.job?.mine?.status, model.unheard, model.gpsProblem) { if (!drawing && state.bottomSheetState.currentValue == SheetValue.Hidden) state.bottomSheetState.partialExpand() }
+    val bar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var alarm by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize()) {
     BottomSheetScaffold(
@@ -321,7 +332,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
         },
     ) {
         Box(Modifier.fillMaxSize()) {
-            map(Modifier.fillMaxSize(), if (drawing) 0 else peek + with(density) { 128.dp.roundToPx() })
+            map(Modifier.fillMaxSize(), if (drawing) 0 else if (away) with(density) { (96.dp + bar).roundToPx() } else peek + with(density) { 128.dp.roundToPx() })
             Column(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp), Arrangement.spacedBy(12.dp)) {
                 if (alarm > 0) Spacer(Modifier.height(with(density) { alarm.toDp() }))
                 Row {
@@ -334,10 +345,31 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
             Targeting(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
         }
     }
+        AnimatedVisibility(away, Modifier.align(Alignment.BottomCenter), slideInVertically { it }, slideOutVertically { it }) {
+            val back: () -> Unit = { scope.launch { state.bottomSheetState.partialExpand() } }
+            Surface(back, Modifier.fillMaxWidth().pointerInput(Unit) { detectVerticalDragGestures { _, y -> if (y < -4) back() } }, shape = BottomSheetDefaults.ExpandedShape, color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 4.dp) {
+                Column(Modifier.navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    BottomSheetDefaults.DragHandle()
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                        Face(live.info.photo, 44.dp)
+                        Text(live.info.name.ifEmpty { t("Closed search") }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (live.info.status == "active") {
+                            val c = MaterialTheme.colorScheme
+                            if (model.walk == null && (live.can.ground || !model.joined) && live.role != "pending") Small(Icons.AutoMirrored.Filled.DirectionsWalk, t("Search"), c.primary, c.onPrimary) { desk.open("start") }
+                            Small(Icons.Default.AddLocationAlt, t("Report"), c.secondaryContainer, c.onSecondaryContainer) { desk.open("report") }
+                            Small(Icons.Default.CrisisAlert, t("SOS"), c.error, c.onError) { desk.open("sos") }
+                        }
+                    }
+                }
+            }
+        }
         // Above the sheet too: opened, it covers nearly the whole screen of a small phone.
         Box(Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 12.dp).onSizeChanged { alarm = it.height }) { Alarm(live, desk, Modifier.padding(top = 12.dp)) }
     }
 }
+
+@Composable private fun Small(icon: ImageVector, name: String, color: Color, ink: Color, tap: () -> Unit) =
+    FilledIconButton(tap, Modifier.size(48.dp), colors = IconButtonDefaults.filledIconButtonColors(color, ink)) { Icon(icon, name) }
 
 /** The same content standing beside the map. It scrolls as one, so it also fits a phone on its side. */
 @Composable private fun Pane(live: Live, desk: Desk, shares: Map<String, Int>, leave: (() -> Unit)?, chat: Boolean, modifier: Modifier) = Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainerLow) {
