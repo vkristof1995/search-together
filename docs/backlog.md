@@ -6,6 +6,11 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
+- **One request for several things.** At "What is needed there?" more than one chip can be chosen (dog and drone and transport), each with how many people. It is sent as one request.
+   - One person may only be able to do one of them, another person another. The dispatcher puts the people together: for each thing the nearest who offer it, nobody asked twice at once, and it goes on asking for what is still missing. The card shows for each thing how many are found.
+   - Whoever is asked sees what they are asked for, and what else is needed there.
+   - **Own kinds:** the team can type a new kind. Once added, it is a chip from then on wherever these chips are: requests, offers of help, search and map filter.
+   - Server first, then the web and both apps.
 - **Filter the map with checkboxes that are always in sight on a big screen**: on the web and on tablets the kinds and their states stand beside the map as checkboxes, without opening the layers menu first. It can be folded away, and the phone remembers that. On a narrow screen the menu stays. *On tablets in both apps; the web comes next.*
 - **Say why the map is empty for who has not joined.** A visitor reads "110 searching now" but gets no searchers, reports or requests from the server, so the map looks broken. Say on the page and on the map that they show after joining or signing in, with a button for it. The web first, then both apps the same way.
 - **Drawing an area stutters when there are hundreds of markers**: dragging the slider of a circle or rectangle, its corners, or the whole area. It has to follow the finger. Both apps have it; the web draws only the outline anyway, to be tried on a phone.
