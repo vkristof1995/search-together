@@ -172,7 +172,7 @@ const mapped = new Set();
 async function openCase(id, push = true) {
   D.closeDialog(); placing?.done(null);
   es?.close(); es = null;
-  Object.assign(S, { caseId: id, data: null, stale: false, fitted: false, weather: null, channel: 'all', view: 'info', open: !id, full: false, query: '' });
+  Object.assign(S, { caseId: id, data: null, stale: false, fitted: false, weather: null, channel: 'all', view: 'info', open: !id, full: false, query: '', more: new Set() });
   S.cells.clear();
   drawAlert(); // the bar of the previous search must not stay
   // Whoever came from the list can go back to it, also after a reload. From a shared link there is nothing to go back to.
@@ -414,6 +414,7 @@ const ACT = {
   async copy(id) { try { await navigator.clipboard.writeText(id); } catch { $('.copy').select(); document.execCommand('copy'); } toast(t('Link copied')); },
   tab: (id) => showTab(id),
   layers: () => D.layers((name, on) => {
+    if (name === 'grouped') { M.setGrouped(on); return; }
     if (name === 'base') { M.setSatellite(!!on); return; }
     choose(name, on);
     drawMap();
@@ -443,6 +444,8 @@ const ACT = {
     await new Promise((ok) => setTimeout(ok)); // the drawing before it clears away first, or it would take this one with it
     await outline((polygon, pos) => sendTo(null, pos, polygon), D.MAX_ZONE, { at, then: () => { draw(); drawMap(); } });
   },
+  more(key) { if (!S.more.delete(key)) S.more.add(key); draw(); },
+  'need-all'(id) { S.more.add(id); showNeed(id); },
   'all-helpers'() { S.crew = 'offers'; showTab('people'); },
   // What can be done at the place that was picked on the map.
   async here(what) {

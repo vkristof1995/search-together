@@ -4,7 +4,7 @@ import { t } from './i18n.js';
 import COLORS from './colors.js';
 import { mapStyle } from './style.js';
 import { isMine } from './track.js';
-import { $, PINS, ROOT, S, ZONES, face, helpIcon, html, icon, isStaff, matches, wide, who, areaState } from './core.js';
+import { $, JOB_ICON, PINS, ROOT, S, ZONES, ago, face, html, icon, isStaff, jobOf, matches, needIcon, wide, who, areaState } from './core.js';
 
 setWorkerUrl(`${ROOT}vendor/maplibre/maplibre-gl-worker.mjs`);
 const night = matchMedia('(prefers-color-scheme: dark)');
@@ -20,7 +20,7 @@ export const setSatellite = (on) => { satellite = on; localStorage.setItem('sate
 night.addEventListener('change', () => map.setStyle(style(), { diff: false }));
 
 // ---- our own layers, added again whenever the base style changes ----
-const shapes = { grounds: [], zones: [], areas: [], draft: [], crowd: [], orders: [], path: [] };
+const shapes = { grounds: [], zones: [], areas: [], draft: [], orders: [], path: [] };
 const collection = (features) => ({ type: 'FeatureCollection', features });
 let ready = false;
 map.on('style.load', () => {
@@ -39,7 +39,7 @@ map.on('style.load', () => {
   map.addLayer({ id: 'draft-fill', type: 'fill', source: 'draft', paint: { 'fill-color': COLORS.go[0], 'fill-opacity': 0.15 } });
   map.addLayer({ id: 'draft-line', type: 'line', source: 'draft', paint: { 'line-color': COLORS.go[0], 'line-width': 2.5 } });
   map.addLayer({
-    id: 'area-l', type: 'symbol', source: 'areas', layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-max-width': 9 },
+    id: 'area-l', type: 'symbol', source: 'areas', minzoom: NEAR, layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-max-width': 9 },
     paint: { 'text-color': color, 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 },
   });
   map.addLayer({ id: 'zone-l', type: 'symbol', source: 'zones', filter: ['==', ['geometry-type'], 'Point'], layout: { 'text-anchor': 'bottom', 'text-offset': [0, -0.4], 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-max-width': 9 }, paint: { 'text-color': tone, 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 } });
@@ -51,8 +51,6 @@ map.on('style.load', () => {
   map.addLayer({ id: 'order-edge', type: 'line', source: 'orders', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': need, 'line-width': 3 }, layout: { 'line-join': 'round' } });
   map.addLayer({ id: 'order-asked', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'sent']], paint: { 'line-color': way, 'line-width': 3, 'line-dasharray': [1.5, 1.5] } });
   map.addLayer({ id: 'order-way', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'accepted']], paint: { 'line-color': way, 'line-width': 4 } });
-  map.addLayer({ id: 'order-goal', type: 'circle', source: 'orders', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 8, 'circle-color': '#ffffff', 'circle-stroke-color': need, 'circle-stroke-width': 5 } });
-  map.addLayer({ id: 'crowd', type: 'circle', source: 'crowd', paint: { 'circle-radius': 6, 'circle-color': ['case', ['get', 'live'], COLORS.go[0], COLORS.gone[0]], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
   heat.draw();
 });
 const setShape = (id, features) => { shapes[id] = features; if (ready) map.getSource(id)?.setData(collection(features)); };
@@ -105,7 +103,7 @@ export const addMoved = ({ t: at, c }) => {
 export const addCells = (list) => { for (const c of list) S.cells.set(c[0] * GRID + c[1], c); heat.soon(); };
 
 // ---- markers ----
-const groups = { cases: [], seen: [], pins: [], corners: [] };
+const groups = { cases: [], seen: [], corners: [] };
 const clear = (g) => { for (const m of groups[g].splice(0)) m.remove(); };
 function mark(lat, lng, content, { title, z = 0, pick, anchor = 'center' } = {}) {
   const el = document.createElement(pick ? 'button' : 'div');
@@ -116,6 +114,54 @@ function mark(lat, lng, content, { title, z = 0, pick, anchor = 'center' } = {})
   if (pick) el.addEventListener('click', (e) => { e.stopPropagation(); pick(); });
   return new Marker({ element: el, anchor }).setLngLat([lng, lat]).addTo(map);
 }
+
+// Many of a kind stand on the map as one marker with their number until the map is close enough, so that hundreds stay readable and fast.
+// item: { id, lat, lng, content, title, z, pick, alone: never in a group, drop: it can be dragged, and this is told where to, off: moved aside on the screen }
+// Usually they are tiny dots from far away instead; grouping is for whoever switches it on, on this device.
+const MANY = 30, APART = 62, CLOSE_UP = 17, NEAR = 12.8;
+export let grouped = localStorage.getItem('grouped') === '1';
+const stand = () => map.getContainer().classList.toggle('far', !grouped && map.getZoom() < NEAR);
+map.on('zoom', stand); stand();
+export const setGrouped = (on) => { grouped = on; localStorage.setItem('grouped', on ? '1' : '0'); stand(); for (const k of Object.keys(kinds)) lay(k); };
+const kinds = {}, GROUP = { pins: ['violet', 'flag'], helpers: ['green', 'user-round'], people: ['live', 'footprints'], goals: ['asked', 'map-pin'] };
+let held = null; // the one being dragged stays in the hand during live updates
+function show(kind, items) { (kinds[kind] ??= { on: new Map() }).items = items; lay(kind); }
+function together(kind, items) {
+  const zoom = map.getZoom();
+  if (!grouped || items.length <= MANY || (zoom >= CLOSE_UP && items.length <= 500)) return items;
+  const world = 512 * 2 ** zoom, out = items.filter((o) => o.alone), sets = [];
+  for (const o of items) {
+    if (o.alone) continue;
+    const x = (o.lng + 180) / 360 * world, y = (0.5 - Math.asinh(Math.tan(o.lat * Math.PI / 180)) / 2 / Math.PI) * world, set = sets.find((s) => Math.hypot(s.x - x, s.y - y) < APART);
+    if (set) set.list.push(o); else sets.push({ x, y, list: [o] });
+  }
+  for (const { list } of sets) {
+    const n = list.length, mid = (k) => list.reduce((sum, o) => sum + o[k], 0) / n;
+    out.push(n === 1 ? list[0] : { id: `many-${list[0].id}`, lat: mid('lat'), lng: mid('lng'), z: 10, title: `${list[0].many ?? ''} ${n}`.trim(), content: html`<div class="many ${GROUP[kind][0]}">${icon(GROUP[kind][1])}${n}</div>`, pick: () => fit(list.map((o) => [o.lat, o.lng]), CLOSE_UP) });
+  }
+  return out;
+}
+function lay(kind) {
+  const { on, items } = kinds[kind], list = together(kind, items), ids = new Set(list.map((o) => o.id));
+  for (const [id, m] of on) if (!ids.has(id) && held !== id) { m.remove(); on.delete(id); }
+  for (const o of list) {
+    if (held === o.id) continue;
+    let m = on.get(o.id);
+    if (!m) {
+      let dropped = 0;
+      m = mark(o.lat, o.lng, '', { title: o.title, pick: () => { if (Date.now() - dropped > 300) m.item.pick(); } });
+      m.on('dragstart', () => { held = o.id; });
+      m.on('dragend', async () => { const { lat, lng } = m.getLngLat(); dropped = Date.now(); try { await m.item.drop({ lat, lng }); } finally { held = null; lay(kind); } });
+      on.set(o.id, m);
+    }
+    m.item = o;
+    m.getElement().style.zIndex = o.z ?? 6;
+    m.setOffset(o.off ?? [0, 0]).setLngLat([o.lng, o.lat]).setDraggable(!!o.drop);
+    const content = String(o.content);
+    if (m.content !== content) { m.content = content; m.getElement().innerHTML = content; }
+  }
+}
+map.on('zoomend', () => { if (grouped) for (const k of Object.keys(kinds)) if (kinds[k].items.length > MANY) lay(k); });
 
 export function drawOverview(onPick) {
   clear('cases');
@@ -132,13 +178,12 @@ export function drawCase() {
 
 // The map answers one question at a time: a layer shows on its own tab, or when switched on in the layers menu.
 export function drawPins(onPick) {
-  clear('pins');
-  for (const p of S.data?.pins ?? []) {
+  show('pins', (S.data?.pins ?? []).flatMap((p) => {
     const urgent = p.type === 'sos' && ['open', 'verified'].includes(p.status);
-    if (p.hidden || p.status === 'rejected' || (!urgent && S.view !== 'pins' && !S.layers.pins)) continue;
+    if (p.hidden || p.status === 'rejected' || (!urgent && S.view !== 'pins' && !S.layers.pins)) return [];
     const k = PINS[p.type];
-    groups.pins.push(mark(p.lat, p.lng, html`<div class="pin t-${k.tone} ${urgent ? 'sos' : ''}">${icon(k.icon)}</div>`, { title: k.long, z: urgent ? 20 : 6, pick: () => onPick(p.id) }));
-  }
+    return [{ id: p.id, lat: p.lat, lng: p.lng, content: html`<div class="pin t-${k.tone} ${urgent ? 'sos' : ''}">${icon(k.icon)}</div>`, title: k.long, many: t('Reports'), z: urgent ? 20 : 6, alone: urgent || p.type === 'found', pick: () => onPick(p.id) }];
+  }));
 }
 export function drawGrounds() {
   const list = S.data?.grounds ?? [];
@@ -148,73 +193,46 @@ export function drawGrounds() {
 let areaPick = () => {};
 export function drawAreas(onPick) {
   areaPick = onPick;
-  setShape('areas', S.view === 'areas' || S.layers.areas || crewView() ? (S.data?.areas ?? []).map((a) => polygon(a.polygon, { id: a.id, label: [a.name, areaState(a)].filter(Boolean).join('\n'), status: a.status, mine: a.status === 'taken' && a.mine })) : []);
+  setShape('areas', S.view === 'areas' || S.layers.areas || crewView() ? (S.data?.areas ?? []).map((a) => polygon(a.polygon, { id: a.id, label: a.status === 'done' && S.data.areas.length > 15 ? '' : [a.name, areaState(a)].filter(Boolean).join('\n'), status: a.status, mine: a.status === 'taken' && a.mine })) : []);
 }
-// Markers are elements of their own and keep their taps; dots drawn on the map come first too.
-map.on('click', 'area-fill', (e) => { if (!map.queryRenderedFeatures(e.point, { layers: ['order-goal', 'crowd'] }).length) areaPick(e.features[0].properties.id); });
+map.on('click', 'area-fill', (e) => areaPick(e.features[0].properties.id)); // markers are elements of their own and keep their taps
 
 // The team sees everybody who can be sent, and may drag one of them to a place.
 const crewView = () => isStaff() && S.view === 'people' && S.crew === 'offers';
-const helpers = new Map();
-let held = null; // the one being dragged stays in the hand during live updates
+const ASKED = 12; // the lines to more people than this, who were only asked, would cover the map
 export function drawOffers(onPick, onSend) {
   const shown = crewView() || (isStaff() && S.layers.offers), needs = (S.data?.needs ?? []).filter((n) => n.status !== 'done');
   // Somebody may be on the way without having offered anything.
   const guests = shown && !S.query ? needs.flatMap((n) => n.people.filter((p) => p.status === 'accepted' && !p.offer && p.lat !== null).map((p) => ({ id: p.id, name: p.name, text: '', lat: p.lat, lng: p.lng, guest: n, order: { status: 'accepted' } }))) : [];
-  const list = shown ? [...S.data.offers.filter((o) => !S.query || matches(o, S.query)), ...guests] : [], ids = new Map(list.map((o) => [o.id, o]));
-  for (const [id, m] of helpers) if (!ids.has(id) && held !== id) { m.remove(); helpers.delete(id); }
-  const spots = new Map();
-  for (const o of list) {
-    const spot = `${o.lat} ${o.lng}`, nth = spots.get(spot) ?? 0;
+  const list = shown ? [...S.data.offers.filter((o) => !S.query || matches(o, S.query)), ...guests] : [], spots = new Map();
+  show('helpers', list.map((o) => {
+    const spot = `${o.lat} ${o.lng}`, nth = spots.get(spot) ?? 0, job = jobOf(o);
     spots.set(spot, nth + 1);
-    if (held === o.id) continue;
-    const content = String(html`<div class="pin offer ${o.ready || o.guest ? o.order?.status === 'accepted' ? 'moving' : o.order?.status === 'sent' ? 'asked' : 'free' : o.status}">${icon(o.guest ? 'user-round' : helpIcon(o))}</div>`);
-    let m = helpers.get(o.id);
-    if (!m) {
-      let dropped = 0;
-      m = mark(o.lat, o.lng, '', { title: who(o.name), pick: () => { if (Date.now() - dropped > 300) onPick(o.guest?.id ?? o.id, !!o.guest); } });
-      m.on('dragstart', () => { held = o.id; });
-      m.on('dragend', async () => {
-        const { lat, lng } = m.getLngLat();
-        dropped = Date.now();
-        try { await onSend(o.id, { lat, lng }); } finally { held = null; drawOffers(onPick, onSend); }
-      });
-      helpers.set(o.id, m);
-    }
-    m.getElement().style.zIndex = o.ready ? 9 : 5;
-    m.setOffset([(nth % 5) * 30, Math.floor(nth / 5) * 30]).setLngLat([o.lng, o.lat]).setDraggable(!!o.ready && S.data.case.status === 'active');
-    if (m.content !== content) { m.content = content; m.getElement().innerHTML = content; }
-  }
+    return {
+      id: o.id, lat: o.lat, lng: o.lng, off: [(nth % 5) * 30, Math.floor(nth / 5) * 30], z: o.ready ? 9 : 5, title: [who(o.name), o.text].filter(Boolean).join(': '), many: t('Who offered help'),
+      content: html`<div class="pin offer ${job} ${o.status ?? ''}">${icon(JOB_ICON[job])}</div>`, pick: () => onPick(o.guest?.id ?? o.id, !!o.guest),
+      drop: o.ready && S.data.case.status === 'active' ? (at) => onSend(o.id, at) : null,
+    };
+  }));
   // Where help is needed, and who is asked or on the way. Volunteers see where to go on every tab, the team when it looks at its helpers or tasks.
   const as = (type, coordinates, properties) => ({ type: 'Feature', properties, geometry: { type, coordinates } });
   const lines = isStaff() && (shown || S.layers.needs), where = new Map([...S.data?.offers ?? [], ...needs.flatMap((n) => (n.people ?? []).filter((p) => !p.offer && p.lat !== null))].map((o) => [o.id, o]));
-  setShape('orders', needs.filter((n) => shown || n.mine || S.layers.needs || S.view === 'areas').flatMap((n) => {
-    const goal = [n.lng, n.lat], busy = lines ? n.people.filter((p) => ['sent', 'accepted'].includes(p.status)).map((p) => [p, where.get(p.offer ?? p.id)]).filter(([, at]) => at) : [];
-    return [...(n.polygon ? [polygon(n.polygon, { status: n.status === 'taken' ? 'accepted' : 'sent' })] : []), ...busy.map(([p, at]) => as('LineString', [[at.lng, at.lat], goal], { status: p.status })), as('Point', goal, { id: n.id, status: n.status === 'taken' ? 'accepted' : 'sent' })];
+  const goals = needs.filter((n) => shown || n.mine || S.layers.needs || S.view === 'areas'), some = lines && needs.reduce((sum, n) => sum + n.people.filter((p) => p.status === 'sent').length, 0) <= ASKED;
+  show('goals', goals.map((n) => ({ id: n.id, lat: n.lat, lng: n.lng, alone: !!n.mine, z: 6, title: n.text, many: t('What is needed'), content: html`<div class="pin goal ${n.status === 'taken' ? 'moving' : 'asked'}">${icon(needIcon(n))}</div>`, pick: () => needPick(n.id) })));
+  setShape('orders', goals.flatMap((n) => {
+    const goal = [n.lng, n.lat], busy = lines ? n.people.filter((p) => p.status === 'accepted' || (some && p.status === 'sent')).map((p) => [p, where.get(p.offer ?? p.id)]).filter(([, at]) => at) : [];
+    return [...(n.polygon ? [polygon(n.polygon, { status: n.status === 'taken' ? 'accepted' : 'sent' })] : []), ...busy.map(([p, at]) => as('LineString', [[at.lng, at.lat], goal], { status: p.status }))];
   }));
 }
 let needPick = () => {};
 export const onNeed = (fn) => { needPick = fn; };
-map.on('click', 'order-goal', (e) => needPick(e.features[0].properties.id));
 
-// Up to this many people get a marker of their own; a bigger crowd is drawn by the map itself, which stays smooth with thousands.
-const CROWD = 150;
-const people = new Map();
-let crowdPick = () => {};
-map.on('click', 'crowd', () => crowdPick());
 export function drawPeople(onPick) {
-  crowdPick = onPick;
-  const all = (S.layers.people || S.view === 'people' ? S.data?.searchers ?? [] : []).filter((s) => !(myDot && isMine(s))), many = all.length > CROWD, list = many ? [] : all;
-  if (many || shapes.crowd.length) setShape('crowd', many ? all.map((s) => ({ type: 'Feature', properties: { live: s.live }, geometry: { type: 'Point', coordinates: [s.lng, s.lat] } })) : []);
-  const ids = new Set(list.map((s) => s.id));
-  for (const [id, m] of people) if (!ids.has(id)) { m.remove(); people.delete(id); }
-  for (const s of list) {
-    const content = String(html`<div class="person ${s.live ? 'live' : 'lost'}">${S.view === 'people' && S.crew === 'ground' ? face(s) : ''}</div>`);
-    let m = people.get(s.id);
-    if (!m) { m = mark(s.lat, s.lng, content, { z: 8, title: who(s.name) ?? t('Searcher'), pick: () => onPick(s.id) }); m.content = content; people.set(s.id, m); }
-    m.setLngLat([s.lng, s.lat]);
-    if (m.content !== content) { m.content = content; m.getElement().innerHTML = content; }
-  }
+  const faces = S.view === 'people' && S.crew === 'ground';
+  show('people', (S.layers.people || S.view === 'people' ? S.data?.searchers ?? [] : []).filter((s) => !(myDot && isMine(s))).map((s) => ({
+    id: s.id, lat: s.lat, lng: s.lng, z: 8, title: `${who(s.name) ?? t('Searcher')}${s.live ? '' : `, ${t('no signal, {when}', { when: ago(s.t) })}`}`, many: t('Searchers'),
+    content: html`<div class="person ${s.live ? 'live' : 'lost'}">${faces ? face(s) : icon(s.live ? 'footprints' : 'wifi-off')}</div>`, pick: () => onPick(s.id),
+  })));
 }
 
 let myDot = null;

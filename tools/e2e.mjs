@@ -183,6 +183,9 @@ try {
     await shot(phone, 'phone-8-layers');
     await phone.locator('dialog [name=base][value="1"] + span').click();
     await phone.locator('dialog [name=pins]').check();
+    await phone.locator('dialog [name=grouped]').check();
+    assert.equal(await phone.evaluate(() => localStorage.getItem('grouped')), '1');
+    await phone.locator('dialog [name=grouped]').uncheck();
     await act(phone, 'close').click();
     await shot(phone, 'phone-9-satellite');
     await act(phone, 'layers').click();
@@ -193,8 +196,8 @@ try {
 
   const desk = await open(desktop, `/s/${ids[0]}`, admin.cookie);
   await step('control room: details, link preview picture', async () => {
-    await desk.locator('.mk .person.live').first().waitFor();
     await live.step();
+    await desk.locator('.mk .person.live').first().waitFor();
     await shot(desk, 'desktop-1-details');
     for (let i = 0; i < 20 && !(await state()).case.card; i++) await desk.waitForTimeout(500);
     const { case: c } = await state(), page = await (await fetch(`${base}/s/${ids[0]}`)).text();
@@ -253,10 +256,10 @@ try {
     await desk.locator('[name=query]').fill('');
     // Kinds of help are recognised by other words too, but only at the beginning of a word.
     const kinds = await desk.evaluate(async (lang) => {
-      const { HELP, helpIcon } = await import('/js/core.js'), texts = lang === 'hu'
+      const { HELP, matches } = await import('/js/core.js'), texts = lang === 'hu'
         ? ['Van egy csónakom', 'Kisrepülővel felszállok', 'Helikopterrel jövök', 'Kisbusszal elviszek 8 embert', 'Két embernek van szobám', 'Átadom a kapum felvételeit', 'Hőkamerás drón']
         : ['I have a kayak', 'I can fly a small airplane', 'Helicopter pilot', 'I can drive 8 people', 'A room for two', 'Recordings of my gate', 'Drone'];
-      return texts.map((text) => helpIcon({ text, name: '' })).concat(HELP.length);
+      return texts.map((text) => HELP.find((h) => matches({ text, name: '' }, h.label))?.icon).concat(HELP.length);
     }, lang);
     assert.deepEqual(kinds, ['sailboat', 'plane', 'plane', 'car', 'bed', 'cctv', 'drone', 13]);
     await desk.locator('#offer-chips button').nth(1).click();
@@ -359,7 +362,7 @@ try {
   await step('the empty map offers what can be done there; a request for an area; a notification opens what it is about', async () => {
     const menu = desk.locator('#here'), at = [820, 560];
     await tab(desk, 'info'); await desk.waitForTimeout(500);
-    await desk.locator('#first-helpers .row').first().waitFor();
+    await desk.locator('#decide [data-act=all-helpers]').first().waitFor();
     await desk.mouse.click(...at, { button: 'right' });
     await menu.waitFor();
     await shot(desk, 'desktop-4-here');
