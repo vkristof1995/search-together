@@ -14,20 +14,25 @@ public struct Cell: Hashable, Sendable {
 public enum Mode: String, Codable, CaseIterable, Sendable {
     case foot, dog, bike, car
     /// How far a searcher sees to each side, in meters.
-    var radius: Double { switch self { case .foot: 15; case .dog: 20; case .bike, .car: 10 } }
+    var radius: Double { switch self { case .foot: 8; case .dog: 15; case .bike, .car: 6 } }
     /// Faster than this is travelling, not searching (m/s).
     var maxSpeed: Double { switch self { case .foot: 4; case .dog: 5; case .bike: 9; case .car: 14 } }
 }
 
 /// The same rules as `public/geo.js`; `test/vectors/geo.json` checks that they agree.
 public enum Geo {
-    public static let grid = 2_097_152.0
+    public static let grid = 4_194_304.0
     static let maxAcc = 40.0, maxGapS = 120.0, maxGapM = 250.0
     static let earth = 6_371_008.8, rad = Double.pi / 180
 
     public static func cell(_ lat: Double, _ lng: Double) -> Cell {
+        let p = spot(lat, lng)
+        return Cell(Int(p.x.rounded(.down)), Int(p.y.rounded(.down)))
+    }
+    /// The exact place, measured in squares.
+    static func spot(_ lat: Double, _ lng: Double) -> (x: Double, y: Double) {
         let s = sin(lat * rad)
-        return Cell(Int(((lng / 360 + 0.5) * grid).rounded(.down)), Int(((0.5 - log((1 + s) / (1 - s)) / (4 * .pi)) * grid).rounded(.down)))
+        return ((lng / 360 + 0.5) * grid, (0.5 - log((1 + s) / (1 - s)) / (4 * .pi)) * grid)
     }
 
     /// Fractional cells are allowed: (x - 0.5, y - 0.5) is the top left corner of a square.
@@ -43,14 +48,14 @@ public enum Geo {
 
     static func cellsAlong(_ a: Fix, _ b: Fix, radius: Double) -> [Cell] {
         let meters = 2 * .pi * earth * cos((a.lat + b.lat) / 2 * rad) / grid
-        let p = cell(a.lat, a.lng), q = cell(b.lat, b.lng), r = radius / meters, pad = Int(r.rounded(.up))
-        let dx = Double(q.x - p.x), dy = Double(q.y - p.y), len2 = dx * dx + dy * dy
+        let p = spot(a.lat, a.lng), q = spot(b.lat, b.lng), r = max(radius / meters, 0.71)
+        let dx = q.x - p.x, dy = q.y - p.y, len2 = dx * dx + dy * dy
         var out: [Cell] = []
-        for y in (min(p.y, q.y) - pad)...(max(p.y, q.y) + pad) {
-            for x in (min(p.x, q.x) - pad)...(max(p.x, q.x) + pad) {
-                let ox = Double(x - p.x), oy = Double(y - p.y)
+        for y in Int((min(p.y, q.y) - r).rounded(.down))...Int((max(p.y, q.y) + r).rounded(.down)) {
+            for x in Int((min(p.x, q.x) - r).rounded(.down))...Int((max(p.x, q.x) + r).rounded(.down)) {
+                let ox = Double(x) + 0.5 - p.x, oy = Double(y) + 0.5 - p.y
                 let t = len2 > 0 ? max(0, min(1, (ox * dx + oy * dy) / len2)) : 0
-                if hypot(ox - t * dx, oy - t * dy) <= max(r, 0.71) { out.append(Cell(x, y)) }
+                if hypot(ox - t * dx, oy - t * dy) <= r { out.append(Cell(x, y)) }
             }
         }
         return out

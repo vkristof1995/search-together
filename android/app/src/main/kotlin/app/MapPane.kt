@@ -32,6 +32,7 @@ import core.Live
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -80,6 +81,7 @@ private class Held(val id: String, val at: LatLng)
     var held by remember { mutableStateOf<Held?>(null) } // stays in the hand during live updates
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
+    var part by remember { mutableStateOf<Part?>(null) }
     val view = remember {
         MapLibre.getInstance(context)
         val at = start ?: if (me != null) LatLng(me.lat, me.lng) else LatLng(live?.info?.seen_lat ?: 0.0, live?.info?.seen_lng ?: 0.0)
@@ -90,6 +92,7 @@ private class Held(val id: String, val at: LatLng)
             onCreate(null)
             getMapAsync { m ->
                 map = m
+                m.addOnCameraIdleListener { part = partOf(m, density.density) }
                 m.addOnCameraMoveListener { m.cameraPosition.target?.let { report?.invoke(it) } }
                 m.addOnMapClickListener { at ->
                     val p = m.projection.toScreenLocation(at); val r = 16 * density.density
@@ -220,11 +223,12 @@ private class Held(val id: String, val at: LatLng)
         set("corners", draft.orEmpty().map { point(it.latitude, it.longitude) })
         set("me", listOfNotNull(me?.let { point(it.lat, it.lng) }))
     }
-    LaunchedEffect(style, live?.cells, layers.heat, layers.recent) {
+    LaunchedEffect(style, live?.cells, layers.heat, layers.recent, part) {
         val s = style ?: return@LaunchedEffect
+        val at = part ?: map?.let { partOf(it, density.density) } ?: return@LaunchedEffect
         val since = System.currentTimeMillis() - 86_400_000.0
         val cells = when { live == null || !layers.heat -> emptyMap(); layers.recent -> live.cells.filter { (live.walked[it.key] ?: 0.0) >= since }; else -> live.cells }
-        val heat = withContext(Dispatchers.Default) { heat(cells, listOf(R.color.heat1, R.color.heat2, R.color.heat3, R.color.heat4).map(context::getColor)) }
+        val heat = withContext(Dispatchers.Default) { heat(cells, at, listOf(R.color.heat1, R.color.heat2, R.color.heat3, R.color.heat4).map(context::getColor)) }
         if (!s.isFullyLoaded) return@LaunchedEffect
         s.removeLayer("heat"); s.removeSource("heat")
         if (heat != null) {
@@ -281,17 +285,27 @@ private fun round(photo: Bitmap?, density: Float, red: Int): Bitmap {
 }
 
 /** One pixel per grid square, smoothed and laid on the map as an image, as on the web. */
-private fun heat(cells: Map<Cell, Int>, shades: List<Int>): Pair<LatLngQuad, Bitmap>? {
-    if (cells.isEmpty()) return null
-    val x0 = cells.keys.minOf { it.x }; val x1 = cells.keys.maxOf { it.x }; val y0 = cells.keys.minOf { it.y }; val y1 = cells.keys.maxOf { it.y }
-    var k = 0
-    while (max(x1 - x0, y1 - y0) shr k > 1400) k++
-    val gx = (x0 shr k) - 2; val gy = (y0 shr k) - 2; val w = (x1 shr k) - gx + 3; val h = (y1 shr k) - gy + 3
-    val colors = intArrayOf(0, *shades.toIntArray())
-    val level = IntArray(w * h)
-    for ((c, passes) in cells) { val i = ((c.y shr k) - gy) * w + (c.x shr k) - gx; level[i] = max(level[i], passes.coerceIn(1, 4)) }
+/** The piece of the map for which walked ground is drawn: blocks of squares around what is seen, 2^k squares merged in each direction. */
+private data class Part(val k: Int, val x: IntRange, val y: IntRange)
+private fun partOf(m: MapLibreMap, density: Float): Part {
+    val side = 512 * 2.0.pow(m.cameraPosition.zoom) * density / Geo.GRID // of one square, in pixels
+    var k = 0; while (side * (1 shl k) < 3 && k < 12) k++ // merged only as far as a strip stays visible
+    val b = m.projection.visibleRegion.latLngBounds
+    val a = Geo.cell(b.latitudeNorth, b.longitudeWest); val z = Geo.cell(b.latitudeSouth, b.longitudeEast)
+    fun blocks(from: Int, to: Int) = ((from shr k + 7) - 1 shl 7)..(((to shr k + 7) + 2 shl 7) - 1)
+    return Part(k, blocks(a.x, z.x), blocks(a.y, z.y))
+}
+private fun heat(cells: Map<Cell, Int>, part: Part, shades: List<Int>): Pair<LatLngQuad, Bitmap>? {
+    val (k, xs, ys) = part; val w = xs.last - xs.first + 1; val h = ys.last - ys.first + 1
+    val colors = intArrayOf(0, *shades.toIntArray()); val level = IntArray(w * h)
+    for ((c, passes) in cells) {
+        val x = c.x shr k; val y = c.y shr k
+        if (x in xs && y in ys) { val i = (y - ys.first) * w + x - xs.first; level[i] = max(level[i], passes.coerceIn(1, 4)) }
+    }
+    if (level.all { it == 0 }) return null
     val small = Bitmap.createBitmap(IntArray(w * h) { colors[level[it]] }, w, h, Bitmap.Config.ARGB_8888)
-    val up = (2000 / max(w, h)).coerceIn(1, 6); val n = (1 shl k).toDouble()
+    val up = (2400 / max(w, h)).coerceIn(1, 6); val n = (1 shl k).toDouble()
     fun corner(x: Int, y: Int) = Geo.center(x * n - 0.5, y * n - 0.5).let { LatLng(it.first, it.second) }
-    return LatLngQuad(corner(gx, gy), corner(gx + w, gy), corner(gx + w, gy + h), corner(gx, gy + h)) to Bitmap.createScaledBitmap(small, w * up, h * up, true)
+    val (x0, y0) = xs.first to ys.first
+    return LatLngQuad(corner(x0, y0), corner(x0 + w, y0), corner(x0 + w, y0 + h), corner(x0, y0 + h)) to Bitmap.createScaledBitmap(small, w * up, h * up, true)
 }

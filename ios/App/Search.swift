@@ -50,6 +50,7 @@ struct Search: View {
             .task(id: model.live == nil ? nil : model.wish) { await grant() }
             .task(id: "\(model.live?.role ?? "") \(quiet)") { await welcome() }
             .onDisappear { model.panel = false }
+            .onChange(of: sheet) { _, now in if now == nil { early = false } }
     }
     /// Opens what a notification or the centre was about, once nothing else is in the way.
     private func grant() async {
@@ -95,19 +96,28 @@ struct Search: View {
             }
         }
     }
-    private var narrow: Bool { size != .zero && !wide && model.live != nil }
+    private var narrow: Bool { size != .zero && !wide && model.live != nil && !early }
+    /// A call for help that was opened before the search had loaded. It must not close with what was typed when the panel comes.
+    @State private var early = false
 
+    private var calls: some View {
+        HStack(alignment: .top) { action("heart", t("I found them"), .green, .found); action("light.beacon.max", t("Help"), .red, .sos) }
+    }
     private var page: some View {
         NavigationStack {
             Group {
                 if let live = model.live { map(live) }
                 else if let walk = model.walk { // restarted without signal: the walk goes on and can be finished
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 20) { gpsWarning; recording(walk); if !model.online { offline }; Emergency() }.padding(20).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                        VStack(alignment: .leading, spacing: 20) { if model.unheard { Unheard() }; gpsWarning; recording(walk); if !model.online { offline }; calls; if !model.unheard { Emergency() } }.padding(20).frame(maxWidth: 560).frame(maxWidth: .infinity)
                     }
                 }
                 else if model.online { ProgressView() }
-                else { ContentUnavailableView(t("Can’t reach the server"), systemImage: "wifi.slash") }
+                else { // somebody can be in trouble, or stand beside the missing person, even if their way isn't recorded
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) { if model.unheard { Unheard() }; offline; calls; if !model.unheard { Emergency() } }.padding(20).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                    }
+                }
             }
             .toolbar { tools }
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -269,11 +279,13 @@ struct Search: View {
 
     /// Somebody needs help, or somebody was found: nobody may miss it, whatever else is open.
     @ViewBuilder private func alarm(_ live: Live) -> some View {
-        if let p = live.pins.first(where: { ($0.type == "sos" || $0.type == "found") && $0.status == "open" && !model.muted.contains($0.id) && Date.now.timeIntervalSince1970 * 1000 - $0.t < 12 * 3_600_000 }) {
+        let all = live.pins.filter { ($0.status == "open" && ($0.type == "sos" || $0.type == "found") || $0.status == "verified" && $0.type == "sos") && !model.muted.contains($0.id) && nowMs() - $0.t < 12 * 3_600_000 }
+        if let p = all.first(where: { $0.type == "sos" }) ?? all.first { // whoever needs help comes first
             HStack(spacing: 10) {
                 Image(systemName: PinLook.icons[p.type]!).font(.title3).accessibilityHidden(true)
-                Text(p.type == "sos" ? t("{who} needs help", ["who": p.author.map { who($0) } ?? t("A searcher")]) : p.quiet == true ? t("Found? Only the organisers know") : t("Someone reported finding them")).font(.headline)
+                Text((p.type == "sos" ? t("{who} needs help", ["who": p.author.map { who($0) } ?? t("A searcher")]) : p.quiet == true ? t("Found? Only the organisers know") : t("Someone reported finding them")) + (all.count > 1 ? " (+\(all.count - 1))" : "")).font(.headline)
                 Spacer(minLength: 0)
+                if let n = p.phone, !n.isEmpty { Call(phone: n).labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle) }
                 if p.hidden != true { Button(t("Show")) { if let lat = p.lat, let lng = p.lng { focus = .init(at: [.init(latitude: lat, longitude: lng)]) }; pin = p }.buttonStyle(.bordered).buttonBorderShape(.capsule) }
                 Button(t("Hide"), systemImage: "xmark") { model.muted.insert(p.id) }.labelStyle(.iconOnly).frame(width: 36, height: 44).contentShape(.rect)
             }
@@ -351,14 +363,16 @@ struct Search: View {
                     HStack(spacing: 12) {
                         Face(photo: live.info.photo, size: 52)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(live.info.name).font(.title3.bold()).lineLimit(2)
-                            Text(live.info.status == "active" ? t("{n} searching now", ["n": live.stats.live]) : t("Closed")).font(.subheadline).foregroundStyle(.secondary)
+                            Text(live.info.name.isEmpty ? t("Closed search") : live.info.name).font(.title3.bold()).lineLimit(2) // the name may not be public any more
+                            Text(live.info.status == "active" ? t("{n} searching now", ["n": live.stats.live]) : live.info.status == "found" ? t("Found") : t("Closed")).font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
                         if !wide { Image(systemName: stop == .low ? "chevron.up" : "chevron.down").foregroundStyle(.tertiary).accessibilityHidden(true) }
                     }.contentShape(.rect)
                 }.buttonStyle(.plain).allowsHitTesting(!wide).accessibilityHint(wide ? "" : t("Details"))
             }
+            if model.unheard { Unheard().padding(14).background(Color(.red).opacity(0.12), in: .rect(cornerRadius: 22)) }
+            if model.left { Left() }
             gpsWarning
             DutyCard(live: live, goTo: { show([$0]) }, search: { sheet = .start })
             // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
@@ -376,11 +390,12 @@ struct Search: View {
                     Text(live.role == "pending" ? t("Waiting for approval") : live.can.ground ? t("Start searching") : t("Ask to join")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(live.role == "pending")
             }
-            if live.info.status == "active", asked != "sent" {
+            // Somebody in trouble, or beside the missing person, must not have to answer a request first.
+            if live.info.status == "active" {
                 HStack(alignment: .top) {
-                    action("plus", t("Report"), nil, .report)
-                    if !(chat && roomy) { action("bubble.left", t("Chat"), nil, .chat) }
-                    action("heart", t("Found"), .green, .found)
+                    if asked != "sent" { action("plus", t("Report"), nil, .report) }
+                    if !(chat && roomy), asked != "sent" { action("bubble.left", t("Chat"), nil, .chat) }
+                    action("heart", t("I found them"), .green, .found)
                     action("light.beacon.max", t("Help"), .red, .sos)
                 }
             }
@@ -400,7 +415,7 @@ struct Search: View {
             }.foregroundStyle(.red)
         }
     }
-    private var offline: some View { Label(model.walk == nil ? t("Can’t reach the server") : t("No signal, your phone is recording"), systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary) }
+    private var offline: some View { Label(model.walk == nil ? t("Can’t reach the server") : model.waiting > 0 ? t("No signal · {n} points waiting on your phone", ["n": model.waiting]) : t("No signal, your phone is recording"), systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary) }
     private func ask() { Task { if let id = model.caseId { await model.attempt { try await model.server.post("/api/cases/\(id)/join"); model.toast = t("Sent. The team will let you in.") } } } }
 
     private func recording(_ w: Walk) -> some View {
@@ -422,14 +437,25 @@ struct Search: View {
                         Button(t("Cancel"), role: .cancel) {}
                     } message: { Text(t("Your location disappears from the map, the covered strip stays.")) }
             }
-            if model.position == nil && model.gpsProblem == nil { Text(t("Looking for GPS signal…")).font(.footnote).foregroundStyle(.secondary) }
-            else { Text(t("Your walk is recorded even when the screen is off.")).font(.footnote).foregroundStyle(.secondary) }
+            if model.gpsProblem == nil { TimelineView(.periodic(from: .now, by: 5)) { _ in signal } }
             if model.gap > 1 { Text(t("Recording was interrupted for {n} min. That part is not on the map.", ["n": model.gap])).font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         }
     }
+    /// Nobody may believe that ground was searched when nothing was recorded.
+    @ViewBuilder private var signal: some View {
+        if let at = model.position {
+            if nowMs() - at.t > 25_000 { Text(t("No GPS signal. Move out under the open sky.")).font(.footnote).foregroundStyle(.red) }
+            else if at.acc > 40 { Text(t("Weak GPS (±{acc} m), this doesn’t count as searched", ["acc": Int(at.acc)])).font(.footnote).foregroundStyle(.red) }
+            else { Text(t("Your walk is recorded even when the screen is off.")).font(.footnote).foregroundStyle(.secondary) }
+        } else { Text(t("Looking for GPS signal…")).font(.footnote).foregroundStyle(.secondary) }
+    }
     private func action(_ icon: String, _ label: String, _ tint: Color?, _ to: Sheet) -> some View {
         VStack(spacing: 6) {
-            let go = { if model.joined { sheet = to } else { model.asking = .join } }
+            let go = {
+                guard model.joined || to == .sos || to == .found else { model.asking = .join; return }
+                early = model.live == nil
+                sheet = to
+            }
             let picture = Image(systemName: icon).font(.title3).frame(width: 32, height: 32)
             Group {
                 if let tint { Button(action: go) { picture }.buttonStyle(.borderedProminent).tint(tint) }
@@ -481,7 +507,15 @@ struct Report: View {
     @State private var text = ""
     @State private var staffOnly = false
     @State private var tell = false
+    /// Where the map stands, once the person moves it. Until then the pin is where `mine` or the search is.
     @State private var center = CLLocationCoordinate2D()
+    @State private var moving = false
+    @State private var mine: CLLocationCoordinate2D?
+    /// How old and how rough `mine` is, if whoever goes there has to know.
+    @State private var rough: String?
+    @State private var looking = false
+    @State private var tries = 0
+    @State private var joining = false
     @State private var picked: PhotosPickerItem?
     @State private var photo: Data?
     @State private var camera = false
@@ -500,45 +534,81 @@ struct Report: View {
             }
         }.sheet(isPresented: $camera) { Camera { photo = shrink($0) }.ignoresSafeArea() }
     }
+    private var urgent: Bool { type == "sos" || type == "found" }
+    private var seen: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: model.live?.info.seen_lat ?? 47.4979, longitude: model.live?.info.seen_lng ?? 19.0402) }
+    private var at: CLLocationCoordinate2D { moving ? center : mine ?? seen }
     private func form(_ type: String) -> some View {
         Form {
-            if type == "sos" || type == "found" { Section { Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets()) } }
-            if let live = model.live {
-                Section {
-                    MapView(live: live, me: model.position, focus: focus, center: $center).frame(height: 220).listRowInsets(EdgeInsets())
-                        .overlay { Image(systemName: "mappin").font(.largeTitle).foregroundStyle(.red).offset(y: -16).allowsHitTesting(false) }
-                } footer: { Text(t("Drag the map to the exact place.")) }
-            }
-            Section { TextField(t("When, which way were they going, what were they wearing?"), text: $text, axis: .vertical).lineLimit(3...8) }
-            if type != "sos" {
-                Section {
-                    let has = photo != nil
-                    PhotosPicker(selection: $picked, matching: .images) { Label(!has ? t("Add a photo") : t("Photo attached to the report"), systemImage: !has ? "photo" : "checkmark.circle") }
-                    if UIImagePickerController.isSourceTypeAvailable(.camera) { Button { camera = true } label: { Label(t("Camera"), systemImage: "camera") } }
-                }
-            }
-            if type == "found" { Section { Toggle(t("Tell everyone"), isOn: $tell) } footer: { Text(tell ? "" : t("Only the organisers and the sender know about this.")) } }
-            else if type != "sos" { Section { Toggle(t("Only visible to the team"), isOn: $staffOnly) } }
-            Section {
-                Button { send(type) } label: { Text(t("Send")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(type == "sos" ? .red : .blue).disabled(busy || needsText)
-                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-            }
+            if urgent { Section { Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets()) } footer: { Text(type == "sos" ? t("Call 112 first. If you also report it here, other searchers can see where you are.") : t("Call 112 first and stay with them. Only the organisers see the exact place.")) } }
+            if urgent, !model.known {
+                Section { Button { joining = true } label: { Text(t("Join")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.bordered).buttonBorderShape(.capsule).listRowBackground(Color.clear) } header: { Text(t("Join with your name or anonymously to report.")).textCase(nil) }
+            } else { fields(type) }
         }
         .scrollDismissesKeyboard(.interactively)
-        .onAppear {
-            let p = model.position, c = model.live?.info
-            center = CLLocationCoordinate2D(latitude: p?.lat ?? c?.seen_lat ?? 0, longitude: p?.lng ?? c?.seen_lng ?? 0)
-        }
-        .task { // whoever only waits is known just roughly
-            let known = model.place != nil
-            if let p = await model.measure(), !known { let at = CLLocationCoordinate2D(latitude: p.lat, longitude: p.lng); center = at; focus = .init(at: [at]) }
-        }
+        .sheet(isPresented: $joining) { Join().environment(model) }
+        .task(id: tries) { await locate() }
+        .onDisappear { model.stopLooking() }
         .onChange(of: picked) { _, item in Task { if let d = try? await item?.loadTransferable(type: Data.self), let i = UIImage(data: d) { photo = shrink(i) } } }
+    }
+    @ViewBuilder private func fields(_ type: String) -> some View {
+        Section {
+            if urgent, !moving {
+                if mine == nil { Text(looking ? t("Looking for GPS signal…") : t("No GPS signal. Show on the map where you are.")).font(.headline).foregroundStyle(.red) }
+                if mine == nil, !looking { Button(t("Where am I?"), systemImage: "location") { tries += 1 } }
+                if let rough { Text(rough).font(.headline).foregroundStyle(.red) }
+            }
+            // It stands in a form that scrolls. A finger that only wants to go on must not move the place, by kilometres and without a word.
+            map.frame(height: 220).listRowInsets(EdgeInsets()).allowsHitTesting(moving)
+                .overlay { Image(systemName: "mappin").font(.largeTitle).foregroundStyle(.red).offset(y: -16).allowsHitTesting(false) }
+                .overlay(alignment: .bottom) { if !moving { Button(t("Change the place")) { (center, focus) = (at, .init(at: [at])); moving = true }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(12) } }
+        } footer: { if moving { Text(t("Drag the map to the exact place.")) } }
+        Section { TextField(urgent ? t("What happened?") : t("When, which way were they going, what were they wearing?"), text: $text, axis: .vertical).lineLimit(3...8) }
+        if type != "sos" {
+            Section {
+                let has = photo != nil
+                PhotosPicker(selection: $picked, matching: .images) { Label(!has ? t("Add a photo") : t("Photo attached to the report"), systemImage: !has ? "photo" : "checkmark.circle") }
+                if UIImagePickerController.isSourceTypeAvailable(.camera) { Button { camera = true } label: { Label(t("Camera"), systemImage: "camera") } }
+            }
+        }
+        if type == "found" { Section { Toggle(t("Tell everyone"), isOn: $tell) } footer: { Text(tell ? t("Only if they are well. Searchers see that somebody was found, but not where.") : t("Only the organisers and the sender know about this.")) } }
+        else if type != "sos" { Section { Toggle(t("Only visible to the team"), isOn: $staffOnly) } }
+        Section {
+            Button { send(type) } label: { Text(t("Send")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(type == "sos" ? .red : .blue).disabled(busy || needsText || (urgent && mine == nil && !moving))
+                .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+        }
+    }
+    /// The search may not have loaded: the app was started again without signal, in the middle of a walk.
+    private var map: some View {
+        MapView(live: model.live, me: model.position, focus: focus, center: Binding { at } set: { if moving { center = $0 } })
+            .task { try? await Task.sleep(for: .seconds(0.3)); if mine == nil { focus = .init(at: [at]) } }
+    }
+    private func put(_ p: Fix, _ how: String?) {
+        let x = CLLocationCoordinate2D(latitude: p.lat, longitude: p.lng)
+        (mine, rough) = (x, how)
+        focus = .init(at: [x])
+    }
+    /// Help has to come to where this person is, not to where the missing person was last seen.
+    private func locate() async {
+        if let p = model.place, !urgent || p.acc <= 100 { put(p, nil); return }
+        guard urgent else { if let p = await model.measure(), !moving { put(p, nil) }; return }
+        // An old or a rough place is better than none, but whoever goes there must know.
+        func guess() { if mine == nil, !moving, let p = model.lastPlace { put(p, t("Position: {time}, ±{acc} m", ["time": when(p.t), "acc": Int(p.acc)])) } }
+        guard await model.startLooking(ask: tries > 0 || model.known) else { guess(); return }
+        looking = true
+        let begin = nowMs()
+        while !Task.isCancelled, !moving { // the first fix can take minutes, so it goes on looking behind the guess
+            if let p = model.place, p.acc <= 100 { put(p, nil); break }
+            if looking, nowMs() - begin > 15_000 { looking = false; guess() }
+            try? await Task.sleep(for: .seconds(0.3))
+        }
+        looking = false
+        model.stopLooking()
     }
     private func send(_ type: String) {
         busy = true
-        var body: [String: any Sendable] = ["type": type, "lat": center.latitude, "lng": center.longitude, "text": text]
+        let words = urgent && !moving ? [text, rough ?? ""].filter { !$0.isEmpty }.joined(separator: "\n") : text
+        var body: [String: any Sendable] = ["type": type, "lat": at.latitude, "lng": at.longitude, "text": words]
         if type == "found" { body["tell"] = tell } else if staffOnly { body["staff"] = true }
         Task { await model.send("pins", body, photo: photo); dismiss() }
     }

@@ -11,21 +11,23 @@ data class Cell(val x: Int, val y: Int)
 /** radius: how far a searcher sees to each side (m); maxSpeed: faster than this is travelling, not searching (m/s) */
 @Suppress("EnumEntryName")
 @Serializable enum class Mode(val label: String, val radius: Double, val maxSpeed: Double) {
-    foot("On foot", 15.0, 4.0), dog("With a dog", 20.0, 5.0), bike("By bike", 10.0, 9.0), car("By car", 10.0, 14.0)
+    foot("On foot", 8.0, 4.0), dog("With a dog", 15.0, 5.0), bike("By bike", 6.0, 9.0), car("By car", 6.0, 14.0)
 }
 
 /** The same rules as `public/geo.js`; `test/vectors/geo.json` checks that they agree. */
 object Geo {
-    const val GRID = 2097152.0
+    const val GRID = 4194304.0
     private const val MAX_ACC = 40.0
     private const val MAX_GAP_S = 120.0
     private const val MAX_GAP_M = 250.0
     private const val EARTH = 6371008.8
     private const val RAD = PI / 180
 
-    fun cell(lat: Double, lng: Double): Cell {
+    fun cell(lat: Double, lng: Double) = spot(lat, lng).let { (x, y) -> Cell(floor(x).toInt(), floor(y).toInt()) }
+    /** The exact place, measured in squares. */
+    private fun spot(lat: Double, lng: Double): Pair<Double, Double> {
         val s = sin(lat * RAD)
-        return Cell(floor((lng / 360 + 0.5) * GRID).toInt(), floor((0.5 - ln((1 + s) / (1 - s)) / (4 * PI)) * GRID).toInt())
+        return (lng / 360 + 0.5) * GRID to (0.5 - ln((1 + s) / (1 - s)) / (4 * PI)) * GRID
     }
 
     /** Fractional cells are allowed: (x - 0.5, y - 0.5) is the top left corner of a square. Returns lat, lng. */
@@ -39,13 +41,14 @@ object Geo {
 
     private fun cellsAlong(a: Fix, b: Fix, radius: Double): List<Cell> {
         val meters = 2 * PI * EARTH * cos((a.lat + b.lat) / 2 * RAD) / GRID
-        val p = cell(a.lat, a.lng); val q = cell(b.lat, b.lng); val r = radius / meters; val pad = ceil(r).toInt()
-        val dx = (q.x - p.x).toDouble(); val dy = (q.y - p.y).toDouble(); val len2 = dx * dx + dy * dy
+        val p = spot(a.lat, a.lng); val q = spot(b.lat, b.lng); val r = max(radius / meters, 0.71)
+        val dx = q.first - p.first; val dy = q.second - p.second; val len2 = dx * dx + dy * dy
+        fun reach(a: Double, b: Double) = floor(min(a, b) - r).toInt()..floor(max(a, b) + r).toInt()
         return buildList {
-            for (y in min(p.y, q.y) - pad..max(p.y, q.y) + pad) for (x in min(p.x, q.x) - pad..max(p.x, q.x) + pad) {
-                val ox = (x - p.x).toDouble(); val oy = (y - p.y).toDouble()
+            for (y in reach(p.second, q.second)) for (x in reach(p.first, q.first)) {
+                val ox = x + 0.5 - p.first; val oy = y + 0.5 - p.second
                 val t = if (len2 > 0) ((ox * dx + oy * dy) / len2).coerceIn(0.0, 1.0) else 0.0
-                if (hypot(ox - t * dx, oy - t * dy) <= max(r, 0.71)) add(Cell(x, y))
+                if (hypot(ox - t * dx, oy - t * dy) <= r) add(Cell(x, y))
             }
         }
     }

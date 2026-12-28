@@ -100,6 +100,7 @@ struct DutyCard: View {
     private func label(_ text: String) -> some View { Text(text).font(.headline).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity).padding(.vertical, 5) }
     private func answer(_ mine: Need.Mine, _ status: String) {
         busy = true
+        if ["declined", "done"].contains(status) { model.ended = mine.id }
         Task { if await model.act("PATCH", "orders/\(mine.id)", ["status": status]), status == "done" { model.toast = t("Thank you!") }; busy = false }
     }
 }

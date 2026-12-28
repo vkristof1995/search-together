@@ -87,8 +87,7 @@ struct Center: View {
     private func open(_ n: Notice) {
         guard let id = n.case else { return }
         dismiss()
-        model.wish = n.pin.map { .pin($0) }
-        if model.caseId != id { model.open(id) }
+        if model.caseId == id || model.visit(id) { model.wish = n.pin.map { .pin($0) } }
     }
 
     /// The open search with all its rooms, then the private conversations of the others.
@@ -105,7 +104,7 @@ struct Center: View {
         if !others.isEmpty {
             Section(model.live == nil ? "" : t("Other searches")) {
                 ForEach(others) { x in
-                    Button { dismiss(); model.wish = .talk(x.with); model.open(x.case) } label: { TalkRow(talk: x, staff: nil) }.buttonStyle(.plain)
+                    Button { dismiss(); if model.visit(x.case) { model.wish = .talk(x.with) } } label: { TalkRow(talk: x, staff: nil) }.buttonStyle(.plain)
                 }
             }
         }

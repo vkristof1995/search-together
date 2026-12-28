@@ -5,9 +5,14 @@ import SwiftUI
 @MainActor @Observable final class Model {
     let server: HTTPServer
     private let walks: WalkStore, outbox: Outbox
+    /// Calls for help and finds. They must not wait behind a long walk or a big photo on a weak signal.
+    private let urgent: Outbox
     private let gps = GPS()
 
-    var me: Me?
+    var me: Me? { didSet { UserDefaults.standard.set(me?.id, forKey: "who") } }
+    /// The profile this phone used last. Known without signal too.
+    private var who: String? { me == nil ? UserDefaults.standard.string(forKey: "who") : me?.id }
+    var known: Bool { who != nil }
     var terms = ""
     var list: [Summary] = []
     var loaded = false
@@ -35,6 +40,16 @@ import SwiftUI
     private(set) var gap = 0
     private(set) var waiting = 0
     private(set) var unsent = 0
+    /// A call for help, or a find, that nobody has received yet.
+    private(set) var unheard = false
+    /// It will not go out by itself any more.
+    private(set) var stuck = false
+    /// Who has to sign in, or join, so that it goes: `join` when anybody will do.
+    private(set) var asleep: Ask?
+    /// Something of somebody who is signed out now is still on this phone.
+    private(set) var left = false
+    /// The request this person has just finished or given back.
+    var ended: String?
     var gpsProblem: String?
     private var recorder: Recorder?
     /// Searches whose team may send this person somewhere, and so sees roughly where they are. Remembered, because it goes on until it is turned off.
@@ -49,7 +64,7 @@ import SwiftUI
     private var lastUpload = 0.0
     private var stream: Task<Void, Never>?
 
-    enum Ask: Identifiable { case join, terms, register, reset(String); var id: String { "\(self)" } }
+    enum Ask: Identifiable { case join, terms, register, start, signIn, reset(String); var id: String { "\(self)" } }
     var layers = UserDefaults.standard.data(forKey: "layers").flatMap { try? JSONDecoder().decode(Layers.self, from: $0) } ?? Layers() {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(layers), forKey: "layers") }
     }
@@ -63,6 +78,8 @@ import SwiftUI
     var wish: Wish?
     /// The conversation on the screen. What arrives in it needs no banner.
     var talking: String?
+    /// The form for a new search is open.
+    var starting = false
     /// Alarms this person has put away.
     var muted: Set<String> = []
     var joined: Bool { me?.id != nil }
@@ -74,6 +91,7 @@ import SwiftUI
         do {
             walks = try WalkStore(dir: dir.appending(path: "walks"))
             outbox = try Outbox(dir: dir.appending(path: "outbox"))
+            urgent = try Outbox(dir: dir.appending(path: "urgent"), calls: true)
         } catch { fatalError("No writable storage: \(error)") }
         gps.problem = { [weak self] text, blocked in if let self, walk != nil || (blocked && !duty.isEmpty) { gpsProblem = text } }
         Push.answer = { [weak self] in await self?.answer(case: $0, order: $1, $2) }
@@ -82,6 +100,7 @@ import SwiftUI
         Task { // one consumer, so the points stay in order
             for await p in gps.fixes { await self.take(p) }
         }
+        Task { while true { await call(); try? await Task.sleep(for: .seconds(5)) } }
         Task {
             await resumeWalk()
             while true { await sync(); await tellTeam(); if !online, caseId == nil, visible { await refresh() }; try? await Task.sleep(for: .seconds(8)) }
@@ -178,7 +197,7 @@ import SwiftUI
     }
     func join(name: String, anonymous: Bool, phone: String) async -> Bool {
         let ok = await attempt { me = try server.decode(await server.post("/api/me", ["name": anonymous ? "" : name, "anon": anonymous, "phone": phone, "terms": terms])) }
-        if ok { continueInvitation(); Task { await renewPush() } }
+        if ok { continueInvitation(); Task { await call(); await renewPush() } }
         return ok
     }
     func acceptTerms() async -> Bool {
@@ -191,12 +210,20 @@ import SwiftUI
         return ok
     }
     func account(_ path: String, _ body: [String: any Sendable]) async -> Bool {
+        if path == "/api/login", joined, await busy() { return false }
         let ok = await attempt { me = try server.decode(await server.post(path, body.merging(["terms": terms]) { a, _ in a })) }
-        if ok { await refresh(); continueInvitation() }
+        if ok { await refresh(); continueInvitation(); Task { await call(); await sync() } }
         if ok, let caseId { open(caseId) }
         return ok
     }
+    /// What waits on this phone belongs to the profile used until now.
+    private func busy() async -> Bool {
+        if walk == nil { let n = await (walks.waiting(who), outbox.count(who), urgent.count(who)); if n.0 + n.1 + n.2 == 0 { return false } }
+        toast = t("Finish your search and wait until it is uploaded.")
+        return true
+    }
     func signOut() async {
+        if await busy() { return }
         for id in duty { await stopTelling(id) } // nobody could turn it off afterwards
         await attempt { try await server.post("/api/logout") }
         leave()
@@ -206,6 +233,7 @@ import SwiftUI
         return (try server.decode(await server.send("POST", "/api/photos", photo)) as Made).photo
     }
     func deleteProfile(password: String) async -> Bool {
+        if await busy() { return false }
         let ok = await attempt { try await server.post("/api/me", ["password": password], method: "DELETE") }
         if ok { (ready, way) = ([], [:]); runGPS(); await refresh() }
         return ok
@@ -231,10 +259,16 @@ import SwiftUI
         let p = url.pathComponents.filter { $0 != "/" }, parts = url.scheme == "searchtogether" ? [url.host() ?? ""] + p : p
         guard parts.count == 2 else { return }
         if parts[0] == "s" {
-            wish = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "with" }?.value.map { .talk($0) }
-            open(parts[1])
+            let with = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "with" }?.value
+            if visit(parts[1]) { wish = with.map { .talk($0) } }
         }
         if parts[0] == "join" { Task { await useLink(parts[1]) } }
+    }
+    /// Whoever is out searching stays in their own search, so that they find the way back and their calls for help reach the right team.
+    @discardableResult func visit(_ id: String) -> Bool {
+        if walk == nil || walk?.caseId == id { open(id); return true }
+        toast = t("You are still searching for {name}.", ["name": live?.info.id == walk?.caseId ? live?.info.name ?? t("somebody") : t("somebody")])
+        return false
     }
     /// A link that needs a yes, because it changes who this person is or what they may do.
     struct Offer { let code, title, text, button: String; var account = false }
@@ -245,8 +279,8 @@ import SwiftUI
         await attempt {
             let link: Link = try await server.get("/api/links/\(code)")
             switch link.kind {
-            case "reset": asking = .reset(code)
-            case "device": if walk == nil { offer = Offer(code: code, title: t("Sign in on this device"), text: t("You’ll use the same profile that created the link."), button: t("Join")) }
+            case "reset": if await !busy() { asking = .reset(code) }
+            case "device": if await !busy() { offer = Offer(code: code, title: t("Sign in on this device"), text: t("You’ll use the same profile that created the link."), button: t("Join")) }
             case "operator": offer = Offer(code: code, title: t("Invitation"), text: t("You will be an operator of this site, with access to every search."), button: t("Accept"), account: true)
             case "invite":
                 let role = link.role == "trusted" ? "approved volunteer" : link.role == "family" ? "close relative" : link.role == "moderator" ? "moderator" : "admin"
@@ -265,7 +299,7 @@ import SwiftUI
             let u: Used = try server.decode(await server.post("/api/links/\(code)"))
             await refresh()
             toast = t("You’re in")
-            if let id = u.case_id { open(id) }
+            if let id = u.case_id { visit(id) }
         } catch let e as APIError where e.code == 401 || (e.code == 403 && e.message == "Create an account first") {
             invitation = code
             asking = e.code == 401 ? .join : .register
@@ -275,19 +309,23 @@ import SwiftUI
     /// Accepts the address of a search or an invitation, as it was copied from a message.
     func use(_ text: String) -> Bool {
         guard let r = text.firstMatch(of: /\/(s|join)\/([\w-]+)/) else { return false }
-        if r.1 == "s" { open(String(r.2)) } else { let code = String(r.2); Task { await useLink(code) } }
+        if r.1 == "s" { visit(String(r.2)) } else { let code = String(r.2); Task { await useLink(code) } }
         return true
     }
 
+    /// Asked until it is so: the server may be newer, or older, than this app.
+    private var sameGrid = false
     private func load(_ id: String) async throws -> Live {
+        if !sameGrid { sameGrid = (try await server.get("/api/config") as Config).grid == Geo.grid }
         async let whole = server.send("GET", "/api/cases/\(id)", nil)
         async let cells = server.send("GET", "/api/cases/\(id)/cells", nil)
         async let people = server.send("GET", "/api/cases/\(id)/searchers", nil)
-        return try await Live(whole: whole, cells: cells, searchers: people)
+        return try await Live(whole: whole, cells: cells, searchers: people, sameGrid: sameGrid)
     }
 
     /// Connects first and loads after the first ping. Events wait in the stream meanwhile, so nothing is missed.
     private func follow(_ id: String) async {
+        var tries = 0.0
         while !Task.isCancelled {
             var ready = false
             do {
@@ -297,12 +335,17 @@ import SwiftUI
                         var l = try await load(id)
                         if Task.isCancelled { return }
                         await recolor(&l)
-                        live = l; online = true; ready = true
+                        live = l; online = true; ready = true; tries = 0
                         await followDuty()
                     }
                     if name == "reload" { break }
                     if name == "alert" { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+                    let going = live?.job?.mine
                     try live?.apply(name, data)
+                    // Whoever is on the way has to hear that they can turn round, unless they said so themselves.
+                    if name == "needs", let going, going.status == "accepted", !going.checking, going.id != ended, live?.needs.contains(where: { $0.mine?.id == going.id && $0.mine?.status == "accepted" }) != true {
+                        toast = t("The team called it off. You are not needed there any more.")
+                    }
                     if ["offers", "needs", "case"].contains(name) { await followDuty() }
                     if ["direct", "read"].contains(name) { Task { await readNotices() } }
                     if name == "notice" { Task { try? await Task.sleep(for: .seconds(.random(in: 0...3))); await readNotices() } } // everybody gets it in the same moment
@@ -313,7 +356,9 @@ import SwiftUI
             } catch { online = false }
             if Task.isCancelled { return }
             if live == nil, let l = try? await load(id) { live = l } // the stream may be blocked where the rest works
-            try? await Task.sleep(for: .seconds(Double.random(in: 2...6)))
+            // After an outage thousands of phones come back at once, so each waits a little longer every time, and none at the same moment.
+            try? await Task.sleep(for: .seconds(Double.random(in: 2...min(30, 6 * pow(2, tries)))))
+            tries = min(tries + 1, 3)
         }
     }
     /// The strip of the current walk may not have reached the server yet.
@@ -339,12 +384,20 @@ import SwiftUI
     }
     /// Reports, messages and offers. They are on disk when this returns, with or without signal.
     func send(_ kind: String, _ body: [String: any Sendable], photo: Data? = nil, in other: String? = nil) async {
-        guard let id = other ?? caseId else { return }
+        let now = kind == "pins" && ["sos", "found"].contains(body["type"] as? String)
+        guard let id = other ?? (now ? walk?.caseId : nil) ?? caseId else { return }
         Telemetry.used("send_" + kind)
-        do { try await outbox.add("/api/cases/\(id)/\(kind)", body, photo: photo) } catch { say(error); return }
+        do { try await (now ? urgent : outbox).add("/api/cases/\(id)/\(kind)", body, photo: photo, user: who) } catch { say(error); return }
+        if now {
+            Task { if await call() { toast = t("Sent, thank you") } }
+            Task { try? await Task.sleep(for: .seconds(1.5)); await listen() } // says so while it is still trying
+            return
+        }
         await sync()
         guard unsent > 0 else { return }
-        if let now: Me = try? await server.get("/api/me"), now.id != nil, now.terms == false { me = now; asking = .terms }
+        let me: Me? = try? await server.get("/api/me")
+        if let me, me.id == nil { self.me = me; asking = .join }
+        else if let me, me.terms == false { self.me = me; asking = .terms }
         else { toast = t("Saved. It will be sent when there is signal.") }
     }
 
@@ -353,7 +406,7 @@ import SwiftUI
     func start(_ mode: Mode, people: Int) async {
         guard let caseId else { return }
         if let p = await gps.authorize() { gpsProblem = p; return }
-        await attempt { walk = try await walks.start(caseId: caseId, mode: mode, people: people) }
+        await attempt { walk = try await walks.start(caseId: caseId, mode: mode, people: people, user: who) }
         guard walk != nil else { return }
         (recorder, meters, gap, gpsProblem) = (Recorder(mode: mode), 0, 0, nil)
         runGPS()
@@ -362,9 +415,10 @@ import SwiftUI
     func finish() async {
         Telemetry.used("walk")
         try? await walks.finish()
+        let n = Int(meters)
         stopped()
         await sync()
-        toast = waiting > 0 ? t("Thank you! Your track is on your phone and uploads once there is signal.") : t("Thank you to everyone who helped.")
+        toast = waiting > 0 ? t("Thank you! Your track is on your phone and uploads once there is signal.") : t("Thank you! You searched {n} meters.", ["n": n])
     }
     private func stopped() { (walk, recorder, gpsProblem) = (nil, nil, nil); runGPS() }
     /// The app was closed or the phone restarted during a walk: go on, and be honest about the gap.
@@ -376,12 +430,12 @@ import SwiftUI
         if gap > 12 * 60 { try? await walks.finish(); return } // nobody walks on the next day without noticing
         let r = replay(w.mode, points).recorder
         (walk, recorder, meters) = (w, r, r.meters)
-        if caseId == nil { open(w.caseId) }
+        if caseId != w.caseId { open(w.caseId) } // a link may have opened another one in the meantime
     }
     private func take(_ p: Fix) async {
-        guard walk != nil || !duty.isEmpty else { return }
+        guard walk != nil || !duty.isEmpty || measuring else { return }
         position = p
-        gpsProblem = nil
+        gpsProblem = walk != nil && gps.rough ? t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.") : nil
         Task { await tellTeam() }
         guard walk != nil, var r = recorder else { return }
         guard let cells = r.take(p) else { return }
@@ -408,7 +462,7 @@ import SwiftUI
         do { try await server.post("/api/cases/\(id)/available", ["on": on]) }
         catch let e as APIError where !on && e.code != nil && !e.temporary {} // the search or the offer is gone, so nobody sees it
         catch { say(error); return false }
-        if !on { ready.remove(id); way[id] = nil; runGPS() }
+        if !on { ended = way[id] ?? ended; ready.remove(id); way[id] = nil; runGPS() }
         return true
     }
     private func stopTelling(_ id: String) async {
@@ -417,6 +471,7 @@ import SwiftUI
     }
     /// The answer given in a notification, without opening the app. Returns what the person has to know, if anything.
     private func answer(case id: String, order: String, _ status: String) async -> (title: String, text: String)? {
+        if ["declined", "done"].contains(status) { ended = order }
         do {
             try await server.post("/api/cases/\(id)/orders/\(order)", ["status": status], method: "PATCH")
             if status == "accepted" || status == "also" { way[id] = order } else if way[id] == order { way[id] = nil }
@@ -431,7 +486,7 @@ import SwiftUI
     }
     /// Exact while walking, good while on the way, and rough and easy on the battery while waiting.
     private func runGPS(again: Bool = false) {
-        let need: GPS.Care? = walk != nil ? .walk : !way.isEmpty || (measuring && !ready.isEmpty) ? .way : ready.isEmpty ? nil : .wait
+        let need: GPS.Care? = walk != nil ? .walk : !way.isEmpty || measuring ? .way : ready.isEmpty ? nil : .wait
         guard again || need != gps.care else { return }
         gps.run(need)
         if need == nil { (position, gpsProblem, told) = (nil, nil, [:]) }
@@ -448,6 +503,18 @@ import SwiftUI
         for _ in 0..<60 where !Task.isCancelled { try? await Task.sleep(for: .seconds(0.25)); if let place { return place } }
         return nil
     }
+    /// For a call for help from somebody who is not out searching: runs the GPS until `stopLooking`. false: the phone does not allow it.
+    func startLooking(ask: Bool) async -> Bool {
+        if gps.undecided, !ask { return false }
+        _ = await gps.authorize()
+        guard !gps.blocked else { return false }
+        measuring = true
+        runGPS()
+        return true
+    }
+    func stopLooking() { guard measuring else { return }; measuring = false; runGPS() }
+    /// Where the phone was last, however old or rough that is.
+    var lastPlace: Fix? { position ?? gps.last }
     /// Only the newest place, and nothing is kept for later: an old one would be of no use to the team. Who only waits tells it seldom, and rounded.
     private func tellTeam() async {
         guard let p = position, !telling else { return }
@@ -473,19 +540,48 @@ import SwiftUI
         way[id] = w.needs?.first { $0.mine?.status == "accepted" }?.mine?.id
         runGPS()
     }
+    /// Sends what is urgent. Returns whether all of it has arrived.
+    @discardableResult private func call() async -> Bool {
+        guard await urgent.all() > 0 else { if unheard { await listen() }; return true }
+        let refused = await urgent.flush(to: server, user: who)
+        for e in refused { toast = t("A saved report could not be sent: {error}", ["error": t(e)]) }
+        await noticed()
+        await listen()
+        return !unheard
+    }
+    /// Signed out from another device. What waits here stays, and the screen says who has to sign in.
+    private func noticed() async {
+        let out = await (urgent.signedOut, outbox.signedOut)
+        guard out.0 || out.1, let now: Me = try? await server.get("/api/me") else { return }
+        me = now
+        await urgent.known(); await outbox.known()
+    }
+    /// Looks what is still on the phone.
+    private func listen() async {
+        let (all, going, sleeps) = await (urgent.all(), urgent.count(who), urgent.asleep(who))
+        (unheard, stuck) = (all > 0, all > 0 && going == 0)
+        asleep = sleeps ? .signIn : going > 0 && online && !known ? .join : nil
+    }
+    func dismiss() async { await urgent.dismiss(who); await listen() }
+    func forget() async { await walks.forget(who); await outbox.forget(who); left = false }
     private func sync() async {
         if await nowMs() - lastUpload >= walks.every - 2000 {
             lastUpload = nowMs()
             UIDevice.current.isBatteryMonitoringEnabled = true
             let level = UIDevice.current.batteryLevel
-            if case .rejected(let why) = await walks.upload(to: server, battery: level < 0 ? nil : Int(level * 100)) {
+            let result = await walks.upload(to: server, battery: level < 0 ? nil : Int(level * 100), user: who)
+            if result == .signedOut, let now: Me = try? await server.get("/api/me") { me = now } // from another device
+            if case .rejected(let why) = result {
                 if await walks.current == nil, walk != nil { stopped() }
                 toast = t("Tracking stopped: {error}", ["error": t(why)])
             }
         }
-        for e in await outbox.flush(to: server) { toast = t("A saved report could not be sent: {error}", ["error": t(e)]) }
-        waiting = await walks.waiting()
-        unsent = await outbox.count
+        for e in await outbox.flush(to: server, user: who) { toast = t("A saved report could not be sent: {error}", ["error": t(e)]) }
+        await noticed()
+        waiting = await walks.waiting(who)
+        unsent = await outbox.count(who)
+        let (a, b) = await (walks.left(who), outbox.left(who))
+        left = a || b
     }
 }
 
@@ -507,6 +603,8 @@ import SwiftUI
         manager.activityType = .fitness
         manager.pausesLocationUpdatesAutomatically = false
     }
+    var last: Fix? { manager.location.map(Self.fix) }
+    private static func fix(_ l: CLLocation) -> Fix { Fix(lat: l.coordinate.latitude, lng: l.coordinate.longitude, acc: l.horizontalAccuracy.rounded(), t: (l.timestamp.timeIntervalSince1970 * 1000).rounded()) }
     var undecided: Bool { manager.authorizationStatus == .notDetermined }
     var blocked: Bool { [.denied, .restricted].contains(manager.authorizationStatus) }
     /// The person lets this app know only roughly where they are. That is enough for waiting, but not for recording a walk.
@@ -536,7 +634,7 @@ import SwiftUI
     }
     func locationManager(_ m: CLLocationManager, didUpdateLocations list: [CLLocation]) {
         for l in list where l.horizontalAccuracy >= 0 {
-            out.yield(Fix(lat: l.coordinate.latitude, lng: l.coordinate.longitude, acc: l.horizontalAccuracy.rounded(), t: (l.timestamp.timeIntervalSince1970 * 1000).rounded()))
+            out.yield(Self.fix(l))
         }
     }
     func locationManager(_ m: CLLocationManager, didFailWithError error: any Error) {

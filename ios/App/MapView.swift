@@ -198,8 +198,8 @@ struct MapView: UIViewRepresentable {
             func corners(_ p: [[Double]]) -> [CLLocationCoordinate2D] { p.filter { $0.count == 2 }.map { at($0[0], $0[1]) } }
 
             // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
-            for (i, g) in l.grounds.enumerated() where g.status == "verified" && (g.t ?? since) >= since {
-                outline("ground \(i)", corners(g.polygon), rank: 1, fill: UIColor(resource: .ground).withAlphaComponent(0.32), line: UIColor(resource: .ground), width: 2, dashed: true)
+            for (i, g) in l.grounds.enumerated() where (g.t ?? since) >= since { // nobody can confirm what they can’t see; until then it has no colour inside
+                outline("ground \(i) \(g.status)", corners(g.polygon), rank: 1, fill: g.status == "verified" ? UIColor(resource: .ground).withAlphaComponent(0.32) : nil, line: UIColor(resource: .ground), width: 2, dashed: true)
             }
             if v.showJobs && on.jobs {
                 for (i, a) in l.areas.enumerated() {
@@ -241,7 +241,7 @@ struct MapView: UIViewRepresentable {
             for (i, c) in v.draft.enumerated() { spot("corner \(i)", .corner, c, UIColor(resource: .go)) }
             for s in l.searchers where on.people && !(v.me != nil && l.mine.contains(s.id)) { spot("person \(s.id)", .person, at(s.lat, s.lng), s.live ? UIColor(resource: .live) : UIColor(resource: .gone), name: t("Searchers")) }
             for p in l.pins where on.pins && p.hidden != true && p.status != "rejected" {
-                if let lat = p.lat, let lng = p.lng { spot(p.id, .pin, at(lat, lng), p.type == "sos" && p.status == "open" ? UIColor(resource: .red) : UIColor(resource: .violet), name: t("Reports")) }
+                if let lat = p.lat, let lng = p.lng { spot(p.id, .pin, at(lat, lng), p.type == "sos" && ["open", "verified"].contains(p.status) ? UIColor(resource: .red) : UIColor(resource: .violet), name: t("Reports")) }
             }
             if v.center == nil { spot("seen", .seen, at(l.info.seen_lat, l.info.seen_lng), label: l.info.vague == true ? t("Somewhere around here") : t("Last seen here")) }
             if let me = v.me { spot("me", .me, at(me.lat, me.lng), UIColor(resource: .go), name: t("My position")) }
@@ -366,52 +366,70 @@ private final class Tag: UILabel {
     override func sizeThatFits(_ size: CGSize) -> CGSize { let s = super.sizeThatFits(size); return CGSize(width: s.width + 14, height: s.height + 4) }
 }
 
-/// Where people have walked: one pixel per grid square, smoothed, as on the web.
+/// Where people have walked, drawn piece by piece as the map asks for it. Zoomed out, squares are merged, only as far as a strip stays visible.
 private final class Heat: NSObject, MKOverlay {
-    let picture: CGImage, boundingMapRect: MKMapRect
+    let boundingMapRect: MKMapRect
+    /// How large a square is on the map, which is 2^28 wide.
+    static let side = MKMapSize.world.width / Geo.grid
+    let colors: [[UInt8]]
+    private var levels: [[Cell: Int]]
+    private let lock = NSLock()
     var coordinate: CLLocationCoordinate2D { MKMapPoint(x: boundingMapRect.midX, y: boundingMapRect.midY).coordinate }
 
     init?(_ cells: [Cell: Int]) {
         guard let first = cells.keys.first else { return nil }
         var x0 = first.x, x1 = first.x, y0 = first.y, y1 = first.y
         for c in cells.keys { x0 = min(x0, c.x); x1 = max(x1, c.x); y0 = min(y0, c.y); y1 = max(y1, c.y) }
-        var k = 0
-        while max(x1 - x0, y1 - y0) >> k > 1400 { k += 1 }
-        let gx = (x0 >> k) - 2, gy = (y0 >> k) - 2, w = (x1 >> k) - gx + 3, h = (y1 >> k) - gy + 3
-        let colors = [UIColor(resource: .heat1), UIColor(resource: .heat2), UIColor(resource: .heat3), UIColor(resource: .heat4)].map { color -> [Double] in
+        let edge = 256.0 // room for merged squares
+        boundingMapRect = MKMapRect(x: (Double(x0) - edge) * Self.side, y: (Double(y0) - edge) * Self.side, width: (Double(x1 - x0) + 2 * edge) * Self.side, height: (Double(y1 - y0) + 2 * edge) * Self.side)
+        levels = [cells]
+        colors = [UIColor(resource: .heat1), UIColor(resource: .heat2), UIColor(resource: .heat3), UIColor(resource: .heat4)].map { color in
             var (r, g, b, a) = (CGFloat(), CGFloat(), CGFloat(), CGFloat())
             color.getRed(&r, green: &g, blue: &b, alpha: &a)
-            return [r, g, b, a].map { ($0 * 255).rounded() }
+            return [r * a, g * a, b * a, a].map { UInt8(($0 * 255).rounded()) }
         }
-        var level = [Int](repeating: 0, count: w * h)
-        for (c, passes) in cells { let i = ((c.y >> k) - gy) * w + (c.x >> k) - gx; level[i] = max(level[i], min(max(passes, 1), 4)) }
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        for i in 0..<(w * h) where level[i] > 0 {
-            let c = colors[level[i] - 1], a = c[3] / 255
-            for j in 0..<3 { px[i * 4 + j] = UInt8(c[j] * a) }
-            px[i * 4 + 3] = UInt8(c[3])
+    }
+    /// The squares with 2^k of them merged in each direction.
+    func level(_ k: Int) -> [Cell: Int] {
+        lock.withLock {
+            while levels.count <= k {
+                var next: [Cell: Int] = [:]
+                for (c, n) in levels[levels.count - 1] { next[Cell(c.x >> 1, c.y >> 1), default: 0] = max(next[Cell(c.x >> 1, c.y >> 1)] ?? 0, n) }
+                levels.append(next)
+            }
+            return levels[k]
         }
-        guard let provider = CGDataProvider(data: Data(px) as CFData),
-              let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
-        let n = Double(1 << k)
-        func corner(_ x: Int, _ y: Int) -> MKMapPoint { let c = Geo.center(Double(x) * n - 0.5, Double(y) * n - 0.5); return MKMapPoint(CLLocationCoordinate2D(latitude: c.lat, longitude: c.lng)) }
-        let a = corner(gx, gy), b = corner(gx + w, gy + h)
-        let up = max(1, min(6, 3000 / max(w, h))) // enlarged once and smoothly; the map would do it for every tile, and roughly
-        guard let big = CGContext(data: nil, width: w * up, height: h * up, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        big.interpolationQuality = .high
-        big.draw(image, in: CGRect(x: 0, y: 0, width: w * up, height: h * up))
-        guard let steps = big.makeImage() else { return nil }
-        let soft = CIImage(cgImage: steps).applyingGaussianBlur(sigma: Double(up) * 0.7)
-        picture = CIContext().createCGImage(soft, from: CGRect(x: 0, y: 0, width: w * up, height: h * up)) ?? steps
-        boundingMapRect = MKMapRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
     }
 }
 private final class HeatRenderer: MKOverlayRenderer {
-    private let picture: CGImage
-    init(_ h: Heat) { picture = h.picture; super.init(overlay: h) }
+    private let heat: Heat
+    private static let soft = CIContext()
+    init(_ h: Heat) { heat = h; super.init(overlay: h) }
     override func draw(_ part: MKMapRect, zoomScale: MKZoomScale, in c: CGContext) {
-        let r = rect(for: overlay.boundingMapRect)
+        var k = 0
+        while Heat.side * Double(1 << k) * zoomScale < 1.5, k < 8 { k += 1 }
+        let side = Heat.side * Double(1 << k), cells = heat.level(k)
+        // two squares more on every side, so that neighbouring pieces fit together
+        let gx = Int((part.minX / side).rounded(.down)) - 2, gy = Int((part.minY / side).rounded(.down)) - 2
+        let w = Int((part.maxX / side).rounded(.down)) - gx + 3, h = Int((part.maxY / side).rounded(.down)) - gy + 3
+        var px = [UInt8](repeating: 0, count: w * h * 4), empty = true
+        for y in 0..<h { for x in 0..<w { if let n = cells[Cell(gx + x, gy + y)] {
+            empty = false
+            let color = heat.colors[min(max(n, 1), 4) - 1], i = (y * w + x) * 4
+            for j in 0..<4 { px[i + j] = color[j] }
+        } } }
+        let rgb = CGColorSpaceCreateDeviceRGB(), kind = CGImageAlphaInfo.premultipliedLast.rawValue
+        guard !empty, let data = CGDataProvider(data: Data(px) as CFData),
+              let small = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: rgb, bitmapInfo: .init(rawValue: kind), provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return }
+        // enlarged here and smoothly; the map would do it roughly
+        let up = max(1, min(16, Int((side * zoomScale * contentScaleFactor).rounded(.up)), 2048 / max(w, h))), all = CGRect(x: 0, y: 0, width: w * up, height: h * up)
+        guard let big = CGContext(data: nil, width: w * up, height: h * up, bitsPerComponent: 8, bytesPerRow: 0, space: rgb, bitmapInfo: kind) else { return }
+        big.interpolationQuality = .high
+        big.draw(small, in: all)
+        guard let steps = big.makeImage() else { return }
+        let picture = up < 3 ? steps : Self.soft.createCGImage(CIImage(cgImage: steps).applyingGaussianBlur(sigma: Double(up) * 0.4), from: all) ?? steps
+        let r = rect(for: MKMapRect(x: Double(gx) * side, y: Double(gy) * side, width: Double(w) * side, height: Double(h) * side))
+        c.clip(to: rect(for: part))
         c.interpolationQuality = .high
         c.translateBy(x: 0, y: r.minY + r.maxY) // pictures are drawn from the bottom up
         c.scaleBy(x: 1, y: -1)

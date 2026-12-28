@@ -71,3 +71,68 @@ private func fix(_ i: Int) -> Fix { Fix(lat: 47.5 + Double(i) * 1e-4, lng: 19, a
     #expect(r.take(Fix(lat: 47.5001, lng: 19, acc: 5, t: 6000))?.isEmpty == false)
     #expect(r.meters > 10)
 }
+
+@Test func aCallForHelpIsNeverForgotten() async throws {
+    let dir = folder(), server = Fake(), box = try Outbox(dir: dir, calls: true)
+    server.online = false
+    try await box.add("/sos", ["type": "sos"], user: "anna")
+    #expect(await box.flush(to: server, user: "anna") == [])
+    #expect(await box.count("anna") == 1)
+    server.online = true; server.reject = 409
+    #expect(await box.flush(to: server, user: "anna") == ["no"])
+    #expect(await box.flush(to: server, user: "anna") == [])
+    let (count, all) = (await box.count("anna"), await box.all())
+    #expect(count == 0 && all == 1) // so that the warning stays
+    await box.dismiss("anna")
+    #expect(await box.all() == 0)
+}
+
+private final class SlowPictures: Server, @unchecked Sendable {
+    let begin = Date.now, lock = NSLock()
+    var seen: [String: Double] = [:]
+    private func note(_ path: String) { lock.withLock { seen[path] = Date.now.timeIntervalSince(begin) } }
+    func send(_ method: String, _ path: String, _ body: Data?) async throws -> Data {
+        if path == "/api/photos" { try await Task.sleep(for: .seconds(30)) }
+        note(path)
+        return Data(#"{"photo":"x.jpg"}"#.utf8)
+    }
+}
+@Test func aSlowPictureHoldsUpNobody() async throws {
+    let server = SlowPictures(), box = try Outbox(dir: folder(), calls: true, patience: 1.5)
+    try await box.add("/found", ["type": "found"], photo: Data([1]))
+    async let first = box.flush(to: server)
+    try await Task.sleep(for: .seconds(0.3))
+    try await box.add("/sos", ["type": "sos"])
+    _ = await box.flush(to: server)
+    #expect(server.seen["/sos"]! < 1.3)
+    _ = await first
+    #expect((1.4...5).contains(server.seen["/found"]!))
+    #expect(await box.all() == 0)
+}
+
+@Test func nothingIsSentInTheNameOfTheNextPerson() async throws {
+    let server = Fake(), box = try Outbox(dir: folder())
+    try await box.add("/anna", ["text": "a"], user: "anna")
+    try await box.add("/bob", ["text": "b"], user: "bob")
+    _ = await box.flush(to: server, user: "bob")
+    #expect(server.calls == ["/bob"])
+    server.reject = 401 // signed out from another device: kept until they are back
+    _ = await box.flush(to: server, user: "anna")
+    let (out, nobody, anna) = (await box.signedOut, await box.asleep(nil), await box.asleep("anna"))
+    #expect(out && nobody && !anna)
+    server.reject = nil
+    _ = await box.flush(to: server, user: "anna")
+    #expect(server.calls == ["/bob", "/anna"])
+
+    let walks = try WalkStore(dir: folder())
+    _ = try await walks.start(caseId: "c", mode: .foot, people: 1, user: "anna")
+    try await walks.add(fix(1)); try await walks.finish()
+    #expect(await walks.upload(to: server, battery: nil, user: "bob") == .idle)
+    let (a, b) = (await walks.waiting("anna"), await walks.waiting("bob"))
+    #expect(a == 1 && b == 0)
+    server.reject = 401
+    #expect(await walks.upload(to: server, battery: nil, user: "anna") == .signedOut)
+    server.reject = nil
+    _ = await walks.upload(to: server, battery: nil, user: "anna")
+    #expect(await walks.waiting("anna") == 0)
+}

@@ -27,11 +27,14 @@ import SwiftUI
 struct Asks: ViewModifier {
     @Environment(Model.self) private var model
     let on: Bool
+    private var cancel: some ToolbarContent { ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { model.asking = nil } } }
     func body(content: Content) -> some View {
         content
             .sheet(item: Binding { on ? model.asking : nil } set: { model.asking = $0 }) { ask in Group { switch ask { case .join: Join(); case .terms: Terms()
                 case .reset(let code): NavigationStack { Secret(kind: .reset(code)) { model.asking = nil } }
-                case .register: NavigationStack { Account(register: true, note: t("Create an account first, then the invitation is used by itself.")) { model.asking = nil }.toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { model.asking = nil } } } } } }.environment(model) }
+                case .start: NavigationStack { Account(register: true, note: t("Whoever starts a search is responsible for it, so it needs an account."), police: true) { model.asking = nil; model.starting = true }.toolbar { cancel } }
+                case .signIn: NavigationStack { Account(register: false) { model.asking = nil }.toolbar { cancel } }
+                case .register: NavigationStack { Account(register: true, note: t("Create an account first, then the invitation is used by itself.")) { model.asking = nil }.toolbar { cancel } } } }.environment(model) }
             .alert(model.offer?.title ?? "", isPresented: Binding { on && model.offer != nil } set: { if !$0 { model.offer = nil } }, presenting: model.offer) { o in
                 Button(o.button) { model.accept(o) }
                 Button(t("Cancel"), role: .cancel) {}
@@ -76,16 +79,51 @@ struct Emergency: View {
     }
 }
 
+/// Stays until it is sent: nobody may believe that help is on the way when it is not.
+struct Unheard: View {
+    @Environment(Model.self) private var model
+    @State private var asking = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let text = model.stuck ? t("This could not be delivered, so nobody knows about it. Call 112!") : t("This has not been sent yet, so nobody knows about it. Call 112!")
+            Text(text).font(.headline).fixedSize(horizontal: false, vertical: true)
+                .task(id: text) { AccessibilityNotification.Announcement(text).post() }
+            Emergency()
+            if model.stuck || model.asleep != nil {
+                HStack {
+                    Spacer()
+                    if model.stuck { Button(t("Hide")) { if model.asleep == nil { Task { await model.dismiss() } } else { asking = true } } }
+                    if let who = model.asleep { Button(t("Sign in")) { model.asking = who } }
+                }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+            }
+        }
+        .confirmationDialog(t("Delete it?"), isPresented: $asking, titleVisibility: .visible) { Button(t("Delete"), role: .destructive) { Task { await model.dismiss() } } } message: { Text(t("It has not been sent. It would still go if you signed in.")) }
+    }
+}
+/// What somebody else left on this phone.
+struct Left: View {
+    @Environment(Model.self) private var model
+    @State private var asking = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(t("Something here was not sent, because its sender is signed out. Sign in and it goes.")).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            HStack { Spacer(); Button(t("Delete")) { asking = true }; Button(t("Sign in")) { model.asking = .signIn } }.buttonStyle(.bordered).buttonBorderShape(.capsule) // a guest can't sign in again
+        }
+        .confirmationDialog(t("Delete it?"), isPresented: $asking, titleVisibility: .visible) { Button(t("Delete"), role: .destructive) { Task { await model.forget() } } } message: { Text(t("It has not been sent. It would still go if its sender signed in.")) }
+    }
+}
+
 struct Home: View {
     @Environment(Model.self) private var model
     @State private var profile = false
     @State private var center = false
-    @State private var starting = false
     @State private var width = 0.0
 
     var body: some View {
         NavigationStack {
             List {
+                if model.unheard { Unheard().listRowBackground(Color(.red).opacity(0.12)) }
+                if model.left { Left() }
                 if !model.online {
                     HStack(spacing: 14) {
                         Image(systemName: "wifi.slash").font(.title2).foregroundStyle(.orange).frame(width: 34).accessibilityHidden(true)
@@ -123,7 +161,7 @@ struct Home: View {
                             }.padding(.vertical, 4).contentShape(.rect)
                         }.buttonStyle(.plain)
                     }
-                    Button(t("Someone is missing"), systemImage: "plus") { if model.me?.email != nil || model.me?.admin == true { starting = true } else { model.asking = .register } }
+                    Button(t("Someone is missing"), systemImage: "plus") { if model.me?.email != nil || model.me?.admin == true { model.starting = true } else { model.asking = .start } }
                 }
                 let closed = model.list.filter { $0.status != "active" && $0.deleted_t == nil }
                 if !closed.isEmpty { Section(t("Closed")) { ForEach(closed) { c in Button { model.open(c.id) } label: { HStack { Text(c.name); Spacer(); Text(c.status == "found" ? t("Found") : t("Closed")).foregroundStyle(.secondary) }.contentShape(.rect) }.buttonStyle(.plain) } } }
@@ -140,7 +178,7 @@ struct Home: View {
             .navigationBarTitleDisplayMode(width > 712 ? .inline : .large) // a large title would stand far from the centred list
             .refreshable { await model.refresh() }
             .toolbar { Bell { center = true }; Button { profile = true } label: { Image(systemName: "person.crop.circle") }.accessibilityLabel(t("Profile")) }
-            .sheet(isPresented: $starting) { CaseForm(old: nil).environment(model) }
+            .sheet(isPresented: Binding { model.starting } set: { model.starting = $0 }) { CaseForm(old: nil).environment(model) }
             .sheet(isPresented: $center) { Center().environment(model) }
             .sheet(isPresented: $profile) { Profile().environment(model) }
         }
@@ -217,6 +255,7 @@ struct Account: View {
     @Environment(Model.self) private var model
     let register: Bool
     var note: String?
+    var police = false
     let done: () -> Void
     @State private var name = ""
     @State private var email = ""
@@ -226,6 +265,7 @@ struct Account: View {
     var body: some View {
         let agree = register && !model.joined // who has joined already accepted them
         Form {
+            if police { Section { Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets()) } footer: { Text(t("Don’t wait. This site supports the police search, it doesn’t replace it.")) } }
             Section { Hero(title: register ? t("Create an account") : t("Welcome back"), text: note ?? (register ? t("With an account you can start a search and use all your devices.") : t("Sign in to go on where you left off."))) }
             Section {
                 if register { Row(icon: "person") { TextField(t("Your name"), text: $name).textContentType(.name) } }

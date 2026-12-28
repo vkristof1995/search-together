@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonElement
 
 @Serializable data class Me(val id: String? = null, val name: String? = null, val email: String? = null, val phone: String? = null, val anon: Boolean = false, val terms: Boolean = false,
     val verified: Boolean = false, val admin: Boolean = false, val avatar: String? = null)
-@Serializable data class Config(val terms: String, val mail: Boolean = false, val found: Int? = null, val push: Push? = null) {
+@Serializable data class Config(val terms: String, val mail: Boolean = false, val found: Int? = null, val push: Push? = null, val grid: Double? = null) {
     @Serializable data class Push(val android: Google? = null)
 }
 /** The Google project a server sends notifications with. These are addresses, not secrets. */
@@ -90,6 +90,8 @@ data class Live(
     val walked: Map<Cell, Double> = emptyMap(),
     val needs: List<Need> = emptyList(),
     val direct: List<Direct> = emptyList(), val read: Map<String, Double> = emptyMap(),
+    /** The server counts in the same squares. If not, its ground would be drawn in the wrong place, so it is left out. */
+    val sameGrid: Boolean = true,
 ) {
     /** The private conversations, the newest first. The team has one with every helper, a helper only their own. */
     val talks get() = direct.groupBy { it.with }.map { (with, list) ->
@@ -150,7 +152,7 @@ data class Live(
                 else s.copy(lat = (m.origin[0] + a[1]) / 1e5, lng = (m.origin[1] + a[2]) / 1e5, meters = a[3], t = m.t)
             })
         }
-        "cells" -> {
+        "cells" -> if (!sameGrid) this else {
             var x = 0; var y = 0
             val new = decode<Squares>(data).c.chunked(3).filter { it.size == 3 }.associate { (dx, dy, passes) -> x += dx; y += dy; Cell(x, y) to passes }
             copy(cells = cells + new, walked = walked + now(new.keys))
@@ -163,12 +165,12 @@ data class Live(
     private fun now(list: Collection<Cell>) = System.currentTimeMillis().toDouble().let { t -> list.associateWith { t } }
 
     companion object {
-        fun load(whole: String, cells: String, searchers: String): Live {
+        fun load(whole: String, cells: String, searchers: String, sameGrid: Boolean = true): Live {
             val w = decode<Whole>(whole)
-            val list = decode<List<List<Double>>>(cells).filter { it.size >= 3 }
+            val list = decode<List<List<Double>>>(cells).filter { sameGrid && it.size >= 3 }
             return Live(w.case, w.can, w.role, w.mine, w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats, decode(searchers),
                 list.associate { Cell(it[0].toInt(), it[1].toInt()) to it[2].toInt() }, w.team.orEmpty(), w.offers.orEmpty(), w.settings,
-                list.filter { it.size > 3 }.associate { Cell(it[0].toInt(), it[1].toInt()) to it[3] }, w.needs.orEmpty(), w.direct.orEmpty(), w.read.orEmpty())
+                list.filter { it.size > 3 }.associate { Cell(it[0].toInt(), it[1].toInt()) to it[3] }, w.needs.orEmpty(), w.direct.orEmpty(), w.read.orEmpty(), sameGrid)
         }
     }
 }

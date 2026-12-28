@@ -74,6 +74,14 @@ struct ReportCard: View {
     }
 }
 
+/// Calls the person who sent something.
+struct Call: View {
+    let phone: String
+    var body: some View {
+        if let u = URL(string: "tel:\(phone.filter { $0.isNumber || $0 == "+" })") { Link(destination: u) { Label("\(t("Call")) · \(phone)", systemImage: "phone.fill") } }
+    }
+}
+
 /// One report with everything that can be decided about it. The decision comes before the picture.
 struct ReportDetail: View {
     @Environment(Model.self) private var model
@@ -88,14 +96,15 @@ struct ReportDetail: View {
                 if p.quiet == true { Label(t("Only the organisers and the sender know about this."), systemImage: "lock").font(.subheadline) }
             }
             if live.staff {
+                if let n = p.phone, !n.isEmpty { Section { Call(phone: n) } }
                 Section {
                     HStack {
-                        if p.status != "verified" { decide(t("Confirm"), "checkmark", p, "verified").buttonStyle(.borderedProminent) }
+                        if p.status != "verified", p.type != "sos" { decide(t("Confirm"), "checkmark", p, "verified").buttonStyle(.borderedProminent) }
                         if p.status != "rejected" { decide(t("Rule out"), "xmark", p, "rejected").buttonStyle(.bordered) }
                     }.buttonBorderShape(.capsule).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 }
                 Section {
-                    if p.status != "done" { Button(p.type == "sos" ? t("Resolved") : t("Settled"), systemImage: "checkmark.circle") { set(p, "done") } }
+                    if p.status != "done", p.status != "rejected" { Button(p.type == "sos" ? t("Resolved") : t("Settled"), systemImage: "checkmark.circle") { set(p, "done") } }
                     if p.quiet == true { Button(t("Tell everyone"), systemImage: "megaphone") { asking = .tell } }
                 }
             } else if p.mine == true, p.type == "sos", p.status != "done" { Button(t("Resolved"), systemImage: "checkmark.circle") { set(p, "done") } }

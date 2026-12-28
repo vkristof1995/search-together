@@ -2,10 +2,18 @@ import Foundation
 import Testing
 @testable import SearchCore
 
-private func live() throws -> Live {
+private func live(sameGrid: Bool = true) throws -> Live {
     let whole = #"{"case":{"id":"c","name":"A","age":null,"photo":null,"description":"","clothing":"","health":"","seen_place":"","police_ref":"","seen_at":1,"seen_lat":47,"seen_lng":19,"status":"active","demo":true},"can":{"review":true,"details":true,"place":true,"health":false,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[{"id":"p","type":"found","status":"open","t":1,"hidden":true}],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":1,"meters":3493,"cells":7},"settings":null}"#
     let people = #"[{"n":1,"id":"a","mode":"foot","people":1,"started":1,"meters":5,"t":1,"lat":47,"lng":19,"acc":5,"live":true,"name":null},{"n":2,"id":"b","meters":5,"t":1,"lat":47,"lng":19,"live":true,"name":"B"}]"#
-    return try Live(whole: Data(whole.utf8), cells: Data("[[10,20,2,123]]".utf8), searchers: Data(people.utf8))
+    return try Live(whole: Data(whole.utf8), cells: Data("[[10,20,2,123]]".utf8), searchers: Data(people.utf8), sameGrid: sameGrid)
+}
+
+@Test func groundOfAnotherGridIsLeftOut() throws {
+    var l = try live(sameGrid: false)
+    try l.apply("cells", Data(#"{"c":[1,2,1]}"#.utf8))
+    #expect(l.cells.isEmpty)
+    l.cover([Cell(5, 6)]) // what this phone walked is right
+    #expect(l.cells.count == 1)
 }
 
 @Test func readsTheTeamAndHowMuchOfAnAreaIsCovered() throws {
@@ -92,7 +100,7 @@ private final class Refusing: Server, @unchecked Sendable {
     try await box.add("/x", ["text": "a"], photo: Data([1]))
     server.code = 503
     #expect(await box.flush(to: server) == [])
-    #expect(await box.count == 1)
+    #expect(await box.count() == 1)
     server.code = nil
     let again = try Outbox(dir: dir)
     #expect(await again.flush(to: server) == [])
@@ -100,7 +108,7 @@ private final class Refusing: Server, @unchecked Sendable {
     try await box.add("/x", ["text": "b"])
     server.code = 403
     #expect(await box.flush(to: server) == ["no"])
-    #expect(await box.count == 0)
+    #expect(await box.count() == 0)
 }
 
 @Test func aServerMayLiveUnderAPath() {

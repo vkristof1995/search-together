@@ -9,12 +9,14 @@ public struct Walk: Codable, Equatable, Sendable {
     public var done = false
     /// How many bytes of the points file the server has already received.
     public var sent: UInt64 = 0
+    /// Whose walk it is.
+    public var user: String?
 }
 
 /// Walks on the phone's disk. Every point is appended to a file before anything else happens to it, so neither a
 /// killed app nor an empty battery loses more than the last line. Each walk has a small `.json` and a `.points` file.
 public actor WalkStore {
-    public enum Outcome: Equatable, Sendable { case idle, later, rejected(String) }
+    public enum Outcome: Equatable, Sendable { case idle, later, signedOut, rejected(String) }
 
     private let dir: URL
     private var walks: [Walk] = []
@@ -47,9 +49,9 @@ public actor WalkStore {
 
     public var current: Walk? { walks.last { !$0.done } }
 
-    public func start(caseId: String, mode: Mode, people: Int, at: Double = nowMs()) throws -> Walk {
+    public func start(caseId: String, mode: Mode, people: Int, user: String? = nil, at: Double = nowMs()) throws -> Walk {
         for w in walks where !w.done { try update(w.once) { $0.done = true } }
-        let w = Walk(once: onceKey(), caseId: caseId, mode: mode, people: people, started: at)
+        let w = Walk(once: onceKey(), caseId: caseId, mode: mode, people: people, started: at, user: user)
         try Data().write(to: file(w, "points"))
         try save(w)
         walks.append(w)
@@ -77,7 +79,14 @@ public actor WalkStore {
     public func points(of w: Walk) -> [Fix] { read(w, from: 0, max: .max).points }
 
     /// Number of points the server does not have yet.
-    public func waiting() -> Int { walks.reduce(0) { $0 + read($1, from: $1.sent, max: .max).points.count } }
+    public func waiting(_ user: String? = nil) -> Int { walks.filter { !others($0, user) }.reduce(0) { $0 + read($1, from: $1.sent, max: .max).points.count } }
+
+    private func others(_ w: Walk, _ user: String?) -> Bool { w.user != nil && w.user != user }
+    /// A walk of somebody else who used this phone waits until they are back.
+    private func first(_ user: String?) -> Walk? { walks.first { !others($0, user) } }
+    public func left(_ user: String?) -> Bool { walks.contains { others($0, user) } }
+    /// Deletes what somebody left here who can't, or won't, sign in again.
+    public func forget(_ user: String?) { for w in walks.filter({ others($0, user) }) { remove(w.once) } }
 
     private func read(_ w: Walk, from: UInt64, max: Int) -> (points: [Fix], end: UInt64) {
         guard let h = try? FileHandle(forReadingFrom: file(w, "points")) else { return ([], from) }
@@ -93,21 +102,22 @@ public actor WalkStore {
     }
 
     /// Uploads the walks in the order they were made. Safe to call at any time and as often as you like.
-    public func upload(to server: any Server, battery: Int?) async -> Outcome {
+    public func upload(to server: any Server, battery: Int?, user: String? = nil) async -> Outcome {
         guard !sending else { return .idle }
         sending = true
         defer { sending = false }
-        while let once = walks.first?.once {
+        while let f = first(user) {
+            let once = f.once
             do {
-                if walks[0].sid == nil {
-                    let w = walks[0]
+                if f.sid == nil {
+                    let w = f
                     struct Started: Decodable { let id: String }
                     let s: Started = try server.decode(await server.post("/api/cases/\(w.caseId)/sessions",
                         ["mode": w.mode.rawValue, "people": w.people, "once": w.once, "late": max(0, nowMs() - w.started)]))
                     try update(once) { $0.sid = s.id }
                 }
                 while true {
-                    guard let w = walks.first, let sid = w.sid else { break }
+                    guard let w = first(user), let sid = w.sid else { break }
                     let (points, end) = read(w, from: w.sent, max: 400)
                     if points.isEmpty { break }
                     struct Answer: Decodable { let every: Double? }
@@ -118,11 +128,12 @@ public actor WalkStore {
                     every = a.every ?? 0
                     try update(once) { $0.sent = end }
                 }
-                guard let w = walks.first, w.done, let sid = w.sid else { return .idle }
+                guard let w = first(user), w.done, let sid = w.sid else { return .idle }
                 if !read(w, from: w.sent, max: 1).points.isEmpty { continue } // points that arrived in the meantime
                 try await server.post("/api/sessions/\(sid)/stop")
                 remove(once)
             } catch let e as APIError {
+                if e.code == 401 { return .signedOut }
                 if e.temporary { return .later }
                 remove(once)
                 return .rejected(e.message)

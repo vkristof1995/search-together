@@ -8,6 +8,8 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
+- **iOS catches up with the rest of the fixes of 28 December** ([run record](acceptance/runs/2026-12-28.md), section iOS): only changed fields sent when a search or its settings are edited, the locked map in the other forms too, the switch for a whole area in the form for a need, thanks after closing, how many are still out before closing.
+- **Remove wrongly "searched" ground**, for example of somebody who drove through by car. Nobody can do it now, not even by banning them.
 2. **Moderation against noise.** The point gets lost when everybody writes and reports. The team can mute one person (chat and reports separately, for a time), delete all they wrote, slow the chat down or let only the team write, pin messages, limit reports per person, merge and bulk-handle similar reports. Calls for help and "found" always get through to the team.
 3. **Apply as moderator** when offering help. One tap of the team accepts it, without a link. The team can take rights away too. An admin can only be changed by an admin.
 4. **Super admin** (today: operator). Must never need a developer: search and ban people on the whole site, sign them out, delete profiles and content, reset passwords, manage every search, complaints, announcements for everybody, settings, backups, server state, and a log of all this that cannot be edited.
@@ -36,6 +38,9 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- The strip of searched ground is only as wide as people see: 8 m to each side on foot, 15 m with a dog, 6 m by bike or car (server `42affbd`, apps with the entry below)
+- iOS: a call for help that has not arrived says so until it has, starts from where the phone is, and is never lost or sent in another name; it can be sent before the search has loaded; a link does not take anybody out of their walk; weak GPS is said
+- Acceptance scenarios, and the fixes they led to on the web, the server and Android, by László Szelenczey (`fe31d98`)
 - Private messages between the team and one helper, and the notification centre behind the bell (server `da645a3`)
 - Test builds for Android through Firebase App Distribution, like TestFlight on iOS
 - SMS beside the call button (`0267f79`)

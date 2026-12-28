@@ -291,8 +291,7 @@ class Model(private val app: Application) {
         if (kind == "s") visit(code) else launch { useLink(code) }
         return true
     }
-    /** Whoever is out searching stays in their own search, so that their reports and calls for help reach the right team. */
-    /** Whoever is out searching must find the way back, so another search does not open. */
+    /** Whoever is out searching stays in their own search, so that they find the way back and their calls for help reach the right team. */
     fun visit(id: String): Boolean {
         if (walk == null || walk?.caseId == id) { open(id); return true }
         toast = t("You are still searching for {name}.", "name" to (live?.info?.name ?: t("somebody"))); return false
@@ -333,12 +332,15 @@ class Model(private val app: Application) {
     }
     private fun continueInvitation() { invitation?.let { launch { accept(it) } } }
 
+    /** Asked until it is so: the server may be newer, or older, than this app. */
+    private var sameGrid = false
     private suspend fun load(id: String): Live = coroutineScope {
+        if (!sameGrid) sameGrid = get<Config>("/api/config").grid == Geo.GRID
         val whole = async { server.send("GET", "/api/cases/$id") }
         val cells = async { server.send("GET", "/api/cases/$id/cells") }
         val people = async { server.send("GET", "/api/cases/$id/searchers") }
         val (a, b, c) = awaitAll(whole, cells, people)
-        withContext(Dispatchers.Default) { recolor(Live.load(a, b, c)) }
+        withContext(Dispatchers.Default) { recolor(Live.load(a, b, c, sameGrid)) }
     }
     /** The strip of the current walk may not have reached the server yet. */
     private fun recolor(l: Live): Live {
@@ -550,19 +552,19 @@ class Model(private val app: Application) {
         val refused = withContext(Dispatchers.IO) { urgent.flush(server, who) }
         for (e in refused) toast = t("A saved report could not be sent: {error}", "error" to t(e))
         noticed()
-        return listen() == 0 && refused.isEmpty()
+        listen()
+        return !unheard // one that was refused stays too
     }
     /** Signed out from another device. What waits here stays, and the screen says who has to sign in. */
     private suspend fun noticed() {
         if (!urgent.signedOut && !outbox.signedOut) return
         try { me = get("/api/me"); remember(); urgent.signedOut = false; outbox.signedOut = false } catch (_: ApiError) {}
     }
-    /** Looks what is still on the phone. Returns how many calls are still on their way. */
-    private suspend fun listen(): Int {
+    /** Looks what is still on the phone. */
+    private suspend fun listen() {
         val (all, going) = withContext(Dispatchers.IO) { urgent.all() to urgent.count(who) }
         unheard = all > 0; stuck = all > 0 && going == 0
         asleep = if (withContext(Dispatchers.IO) { urgent.asleep(who) }) Ask.SIGN_IN else if (going > 0 && online && !known) Ask.JOIN else null
-        return going
     }
     fun dismiss() = launch { withContext(Dispatchers.IO) { urgent.dismiss(who) }; listen() }
     fun forget() = launch { withContext(Dispatchers.IO) { walks.forget(who); outbox.forget(who) }; left = false }

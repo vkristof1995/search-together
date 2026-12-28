@@ -5,7 +5,7 @@ public struct Me: Decodable, Equatable, Sendable {
     public let name: String?, email: String?, phone: String?
     public let anon: Bool?, terms: Bool?, verified: Bool?, admin: Bool?, avatar: String?
 }
-public struct Config: Decodable, Sendable { public let terms: String, mail: Bool?, found: Int?, push: Push?
+public struct Config: Decodable, Sendable { public let terms: String, mail: Bool?, found: Int?, push: Push?, grid: Double?
     public struct Push: Decodable, Sendable { public let ios: Bool? }
 }
 
@@ -41,6 +41,8 @@ public struct Pin: Decodable, Identifiable, Equatable, Sendable {
     public let id, type, status: String
     public let t: Double
     public let lat, lng: Double?, text, photo, author: String?
+    /// Of the sender, for the organisers.
+    public let phone: String?
     public let mine, waiting, hidden, staff, quiet: Bool?
 }
 public struct Resource: Decodable, Identifiable, Equatable, Sendable { public let id, kind, title, value: String; public let staff: Bool? }
@@ -172,6 +174,8 @@ public struct Live: Sendable {
     public private(set) var walked: [Cell: Double] = [:]
     /// Changes with every new square, so the picture of the ground is only redrawn when needed.
     public private(set) var cellsVersion = 0
+    /// The server counts in the same squares. If not, its ground would be drawn in the wrong place, so it is left out.
+    private let sameGrid: Bool
 
     struct Whole: Decodable {
         let `case`: Case, can: Can, role: String?, mine: [String]
@@ -179,13 +183,14 @@ public struct Live: Sendable {
         let team: [Member]?, offers: [Help]?, needs: [Need]?, settings: Settings?, direct: [Direct]?, read: [String: Double]?
     }
 
-    public init(whole: Data, cells list: Data, searchers: Data) throws {
+    public init(whole: Data, cells list: Data, searchers: Data, sameGrid: Bool = true) throws {
+        self.sameGrid = sameGrid
         let d = JSONDecoder(), w = try d.decode(Whole.self, from: whole)
         (info, can, role, mine) = (w.case, w.can, w.role, w.mine)
         (pins, resources, areas, tasks, grounds, messages, stats) = (w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats)
         (team, offers, needs, settings, direct, read) = (w.team ?? [], w.offers ?? [], w.needs ?? [], w.settings, w.direct ?? [], w.read ?? [:])
         self.searchers = try d.decode([Searcher].self, from: searchers)
-        for c in try d.decode([[Double]].self, from: list) where c.count >= 3 {
+        for c in try d.decode([[Double]].self, from: list) where sameGrid && c.count >= 3 {
             let at = Cell(Int(c[0]), Int(c[1]))
             cells[at] = Int(c[2])
             if c.count > 3 { walked[at] = c[3] }
@@ -252,6 +257,7 @@ public struct Live: Sendable {
                 searchers[k].t = m.t
             }
         case "cells":
+            guard sameGrid else { return }
             let c = (try value() as Squares).c
             var x = 0, y = 0
             for i in stride(from: 0, to: c.count - 2, by: 3) { x += c[i]; y += c[i + 1]; cells[Cell(x, y)] = c[i + 2]; walked[Cell(x, y)] = nowMs() }

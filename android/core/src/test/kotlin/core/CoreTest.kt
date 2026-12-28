@@ -183,6 +183,9 @@ class CoreTest {
     @Test fun appliesMovementAndSquares() {
         val whole = """{"case":{"id":"c","name":"A","age":null,"seen_at":1,"seen_lat":47,"seen_lng":19,"status":"active"},"can":{"review":true,"details":true,"place":true,"health":false,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[{"id":"p","type":"found","status":"open","t":1,"hidden":true}],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":1,"meters":3493,"cells":7}}"""
         val people = """[{"n":1,"id":"a","meters":5,"t":1,"lat":47,"lng":19,"live":true,"name":null},{"n":2,"id":"b","meters":5,"t":1,"lat":47,"lng":19,"live":true}]"""
+        val other = Live.load(whole, "[[10,20,2,123]]", people, sameGrid = false).apply("cells", """{"c":[1,2,1]}""")
+        assertTrue(other.cells.isEmpty()) // it would be drawn in the wrong place
+        assertEquals(1, other.cover(listOf(Cell(5, 6))).cells.size) // what this phone walked is right
         var l = Live.load(whole, "[[10,20,2,123]]", people)
         l = l.apply("moved", """{"t":9,"set":[],"gone":[2],"origin":[4750000,1905000],"at":[1,10,-20,42]}""")
         assertEquals(1, l.searchers.size)
