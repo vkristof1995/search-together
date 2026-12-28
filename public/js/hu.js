@@ -921,7 +921,6 @@ export default {
   "What do you need there?": "Mire van ott szükség?",
   "Find somebody": "Keressetek valakit",
   "If they cannot go or do not answer in 10 minutes, somebody else is asked.": "Ha nem tud menni, vagy 10 percig nem válaszol, mást kérünk meg.",
-  "The 20 nearest are asked at once, and 20 more every 3 minutes until enough have accepted.": "A 20 legközelebbit egyszerre kérjük meg, és 3 percenként még 20 embert, amíg elegen el nem vállalják.",
   "Are you still on it?": "Még rajta vagy?",
   "Still on it": "Rajta vagyok",
   "If you go, the team sees where you are until you are done.": "Ha elvállalod, a stáb látja, hol vagy, amíg nem végzel.",
