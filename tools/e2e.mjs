@@ -1,16 +1,19 @@
 // Browser test: starts a throwaway server with sample data, plays through the real flows on a phone
-// and on a desktop, and saves screenshots to shots/<lang>/. Usage: npm run e2e [-- --lang en]
+// and on a desktop, and saves screenshots to shots/<lang>/. Usage: npm run e2e [-- --lang en --browser webkit]
+// Browsers other than Chrome: npx playwright-core install webkit firefox
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { chromium, devices } from 'playwright-core';
+import * as playwright from 'playwright-core';
 import { createApp } from '../server/app.mjs';
 import { liveWalkers, seed, walk } from './demo.mjs';
 
-const lang = process.argv.includes('--lang') ? process.argv[process.argv.indexOf('--lang') + 1] : 'hu';
-const shots = path.join(import.meta.dirname, '../shots', lang);
+const { devices } = playwright;
+const opt = (name, or) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : or);
+const lang = opt('lang', 'hu'), kind = opt('browser', 'chrome');
+const shots = path.join(import.meta.dirname, '../shots', kind === 'chrome' ? lang : `${lang}-${kind}`);
 mkdirSync(shots, { recursive: true });
 const dataDir = mkdtempSync(path.join(os.tmpdir(), 'search-together-'));
 const mails = [];
@@ -20,15 +23,16 @@ const base = `http://127.0.0.1:${app.server.address().port}`; // loopback counts
 const { admin, people, ids, home } = await seed(base, 'e2e', lang);
 const live = await liveWalkers(people, ids[0], home);
 
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await (kind === 'chrome' ? playwright.chromium.launch({ channel: 'chrome' }) : playwright[kind].launch());
 const errors = [];
 async function open(opts, url, cookie) {
+  if (kind === 'firefox') opts = { ...opts, isMobile: undefined }; // it can't imitate one, and then clicks beside everything
   const ctx = await browser.newContext({ locale: lang, permissions: ['geolocation'], geolocation: { latitude: home.lat, longitude: home.lng, accuracy: 6 }, ...opts });
   if (cookie) await ctx.addCookies([{ name: 'st', value: cookie.split('=')[1], url: base }]);
   const page = await ctx.newPage();
   page.setDefaultTimeout(10_000);
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_FAILED|Failed to load resource|Failed to fetch|AJAXError/.test(m.text())) errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_FAILED|Failed to load resource|Failed to fetch|AJAXError|Fetch API cannot load|respondWith received an error: TypeError: Load failed|NetworkError|Cross-Origin Request Blocked|can’t establish a connection/.test(m.text())) errors.push(m.text()); });
   await page.goto(base + url);
   return page;
 }
@@ -59,7 +63,7 @@ try {
   await step('the sheet can be dragged down to see the map', async () => {
     const g = await phone.locator('#grip').boundingBox();
     await phone.mouse.move(g.x + g.width / 2, g.y + 8); await phone.mouse.down();
-    await phone.mouse.move(g.x + g.width / 2, g.y + 200, { steps: 5 }); await phone.mouse.move(g.x + g.width / 2, g.y + 420, { steps: 5 }); await phone.mouse.up();
+    await phone.mouse.move(g.x + g.width / 2, g.y + 200, { steps: 5 }); await phone.mouse.move(g.x + g.width / 2, Math.min(g.y + 420, phone.viewportSize().height - 20), { steps: 5 }); await phone.mouse.up();
     await phone.waitForTimeout(600);
     assert.ok((await phone.locator('#side').boundingBox()).height < 260);
   });
