@@ -1,5 +1,7 @@
 package app
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -18,10 +20,18 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import core.*
@@ -84,13 +94,19 @@ private fun icon(x: Found) = x.tags.firstOrNull().orEmpty().substringAfter('.', 
     else -> layerIcons[x.sort] ?: Icons.Default.Info
 } }
 
-/** Looks like a field, and opens the search over everything. */
-@Composable fun Finder(open: () -> Unit) = Surface(open, Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+/** Looks like a field over the map, and opens the search over everything. Those who only search get it when there is much to find. */
+@Composable fun Finder(live: Live, desk: Desk) {
+    if (!LocalModel.current.joined || desk.drawing || desk.aiming != null || !live.staff && live.pins.size + live.needs.size + live.areas.size + live.tasks.size <= 8) return
+    Surface({ desk.open("find") }, Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(min = 48.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp) {
     Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Icon(Icons.Default.Search, null); Text(t("Find a person, request, report…"), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    }
 }
 /** Tells that the map shows only what was found, and brings the rest back. */
 @Composable fun OnlyThese(modifier: Modifier = Modifier) {
-    val model = LocalModel.current
+    val model = LocalModel.current; val live = model.live
+    if (model.only == null && model.me == null && live != null && live.can.join && live.info.status == "active") Surface({ model.asking = Model.Ask.JOIN }, modifier.heightIn(min = 48.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp) {
+        Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Icon(Icons.Default.PersonAdd, null); Text(t("Join to see the searchers and reports"), Modifier.weight(1f, false)) }
+    }
     if (model.area != null) Surface({ model.area = null }, modifier.heightIn(min = 48.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp) {
         Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Icon(Icons.Default.HighlightAlt, null); Text(t("Only this area")); Icon(Icons.Default.Close, t("The whole map again")) }
     }
@@ -147,6 +163,38 @@ private fun kinds(live: Live, layers: Layers, count: Map<String, Int>): List<Kin
     val team = live.info.layers.orEmpty()
     return Layers.all.filter { (key) -> live.staff || key != "offers" && team[key] != "team" }.map { (key, name) ->
         Kind(key, name, team[key], if (team[key] == "must") emptyList() else Layers.parts[key].orEmpty().filter { (k) -> key == "heat" || k == "needs:ways" && live.staff || k in count || !layers[k] })
+    }
+}
+
+private data class Sign(val key: String, val name: String, val icon: ImageVector, val color: Color, val count: Int, val fixed: Boolean)
+/** The signs of the map under it on a big screen: what is what, and at the same time the quickest filter. Their names can be hidden. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable fun Legend(live: Live, modifier: Modifier) {
+    val model = LocalModel.current; val layers = model.layers; val named = model.legend; val team = live.info.layers.orEmpty()
+    val count = remember(live, model.area) { live.find("") { it }.filter { it.within(model.area) && it.tags.none { tag -> tag == "jobs:done" || tag == "needs:done" || tag == "pins:rejected" } }.groupingBy { if (it.sort == "pins") it.tags[0] else it.sort }.eachCount() }
+    val ink = MaterialTheme.colorScheme.onSurface; val violet = colorResource(R.color.violet); val red = colorResource(R.color.red)
+    val colors = mapOf("heat" to colorResource(R.color.heat), "people" to colorResource(R.color.live), "jobs" to ink, "zones" to colorResource(R.color.blue), "needs" to colorResource(R.color.asked), "offers" to colorResource(R.color.green))
+    val signs = Layers.all.filter { (key) -> live.staff || key != "offers" && team[key] != "team" }.flatMap { (key, name) ->
+        val must = team[key] == "must"
+        if (key != "pins") { if (key !in count && key != "heat" && layers[key]) emptyList() else listOf(Sign(key, if (key == "needs") "Requests" else name, layerIcons.getValue(key), colors.getValue(key), count[key] ?: 0, must)) }
+        else Layers.parts.getValue("pins").filter { (k) -> '.' in k && (k in count || !layers[k]) }.map { (k, label) -> // nothing hides a call for help
+            val type = k.drop(5); Sign(k, label, pinIcons[type] ?: Icons.Default.Info, if (type == "sos") red else violet, count[k] ?: 0, must || type == "sos")
+        }
+    }
+    Surface(modifier, RoundedCornerShape(28.dp), MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 6.dp) {
+        FlowRow(Modifier.padding(6.dp), Arrangement.Center) {
+            for (s in signs) {
+                val on = s.fixed || layers.lit(s.key); val label = t(s.name)
+                Column(Modifier.width(if (named) 80.dp else 48.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(18.dp)).toggleable(on, enabled = !s.fixed, role = Role.Switch) { for ((k, now) in layers.tapped(s.key)) model.show(k, now) }.semantics { if (!named) contentDescription = label }.padding(vertical = if (named) 6.dp else 9.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) {
+                    Box(Modifier.size(30.dp).alpha(if (on) 1f else 0.35f).background(if (on) s.color else MaterialTheme.colorScheme.outline, CircleShape).border(2.dp, Color.White, CircleShape), Alignment.Center) { Icon(s.icon, null, Modifier.size(16.dp), if (s.color == ink && on) MaterialTheme.colorScheme.surface else Color.White) }
+                    if (named) {
+                        Text(label, Modifier.padding(horizontal = 2.dp), if (on) ink else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, textDecoration = if (on) null else TextDecoration.LineThrough)
+                        if (s.count > 0) Text("${s.count}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            IconButton({ model.legend = !named }) { Icon(if (named) Icons.Default.ExpandMore else Icons.Default.ExpandLess, t("Legend")) }
+        }
     }
 }
 

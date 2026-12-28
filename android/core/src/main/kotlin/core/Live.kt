@@ -46,7 +46,8 @@ import kotlinx.serialization.json.JsonElement
     }
 }
 /** What this person may see. The server has already removed the rest. */
-@Serializable data class Can(val details: Boolean, val place: Boolean, val health: Boolean, val people: Boolean, val ground: Boolean, val reports: Boolean, val chat: Boolean, val direct: Boolean = false)
+@Serializable data class Can(val details: Boolean, val place: Boolean, val health: Boolean, val people: Boolean, val ground: Boolean, val reports: Boolean, val chat: Boolean, val direct: Boolean = false,
+    /** Only for a visitor: whether joining would show searchers or reports. */ val join: Boolean = false)
 @Serializable data class Pin(
     val id: String, val type: String, val status: String, val t: Double, val lat: Double? = null, val lng: Double? = null, val text: String? = null, val photo: String? = null,
     val author: String? = null, val mine: Boolean = false, val hidden: Boolean = false, val staff: Boolean = false, val quiet: Boolean = false,

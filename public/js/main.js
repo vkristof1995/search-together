@@ -1,5 +1,5 @@
 import { lang, t } from './i18n.js';
-import { $, PINS, ROOT, S, ZONES, api, html, icon, isAdmin, isStaff, km, matches, old, route, toast, uploadPhoto, channel, hasChat, ultra, when, who, wide } from './core.js';
+import { $, PINS, ROOT, S, ZONES, api, html, icon, isAdmin, isStaff, km, matches, old, route, toast, uploadPhoto, channel, hasChat, mustJoin, ultra, when, who, wide } from './core.js';
 import * as V from './views.js';
 import * as D from './dialogs.js';
 import * as M from './map.js';
@@ -85,7 +85,9 @@ function drawChat() {
     if (S.me && seen > (S.data.read[what] ?? 0)) { S.data.read[what] = seen; put('#tabs', V.tabs()); api('POST', `/api/cases/${S.caseId}/read`, { with: what, t: seen }).catch(() => {}); }
   }
 }
-const drawOnly = () => { const o = S.only, a = S.data && S.area; $('#only').hidden = !o && !a; put('#only', html`${a ? html`<button data-act="area-off" title="${t('The whole map again')}">${icon('move')}<span>${t('Only this area')}</span>${icon('x')}</button>` : ''}${o ? html`<button data-act="only-off" title="${t('Show everything')}">${icon('list-filter')}<span>${o.name ? t('Only {name} on the map', { name: o.name }) : t('Only {n} on the map', { n: o.ids.size })}</span>${icon('x')}</button>` : ''}`); };
+const drawOnly = () => { const o = S.only, a = S.data && S.area; const join = !o && mustJoin(), find = S.data && S.me && V.finder(); $('#only').hidden = !o && !a && !join && !find; put('#only', html`${find || ''}${join ? html`<button data-act="profile">${icon('user-plus')}<span>${t('Join to see the searchers and reports')}</span></button>` : ''}${a ? html`<button data-act="area-off" title="${t('The whole map again')}">${icon('move')}<span>${t('Only this area')}</span>${icon('x')}</button>` : ''}${o ? html`<button data-act="only-off" title="${t('Show everything')}">${icon('list-filter')}<span>${o.name ? t('Only {name} on the map', { name: o.name }) : t('Only {n} on the map', { n: o.ids.size })}</span>${icon('x')}</button>` : ''}`); };
+// What stands at the top of the map moves below an alarm.
+new ResizeObserver(([e]) => document.body.style.setProperty('--a', e.target.hidden ? '0px' : `${e.target.offsetHeight + 8}px`)).observe($('#alert'));
 const drawMap = () => { drawOnly(); put('#controls', V.controls()); M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawZones(showZone); M.drawFilter(); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
 
 // The map goes to something: it must be there, also when the filter leaves it out.

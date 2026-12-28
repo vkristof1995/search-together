@@ -338,6 +338,15 @@ class CoreTest {
         assertTrue(l.rules!!.team && l.rules!!.pinned?.text == "Hi")
     }
 
+    @Test fun aSignOfTheLegendSwitchesJustWhatItShows() {
+        fun after(own: Map<String, Boolean>, key: String) = Layers(own = own + Layers(own = own).tapped(key))
+        assertTrue(!after(emptyMap(), "zones").lit("zones") && after(mapOf("zones" to false), "zones").lit("zones"))
+        val less = after(emptyMap(), "pins.clue")
+        assertTrue(!less.lit("pins.clue") && less.lit("pins.camera") && less.lit("pins"))
+        val one = after(mapOf("pins" to false), "pins.clue") // the layer was off: only this kind comes back
+        assertTrue(one.lit("pins.clue") && !one.lit("pins.camera") && one["pins:open"])
+    }
+
     @Test fun anAreaNarrowsTheMapAndTheLists() {
         val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[{"id":"a","type":"clue","status":"open","t":1,"same":1,"user_id":"u"},{"id":"b","type":"clue","status":"open","t":2,"same":0,"same_as":"a"}],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0}}"""
         val l = Live.load(whole, "[]", "[]").apply("pins", """[{"id":"in","type":"clue","status":"open","t":1,"lat":47.5,"lng":19.05},{"id":"out","type":"clue","status":"open","t":2,"lat":47.6,"lng":19.05},{"id":"nowhere","type":"clue","status":"open","t":3},{"id":"sos","type":"sos","status":"open","t":4,"lat":47.6,"lng":19.05}]""")

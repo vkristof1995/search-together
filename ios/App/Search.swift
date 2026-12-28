@@ -303,13 +303,15 @@ struct Search: View {
     private var roomy: Bool { size.width >= 1000 }
     /// Room for the filter beside the map, also with the chat open.
     private var airy: Bool { size.width >= (chat && model.live?.chats == true ? 1300 : 1000) }
-    @AppStorage("filters") private var filters = true
+    @AppStorage("filterPanel") private var filters = false
+    /// The legend needs a screen that is tall too: not a phone on its side.
+    private var legend: Bool { wide && size.height > 600 && !sketch.on && aiming == nil }
     /// What the filter takes from the map.
     private var beside: Double { airy && filters ? Filters.width + 10 : 0 }
 
     private func map(_ live: Live) -> some View {
         MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, grouped: model.grouped, follow: follow, tracks: model.walk?.caseId == live.info.id && !sketch.on && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || sketch.on || live.staff || model.only != nil, layers: model.layers,
-                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: beside) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .small && !busy ? small : stop == .low || busy || !half ? low : size.height / 2, right: 0),
+                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: legend ? 64 : 0, right: beside) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .small && !busy ? small : stop == .low || busy || !half ? low : size.height / 2, right: 0),
                 focus: focus, sketch: sketch, onGrab: { draft?.move($0, lat: $1.latitude, lng: $1.longitude) }, sight: sight, onTap: sketch.kind != .free ? nil : { draft?.add(lat: $0.latitude, lng: $0.longitude) }, onPin: { id in pin = live.pins.first { $0.id == id } },
                 aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: busy ? nil : { area = Shown(id: $0) }, onZone: busy ? nil : { zone = Shown(id: $0) }, onHold: busy || live.info.status != "active" ? nil : { here = Place(at: $0) }, held: here?.at, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
             .ignoresSafeArea()
@@ -322,6 +324,7 @@ struct Search: View {
             .overlay(alignment: .bottom) {
                 if wide, let aiming { targeting(aiming, live).padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10 + beside).padding(.leading, side + 20).padding(.bottom, 10) }
             }
+            .overlay(alignment: .bottom) { if legend { Legend().padding(.trailing, 10 + beside).padding(.leading, side + 20).padding(.bottom, 10) } }
             .overlay(alignment: .leading) { if wide, paneled { sidePanel(live).transition(.move(edge: .leading).combined(with: .opacity)) } }
             .onChange(of: [pin.map { "pins \($0.id)" }, need.map { "needs \($0.id)" }, help.map { "offers \($0.id)" }, area.map { "jobs \($0.id)" }, zone.map { "zones \($0.id)" }]) { old, new in
                 if let key = zip(old, new).first(where: { $1 != nil && $0 != $1 })?.1 { model.opened = key }
@@ -339,6 +342,7 @@ struct Search: View {
         if wide, model.live != nil {
             ToolbarItem(placement: .topBarLeading) { Button(paneled ? t("Hide") : t("Details"), systemImage: "sidebar.left") { withAnimation { paneled.toggle() } }.keyboardShortcut("s", modifiers: [.command, .control]) }
         }
+        if let live = model.live, findable(live) { ToolbarItem(placement: .principal) { finder } }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu(t("Map layers"), systemImage: model.layers.less ? "line.3.horizontal.decrease.circle.fill" : "square.3.layers.3d") {
                 Button(satellite ? t("Map") : t("Satellite"), systemImage: satellite ? "map" : "globe.europe.africa") { satellite.toggle() }.keyboardShortcut("k")
@@ -510,7 +514,6 @@ struct Search: View {
             if live.settings?.outcome == "dead" { Label(t("Not found alive. Only the team sees this."), systemImage: "lock").font(.subheadline).foregroundStyle(.secondary) }
             gpsWarning
             DutyCard(live: live, goTo: { show([$0]) }, search: { sheet = .start })
-            if model.joined, live.staff || live.pins.count + live.needs.count + live.areas.count + live.tasks.count > 8 { finder }
             if live.staff, live.info.status == "active", model.walk == nil { waiting(live) }
             // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
             let asked = model.walk == nil ? live.job?.mine?.status : nil
@@ -542,12 +545,14 @@ struct Search: View {
             if !model.online { offline }
             else if model.waiting + model.unsent > 0, model.walk == nil { Text(t("Waiting to be sent: {n}", ["n": model.waiting + model.unsent])).font(.footnote).foregroundStyle(.secondary) }
     }
-    /// Looks like a field, and opens the search over everything.
+    /// Those who only search get the field when there is much to find. It gives way while something is drawn or placed.
+    private func findable(_ live: Live) -> Bool { model.joined && !sketch.on && aiming == nil && (live.staff || live.pins.count + live.needs.count + live.areas.count + live.tasks.count > 8) }
+    /// Looks like a field in the navigation bar, and opens the search over everything. A phone has room for one word.
     private var finder: some View {
         Button { sheet = .find } label: {
-            HStack(spacing: 10) { Image(systemName: "magnifyingglass").accessibilityHidden(true); Text(t("Find a person, request, report…")).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0) }
-                .foregroundStyle(.secondary).padding(.horizontal, 16).frame(minHeight: 46).background(.quaternary, in: .capsule).contentShape(.capsule)
-        }.buttonStyle(.plain).keyboardShortcut("f")
+            HStack(spacing: 10) { Image(systemName: "magnifyingglass").accessibilityHidden(true); Text(wide ? t("Find a person, request, report…") : t("Find")).lineLimit(1); if wide { Spacer(minLength: 0) } }
+                .foregroundStyle(.secondary).padding(.horizontal, 16).frame(minWidth: wide ? 260 : 0, maxWidth: wide ? 460 : nil, minHeight: 44).contentShape(.capsule)
+        }.buttonStyle(.plain).glass(22).accessibilityLabel(t("Find a person, request, report…")).keyboardShortcut("f")
     }
     @ViewBuilder private func staffButtons(_ live: Live) -> some View {
         quietly("New task", "plus") { aiming = Aiming(who: nil) }
@@ -860,6 +865,12 @@ struct DetailRows: View {
     var body: some View {
         let c = live.info
         if let n = c.notice, !n.isEmpty { Section { Label(n, systemImage: "megaphone.fill").font(.headline) } }
+        if live.can.join == true, model.me == nil, c.status == "active" {
+            Section {
+                VStack(alignment: .leading, spacing: 4) { Text(t("Join to see the searchers and reports")).font(.headline); Text(t("Until then the map shows only the place and the searched ground. A name is enough, or stay anonymous.")).font(.subheadline) }
+                Button(t("Join"), systemImage: "person.badge.plus") { model.asking = .join }
+            }
+        }
         if c.vague == true, c.status == "active" {
             Section { VStack(alignment: .leading, spacing: 4) { Label(t("Some details are protected"), systemImage: "lock.fill").font(.headline); Text(t("For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.", ["name": c.name])).font(.subheadline) } }
         }

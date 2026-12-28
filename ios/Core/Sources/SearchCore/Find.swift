@@ -32,6 +32,15 @@ public struct Layers: Equatable, Sendable {
         return team[layer] == "must" || (own[key] ?? (key != layer || team[key] != "off"))
     }
     public func shows(_ x: Found) -> Bool { x.calls || opened == x.key || x.within(area) && (only.map { $0.contains(x.key) } ?? (self[x.sort] && x.tags.allSatisfy { self[$0] })) }
+    /// Whether a sign of the legend is lit: a whole layer, or one kind of report.
+    public func lit(_ key: String) -> Bool { self[String(key.prefix { $0 != "." && $0 != ":" })] && self[key] }
+    /// What has to be switched when that sign is tapped. From a layer that is off, only what was asked for comes back.
+    public func tapped(_ key: String) -> [(String, Bool)] {
+        let layer = String(key.prefix { $0 != "." && $0 != ":" }), on = lit(key)
+        if key == layer { return [(key, !on)] }
+        if self[layer] { return [(key, !on)] }
+        return (Self.parts[layer] ?? []).filter { $0.key.contains(".") }.map { ($0.key, $0.key == key) } + [(layer, true)]
+    }
     /// Somebody chose to see less than there is.
     public var less: Bool { only != nil || area != nil || Self.all.contains { !self[$0.0] || (Self.parts[$0.0] ?? []).contains { !self[$0.key] } } }
 }

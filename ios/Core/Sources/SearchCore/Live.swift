@@ -58,7 +58,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let protected = Settings(place: 2, health: 3, people: 3, ground: 2, reports: 2, chat: 2, review: true, hide_closed: true)
 }
 /// What this person may see. The server has already removed the rest.
-public struct Can: Decodable, Equatable, Sendable { public let details, place, health, people, ground, reports, chat: Bool, direct: Bool? }
+public struct Can: Decodable, Equatable, Sendable { public let details, place, health, people, ground, reports, chat: Bool, direct: Bool?
+    /// Only for a visitor: whether joining would show searchers or reports.
+    public let join: Bool?
+}
 public struct Pin: Decodable, Identifiable, Equatable, Sendable {
     public let id, type, status: String
     public let t: Double

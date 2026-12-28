@@ -196,7 +196,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     // A screen reader must not wander into what a page covers.
     BoxWithConstraints(Modifier.fillMaxSize().then(if (desk.page == null) Modifier else Modifier.clearAndSetSemantics {})) {
         val fold = fold()?.takeIf { it.state == FoldingFeature.State.HALF_OPENED }; val density = LocalDensity.current
-        val total = maxWidth; val wide = total >= 600.dp; val roomy = maxWidth >= 1000.dp
+        val total = maxWidth; val tall = maxHeight >= 600.dp; val wide = total >= 600.dp; val roomy = maxWidth >= 1000.dp
         // The same map moves between the layouts, so it keeps its place when the phone is folded or turned.
         val map = remember { movableContentOf { modifier: Modifier, bottom: Int -> Map(desk, modifier, bottom) } }
         DisposableEffect(desk, live.staff, live.info.status, roomy) {
@@ -213,9 +213,10 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
                 Round(if (model.paneled) Icons.AutoMirrored.Filled.MenuOpen else Icons.Default.Menu, t(if (model.paneled) "Hide" else "Details")) { model.paneled = !model.paneled }
             }
             val low = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp).padding(end = if (beside > 0.dp) beside + 60.dp else 0.dp)
+            if (roomy && tall && !desk.drawing && desk.aiming == null) Legend(live, low.padding(start = 40.dp, end = 12.dp))
             Drawing(desk, low)
             Targeting(desk, low)
-            Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(start = if (!wide || fold != null) 12.dp else if (model.paneled) 72.dp else 128.dp, end = 72.dp + beside, top = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) { Alarm(live, desk, Modifier); OnlyThese() }
+            Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(start = if (!wide || fold != null) 12.dp else if (model.paneled) 72.dp else 128.dp, end = 72.dp + beside, top = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) { Alarm(live, desk, Modifier); Finder(live, desk); OnlyThese() }
         }
         @Composable fun pane(modifier: Modifier) = Pane(live, desk, shares, if (free) leave else null, !(desk.chat && live.chats && roomy), modifier)
         LaunchedEffect(wide || fold != null) { if (wide || fold != null) desk.sheet = { low -> if (!low) model.paneled = true } }
@@ -367,7 +368,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
                 if (alarm > 0) Spacer(Modifier.height(with(density) { alarm.toDp() }))
                 Row {
                     if (leave != null) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), onClick = leave)
-                    Column(Modifier.weight(1f).padding(horizontal = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) { OnlyThese() }
+                    Column(Modifier.weight(1f).padding(horizontal = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) { Finder(live, desk); OnlyThese() }
                     Tools(live, desk, false, false)
                 }
             }
@@ -541,7 +542,6 @@ private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, 
         if (live.settings?.outcome == "dead") Hint(t("Not found alive. Only the team sees this."))
         val walk = model.walk
         DutyCard(live, desk)
-        if (model.joined && (live.staff || live.pins.size + live.needs.size + live.areas.size + live.tasks.size > 8)) Finder { open("find") }
         if (live.staff && active && walk == null) Waiting(live, desk)
         // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
         val asked = if (walk == null) live.job?.mine?.status else null

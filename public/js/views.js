@@ -1,12 +1,12 @@
 // What we show: the side sheet (header, main action, tabs, views) and the chat.
 import { cellMeters, polygonCoverage, GRID } from '../geo.js';
 import { lang, t } from './i18n.js';
-import { ZONES, PINS, PIN_STATUS, S, HELP, ago, areaState, face, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, channel, commonChat, hasChat, muted, ultra, when, who, JOB_ICON, jobOf, needIcon } from './core.js';
+import { ZONES, PINS, PIN_STATUS, S, HELP, ago, areaState, face, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, channel, commonChat, hasChat, muted, mustJoin, ultra, when, who, JOB_ICON, jobOf, needIcon } from './core.js';
 import { isMine, track, waiting } from './track.js';
 import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
 import { bell } from './inbox.js';
-import { given, inArea, less, listed, signOn } from './layers.js';
+import { given, inArea, less, listed, partOn, signOn } from './layers.js';
 import { distance } from '../geo.js';
 
 const btn = (act, label, { ic, cls = '', id = '' } = {}) => html`<button class="btn ${cls}" data-act="${act}" data-id="${id}">${ic && icon(ic)}<span>${label}</span></button>`;
@@ -30,7 +30,7 @@ export function signs() {
   const all = [
     ['heat', '', html`<i class="sg heat"></i>`, t('Searched ground')],
     ['people', '', html`<i class="sg pin people">${icon('footprints')}</i>`, t('Searchers'), count(d.searchers)],
-    ...Object.entries(PINS).map(([k, p]) => ['pins', `pins.${k}`, html`<i class="sg pin t-${p.tone}">${icon(p.icon)}</i>`, p.long, count(pins.filter((x) => x.type === k))]).filter(([, part, , , n]) => n || !signOn('pins', part)),
+    ...Object.entries(PINS).map(([k, p]) => ['pins', `pins.${k}`, html`<i class="sg pin t-${p.tone}">${icon(p.icon)}</i>`, p.long, count(pins.filter((x) => x.type === k))]).filter(([, part, , , n]) => n || !partOn(part, 'pins')),
     ['areas', '', html`<i class="sg box"></i>`, t('Tasks'), count(d.areas)], ['zones', '', html`<i class="sg box zone"></i>`, t('Zones'), count(d.zones ?? [])],
     ['needs', '', html`<i class="sg pin goal asked">${icon('map-pin')}</i>`, t('Requests'), count(d.needs.filter((n) => n.status !== 'done'))], ...(isStaff() ? [['offers', '', html`<i class="sg pin offer free">${icon('user-round')}</i>`, t('Offers of help'), count(d.offers)]] : []),
   ].filter(([k, , , , n]) => (n !== 0 || !S.layers[k] || k === 'pins') && (given(k) !== 'team' || isStaff()));
@@ -80,7 +80,7 @@ function mainAction() {
   if (!active()) return '';
   if (!S.data.can.ground) return html`<div class="duo">${S.data.role === 'pending' ? html`<button class="btn go" disabled>${t('Waiting for approval')}</button>` : btn('join', t('Ask to join'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
   // One thing stands out. Whoever is available already has offered their help.
-  if (isStaff()) return html`${btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo">${btn('need-new', t('New task'), { ic: 'plus' })}${btn('notice', t('Announcement'), { ic: 'radio' })}</div><div class="duo">${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
+  if (isStaff()) return html`${btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo">${btn('need-new', t('New task'), { ic: 'plus' })}${btn('notice', t('Announcement'), { ic: 'megaphone' })}</div><div class="duo">${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
   const second = myOffer()?.ready ? '' : btn('offer', t('Help in another way'));
   return html`${btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo three">${second}${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
 }
@@ -136,17 +136,17 @@ const resource = (r) => {
 };
 
 const offerTitle = () => (isStaff() && newOffers() ? t('{n} new offers of help', { n: newOffers() }) : S.data.offers.some((o) => o.mine) ? t('Your offer of help') : t('Offer other help'));
-// Looks like a field, opens the search over everything. Those who only search get it when there is much to find.
-const finder = () => { const d = S.data; return isStaff() || d.pins.length + d.needs.length + d.areas.length > 8 ? html`<button class="finder" data-act="find">${icon('search')}<span>${t('Find a person, request, report…')}</span></button>` : ''; };
+// Looks like a field over the map, opens the search over everything. Those who only search get it when there is much to find.
+export const finder = () => { const d = S.data; return isStaff() || d.pins.length + d.needs.length + d.areas.length > 8 ? html`<button class="finder" data-act="find">${icon('search')}<span>${t('Find a person, request, report…')}</span></button>` : ''; };
 function info() {
   const { case: c, stats, resources } = S.data, staff = isStaff(), w = S.weather;
   const km2 = ((S.data.can.ground ? S.cells.size + [...S.manual].filter((k) => !S.cells.has(k)).length : stats.cells) * cellMeters(c.seen_lat) ** 2) / 1e6;
   const fact = (label, v) => v && html`<div class="fact"><small>${label}</small><p>${v}</p></div>`;
-  return html`${finder()}
-    ${c.status === 'found' ? html`<div class="notice good"><b>${t('Found')}</b><p>${t('Thank you to everyone who helped.')}</p>${c.thanks ? btn('thanks', t('What you did together'), { cls: 'go' }) : ''}</div>` : c.status === 'closed' ? html`<div class="notice"><b>${t('This search is closed.')}</b><p>${t('The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.')}</p>${S.data.settings?.outcome === 'dead' ? html`<small>${icon('lock')} ${t('Found, not alive')} · ${t('Only visible to the team')}</small>` : ''}</div>` : ''}
+  return html`${c.status === 'found' ? html`<div class="notice good"><b>${t('Found')}</b><p>${t('Thank you to everyone who helped.')}</p>${c.thanks ? btn('thanks', t('What you did together'), { cls: 'go' }) : ''}</div>` : c.status === 'closed' ? html`<div class="notice"><b>${t('This search is closed.')}</b><p>${t('The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.')}</p>${S.data.settings?.outcome === 'dead' ? html`<small>${icon('lock')} ${t('Found, not alive')} · ${t('Only visible to the team')}</small>` : ''}</div>` : ''}
     ${!c.listed ? html`<div class="notice"><b>${t('Only reachable by link')}</b><p>${t('It appears on the public list once the site operator approves it. You can share the link in the meantime.')}</p>${S.me?.admin ? btn('approve', t('Approve'), { cls: 'go' }) : ''}</div>` : ''}
     ${c.vague && active() ? html`<div class="notice"><b>${t('Some details are protected')}</b><p>${t('For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.', { name: c.name })}</p></div>` : ''}
     ${c.notice ? html`<div class="notice"><p>${c.notice}</p><small>${when(c.notice_t)}</small></div>` : ''}
+    ${mustJoin() ? html`<div class="notice"><b>${t('Join to see the searchers and reports')}</b><p>${t('Until then the map shows only the place and the searched ground. A name is enough, or stay anonymous.')}</p>${btn('profile', t('Join'), { cls: 'go' })}</div>` : ''}
     ${waitingForTeam()}
     ${c.photo ? html`<button class="photo" data-act="photo" data-id="${c.photo}"><img src="photos/${c.photo}" alt="${t('Photo of {name}', { name: c.name })}"></button>` : ''}
     <div class="group">

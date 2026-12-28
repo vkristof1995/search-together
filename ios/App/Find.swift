@@ -102,6 +102,9 @@ struct OnlyThese: View {
             Button { model.only = nil } label: { HStack(spacing: 8) { Image(systemName: "line.3.horizontal.decrease"); Text(one.map { t("Only {name} on the map", ["name": who($0)]) } ?? t("Only {n} on the map", ["n": only.count])).lineLimit(2); Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44) }
                 .buttonStyle(.plain).glass(22).accessibilityHint(t("Show everything"))
         }
+        if model.only == nil, model.me == nil, let live = model.live, live.can.join == true, live.info.status == "active" {
+            Button { model.asking = .join } label: { Label(t("Join to see the searchers and reports"), systemImage: "person.badge.plus").font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(.plain).glass(22)
+        }
         if model.area != nil {
             Button { model.area = nil } label: { HStack(spacing: 8) { Image(systemName: "viewfinder"); Text(t("Only this area")).lineLimit(1); Image(systemName: "xmark").foregroundStyle(.secondary) }.font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(minHeight: 44).contentShape(.rect) }
                 .buttonStyle(.plain).glass(22).accessibilityHint(t("The whole map again"))

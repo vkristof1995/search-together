@@ -29,7 +29,7 @@ import org.maplibre.android.geometry.LatLng
 
 /** The lists beside the map, for searchers and for those who run the search. */
 
-private val pinNames = mapOf("sighting" to "Sighting", "clue" to "Clue, object", "camera" to "Camera", "building" to "Checked building", "danger" to "Danger", "meeting" to "Meeting point", "other" to "Other", "sos" to "Needs help", "found" to "Found?")
+val pinNames = mapOf("sighting" to "Sighting", "clue" to "Clue, object", "camera" to "Camera", "building" to "Checked building", "danger" to "Danger", "meeting" to "Meeting point", "other" to "Other", "sos" to "Needs help", "found" to "Found?")
 private val pinStates = mapOf("open" to "To be checked", "verified" to "Confirmed", "rejected" to "Ruled out", "done" to "Settled")
 val pinIcons = mapOf("sighting" to Icons.Default.Visibility, "clue" to Icons.Default.Search, "camera" to Icons.Default.Videocam, "building" to Icons.Default.Home, "danger" to Icons.Default.Warning, "meeting" to Icons.Default.Flag, "sos" to Icons.Default.Sos, "found" to Icons.Default.Favorite)
 private val roleNames = mapOf("admin" to "Admin", "moderator" to "Moderator", "family" to "Close relative", "trusted" to "Approved volunteer", "pending" to "Asking to join", "blocked" to "Banned")
@@ -45,6 +45,14 @@ fun LazyListScope.details(live: Live, desk: Desk) {
     if (c.status != "active") item { Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.tertiaryContainer)) {
         Column(Modifier.padding(16.dp)) { Text(t(if (c.status == "found") "Found" else "This search is closed."), style = MaterialTheme.typography.titleMedium); Text(t(if (c.status == "found") "Thank you to everyone who helped." else "The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.")) }
     } }
+    if (live.can.join && c.status == "active") item {
+        val model = LocalModel.current
+        if (model.me == null) Card(Modifier.fillMaxWidth().padding(16.dp)) { Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+            Text(t("Join to see the searchers and reports"), style = MaterialTheme.typography.titleMedium)
+            Text(t("Until then the map shows only the place and the searched ground. A name is enough, or stay anonymous."))
+            Button({ model.asking = Model.Ask.JOIN }) { Text(t("Join")) }
+        } }
+    }
     if (c.vague && c.status == "active") item { Item({ Text(t("Some details are protected")) }, supportingContent = { Text(t("For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.", "name" to c.name)) }, leadingContent = { Icon(Icons.Default.Lock, null) }) }
     if (c.listed == false) item { Item({ Text(t("Only reachable by link")) }, supportingContent = { Text(t("It appears on the public list once the site operator approves it. You can share the link in the meantime.")) }, leadingContent = { Icon(Icons.Default.Link, null) }) }
     item { Box(Modifier.fillMaxWidth().padding(8.dp), Alignment.Center) { Face(c.photo, 144.dp) } }

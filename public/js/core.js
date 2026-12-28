@@ -84,6 +84,8 @@ export const wide = matchMedia('(min-width: 900px)');
 // The common chat is off unless the team turned it on. The team always has a channel of its own.
 export const commonChat = () => !!S.data?.can.chat && (!isStaff() || S.data.settings.chat < 3);
 export const hasChat = () => commonChat() || (!!S.data && isStaff());
+// A visitor who would see more after joining: the server sends nobody and no reports before that.
+export const mustJoin = () => !S.me && !!S.data?.can.join && S.data.case.status === 'active';
 // Until when I may not write in the common chat (chat) or send reports (pins); 0: I may.
 export const muted = (what) => { const at = S.data?.mutes?.find((m) => m.user_id === S.me?.id)?.[what] ?? 0; return at > Date.now() ? at : 0; };
 export const channel = () => (commonChat() ? S.channel : 'staff');

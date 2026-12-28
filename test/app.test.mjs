@@ -1081,6 +1081,17 @@ test('similar reports are merged into one, handled together, and can be separate
   assert.ok((await pins(w.anna)).filter((p) => p.type !== 'sos').every((p) => p.status === 'rejected'));
 });
 
+test('a visitor learns whether joining would show more', async (t) => {
+  const w = await world(t), join = async (who) => (await who.ok('GET', w.url)).can.join, set = (s) => w.anna.ok('POST', `${w.url}/settings`, s);
+  await set({ place: 0, people: 1, reports: 1 });
+  assert.equal(await join(w.client()), true);
+  assert.equal(await join(await w.person('Vili')), undefined);
+  await set({ people: 2, reports: 2 });
+  assert.equal(await join(w.client()), false, 'they would have to be approved');
+  await set({ people: 0, reports: 0 });
+  assert.equal(await join(w.client()), false, 'they see everything already');
+});
+
 test('a drive is on the route but no ground counts, also from older apps', async (t) => {
   const w = await world(t), vol = await w.person('Vili'), s = await vol.ok('POST', `${w.url}/sessions`, { mode: 'car', people: 1 });
   await vol.walk(s.id, HOME, 200);

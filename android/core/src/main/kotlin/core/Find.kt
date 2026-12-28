@@ -9,6 +9,14 @@ data class Layers(private val team: Map<String, String> = emptyMap(), private va
         return team[layer] == "must" || (own[key] ?: (key != layer || team[key] != "off"))
     }
     fun shows(x: Found) = x.calls || opened == x.key || x.within(area) && (only?.contains(x.key) ?: (this[x.sort] && x.tags.all { this[it] }))
+    /** Whether a sign of the legend is lit: a whole layer, or one kind of report. */
+    fun lit(key: String) = this[key.takeWhile { it != '.' && it != ':' }] && this[key]
+    /** What has to be switched when that sign is tapped. From a layer that is off, only what was asked for comes back. */
+    fun tapped(key: String): Map<String, Boolean> {
+        val layer = key.takeWhile { it != '.' && it != ':' }
+        if (key == layer || this[layer]) return mapOf(key to !lit(key))
+        return parts[layer].orEmpty().map { it.first }.filter { '.' in it }.associateWith { it == key } + (layer to true)
+    }
     /** Somebody chose to see less than there is. */
     val less get() = only != null || area != null || all.any { (key) -> !this[key] || parts[key].orEmpty().any { !this[it.first] } }
 

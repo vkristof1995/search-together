@@ -191,6 +191,15 @@ private final class Refusing: Server, @unchecked Sendable {
     #expect(l.rules?.team == true && l.rules?.pinned?.text == "Hi")
 }
 
+@Test func aSignOfTheLegendSwitchesJustWhatItShows() {
+    func after(_ own: [String: Bool], _ key: String) -> Layers { Layers(own: own.merging(Layers(own: own).tapped(key)) { $1 }) }
+    #expect(!after([:], "zones").lit("zones") && after(["zones": false], "zones").lit("zones"))
+    let less = after([:], "pins.clue")
+    #expect(!less.lit("pins.clue") && less.lit("pins.camera") && less.lit("pins"))
+    let one = after(["pins": false], "pins.clue") // the layer was off: only this kind comes back
+    #expect(one.lit("pins.clue") && !one.lit("pins.camera") && one["pins:open"])
+}
+
 @Test func anAreaNarrowsTheMapAndTheLists() throws {
     var l = try live()
     try l.apply("pins", Data(#"[{"id":"in","type":"clue","status":"open","t":1,"lat":47.5,"lng":19.05},{"id":"out","type":"clue","status":"open","t":2,"lat":47.6,"lng":19.05},{"id":"nowhere","type":"clue","status":"open","t":3},{"id":"sos","type":"sos","status":"open","t":4,"lat":47.6,"lng":19.05}]"#.utf8))

@@ -6,8 +6,9 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
+- **Crash on iPhone** when a page opens (TestFlight report, 2026-12-28): the system fails while it puts a sheet on the screen. To be reproduced and fixed first.
 - **A much better page for whatever is tapped on the map,** with more data: a request, a report, a task, a zone, an offer of help, a searcher. Who, when, how far, what has happened to it, who is on it, photo, a small map, what is nearby, route there, share. The same order on every kind and platform.
-- **Always-there filter buttons that are the legend too, on big screens** (web, iPad, Android tablets): a row of icon buttons at the bottom of the map, one for each kind of thing, in its colour when it shows and grey when it does not. Names and numbers stand under them and can be hidden. The panel with every detail stays behind the layers button.
+- **Anybody can ask for something, not only the team,** and anybody can take it (server, web, both apps). No approval. At most 2 open requests for one person, gone after 6 hours. Only people nearby get a push; everybody else sees it among the tasks. What the team asks for comes first, the others say "a searcher asks". The team can take one over or delete it, and can turn the whole thing off in a search. Whoever asked sees no phone number and no exact place of those who come; they write to each other in the app. SOS stays a thing of its own.
 - **Photos and videos with a report:** several of them in one report, from the camera or the gallery, on iOS, Android and the web. Today a report takes one photo. Uploads must survive weak signal, places and other hidden data are removed from the files, and the server limits size and length.
 - **No checkboxes in the apps,** also not on tablets: switches. Checkboxes are for the web.
 - **Filter by a place.** A rectangle, a circle or a drawn outline on the map: only what is inside is shown, for example every searcher in it. Together with the other filters.
@@ -26,7 +27,6 @@ What was asked for and is not finished. Whoever finishes something moves it to *
    - **Own kinds:** the team can type a new kind. Once added, it is a chip from then on wherever these chips are: requests, offers of help, search and map filter.
    - Server first, then the web and both apps.
 - **Filter the map with checkboxes that are always in sight on a big screen**: on the web and on tablets the kinds and their states stand beside the map as checkboxes, without opening the layers menu first. It can be folded away, and the phone remembers that. On a narrow screen the menu stays. *On tablets in both apps; the web comes next.*
-- **Say why the map is empty for who has not joined.** A visitor reads "110 searching now" but gets no searchers, reports or requests from the server, so the map looks broken. Say on the page and on the map that they show after joining or signing in, with a button for it. The web first, then both apps the same way.
 - **Drawing an area stutters when there are hundreds of markers**: dragging the slider of a circle or rectangle, its corners, or the whole area. It has to follow the finger. Both apps have it; the web draws only the outline anyway, to be tried on a phone.
 1. **Guide**: a very short introduction for searchers at first use, and a hands-on one for the team that opens each function. Both can be opened again. The team's one is also the description of what a moderator does. *In both apps; the web comes later.*
 
@@ -63,6 +63,9 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- **Always-there filter buttons that are the legend too, on big screens** (web, iPad, Android tablets): a row of icon buttons at the bottom of the map, one for each kind of thing, in its colour when it shows and grey when it does not. Names and numbers stand under them and can be hidden. The panel with every detail stays behind the layers button.
+- **The search field stands over the map, at the top, in the navigation bar on iOS,** not in the side panel; on phones too (web, both apps). So: panel on the left, chat on the right, search above, legend below.
+- **Say why the map is empty for who has not joined.** A visitor reads "110 searching now" but gets no searchers, reports or requests from the server, so the map looks broken. Say on the page and on the map that they show after joining or signing in, with a button for it. The web first, then both apps the same way.
 - Whoever starts to search is asked whether they offer other help too, or only search now (both apps and the web).
 - Wrongly searched ground can be taken off the map by the team: one walk (this can be undone), or everything inside an outline (both apps and the web).
 - One search over everything in a case, and a map filter by every kind and state there is (both apps and the web; `find.js` on the web, `Find` in the core of the apps).

@@ -661,6 +661,8 @@ export default {
   "Deleted: {n}": "Törölve: {n}",
   "Which one should stay?": "Melyik maradjon?",
   "The others disappear from the map, and you find them in this one. You can separate them again.": "A többi eltűnik a térképről, és ebben az egyben találod meg őket. Később szét is választhatod.",
+  "Join to see the searchers and reports": "Csatlakozz, és látod a keresőket és a bejelentéseket",
+  "Until then the map shows only the place and the searched ground. A name is enough, or stay anonymous.": "Addig a térképen csak a hely és az átnézett terület látszik. Elég egy név, de névtelen is maradhatsz.",
   "removed ground searched without the app": "törölt egy app nélkül átnézett területet",
   "trusted": "jóváhagyott segítő",
   "family": "közeli hozzátartozó",

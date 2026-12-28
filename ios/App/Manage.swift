@@ -487,6 +487,50 @@ struct Filters: View {
         }.font(.subheadline).frame(width: Self.width).fixedSize(horizontal: true, vertical: false).glass(28)
     }
 }
+/// The signs of the map under it on a big screen: what is what, and at the same time the quickest filter. Their names can be hidden.
+struct Legend: View {
+    @Environment(Model.self) private var model
+    @AppStorage("legend") private var named = true
+    private struct Sign: Identifiable { let id, name, icon: String, color: Color, count: Int, fixed: Bool }
+    private var signs: [Sign] {
+        let live = model.live, team = live?.info.layers ?? [:], staff = live?.staff == true
+        let all = (live?.find("") { $0 } ?? []).filter { $0.within(model.area) && !$0.tags.contains("jobs:done") && !$0.tags.contains("needs:done") && !$0.tags.contains("pins:rejected") }
+        let count = Dictionary(all.map { ($0.sort == "pins" ? $0.tags[0] : $0.sort, 1) }, uniquingKeysWith: +)
+        let colors: [String: Color] = ["heat": Color(.heat), "people": Color(.live), "jobs": .primary, "zones": Color(.blue), "needs": Color(.asked), "offers": Color(.green)]
+        return Layers.all.filter { staff || $0.0 != "offers" && team[$0.0] != "team" }.flatMap { key, name -> [Sign] in
+            let must = team[key] == "must"
+            if key != "pins" { return count[key] == nil && key != "heat" && model.layers[key] ? [] : [Sign(id: key, name: key == "needs" ? "Requests" : name, icon: Layers.icons[key] ?? "map", color: colors[key] ?? .secondary, count: count[key] ?? 0, fixed: must)] }
+            return (Layers.parts["pins"] ?? []).filter { $0.key.contains(".") && (count[$0.key] != nil || !model.layers[$0.key]) }.map {
+                let type = String($0.key.dropFirst(5)) // nothing hides a call for help
+                return Sign(id: $0.key, name: $0.name, icon: PinLook.icons[type] ?? "info", color: Color(type == "sos" ? .red : .violet), count: count[$0.key] ?? 0, fixed: must || type == "sos")
+            }
+        }
+    }
+    var body: some View {
+        let signs = signs
+        Group {
+            if named { LazyVGrid(columns: [GridItem(.adaptive(minimum: 76, maximum: 96), spacing: 0)], spacing: 4) { ForEach(signs) { button($0) }; fold }.frame(maxWidth: Double(signs.count + 1) * 82) }
+            else { ViewThatFits(in: .horizontal) { HStack(spacing: 0) { ForEach(signs) { button($0) }; fold }; ScrollView(.horizontal) { HStack(spacing: 0) { ForEach(signs) { button($0) }; fold } }.scrollIndicators(.hidden) } }
+        }.padding(6).glass(28)
+    }
+    private var fold: some View {
+        Button { withAnimation { named.toggle() } } label: { Image(systemName: named ? "chevron.down" : "chevron.up").foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(.rect) }
+            .buttonStyle(.plain).accessibilityLabel(t("Legend")).accessibilityValue(named ? t("Details") : "")
+    }
+    private func button(_ s: Sign) -> some View {
+        let on = s.fixed || model.layers.lit(s.id)
+        return Button { for (key, now) in model.layers.tapped(s.id) { model.show(key, now) } } label: {
+            VStack(spacing: 3) {
+                Image(systemName: s.icon).font(.system(size: 13, weight: .bold)).foregroundStyle(s.color == .primary ? Color(.systemBackground) : .white).frame(width: 30, height: 30).background(s.color, in: .circle)
+                    .overlay { Circle().strokeBorder(.white, lineWidth: 2) }.saturation(on ? 1 : 0).opacity(on ? 1 : 0.35)
+                if named {
+                    Text(t(s.name)).font(.caption).strikethrough(!on).lineLimit(2).multilineTextAlignment(.center)
+                    if s.count > 0 { Text("\(s.count)").font(.caption2).monospacedDigit().foregroundStyle(.secondary) }
+                }
+            }.foregroundStyle(on ? .primary : .secondary).padding(.vertical, named ? 4 : 0).frame(minWidth: 44, maxWidth: named ? .infinity : 44, minHeight: 44, alignment: named ? .top : .center).contentShape(.rect)
+        }.buttonStyle(.plain).disabled(s.fixed).help(t(s.name)).accessibilityLabel(t(s.name)).accessibilityValue(s.count > 0 ? "\(s.count)" : "").accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
 /// Narrows the map and the lists to a place.
 private struct AreaFilter: View {
     @Environment(Model.self) private var model
