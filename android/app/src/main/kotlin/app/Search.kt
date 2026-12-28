@@ -529,6 +529,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         }
         else Hint(t("Your walk is recorded even when the screen is off.") + " " + t("It counts as searched up to {n} km/h.", "n" to walk.mode.limit))
     Toggle(t("Save battery"), model.saving, if (model.saving) t("The position is measured and sent less often. It helps most to turn the screen off: recording goes on.") else null) { model.save(it) }
+    Obstacles()
     if (model.gap > 1) Text(t("Recording was interrupted for {n} min. That part is not on the map.", "n" to model.gap), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     if (asking) Confirm(t("Finish searching?"), t("Your location disappears from the map, the covered strip stays."), t("Finish"), close = { asking = false }) { model.launch { finish() } }
 }

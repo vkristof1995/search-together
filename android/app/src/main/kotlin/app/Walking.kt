@@ -11,7 +11,9 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.PowerManager
 import androidx.core.location.LocationManagerCompat
 import core.Fix
@@ -43,9 +45,15 @@ class Walking : Service(), LocationListener {
             follow()
         } catch (_: SecurityException) { // the permission was taken away, or the system restarted us in the background
             model.gpsProblem = t("Location access is blocked. Allow it in Settings."); model.serviceEnded()
+            if (!model.visible) Watch.ended(this, model)
             stopSelf()
             return START_NOT_STICKY
         }
+        // Started again by the system after it had ended us. Some phones go on giving places then, others only when the app is opened.
+        if (model.visible) Watch.clear(this) else if (intent == null) { stay(60_000); hands.postDelayed(late, 45_000) }
+        Watch.arm(this)
+        heard = SystemClock.elapsedRealtime(); hands.removeCallbacks(check); hands.postDelayed(check, 60_000)
+        begun = heard
         if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) onProviderDisabled(LocationManager.GPS_PROVIDER)
         hold()
         return START_STICKY
@@ -64,6 +72,21 @@ class Walking : Service(), LocationListener {
         awake?.release()
         awake = if ((model.care ?: Model.Care.WALK) == Model.Care.WALK && !model.saving) lock().apply { acquire() } else null
     }
+    /** When the phone last gave a place, and when it was last asked again. */
+    private var heard = 0L; private var asked = 0L; private var told = false
+    private val hands = Handler(Looper.getMainLooper())
+    private var begun = 0L
+    private val late = Runnable { if (heard == begun && !model.visible) { told = true; Watch.ended(this, model) } }
+    private val check = object : Runnable { override fun run() { look(); hands.postDelayed(this, 60_000) } }
+    /** Some phones quietly stop the GPS of an app that is not on the screen. Asking anew wakes it, and if not, the person has to know. */
+    fun look() {
+        if ((model.care ?: Model.Care.WALK) != Model.Care.WALK) return
+        val now = SystemClock.elapsedRealtime(); val silent = now - heard
+        if (silent > 90_000 && now - asked > 170_000) { asked = now; stay(20_000); listen() }
+        if (silent > 5 * 60_000 && !told && !model.visible) { told = true; Watch.say(this, "Nothing is being recorded", "Your phone has not found your position for 5 minutes. Open the app and look.") }
+    }
+    /** Swiped out of the recent apps. The walk goes on, but on some phones this ends everything. */
+    override fun onTaskRemoved(intent: Intent?) { Watch.arm(this, 10_000); super.onTaskRemoved(intent) }
     /** Keeps the phone awake for a moment. */
     fun stay(ms: Long) = lock().acquire(ms)
     /** The battery began or no longer has to last. */
@@ -71,10 +94,11 @@ class Walking : Service(), LocationListener {
     companion object { var now: Walking? = null; private set }
     override fun onCreate() { super.onCreate(); now = this }
     private fun lock() = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "searchtogether:walk")
-    override fun onDestroy() { now = null; gps.removeUpdates(this); awake?.release(); awake = null; super.onDestroy() }
+    override fun onDestroy() { now = null; hands.removeCallbacksAndMessages(null); gps.removeUpdates(this); awake?.release(); awake = null; super.onDestroy() }
 
     private var exact = 0L
     override fun onLocationChanged(l: Location) {
+        heard = SystemClock.elapsedRealtime(); if (told) { told = false; Watch.clear(this) }
         if (l.provider == LocationManager.GPS_PROVIDER) exact = l.time else if (l.time - exact < 3 * 60_000) return // the network only guesses
         if (awake == null) stay(if (model.saving) 1500 else 10_000) // long enough to keep it, or to send it
         if (l.hasAccuracy()) model.fixes.trySend(Fix(l.latitude, l.longitude, l.accuracy.roundToInt().toDouble(), l.time))

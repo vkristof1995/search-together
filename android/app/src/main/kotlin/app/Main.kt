@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         loadTexts(this) // the language may have changed since the process started
         if (state == null) link(intent) else state.getString("search")?.let { if (model.caseId == null) model.open(it) } // the system had ended the app, for example while the camera was open
-        setContent { CompositionLocalProvider(LocalModel provides model) { Theme { Root(); AskForNotifications(); AskForPlace() } } }
+        setContent { CompositionLocalProvider(LocalModel provides model) { Theme { Root(); AskForNotifications(); AskForPlace(); AskToStay() } } }
     }
     /** The phone turns dark at sunset: the map, a chosen photo and everything else that is open stay. */
     override fun onConfigurationChanged(now: Configuration) { super.onConfigurationChanged(now); enableEdgeToEdge() }

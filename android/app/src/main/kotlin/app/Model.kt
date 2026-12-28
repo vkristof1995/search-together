@@ -146,7 +146,14 @@ class Model(private val app: Application) {
     enum class Care { WALK, WAY, WAIT }
     val care get() = if (walk != null || walks.current != null) Care.WALK else if (way.isNotEmpty() || (measuring && ready.isNotEmpty())) Care.WAY else if (ready.isEmpty()) null else Care.WAIT
     private var running: Care? = null
-    private var visible = false
+    var visible = false; private set
+    /** The person has gone through what this phone needs, so that it does not end the app. */
+    var steady by mutableStateOf(saved.getBoolean("steady", false)); private set
+    /** The phone ended the app during a walk, since then. */
+    var cut by mutableStateOf(saved.getBoolean("cut", false)); private set
+    fun setUp() { steady = true; cut = false; saved.edit().putBoolean("steady", true).putBoolean("cut", false).apply() }
+    /** The system's question about the battery comes by itself only once, and once more before the first walk. */
+    fun askStay(): Boolean { val key = if (care == Care.WALK) "stayWalk" else "stay"; return !saved.getBoolean(key, false).also { saved.edit().putBoolean(key, true).apply() } }
     /** The notification centre. `unread` is also the number on the bell. */
     var notices by mutableStateOf(emptyList<Notice>()); private set
     var talks by mutableStateOf(emptyList<Talk>()); private set
@@ -513,6 +520,7 @@ class Model(private val app: Application) {
         val w = walks.current ?: return
         val points = withContext(Dispatchers.IO) { walks.points(w) }
         gap = ((System.currentTimeMillis() - (points.lastOrNull()?.t ?: w.started)) / 60_000).toInt()
+        if (gap in 3..12 * 60) { steady = false; cut = true; saved.edit().putBoolean("steady", false).putBoolean("cut", true).apply() }
         if (gap > 12 * 60) { withContext(Dispatchers.IO) { walks.finish() }; return } // nobody walks on the next day without noticing
         val r = replay(w.mode, points).first
         recorder = r; shown(r); walk = w
@@ -524,6 +532,8 @@ class Model(private val app: Application) {
         power()
         val w = walk; val last = position
         if (saving && w != null && last != null && p.t - last.t < w.mode.pause * 1000 - 500 && (last.acc <= 40 || p.acc > 40)) return
+        // The app was alive, but the phone gave it no place.
+        if (w != null && last != null && last.t > w.started && p.t - last.t > 3 * 60_000) gap += ((p.t - last.t) / 60_000).toInt()
         position = p
         gpsProblem = if (has(Manifest.permission.ACCESS_FINE_LOCATION)) null else t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.")
         launch { tellTeam() }
@@ -588,7 +598,7 @@ class Model(private val app: Application) {
         val need = care
         if (need == running) return
         running = need
-        if (need == null) { app.stopService(Intent(app, Walking::class.java)); position = null; gpsProblem = null; told.clear() }
+        if (need == null) { Watch.clear(app); app.stopService(Intent(app, Walking::class.java)); position = null; gpsProblem = null; told.clear() }
         else if (need == Care.WALK || has(Manifest.permission.ACCESS_COARSE_LOCATION)) { if (!startService()) running = null } else running = null
     }
     /** Close enough to stand in a report or a message. Whoever only waits is known just roughly. */
