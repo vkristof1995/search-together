@@ -111,7 +111,7 @@ struct Search: View {
     @State private var early = false
 
     private var calls: some View {
-        HStack(alignment: .top) { action("heart", t("I found them"), .green, .found); action("light.beacon.max", t("Help"), .red, .sos) }
+        HStack(alignment: .top) { action("heart", t("I found them"), .green, .found); action("light.beacon.max", t("SOS"), .red, .sos) }
     }
     private var page: some View {
         NavigationStack {
@@ -321,7 +321,7 @@ struct Search: View {
 
     private func targeting(_ a: Aiming, _ live: Live) -> some View {
         VStack(spacing: 12) {
-            Text(a.who.map { t("Send {name}", ["name": who($0.name)]) } ?? t("I need help somewhere")).font(.headline)
+            Text(a.who.map { t("Send {name}", ["name": who($0.name)]) } ?? t("Ask for something")).font(.headline)
             Text(a.who == nil ? t("Drag the map to where help is needed.") : t("Drag the map to where they should go.")).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack {
                 Button(t("Cancel")) { aiming = nil }.buttonStyle(.bordered).keyboardShortcut(.cancelAction)
@@ -401,7 +401,7 @@ struct Search: View {
                 // The two ways to help are equally big. Whoever is available already needs only the first.
                 HStack {
                     big(t("Search"), "figure.walk", .accentColor) { if model.joined { sheet = .start } else { model.asking = .join } }
-                    big(t("I can help"), "hands.sparkles", Color(.green)) { if model.joined { sheet = .offer } else { model.asking = .join } }
+                    big(t("Offer something"), "hands.sparkles", Color(.green)) { if model.joined { sheet = .offer } else { model.asking = .join } }
                 }
             }
             else if live.info.status == "active", asked == nil {
@@ -410,7 +410,7 @@ struct Search: View {
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(live.role == "pending")
             }
             if live.staff, live.info.status == "active", asked == nil, model.walk == nil {
-                Button { aiming = Aiming(who: nil) } label: { Label(t("I need help somewhere"), systemImage: "person.badge.plus").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
+                Button { aiming = Aiming(who: nil) } label: { Label(t("Ask for something"), systemImage: "person.wave.2").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
                     .buttonStyle(.bordered).buttonBorderShape(.capsule)
             }
             // Somebody in trouble, or beside the missing person, must not have to answer a request first.
@@ -419,7 +419,7 @@ struct Search: View {
                     if asked != "sent" { action("plus", t("Report"), nil, .report) }
                     if !(chat && roomy), asked != "sent" { action("bubble.left", t("Chat"), nil, .chat) }
                     action("heart", t("I found them"), .green, .found)
-                    action("light.beacon.max", t("Help"), .red, .sos)
+                    action("light.beacon.max", t("SOS"), .red, .sos)
                 }
             }
             if !model.online { offline }
@@ -867,7 +867,7 @@ struct Offer: View {
     @State private var km = 25 // 0: anywhere
     @State private var center = CLLocationCoordinate2D()
     var body: some View {
-        Page(title: model.live?.offers.contains { $0.mine } == true ? t("Your offer of help") : t("I can help")) {
+        Page(title: model.live?.offers.contains { $0.mine } == true ? t("Your offer of help") : t("Offer something")) {
             Form {
                 Section { ScrollView(.horizontal, showsIndicators: false) {
                     HStack { ForEach(Kind.all.map(\.label), id: \.self) { w in

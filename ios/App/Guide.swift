@@ -23,7 +23,7 @@ struct Guide: View {
     private static let lead: [(Try, String, String, String)] = [
         (.reports, "checkmark.seal.fill", "Check the reports", "Confirm what is true and rule out the rest, so that searchers only see what helps."),
         (.area, "skew", "Say where to search", "Draw areas on the map. Searchers take them, and you see how much is covered."),
-        (.call, "person.wave.2.fill", "Send help somewhere", "Show the place and what is needed. The app asks the nearest people by itself."),
+        (.call, "person.wave.2.fill", "Ask for what is needed", "Show the place and what is needed. The app asks the nearest people by itself."),
         (.people, "person.2.fill", "Know your people", "Call or write to anyone, approve volunteers, and ban who does harm."),
         (.notice, "megaphone.fill", "Tell everybody", "An announcement reaches every searcher at once."),
         (.messages, "bubble.left.and.bubble.right.fill", "Talk to the team", "The team has its own chat, and private conversations with helpers."),

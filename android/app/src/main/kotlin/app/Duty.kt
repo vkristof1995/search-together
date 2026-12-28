@@ -154,7 +154,7 @@ fun doing(n: Need, live: Live): String {
 /** What the team needs and how that stands, then everybody who offered help, those who can be sent first. */
 fun LazyListScope.resources(live: Live, desk: Desk) {
     val ready = live.offers.any { it.job != null }; val active = live.info.status == "active"
-    if (active) item("call") { Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Big(t("I need help somewhere")) { desk.sheet(true); desk.aiming = Aiming(null) } } }
+    if (active) item("call") { Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Big(t("Ask for something")) { desk.sheet(true); desk.aiming = Aiming(null) } } }
     if (ready || live.needs.isNotEmpty()) item("board") {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
             for ((job, n, name) in listOf(Triple(Help.Job.ASKED, live.needs.count { it.status == "open" }, "looking for somebody"), Triple(Help.Job.MOVING, live.needs.count { it.status == "taken" }, "on the way"), Triple(Help.Job.FREE, live.offers.count { it.job == Help.Job.FREE }, "available")))
@@ -247,7 +247,7 @@ class Sending(val who: Help?, val at: LatLng)
     val a = desk.aiming ?: return
     ElevatedCard(modifier.widthIn(max = 520.dp), RoundedCornerShape(28.dp)) {
         Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
-            Text(a.who?.let { t("Send {name}", "name" to who(it.name)) } ?: t("I need help somewhere"), style = MaterialTheme.typography.titleMedium)
+            Text(a.who?.let { t("Send {name}", "name" to who(it.name)) } ?: t("Ask for something"), style = MaterialTheme.typography.titleMedium)
             Text(t(if (a.who == null) "Drag the map to where help is needed." else "Drag the map to where they should go."))
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { TextButton({ desk.aiming = null }) { Text(t("Cancel")) }; Button({ desk.aim.at()?.let { desk.aiming = null; desk.order = Sending(a.who, it) } }) { Text(t("Here")) } }
         }

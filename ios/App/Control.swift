@@ -218,7 +218,7 @@ struct JobRows: View {
     private func wanted(_ n: Need) -> some View {
         let going = n.going ?? 0, mine = n.mine?.status == "accepted"
         let away = model.position.map { km(Geo.distance($0.lat, $0.lng, n.lat, n.lng)) }
-        let others = live.staff ? doing(n, live) : mine ? t("On your way") : n.count > 1 ? t("{count} people needed, {n} going so far", ["count": n.count, "n": going]) : going > 0 ? t("Somebody is going already. You can go too, if you like.") : ""
+        let others = live.staff ? doing(n, live) : mine ? t("On your way") : n.count > 1 ? t("{count} people needed, {n} going so far", ["count": n.count, "n": going]) : going > 0 ? t("{n} going already", ["n": going]) : ""
         return VStack(alignment: .leading, spacing: 8) {
             Button { if live.staff { need(n.id) } else { goTo([[n.lat, n.lng]]) } } label: {
                 HStack(spacing: 12) {
@@ -332,7 +332,7 @@ struct PeopleRows: View {
         let ready = live.offers.contains { $0.job != nil }, active = live.info.status == "active"
         if active || ready || !live.needs.isEmpty {
             Section {
-                if active { Button(action: call) { Text(t("I need help somewhere")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
+                if active { Button(action: call) { Text(t("Ask for something")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
                 if ready || !live.needs.isEmpty { Board(live: live) }
             }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)).listRowSeparator(.hidden)
         }

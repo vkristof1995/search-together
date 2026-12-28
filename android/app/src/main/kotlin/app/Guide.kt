@@ -29,7 +29,7 @@ private val search = listOf(
 private val lead = listOf(
     Step("reports", Icons.Default.Verified, "Check the reports", "Confirm what is true and rule out the rest, so that searchers only see what helps."),
     Step("area", Icons.Default.Draw, "Say where to search", "Draw areas on the map. Searchers take them, and you see how much is covered."),
-    Step("call", Icons.Default.PersonPinCircle, "Send help somewhere", "Show the place and what is needed. The app asks the nearest people by itself."),
+    Step("call", Icons.Default.PersonPinCircle, "Ask for what is needed", "Show the place and what is needed. The app asks the nearest people by itself."),
     Step("people", Icons.Default.Groups, "Know your people", "Call or write to anyone, approve volunteers, and ban who does harm."),
     Step("notice", Icons.Default.Campaign, "Tell everybody", "An announcement reaches every searcher at once."),
     Step("messages", Icons.Default.Forum, "Talk to the team", "The team has its own chat, and private conversations with helpers."),

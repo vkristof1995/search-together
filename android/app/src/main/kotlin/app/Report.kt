@@ -240,7 +240,7 @@ fun copy(context: Context, text: String) = context.getSystemService(ClipboardMan
     val model = LocalModel.current; val old = live.offers.firstOrNull { it.mine }
     var text by rememberSaveable { mutableStateOf(old?.text.orEmpty()) }; var phone by rememberSaveable { mutableStateOf(old?.phone ?: model.me?.phone.orEmpty()) }
     var at by rememberSaveable { mutableStateOf<LatLng?>(null) }; var ready by rememberSaveable { mutableStateOf(old?.ready == true) }; var km by rememberSaveable { mutableIntStateOf(if (old?.ready == true) old.km ?: 0 else 25) }; val hear = switcher {}
-    Page(t(if (old == null) "I can help" else "Your offer of help"), close) { padding ->
+    Page(t(if (old == null) "Offer something" else "Your offer of help"), close) { padding ->
         Form(padding) {
             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 for ((w) in kinds)

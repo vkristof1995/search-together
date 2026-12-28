@@ -132,7 +132,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walk
         Row(Modifier.fillMaxWidth()) {
             val c = MaterialTheme.colorScheme
             Action(Icons.Default.Favorite, t("I found them"), c.tertiaryContainer, c.onTertiaryContainer) { page.value = "found" }
-            Action(Icons.Default.Sos, t("Help"), c.error, c.onError) { page.value = "sos" }
+            Action(Icons.Default.CrisisAlert, t("SOS"), c.error, c.onError) { page.value = "sos" }
         }
         Emergency()
     }
@@ -446,7 +446,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
                 val big = Modifier.weight(1f).heightIn(min = 60.dp); val edge = PaddingValues(horizontal = 12.dp)
                 @Composable fun label(icon: ImageVector, text: String) { Icon(icon, null); Spacer(Modifier.width(8.dp)); Text(t(text), maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = MaterialTheme.typography.titleMedium.fontSize), style = MaterialTheme.typography.titleMedium) }
                 Button({ open("start") }, big, contentPadding = edge) { label(Icons.AutoMirrored.Filled.DirectionsWalk, "Search") }
-                Button({ open("offer") }, big, contentPadding = edge, colors = ButtonDefaults.buttonColors(colorResource(R.color.green), colorResource(R.color.solid))) { label(Icons.Default.VolunteerActivism, "I can help") }
+                Button({ open("offer") }, big, contentPadding = edge, colors = ButtonDefaults.buttonColors(colorResource(R.color.green), colorResource(R.color.solid))) { label(Icons.Default.VolunteerActivism, "Offer something") }
             }
         }
         else if (active && asked == null) {
@@ -454,7 +454,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             Big(t(if (pending) "Waiting for approval" else if (ground) "Start searching" else "Ask to join"), !pending) { if (ground) open("start") else model.launch { askToJoin() } }
         }
         if (live.staff && active && asked == null && walk == null) FilledTonalButton({ desk.sheet(true); desk.aiming = Aiming(null) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-            Icon(Icons.Default.PersonAdd, null); Spacer(Modifier.width(8.dp)); Text(t("I need help somewhere"), style = MaterialTheme.typography.titleMedium)
+            Icon(Icons.Default.PersonPinCircle, null); Spacer(Modifier.width(8.dp)); Text(t("Ask for something"), style = MaterialTheme.typography.titleMedium)
         }
         // Somebody in trouble, or beside the missing person, must not have to answer a request first.
         if (active) Row(Modifier.fillMaxWidth()) {
@@ -462,7 +462,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             if (asked != "sent") Action(Icons.Default.AddLocationAlt, t("Report"), c.secondaryContainer, c.onSecondaryContainer) { open("report") }
             if (chat && asked != "sent") Action(Icons.AutoMirrored.Filled.Chat, t("Chat"), c.secondaryContainer, c.onSecondaryContainer) { open("chat") }
             Action(Icons.Default.Favorite, t("I found them"), c.tertiaryContainer, c.onTertiaryContainer) { open("found") }
-            Action(Icons.Default.Sos, t("Help"), c.error, c.onError) { open("sos") }
+            Action(Icons.Default.CrisisAlert, t("SOS"), c.error, c.onError) { open("sos") }
         }
         val note = when {
             !model.online -> (if (walk == null) t("Can’t reach the server") else t("No signal · {n} points waiting on your phone", "n" to model.waiting)) + (model.savedAt?.let { "\n" + t("Last updated: {when}", "when" to time(it.toDouble())) } ?: "")

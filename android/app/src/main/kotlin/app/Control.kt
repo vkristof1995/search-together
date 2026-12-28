@@ -180,7 +180,7 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
     val others = when {
         live.staff -> doing(n, live); mine -> t("On your way")
         n.count > 1 -> t("{count} people needed, {n} going so far", "count" to n.count, "n" to n.going)
-        n.going > 0 -> t("Somebody is going already. You can go too, if you like."); else -> ""
+        n.going > 0 -> t("{n} going already", "n" to n.going); else -> ""
     }
     val line = listOf(if (n.kind.isEmpty()) "" else t(n.kind), model.position?.let { km(Geo.distance(it.lat, it.lng, n.lat, n.lng)) }.orEmpty(), others).filter { it.isNotEmpty() }.joinToString(" · ")
     Item({ Text(n.text) }, Modifier.clickable { if (live.staff) desk.need = n.id else desk.look(LatLng(n.lat, n.lng)) },
