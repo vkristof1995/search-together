@@ -12,7 +12,7 @@
 | REP-08 | The team tells everybody that somebody was found | The others learn that somebody was found, never where | both |
 | REP-09 | A photo with a GPS position in it | The position is not in the picture others can download | both |
 | REP-10 | A sighting without any text | Asks for a description; the photo and the place stay | both |
-| REP-11 | "I can help": "drone with thermal camera", with a phone number | The team finds it by "drone"/"drón" (accents and case do not matter) and can call; other volunteers do not see it | both |
+| REP-11 | "Offer something": "drone with thermal camera", with a phone number | The team finds it by "drone"/"drón" (accents and case do not matter) and can call; other volunteers do not see it | both |
 | REP-12 | A second offer from the same person | Replaces the first one | both |
 | REP-13 | The offer is taken back | Gone for the team too | both |
 | REP-14 | A chat message | On the other phones within seconds; its writer and the team can delete it | both |

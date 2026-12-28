@@ -224,7 +224,9 @@ struct JobRows: View {
                     Spacer(minLength: 0)
                 }.contentShape(.rect)
             }.buttonStyle(.plain)
-            if !mine, n.going != nil { Button(t(going > 0 ? "I’m going too" : "I’m going")) { if model.joined { taking = n } else { model.asking = .join } }.buttonStyle(.bordered) }
+            if n.going != nil, live.job?.mine?.status != "accepted" { // one at a time
+                Button(t(going > 0 ? "I’m going too" : "I’m going")) { if model.joined { taking = n } else { model.asking = .join } }.buttonStyle(.bordered)
+            }
         }
     }
     private func measure() async {

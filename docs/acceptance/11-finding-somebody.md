@@ -13,7 +13,7 @@ Everybody is a volunteer: the team asks, the person decides, every time.
 | FIND-07 | A dog is needed | Only people who offered one are asked first; nobody is asked beyond the distance they gave | both |
 | FIND-08 | Somebody has been on the way for an hour | They are asked whether they are still on it; without an answer the team is told to check on them, and somebody else is asked | both |
 | FIND-09 | The team calls it off while somebody is on the way | They are told at once, also with the app open; whoever gave it back themselves is not told that | both |
-| FIND-10 | **A request waits for an answer, and its reader is in trouble, or finds the missing person** | "Help" and "I found them" are on the screen, without answering first | both |
+| FIND-10 | **A request waits for an answer, and its reader is in trouble, or finds the missing person** | "SOS" and "I found them" are on the screen, without answering first | both |
 | FIND-11 | Somebody only waits to be asked | The team sees about where they are (a kilometre), exactly only from the yes until they are done | both |
 | FIND-12 | Somebody is banned while on the way | The request goes from their screen, their place is no longer told, and somebody else is looked for | both |
 | FIND-13 | A request is answered in the notification | It counts without opening the app; if it could not be sent, the person learns that | both |
@@ -22,3 +22,7 @@ Everybody is a volunteer: the team asks, the person decides, every time.
 | FIND-16 | Something important happened while the app was closed | The bell shows a number; the list says what, when, in which search; a request can be answered there | both |
 | FIND-17 | It was read on one device | It is read on the other one too | both |
 | FIND-18 | Somebody lost the right to see something, or was banned | It is gone from their list as well | both |
+| FIND-19 | The team says what is needed, and a volunteer who was not asked opens the tasks | It is at the top of the list, with how many are going; no notification came | both |
+| FIND-20 | They tap "I'm going" there | They read that the team will see where they are; after the yes everything is as if they had been asked | both |
+| FIND-21 | Somebody calls for help while the tasks are open | It is at the very top of the list | both |
+| FIND-22 | In a protected search somebody who was not let in opens the tasks | Nothing of what is needed is shown | both |

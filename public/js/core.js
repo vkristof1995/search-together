@@ -95,6 +95,7 @@ export const when = (at) => {
 };
 export const km = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toLocaleString(lang, { maximumFractionDigits: 1 })} km`);
 export const maxKmh = (m) => Math.round(MODES[m].maxSpeed * 3.6);
+export const areaState = (a) => ({ open: t('Free to take'), taken: a.mine ? t('You took it') : t('Taken'), done: t('Done') })[a.status];
 export const modeLabel = (m) => t(MODES[m].label);
 export const MODE_ICON = { foot: 'footprints', dog: 'dog', bike: 'bike', car: 'car' };
 

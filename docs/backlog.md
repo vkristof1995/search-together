@@ -10,8 +10,6 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
-- **Requests for help in the task list too.** At the top of the tasks: open calls for help from searchers, in red, and below them what the team needs somewhere. Everybody who has joined and may see the place can read these and take one on with "I'm going", not only those who were asked. No more notifications than today. *Server and web are asked for; the apps come after that.*
-- **Phones that stop apps in the background (Android).** Xiaomi, Huawei, Honor, Samsung, Oppo, Realme, OnePlus, Vivo and others end or starve apps when the screen is off. A walk must go on there too: ask for what the phone needs before the walk, lead to the right settings page of each maker, notice when recording was cut and go on by itself, and tell the person.
 - **The searched strip a little wider.** It was made narrower because nobody sees that far, and is now a bit too thin. The same width in `public/geo.js` and both apps, with new test vectors.
 - **New promo video.** The old one shows neither the apps nor what is new. Screen recordings of the iOS app and of the control centre on the web, cut together; recorded only after the three items above, so that it is not out of date at once.
 - **Tidy up the apps, once everything else asked for is done.** Built step by step, they have grown wild: the same thing can be reached in several places (offering something is both a big button at the top and a row at the bottom of the details). Go through every screen on iOS, Android and web, list what is there twice, keep one place for each thing, remove or fold away the rest. The first screen of a search should hold only what somebody needs right now.
@@ -49,16 +47,18 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
-- The strip of searched ground shows beside the blue line, also where it is one square wide (apps; the web line follows).
-- Three clear names in the apps: SOS, asking for something, offering something; the Hungarian texts everywhere (the English ones on the web follow).
-- Areas on the map say what they are and how they stand, and open with a tap in the apps (the web follows).
+- Android phones that end apps in the background (Xiaomi, Huawei, Honor, Samsung, Oppo, Realme, OnePlus, Vivo and others): the exemption is asked for with the first walk, a sheet leads through the settings of the maker, a silent GPS is asked anew, and a notification says at once when recording has stopped (`Steady.kt`). Tried by ending the app on an emulator; still to be tried on real phones of these makers.
+- The strip of searched ground shows beside the blue line, also where it is one square wide (both apps and the web).
+- Three clear names: SOS, asking for something, offering something (both apps and the web)
+- Areas on the map say what they are and how they stand, and open with a tap (both apps and the web)
+- What the team needs, and calls for help, are at the top of the tasks, and anybody who may see the tasks can take them (both apps and the web)
 - Battery saver during a walk (both apps): a switch, and by itself at 20% or when the phone saves power. The position is measured every 4 to 10 seconds and sent about once a minute; the searched strip stays whole. *How much longer a real phone lasts was not measured yet.*
 - Other details about the person, with any name and value, also with a photo, also for the team only (both apps and the web)
 - Found alive or not: only the team learns it, closing asks first whether the family knows, and after good news everybody who helped sees what they did together
 - During a walk the map goes along with you, and returns by itself 15 seconds after you looked elsewhere (both apps and the web)
 - Your whole route is drawn during a walk. Above the speed limit of the way you search the app says that the ground does not count as searched (both apps and the web)
 - 22 map scenarios and the map fixes they led to, by László Szelenczey (pull request 2); the ones iOS needed are there too
-- The team has "I can help" and "I need help somewhere" on the main panel too (both apps and the web)
+- The team has "Offer something" and "Ask for something" on the main panel too (both apps and the web)
 - Server and web: found alive, or not. The team says how a search ended. *Alive*: everybody who helped is thanked and sees the common numbers. *Not alive*: only the team knows, and is asked first whether the family has been told in person; everybody else gets what they get when no reason is given.
 - Everything that was loaded once is there without signal in both apps, with the time of the copy: profile, list, searches with chat and reports, notices, weather, photos, and on Android the map 5 km around. Apple's map has no way to save an area, so there only what was looked at may be left. *On the web notices and the map at first opening are still to come.*
 - Searched ground is drawn whichever grid the server uses

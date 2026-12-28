@@ -185,7 +185,7 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
     val line = listOf(if (n.kind.isEmpty()) "" else t(n.kind), model.position?.let { km(Geo.distance(it.lat, it.lng, n.lat, n.lng)) }.orEmpty(), others).filter { it.isNotEmpty() }.joinToString(" · ")
     Item({ Text(n.text) }, Modifier.clickable { if (live.staff) desk.need = n.id else desk.look(LatLng(n.lat, n.lng)) },
         leadingContent = { Icon(iconOf(n.kind), null, tint = androidx.compose.ui.res.colorResource(if (n.status == "open") R.color.asked else R.color.blue)) },
-        supportingContent = { Column { if (line.isNotEmpty()) Text(line); if (!mine && n.going != null) FilledTonalButton({ if (model.joined) taking = true else model.asking = Model.Ask.JOIN }) { Text(go) } } })
+        supportingContent = { Column { if (line.isNotEmpty()) Text(line); if (n.going != null && live.job?.mine?.status != "accepted") /* one at a time */ FilledTonalButton({ if (model.joined) taking = true else model.asking = Model.Ask.JOIN }) { Text(go) } } })
     if (taking) Confirm(n.text, t("If you go, the team sees where you are until you are done."), go, close = { taking = false }) { model.launch { act("POST", "needs/${n.id}/take") } }
 }
 /** An area tapped on the map: what it is, how it stands, and the step that comes next. */

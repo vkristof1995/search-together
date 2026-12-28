@@ -148,6 +148,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     return late && state !== 'open' ? null : { ...rest, checking: !!o.checking, status: late ? 'sent' : o.status };
   };
 
+  const seesNeeds = (can) => can.names && can.place && can.ground;
   const views = {
     case: (cid, user, staff, can) => { const c = getCase(cid, user); return { ...caseView(c, can, staff), ...(mayThank(db, c, user, staff) ? { thanks: true } : {}) }; },
     settings: (cid, user, staff) => { if (!staff) return null; const c = getCase(cid, user); return { ...settingsOf(c, privacy), ...(c.outcome ? { outcome: c.outcome } : {}) }; },
@@ -164,12 +165,12 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     // Offers contain contact details: the team sees all of them, everyone else only their own.
     offers: (cid, user, staff) => (user ? db.all(`SELECT o.*, u.name, u.avatar FROM offers o JOIN people u ON u.id=o.user_id WHERE o.case_id=:c ${staff ? '' : 'AND o.user_id=:u'} ORDER BY o.t DESC`, staff ? { c: cid } : { c: cid, u: user.id })
       .map(({ case_id, user_id, ...o }) => ({ ...o, ...(staff ? { with: user_id } : {}), ready: !!o.ready, mine: user_id === user.id, order: orderOf(cid, user_id, user_id === user.id) })) : []),
-    // The team sees everything about its needs, everybody else only what they were asked to do.
-    needs: (cid, user, staff) => (!user ? [] : db.all(`SELECT * FROM needs WHERE case_id=:c ${staff ? '' : 'AND id IN (SELECT need_id FROM orders WHERE case_id=:c AND user_id=:u)'} ORDER BY t DESC`, staff ? { c: cid } : { c: cid, u: user.id }).map(({ case_id, user_id, told, ...n }) => ({
-      ...n, mine: askedOf(n, db.get('SELECT * FROM orders WHERE need_id=? AND user_id=?', n.id, user.id)),
+    // The team sees everything about its needs. Those who see the tasks see what is still needed and how many are going, never who; others only what they were asked to do.
+    needs: (cid, user, staff, can) => (!user ? [] : db.all('SELECT * FROM needs WHERE case_id=? ORDER BY t DESC', cid).map(({ case_id, user_id, told, ...n }) => ({
+      ...n, going: db.get("SELECT COUNT(*) n FROM orders WHERE need_id=? AND status='accepted'", n.id).n, mine: askedOf(n, db.get('SELECT * FROM orders WHERE need_id=? AND user_id=?', n.id, user.id)),
       ...(staff ? { people: db.all(`SELECT o.id, o.user_id AS "with", o.status, o.t, o.changed_t, o.until, o.checking, o.lat, o.lng, o.at_t, u.name, u.avatar, u.phone, f.id AS offer
         FROM orders o JOIN people u ON u.id=o.user_id LEFT JOIN offers f ON f.case_id=o.case_id AND f.user_id=o.user_id AND f.ready=1 WHERE o.need_id=? ORDER BY o.changed_t DESC`, n.id).map((o) => ({ ...o, checking: !!o.checking })) } : {}),
-    })).filter((n) => staff || n.mine)),
+    })).filter((n) => staff || n.mine || (n.status !== 'done' && seesNeeds(can)))),
     team: (cid, user, staff) => (staff
       ? db.all('SELECT r.user_id,r.role,u.name,u.avatar,u.phone,a.email IS NOT NULL AS account FROM roles r JOIN people u ON u.id=r.user_id JOIN users a ON a.id=r.user_id WHERE r.case_id=? ORDER BY r.role,u.name', cid) : []),
     stats: (cid) => ({
@@ -1373,6 +1374,13 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
   const callOff = (c, user, n) => { if (n.status !== 'done') log(c.id, user, 'called off: {detail}', n.text); dispatch.cancel(c, n); };
   on('DELETE', '/api/cases/:cid/needs/:xid', { staff: true }, ({ c, p, user }) => callOff(c, user, needRow(c, p.xid)));
+  // From the list, without having been asked.
+  on('POST', '/api/cases/:cid/needs/:xid/take', { user: true, open: true }, ({ c, p, user, role, can }) => {
+    const n = needRow(c, p.xid);
+    need(role !== 'pending' && (isStaff(role) || seesNeeds(can) || db.get('SELECT 1 FROM orders WHERE need_id=? AND user_id=?', n.id, user.id)), 'Not found', 404);
+    limit(`take:${user.id}`, 20, 3600_000); // every yes and no is told to the team
+    return { id: dispatch.take(c, user, n) };
+  });
   // The person decides.
   on('PATCH', '/api/cases/:cid/orders/:xid', { user: true, open: true }, ({ c, p, user, body }) => {
     const o = db.get('SELECT * FROM orders WHERE id=? AND case_id=? AND user_id=?', p.xid, c.id, user.id);

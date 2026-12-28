@@ -124,6 +124,20 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
     told(n);
   };
 
+  const tellTeam = (c, user, n, text) => notify.tell(c, { topic: 'team', text, params: { name: shown(user), place: n.text }, but: user.id, tag: n.id });
+  const busyElsewhere = (c, user, n) => db.get("SELECT 1 FROM orders WHERE case_id=? AND user_id=? AND need_id<>? AND status='accepted'", c.id, user.id, n.id);
+  const accept = (c, user, n, o) => {
+    const at = db.get('SELECT lat, lng, at_t FROM offers WHERE case_id=? AND user_id=? AND ready=1', c.id, user.id);
+    db.tx(() => {
+      db.run("UPDATE orders SET status='accepted', changed_t=?, until=?, checking=0, lat=?, lng=?, at_t=? WHERE id=?", now(), now() + firstCheck(at ? distance(at, n) : 0), at?.lat ?? null, at?.lng ?? null, at?.at_t ?? null, o.id);
+      settle(n, null);
+      db.run("UPDATE areas SET status='taken', user_id=? WHERE id=? AND status='open'", user.id, n.area_id);
+    });
+    told(n);
+    tellTeam(c, user, n, '{name} is on the way: {place}');
+    for (const x of db.all("SELECT * FROM orders WHERE case_id=? AND user_id=? AND status='sent'", c.id, user.id)) release(x, 'missed'); // one thing at a time
+  };
+
   return {
     seekAll,
     wake,
@@ -142,7 +156,7 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
     // also: yes, although somebody else is going already.
     answer(c, user, o, said) {
       const status = said === 'also' ? 'accepted' : said;
-      const n = needOf(o.need_id), tell = (text) => notify.tell(c, { topic: 'team', text, params: { name: shown(user), place: n.text }, but: user.id, tag: n.id });
+      const n = needOf(o.need_id), tell = (text) => tellTeam(c, user, n, text);
       if (o.status === status) { // sent again after a lost answer, or: yes, still on it
         if (o.checking) { db.run('UPDATE orders SET checking=0, until=? WHERE id=?', now() + CHECK, o.id); told(n); }
         return;
@@ -155,20 +169,24 @@ export function createDispatch({ db, now, id, notify, shown, roleOf, changed, ne
         return;
       }
       must(n.status !== 'done', 'It is already settled', 410);
-      must(!db.get("SELECT 1 FROM orders WHERE case_id=? AND user_id=? AND status='accepted'", c.id, user.id), 'Finish the other one first', 400);
+      must(!busyElsewhere(c, user, n), 'Finish the other one first', 400);
       if (n.status === 'taken' && said !== 'also') { // they could not know, so they are asked again
         notify.ask(c, user.id, { text: n.count > 1 ? 'Enough people are going already: {place}. Do you want to go too?' : 'Somebody is going already: {place}. Do you want to go too?', params: { place: n.text }, tag: `order-${n.id}`, order: o.id, choices: { also: 'I’m going too', declined: 'I can’t' } });
         must(false, 'Somebody is going already. You can go too.', 409);
       }
-      const at = db.get('SELECT lat, lng, at_t FROM offers WHERE case_id=? AND user_id=? AND ready=1', c.id, user.id);
-      db.tx(() => {
-        db.run("UPDATE orders SET status='accepted', changed_t=?, until=?, checking=0, lat=?, lng=?, at_t=? WHERE id=?", now(), now() + firstCheck(at ? distance(at, n) : 0), at?.lat ?? null, at?.lng ?? null, at?.at_t ?? null, o.id);
-        settle(n, null);
-        db.run("UPDATE areas SET status='taken', user_id=? WHERE id=? AND status='open'", user.id, n.area_id);
-      });
-      told(n);
-      tell('{name} is on the way: {place}');
-      for (const x of db.all("SELECT * FROM orders WHERE case_id=? AND user_id=? AND status='sent'", c.id, user.id)) release(x, 'missed'); // one thing at a time
+      accept(c, user, n, o);
+    },
+    // Somebody saw it in the list and goes without having been asked, also when enough are going already.
+    take(c, user, n) {
+      must(n.status !== 'done', 'It is already settled', 409);
+      const old = db.get('SELECT * FROM orders WHERE need_id=? AND user_id=?', n.id, user.id);
+      if (old?.status === 'accepted') { this.answer(c, user, old, 'accepted'); return old.id; }
+      must(old?.status !== 'done', 'It is already settled', 409);
+      must(!busyElsewhere(c, user, n), 'Finish the other one first', 400);
+      const o = old ?? { id: id(), case_id: c.id, need_id: n.id, user_id: user.id, status: 'sent', t: now(), changed_t: now(), until: now(), times: 1 };
+      if (!old) db.insert('orders', o);
+      accept(c, user, n, o);
+      return o.id;
     },
     cancel(c, n) {
       const orders = activeOf(n);

@@ -28,3 +28,6 @@
 | MAP-24 | During a walk an area is drawn or a place is chosen | The map does not go along until that is finished | both |
 | MAP-25 | Somebody searches faster than their mode allows (by car above 50 km/h) | Their route is on the map as a thin blue line, nothing is coloured in, and the app says why | both |
 | MAP-26 | Tracking was off for more than two minutes during a walk | The line of the route has a gap there | both |
+| MAP-27 | A volunteer taps an area on the map | They read what it is, how much is covered, who took it and how far it is, and can take it, search it or give it back there | both |
+| MAP-28 | Free, taken, finished and one's own areas are on the map together | They look different and say which is which; none of them hides the searched ground | both |
+| MAP-29 | A marker or a person lies inside an area, and is tapped | The marker or the person opens, not the area | both |

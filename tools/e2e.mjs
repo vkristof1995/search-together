@@ -315,6 +315,17 @@ try {
     await act(phone, 'available-off').click();
     await phone.locator('.row.duty').waitFor({ state: 'detached' });
     assert.deepEqual([(await mine()).id, (await mine()).ready, (await mine()).order.status], [id, false, 'declined']);
+    // It is in the list of tasks too, for everybody.
+    await tab(phone, 'areas');
+    await phone.locator('#needed .row', { hasText: 'Vigyetek teát' }).locator('.btn').waitFor();
+    await shot(phone, 'phone-10-needed');
+    await phone.locator('#needed .row', { hasText: 'Vigyetek teát' }).locator('.btn').click();
+    await shot(phone, 'phone-10-take');
+    await submit(phone);
+    await act(phone, 'order-done').waitFor();
+    assert.ok((await state()).needs.find((n) => n.text.startsWith('Vigyetek')).going === 1);
+    await act(phone, 'order-done').click();
+    await phone.locator('#needed .row', { hasText: 'Vigyetek teát' }).waitFor({ state: 'detached' });
   });
   await step('the team writes to one helper in private; the bell shows it, and the answer arrives', async () => {
     await desk.locator('[name=query]').fill('furesz');
@@ -350,6 +361,20 @@ try {
     await desk.locator('dialog input[name=name]').fill('E2E');
     await submit(desk);
     await desk.locator('#view .row', { hasText: 'E2E' }).waitFor();
+    // A tap on it says what it is, and it can be taken right there.
+    await desk.waitForTimeout(800);
+    await desk.mouse.click(745, 250);
+    await desk.locator('dialog h2', { hasText: 'E2E' }).waitFor();
+    await shot(desk, 'desktop-5-area');
+    await desk.locator('dialog [data-act=claim][data-v=taken]').click();
+    await desk.locator('dialog[open]').waitFor({ state: 'detached' });
+    for (let i = 0; i < 20 && !(await state()).areas.some((x) => x.name === 'E2E' && x.mine); i++) await desk.waitForTimeout(200);
+    await desk.waitForTimeout(500);
+    await desk.mouse.click(745, 250);
+    await desk.locator('dialog [data-act=start]').waitFor();
+    await shot(desk, 'desktop-5-area-mine');
+    await desk.locator('dialog [data-act=claim][data-v=open]').click();
+    await desk.locator('dialog[open]').waitFor({ state: 'detached' });
     await act(desk, 'add-ground').click();
     await draw(desk, [[820, 500], [960, 500], [960, 640], [820, 640]]);
     await desk.locator('dialog [name=note]').fill('E2E seniors');

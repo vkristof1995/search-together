@@ -4,7 +4,7 @@ import { t } from './i18n.js';
 import COLORS from './colors.js';
 import { mapStyle } from './style.js';
 import { isMine } from './track.js';
-import { $, PINS, ROOT, S, face, helpIcon, html, icon, isStaff, matches, wide, who } from './core.js';
+import { $, PINS, ROOT, S, face, helpIcon, html, icon, isStaff, matches, wide, who, areaState } from './core.js';
 
 setWorkerUrl(`${ROOT}vendor/maplibre/maplibre-gl-worker.mjs`);
 const night = matchMedia('(prefers-color-scheme: dark)');
@@ -31,19 +31,19 @@ map.on('style.load', () => {
   // Searched without the app: the same color as measured coverage, but flat and dashed, because it is somebody's word.
   map.addLayer({ id: 'ground-fill', type: 'fill', source: 'grounds', filter: ['==', ['get', 'status'], 'verified'], paint: { 'fill-color': COLORS.ground[0], 'fill-opacity': 0.32 } }, 'overlay-anchor');
   map.addLayer({ id: 'ground-line', type: 'line', source: 'grounds', paint: { 'line-color': dark ? '#ffb340' : '#c25e00', 'line-width': 2, 'line-dasharray': [2, 2] } }, 'overlay-anchor');
-  map.addLayer({ id: 'area-fill', type: 'fill', source: 'areas', paint: { 'fill-color': color, 'fill-opacity': 0.1 } }, 'overlay-anchor');
-  map.addLayer({ id: 'area-line', type: 'line', source: 'areas', paint: { 'line-color': color, 'line-width': 2.5 }, layout: { 'line-join': 'round' } }, 'overlay-anchor');
+  map.addLayer({ id: 'area-fill', type: 'fill', source: 'areas', paint: { 'fill-color': color, 'fill-opacity': ['case', ['get', 'mine'], 0.16, 0.07] } }, 'overlay-anchor');
+  map.addLayer({ id: 'area-line', type: 'line', source: 'areas', paint: { 'line-color': color, 'line-width': ['case', ['get', 'mine'], 3, 1.5], 'line-opacity': ['case', ['get', 'mine'], 1, 0.6] }, layout: { 'line-join': 'round' } }, 'overlay-anchor');
   map.addLayer({ id: 'ring', type: 'line', source: 'rings', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': dark ? '#ffffff' : '#1d1d1f', 'line-width': 1.5, 'line-opacity': 0.5, 'line-dasharray': [3, 3] } }, 'overlay-anchor');
   map.addLayer({ id: 'ring-l', type: 'symbol', source: 'rings', filter: ['==', ['geometry-type'], 'Point'], layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 13 }, paint: { 'text-color': dark ? '#ffffff' : '#1d1d1f', 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 } });
   map.addLayer({ id: 'draft-fill', type: 'fill', source: 'draft', paint: { 'fill-color': COLORS.go[0], 'fill-opacity': 0.15 } });
   map.addLayer({ id: 'draft-line', type: 'line', source: 'draft', paint: { 'line-color': COLORS.go[0], 'line-width': 2.5 } });
   map.addLayer({
-    id: 'area-l', type: 'symbol', source: 'areas', layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 14, 'text-max-width': 7 },
+    id: 'area-l', type: 'symbol', source: 'areas', layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-max-width': 9 },
     paint: { 'text-color': color, 'text-halo-color': dark ? 'rgba(0,0,0,.8)' : '#fff', 'text-halo-width': 2 },
   });
   // Who is on the way where; dashed until they have accepted.
   const way = dark ? '#5eb0ff' : COLORS.go[0];
-  map.addLayer({ id: 'path', type: 'line', source: 'path', paint: { 'line-color': way, 'line-width': 3 }, layout: { 'line-join': 'round', 'line-cap': 'round' } });
+  map.addLayer({ id: 'path', type: 'line', source: 'path', paint: { 'line-color': way, 'line-width': 2 }, layout: { 'line-join': 'round', 'line-cap': 'round' } });
   map.addLayer({ id: 'order-asked', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'sent']], paint: { 'line-color': way, 'line-width': 3, 'line-dasharray': [1.5, 1.5] } });
   map.addLayer({ id: 'order-way', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'accepted']], paint: { 'line-color': way, 'line-width': 4 } });
   map.addLayer({ id: 'order-goal', type: 'circle', source: 'orders', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 8, 'circle-color': '#ffffff', 'circle-stroke-color': ['match', ['get', 'status'], 'accepted', way, COLORS.asked[dark ? 1 : 0]], 'circle-stroke-width': 5 } });
@@ -147,9 +147,10 @@ export function drawGrounds() {
 let areaPick = () => {};
 export function drawAreas(onPick) {
   areaPick = onPick;
-  setShape('areas', S.view === 'areas' || S.layers.areas || crewView() ? (S.data?.areas ?? []).map((a) => polygon(a.polygon, { id: a.id, name: a.name, status: a.status })) : []);
+  setShape('areas', S.view === 'areas' || S.layers.areas || crewView() ? (S.data?.areas ?? []).map((a) => polygon(a.polygon, { id: a.id, label: [a.name, areaState(a)].filter(Boolean).join('\n'), status: a.status, mine: a.status === 'taken' && a.mine })) : []);
 }
-map.on('click', 'area-fill', (e) => areaPick(e.features[0].properties.id));
+// Markers are elements of their own and keep their taps; dots drawn on the map come first too.
+map.on('click', 'area-fill', (e) => { if (!map.queryRenderedFeatures(e.point, { layers: ['order-goal', 'crowd'] }).length) areaPick(e.features[0].properties.id); });
 
 // The team sees everybody who can be sent, and may drag one of them to a place.
 const crewView = () => isStaff() && S.view === 'people' && S.crew === 'offers';
@@ -183,9 +184,9 @@ export function drawOffers(onPick, onSend) {
     m.setOffset([(nth % 5) * 30, Math.floor(nth / 5) * 30]).setLngLat([o.lng, o.lat]).setDraggable(!!o.ready && S.data.case.status === 'active');
     if (m.content !== content) { m.content = content; m.getElement().innerHTML = content; }
   }
-  // Where help is needed, and who is asked or on the way. Whoever was asked sees where to, on every tab.
+  // Where help is needed, and who is asked or on the way. Volunteers see where to go on every tab, the team when it looks at its helpers or tasks.
   const as = (type, coordinates, properties) => ({ type: 'Feature', properties, geometry: { type, coordinates } });
-  setShape('orders', needs.filter((n) => shown || n.mine).flatMap((n) => {
+  setShape('orders', needs.filter((n) => shown || n.mine || !isStaff() || S.view === 'areas').flatMap((n) => {
     const goal = [n.lng, n.lat], busy = shown ? n.people.filter((p) => ['sent', 'accepted'].includes(p.status)).map((p) => [p, ids.get(p.offer ?? p.id)]).filter(([, at]) => at) : [];
     return [...busy.map(([p, at]) => as('LineString', [[at.lng, at.lat], goal], { status: p.status })), as('Point', goal, { id: n.id, status: n.status === 'taken' ? 'accepted' : 'sent' })];
   }));
