@@ -236,26 +236,28 @@ struct HelpCard: View {
     }
 }
 
-/// A place was chosen: what is needed there? `who`: the person dropped on it, or the one the crosshair was for, is asked first. Otherwise the nearest are.
+/// A place or an area was chosen for something to do. `who`: the person dropped on it, or the one the crosshair was for, is asked first. Otherwise the nearest are.
 struct Sending: Identifiable {
     let who: Help?, at: CLLocationCoordinate2D, area: Job?
     var polygon: [[Double]]?, km2 = 0.0
-    var id: String { "\(who?.id ?? "") \(at.latitude) \(at.longitude) \(polygon?.count ?? 0)" }
+    /// The area is to be searched, and volunteers take it by themselves.
+    var search = false
+    var kind = "", text = "", count = 1
+    let id = UUID()
 }
+/// One form for everything there is to do: what, where, and how many people.
 struct NeedForm: View {
     @Environment(Model.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let to: Sending
-    /// Marks an area instead of the point.
-    let mark: () -> Void
-    @State private var kind = ""
-    @State private var text = ""
-    @State private var count = 1
+    @State var to: Sending
+    /// Marks an area instead of the point. What was written goes along.
+    let mark: (Sending) -> Void
     /// The whole area, not something else to do in it.
     @State private var whole = false
     var body: some View {
-        FormPage(title: to.who.map { t("Send {name}", ["name": who($0.name)]) } ?? t("What do you need there?"), button: to.who == nil ? t("Find somebody") : t("Send request"), ready: !text.trimmingCharacters(in: .whitespaces).isEmpty, submit: {
-            var body: [String: any Sendable] = ["kind": kind, "text": text, "count": count, "lat": to.at.latitude, "lng": to.at.longitude]
+        FormPage(title: to.who.map { t("Send {name}", ["name": who($0.name)]) } ?? t("New task"), button: to.search ? t("Save") : to.who == nil ? t("Find somebody") : t("Send request"), ready: !to.text.trimmingCharacters(in: .whitespaces).isEmpty, submit: {
+            if to.search, let p = to.polygon { return await model.act("POST", "areas", ["name": String(to.text.prefix(60)), "polygon": p]) }
+            var body: [String: any Sendable] = ["kind": to.kind, "text": to.text, "count": to.count, "lat": to.at.latitude, "lng": to.at.longitude]
             if let a = to.area, whole { body["area"] = a.id }
             if let o = to.who { body["offer"] = o.id }
             if let p = to.polygon { body["polygon"] = p }
@@ -263,22 +265,107 @@ struct NeedForm: View {
             model.toast = t("We are looking for somebody. You can follow it here.")
             return true
         }) {
-            if to.who == nil {
-                Picker(selection: $kind) {
-                    Label(t("Anybody"), systemImage: "person.2").tag("")
-                    ForEach(Kind.all, id: \.label) { Label(t($0.label), systemImage: $0.icon).tag($0.label) }
-                } label: { Text(t("What is needed")) }.pickerStyle(.navigationLink)
-            }
-            Section { TextField(t("Look around the old mill"), text: $text, axis: .vertical).lineLimit(2...5) } header: { Text(t("What should they do there?")) }
+            Section { TextField(to.search ? "" : t("Look around the old mill"), text: $to.text, axis: .vertical).lineLimit(to.search ? 1...2 : 2...5) } header: { Text(to.search ? t("Area name") : t("What should they do there?")) }
                 footer: { Text(to.who == nil ? "" : t("If they cannot go or do not answer in 10 minutes, somebody else is asked.")) }
-            if to.polygon != nil { Section { LabeledContent(t("Area"), value: "\(to.km2.formatted(.number.precision(.fractionLength(0...2)))) km²") } }
-            else if to.area == nil { Section { Button(t("Mark an area instead of a point"), systemImage: "skew") { dismiss(); mark() } } }
-            if let a = to.area { Section { Toggle(t("Search the whole area “{name}”", ["name": a.name ?? ""]), isOn: $whole) } footer: { Text(t("When they are done, the area counts as done.")) } }
+            Section {
+                if to.polygon != nil {
+                    LabeledContent(t("Area"), value: "\(to.km2.formatted(.number.precision(.fractionLength(0...2)))) km²")
+                    if to.who == nil { Toggle(isOn: $to.search.animation()) { Text(t("This is ground to search")); Text(t("Volunteers can take it.")) }.disabled(to.km2 > Outline.largest) }
+                } else if to.area == nil { Button(t("Mark an area instead of a point"), systemImage: "skew") { dismiss(); mark(to) } }
+                if let a = to.area { Toggle(t("Search the whole area “{name}”", ["name": a.name ?? ""]), isOn: $whole) }
+            } footer: { if to.area != nil { Text(t("When they are done, the area counts as done.")) } }
             if let o = to.who { Section { Text("\(o.text) · \(t("{km} away", ["km": km(Geo.distance(o.lat, o.lng, to.at.latitude, to.at.longitude))]))").foregroundStyle(.secondary) } }
-            else { Section { Stepper(value: $count, in: 1...50) { LabeledContent(t("How many people are needed?"), value: "\(count)") } } footer: { Text(t("The 20 nearest are asked at once, and 20 more every 3 minutes until enough have accepted.")) } }
-        }.onAppear { if text.isEmpty, let a = to.area { (text, whole) = (a.name ?? "", true) } }
+            else if !to.search {
+                Section {
+                    Picker(selection: $to.kind) {
+                        Label(t("Anybody"), systemImage: "person.2").tag("")
+                        ForEach(Kind.all, id: \.label) { Label(t($0.label), systemImage: $0.icon).tag($0.label) }
+                    } label: { Text(t("What is needed")) }.pickerStyle(.navigationLink)
+                    Stepper(value: $to.count, in: 1...50) { LabeledContent(t("How many people are needed?"), value: "\(to.count)") }
+                } footer: { Text(t("The 20 nearest are asked at once, and 20 more every 3 minutes until enough have accepted.")) }
+            }
+        }.onAppear { if to.text.isEmpty, let a = to.area { (to.text, whole) = (a.name ?? "", true) } }
             // Another text is another errand: "look into the well" doesn't finish the area.
-            .onChange(of: text) { old, now in if !old.isEmpty { whole = to.area != nil && now.trimmingCharacters(in: .whitespaces) == to.area?.name } }
+            .onChange(of: to.text) { old, now in if !old.isEmpty { whole = to.area != nil && now.trimmingCharacters(in: .whitespaces) == to.area?.name } }
+    }
+}
+
+/// The kinds of zones, as on the website.
+struct ZoneLook { let kind, label, hint, icon: String, color: UIColor
+    static let all = [ZoneLook(kind: "danger", label: "Danger", hint: "Phones warn whoever walks in.", icon: "exclamationmark.triangle.fill", color: UIColor(resource: .red)),
+                      ZoneLook(kind: "closed", label: "No entry", hint: "Private ground, police at work. Phones warn here too.", icon: "nosign", color: UIColor(resource: .violet)),
+                      ZoneLook(kind: "likely", label: "Probably here", hint: "Last phone signal, or where they might have gone.", icon: "scope", color: UIColor(resource: .go)),
+                      ZoneLook(kind: "base", label: "Meeting point", hint: "Parking, food, first aid.", icon: "flag.fill", color: UIColor(resource: .teal))]
+    /// A newer kind is at least shown.
+    static func of(_ kind: String) -> ZoneLook { all.first { $0.kind == kind } ?? ZoneLook(kind: kind, label: "Other", hint: "", icon: "mappin.circle", color: UIColor(resource: .ink)) }
+}
+/// The one question after an outline was drawn.
+struct What: View {
+    let o: Outline, task: (Bool) -> Void, done: () -> Void
+    var body: some View {
+        Page(title: t("What is this?")) {
+            List {
+                Section {
+                    row("Area to search", o.fits(Outline.largest) ? t("Volunteers can take it.") : t("The area is too large (max. {max} km²).", ["max": Int(Outline.largest)]), "figure.walk", Color(.go)) { task(true) }.disabled(!o.fits(Outline.largest))
+                    row("Something else to do here", t("The nearest helpers are asked."), "person.wave.2.fill", Color(.asked)) { task(false) }
+                }
+                Section { ForEach(ZoneLook.all, id: \.kind) { z in NavigationLink { ZoneForm(kind: z.kind, polygon: o.polygon, done: done) } label: { Entry(t(z.label), z.icon, Color(z.color), hint: t(z.hint)) } } }
+            }
+        }
+    }
+    private func row(_ name: String, _ hint: String, _ icon: String, _ color: Color, _ go: @escaping () -> Void) -> some View { Button(action: go) { Entry(t(name), icon, color, hint: hint) }.buttonStyle(.plain) }
+}
+/// Name and description of a zone, new or old.
+struct ZoneForm: View {
+    @Environment(Model.self) private var model
+    @State var kind: String
+    var polygon: [[Double]] = [], old: Zone?
+    let done: () -> Void
+    @State private var name = ""
+    @State private var note = ""
+    @State private var busy = false
+    var body: some View {
+        Form {
+            if old != nil { Picker(t("What is this?"), selection: $kind) { ForEach(ZoneLook.all, id: \.kind) { Text(t($0.label)).tag($0.kind) } } }
+            Section { TextField(t("Name"), text: $name); TextField(t("Description"), text: $note, axis: .vertical).lineLimit(2...5) } footer: { Text(t(ZoneLook.of(kind).hint)) }
+            Section {
+                Button {
+                    busy = true
+                    Task {
+                        var body: [String: any Sendable] = ["kind": kind, "name": String(name.prefix(60)), "note": String(note.prefix(200))]
+                        if old == nil { body["polygon"] = polygon }
+                        if await model.act(old == nil ? "POST" : "PATCH", old.map { "zones/\($0.id)" } ?? "zones", body) { done() }
+                        busy = false
+                    }
+                } label: { Text(t("Save")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            }
+        }.navigationTitle(t(ZoneLook.of(kind).label)).navigationBarTitleDisplayMode(.inline).onAppear { if let old, name.isEmpty { (name, note) = (old.name, old.note ?? "") } }
+    }
+}
+/// A zone tapped on the map or in the list.
+struct ZoneCard: View {
+    @Environment(Model.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let id: String
+    @State private var deleting = false
+    var body: some View {
+        let z = model.live?.zones.first { $0.id == id }
+        Page(title: z?.name ?? t("Zones")) {
+            if let z {
+                let look = ZoneLook.of(z.kind)
+                List {
+                    Section { Entry(t(look.label), look.icon, Color(look.color), hint: t(look.hint)); if let n = z.note, !n.isEmpty { Text(n) } }
+                    if model.live?.staff == true {
+                        Section {
+                            NavigationLink { ZoneForm(kind: z.kind, old: z) { dismiss() } } label: { Label(t("Edit"), systemImage: "pencil") }
+                            Button(t("Delete"), systemImage: "trash", role: .destructive) { deleting = true }
+                        }
+                    }
+                }.confirmationDialog(t("Delete it?"), isPresented: $deleting, titleVisibility: .visible) { Button(t("Delete"), role: .destructive) { Task { if await model.act("DELETE", "zones/\(id)") { dismiss() } } } }
+            } else { ContentUnavailableView(t("It is already gone"), systemImage: "skew") }
+        }
     }
 }
 
@@ -292,12 +379,12 @@ struct HereMenu: View {
             if let live = model.live {
                 List {
                     if live.staff {
-                        row("Ask for something", "person.wave.2") { send(nil) }
+                        row("New task here", "person.wave.2") { send(nil) }
                         let free = live.helpers.filter { $0.job == .free }
                         if !free.isEmpty {
                             Menu { ForEach(free) { o in Button { dismiss(); send(o) } label: { Text(who(o.name)); Text(o.text) } } } label: { Label(t("Send somebody here"), systemImage: "figure.walk.motion").frame(maxWidth: .infinity, alignment: .leading) }
                         }
-                        row("New area to search", "skew") { mark(false) }
+                        row("Mark an area", "skew") { mark(false) }
                     }
                     row("Report something here", "plus.bubble") { if model.joined { report() } else { model.asking = .join } }
                     if live.can.ground { row("Searched without the app", "checkmark.square") { if model.joined { mark(true) } else { model.asking = .join } } }

@@ -82,6 +82,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     var need by mutableStateOf<String?>(null)
     /** The area that was tapped on the map. */
     var area by mutableStateOf<String?>(null)
+    var zone by mutableStateOf<String?>(null)
     /** The private conversation that is open. */
     var talk by mutableStateOf<String?>(null)
     var aiming by mutableStateOf<Aiming?>(null)
@@ -108,6 +109,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
             "need", "order" -> live.needs.firstOrNull { it.id == x.id || x.id != null && it.mine?.id == x.id }?.let { val p = it.polygon; if (p != null && p.size > 2) look(p) else look(LatLng(it.lat, it.lng)); if (live.staff) need = it.id else if (it.mine == null) list(Tab.JOBS) } ?: list(if (live.staff) Tab.PEOPLE else Tab.DETAILS)
             "offer" -> live.offers.firstOrNull { it.id == x.id }?.let { look(LatLng(it.lat, it.lng)); help = it.id } ?: list(Tab.PEOPLE)
             "area" -> live.areas.firstOrNull { it.id == x.id }?.let { a -> a.polygon?.takeIf { it.size > 2 }?.let(::look); area = a.id } ?: list(Tab.JOBS)
+            "zone" -> live.zones.firstOrNull { it.id == x.id }?.let { look(it.polygon); zone = it.id } ?: list(Tab.JOBS)
             "walk" -> live.searchers.firstOrNull { it.id == x.id }?.let { look(LatLng(it.lat, it.lng)) } ?: list(Tab.PEOPLE)
             "team_chat" -> page = "center"
             "chat" -> page = "chat"
@@ -116,7 +118,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
             else -> list(Tab.DETAILS)
         }
     }
-    fun draw(before: Boolean, at: LatLng? = null, need: Sending? = null) { if (!model.joined) { model.asking = Model.Ask.JOIN; return }; walked = before; needing = need; shape(Outline.Kind.BOX, at); sheet(true) }
+    fun draw(before: Boolean, at: LatLng? = null, need: Sending? = null) { if (!model.joined) { model.asking = Model.Ask.JOIN; return }; walked = before; needing = need; shape(Outline.Kind.BOX, at); sheet(true); if (at != null) draft?.let { look(it.polygon) } }
     /** What can be seen of the map. A new outline is there at once, in its middle. */
     val sight = Aim()
     fun shape(kind: Outline.Kind, at: LatLng? = null) { (at ?: sight.at())?.let { draft = Outline.start(kind, it.latitude, it.longitude, (sight.across() ?: 600.0) * 0.5) } }
@@ -229,13 +231,14 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     if (desk.help != null) HelpCard(live, desk)
     if (desk.need != null) NeedCard(live, desk)
     if (desk.area != null) AreaCard(live, desk, shares)
+    if (desk.zone != null) ZoneCard(live, desk)
     NeedForm(live, desk)
     if (desk.here != null) HereMenu(live, desk)
     desk.talk?.let { TalkPage(live, it) { desk.talk = null } }
     // What a notification, the centre or a person's row asked for.
     LaunchedEffect(model.wish) {
         val wish = model.wish ?: return@LaunchedEffect
-        desk.page = null; desk.help = null; desk.need = null; desk.area = null; desk.talk = null; desk.here = null; model.wish = null
+        desk.page = null; desk.help = null; desk.need = null; desk.area = null; desk.zone = null; desk.talk = null; desk.here = null; model.wish = null
         when (wish) { is Model.Wish.Talk -> desk.talk = wish.with; is Model.Wish.Open -> desk.point(wish.about, live) }
     }
     // Once by itself, later from the panel.
@@ -271,10 +274,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
         "contact" -> ContactForm(close)
         "close" -> CloseForm(close)
         "ground" -> GroundForm(live, desk.draft?.polygon.orEmpty(), { desk.draft = null }, close)
-        "area" -> Prompt(t("New area"), t("Area name"), "", t("Save"), close = close) { name ->
-            val corners = desk.draft?.polygon.orEmpty()
-            model.launch { if (act("POST", "areas") { put("name", name); outline(corners) }) desk.draft = null }
-        }
+        "what" -> What(desk)
         "notice" -> Prompt(t("Announcement"), t("Announcement"), live.info.notice.orEmpty(), t("Save"), 3, true, t(if ((live.settings?.place ?: 0) > 0) "Only those who may see the exact place see it, and get it as a notification too." else "Everyone sees it highlighted at the top of the details."), close) { x -> model.launch { act("PATCH", "") { put("notice", x) } } }
     }
     if (desk.page != null && desk.page != "sos" && desk.page != "found") Box(Modifier.fillMaxSize()) { Alarm(live, desk, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp).padding(bottom = 104.dp)) }
@@ -298,7 +298,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     val model = LocalModel.current; val live = model.live ?: return
     MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.draft != null || model.walk != null || live.staff, bottom, model.layers, desk.focus, desk.draft,
         onTap = { desk.draft = desk.draft?.plus(it.latitude, it.longitude) }, onGrab = { id, to -> desk.draft = desk.draft?.moved(id, to.latitude, to.longitude) }, sight = desk.sight, onPin = { desk.pin = it; desk.sheet(false) },
-        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, path = if (model.walk?.caseId == live.info.id) model.path else emptyList(), tracks = model.walk?.caseId == live.info.id && desk.draft == null && desk.aiming == null, onArea = if (desk.draft != null || desk.aiming != null) null else ({ desk.area = it }), onHold = if (desk.draft != null || desk.aiming != null || live.info.status != "active") null else ({ desk.here = it }), held = desk.here, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
+        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, path = if (model.walk?.caseId == live.info.id) model.path else emptyList(), tracks = model.walk?.caseId == live.info.id && desk.draft == null && desk.aiming == null, onArea = if (desk.draft != null || desk.aiming != null) null else ({ desk.area = it }), onZone = if (desk.draft != null || desk.aiming != null) null else ({ desk.zone = it }), onHold = if (desk.draft != null || desk.aiming != null || live.info.status != "active") null else ({ desk.here = it }), held = desk.here, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
 }
 
 /** One hand on a phone: the map fills the screen, the rest is in a sheet at the bottom. */
@@ -412,7 +412,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun Drawing(desk: Desk, modifier: Modifier) {
-    val o = desk.draft ?: return
+    val o = desk.draft ?: return; val most = if (desk.walked) Outline.LARGEST else Outline.WIDEST
     ElevatedCard(modifier.widthIn(max = 520.dp), RoundedCornerShape(28.dp)) {
         Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -420,15 +420,15 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             }
             Text(when (o.kind) { Outline.Kind.BOX -> "${km(o.width)} × ${km(o.height)}"; Outline.Kind.CIRCLE -> t("Radius {km}", "km" to km(o.radius))
                 else -> if (o.corners.size < 3) t("Tap the corners of the area on the map.") else t("{n} corners. Save when the outline is complete.", "n" to o.corners.size) }, style = MaterialTheme.typography.titleMedium)
-            if (o.tooLarge) Text(t("The area is too large (max. 10 km²). Split it up so people can take parts of it."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            if (o.km2 > most) Text(t("The area is too large (max. {max} km²).", "max" to most.toInt()), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             else if (o.kind != Outline.Kind.FREE) Hint(t(if (o.kind == Outline.Kind.BOX) "Pull the corners, turn it with the arrow, move it by the middle." else "Pull the edge, move it by the middle."))
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                 TextButton({ desk.draft = null }) { Text(t("Cancel")) }
                 if (o.kind == Outline.Kind.FREE) TextButton({ desk.draft = o.undone() }, enabled = o.corners.isNotEmpty()) { Text(t("Undo")) }
                 Spacer(Modifier.weight(1f))
                 val n = desk.needing
-                if (n == null) Button({ desk.page = if (desk.walked) "ground" else "area" }, enabled = o.ready) { Text(t("Save")) }
-                else Button({ val p = o.polygon; desk.order = Sending(n.who, LatLng(p.map { it[0] }.average(), p.map { it[1] }.average()), p, o.km2); desk.draft = null; desk.needing = null }, enabled = o.ready) { Text(t("Next")) }
+                if (n == null) Button({ desk.page = if (desk.walked) "ground" else "what" }, enabled = o.fits(most)) { Text(t(if (desk.walked) "Save" else "Next")) }
+                else Button({ val p = o.polygon; desk.order = n.copy(at = LatLng(p.map { it[0] }.average(), p.map { it[1] }.average()), polygon = p, km2 = o.km2); desk.draft = null; desk.needing = null }, enabled = o.fits(most)) { Text(t("Next")) }
             }
         }
     }
@@ -476,7 +476,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             val ground = live.can.ground || !model.joined; val pending = live.role == "pending"
             Big(t(if (pending) "Waiting for approval" else if (ground) "Start searching" else "Ask to join"), !pending) { if (ground) open("start") else model.launch { askToJoin() } }
         }
-        if (live.staff && active && asked == null && walk == null) Quiet("Ask for something", Icons.Default.PersonPinCircle) { desk.sheet(true); desk.aiming = Aiming(null) }
+        if (live.staff && active && asked == null && walk == null) Quiet("New task", Icons.Default.PersonPinCircle) { desk.sheet(true); desk.aiming = Aiming(null) }
         // Somebody in trouble, or beside the missing person, must not have to answer a request first.
         if (active) Row(Modifier.fillMaxWidth()) {
             val c = MaterialTheme.colorScheme

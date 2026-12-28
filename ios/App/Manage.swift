@@ -213,6 +213,9 @@ struct Privacy: View {
     @State private var first: Settings?
     /// One of the three as a whole.
     @State private var picked: Settings?
+    /// What the map shows to the others, now and when this was opened.
+    @State private var rules: [String: String] = [:]
+    @State private var old: [String: String] = [:]
     private let presets: [(String, String, Settings)] = [("Open", "For a well-known, simple search", .open), ("Balanced", "Health and unchecked reports stay with the team", .balanced), ("Protected", "If someone may want to harm them: strangers see neither the place nor the map", .protected)]
     var body: some View {
         FormPage(title: t("Who sees what"), button: t("Save"), submit: {
@@ -221,7 +224,9 @@ struct Privacy: View {
             let old = first.map(values) ?? [:]
             var body: [String: any Sendable] = [:]
             for (k, v) in values(s) where picked == s || old[k] != v { body[k] = ["review", "hide_closed"].contains(k) ? v == 1 : v }
-            return body.isEmpty ? true : await model.act("POST", "settings", body)
+            guard body.isEmpty ? true : await model.act("POST", "settings", body) else { return false }
+            let changed = rules.filter { self.old[$0.key] != $0.value }
+            return changed.isEmpty ? true : await model.act("POST", "layers", changed)
         }) {
             Section {
                 ForEach(presets, id: \.0) { name, hint, preset in
@@ -234,13 +239,29 @@ struct Privacy: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(s == preset ? .isSelected : [])
                 }
             } footer: { Text(t("Anyone can join, even anonymously. If someone dangerous may be watching, choose “approved volunteers”.")) }
+            Section { NavigationLink { advanced } label: { Label(t("Advanced"), systemImage: "slider.horizontal.3") } }
+        }.onAppear { if first == nil { first = model.live?.settings; s = first ?? s; rules = model.live?.info.layers ?? [:]; old = rules } }
+    }
+    private var advanced: some View {
+        Form {
             Section(t("Fine-tune")) {
                 level("Exact place last seen", $s.place); level("Health", $s.health); level("Where searchers are", $s.people)
                 level("Searched ground, tasks", $s.ground); level("Reports", $s.reports); level("Chat", $s.chat, from: 1)
             }
             Section { Toggle(t("The team checks reports first"), isOn: $s.review) } footer: { Text(t("Volunteers see a sighting only after it is confirmed.")) }
             Section { Toggle(t("Hide everything once closed"), isOn: $s.hide_closed) } footer: { Text(t("Name, photo and map disappear for everyone but the team.")) }
-        }.onAppear { if first == nil { first = model.live?.settings; s = first ?? s } }
+            Section {
+                ForEach(Layers.all, id: \.0) { key, name in
+                    if rules[key] == "team", ["heat", "people", "pins"].contains(key) { LabeledContent(t(name), value: t("Only the team")) } // decided above
+                    else {
+                        Picker(t(name), selection: Binding { rules[key] ?? "on" } set: { rules[key] = $0 }) {
+                            Text(t("Shown at first")).tag("on"); Text(t("Hidden at first")).tag("off"); Text(t("Always shown")).tag("must")
+                            if !["heat", "people", "pins"].contains(key) { Text(t("Only the team")).tag("team") }
+                        }
+                    }
+                }
+            } header: { Text(t("What others see")) } footer: { Text(t("Everybody can change what is shown or hidden at first, on their own phone.")) }
+        }.navigationTitle(t("Advanced")).navigationBarTitleDisplayMode(.inline)
     }
     private func level(_ name: String, _ value: Binding<Int>, from: Int = 0) -> some View {
         Picker(t(name), selection: value) { ForEach(from..<4, id: \.self) { Text(t(["Everyone", "Joined volunteers", "Approved volunteers", "Team"][$0])).tag($0) } }
@@ -376,32 +397,31 @@ struct Together: View {
     private func row(_ icon: String, _ what: String, _ much: String) -> some View { LabeledContent { Text(much).font(.headline).foregroundStyle(.primary) } label: { Label(what, systemImage: icon) } }
 }
 
-struct Layers: Codable, Equatable {
-    var heat = true, people = true, pins = true, jobs = true, offers = true, needs = true
-    init() {}
-    /// What was saved before a layer existed must stay readable.
-    init(from decoder: any Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        func get(_ k: CodingKeys, _ usual: Bool) throws -> Bool { try c.decodeIfPresent(Bool.self, forKey: k) ?? usual }
-        (heat, people, pins) = (try get(.heat, true), try get(.people, true), try get(.pins, true))
-        (jobs, offers, needs) = (try get(.jobs, true), try get(.offers, true), try get(.needs, true))
+/// What the map shows. What the team forces comes first, then what this person chose, then what the team suggests.
+struct Layers: Equatable {
+    static let all = [("heat", "Searched ground"), ("people", "Searchers"), ("pins", "Reports"), ("jobs", "Tasks"), ("zones", "Zones"), ("needs", "Requests and who goes where"), ("offers", "Offers of help")]
+    private var on: [String: Bool] = [:]
+    init(team: [String: String] = [:], own: [String: Bool] = [:]) {
+        for (key, _) in Self.all { on[key] = team[key] == "must" || (own[key] ?? (team[key] != "off")) }
     }
+    subscript(_ key: String) -> Bool { on[key] ?? true }
+    var heat: Bool { self["heat"] }; var people: Bool { self["people"] }; var pins: Bool { self["pins"] }; var jobs: Bool { self["jobs"] }
+    var zones: Bool { self["zones"] }; var needs: Bool { self["needs"] }; var offers: Bool { self["offers"] }
 }
-
 struct LayerForm: View {
     @Environment(Model.self) private var model
     var body: some View {
-        @Bindable var model = model
+        let team = model.live?.info.layers ?? [:], staff = model.live?.staff == true
         Page(title: t("Map layers")) {
             Form {
                 Section {
-                    Toggle(t("Searched ground"), isOn: $model.layers.heat)
+                    ForEach(Layers.all.filter { staff || $0.0 != "offers" && team[$0.0] != "team" }, id: \.0) { key, name in
+                        Toggle(isOn: Binding { model.layers[key] } set: { model.show(key, $0) }) {
+                            Text(t(name))
+                            if team[key] == "must" { Text(t("The team always shows it.")) } else if team[key] == "team" { Text(t("Only the team sees it")) }
+                        }.disabled(team[key] == "must")
+                    }
                 } footer: { Text(t("Searched only means that somebody walked there. The missing person can still be there.")) }
-                Toggle(t("Searchers"), isOn: $model.layers.people)
-                Toggle(t("Reports"), isOn: $model.layers.pins)
-                Toggle(t("Areas"), isOn: $model.layers.jobs)
-                if model.live?.staff == true { Toggle(t("Offers of help"), isOn: $model.layers.offers) }
-                Section { Toggle(t("Requests and who goes where"), isOn: $model.layers.needs) } footer: { if model.live?.staff == true { Text(t("The places where help is needed, and the lines to those who were asked or are on the way.")) } }
             }
         }.halfSheet()
     }

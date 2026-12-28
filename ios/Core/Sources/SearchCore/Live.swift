@@ -36,6 +36,8 @@ public struct Case: Decodable, Equatable, Sendable {
     public let thanks: Bool?
     /// Missing on an older server.
     public let facts: [Fact]?
+    /// What the team decided about the map: on, off, must or team for each layer. A missing one is left to the app.
+    public let layers: [String: String]?
 }
 /// What everybody did together. Anonymous helpers are only in the total.
 public struct Thanks: Decodable, Equatable, Sendable {
@@ -76,6 +78,13 @@ public struct Job: Decodable, Identifiable, Equatable, Sendable {
 public struct Ground: Decodable, Identifiable, Equatable, Sendable {
     public let id, status: String, polygon: [[Double]]
     public let note: String?, people: Int?, t: Double?
+}
+/// Marked by the team for anything but searching. `kind`: danger, closed, likely or base; newer ones may come.
+public struct Zone: Decodable, Identifiable, Equatable, Sendable {
+    public let id, kind, name: String, note: String?, polygon: [[Double]]
+    /// The phone warns whoever walks in.
+    public var warns: Bool { kind == "danger" || kind == "closed" }
+    public func has(_ lat: Double, _ lng: Double) -> Bool { polygon.count > 2 && polygon.allSatisfy { $0.count == 2 } && Geo.inside(lat, lng, polygon) }
 }
 /// Somebody of the search as the organisers see them. `role` nil or missing: an ordinary volunteer.
 public struct Member: Decodable, Identifiable, Equatable, Sendable {
@@ -192,7 +201,7 @@ public struct Live: Sendable {
     public private(set) var mine: [String]
     public private(set) var pins: [Pin], resources: [Resource], areas: [Job], tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
     public private(set) var team: [Member], offers: [Help], needs: [Need], settings: Settings?
-    public private(set) var direct: [Direct], read: [String: Double]
+    public private(set) var direct: [Direct], read: [String: Double], zones: [Zone]
     /// The private conversations, the newest first. The team has one with every helper, a helper only their own.
     public var talks: [Talk] {
         Dictionary(grouping: direct, by: \.with).map { with, list in
@@ -235,7 +244,7 @@ public struct Live: Sendable {
     struct Whole: Decodable {
         let `case`: Case, can: Can, role: String?, mine: [String]
         let pins: [Pin], resources: [Resource], areas, tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
-        let team: [Member]?, offers: [Help]?, needs: [Need]?, settings: Settings?, direct: [Direct]?, read: [String: Double]?
+        let team: [Member]?, offers: [Help]?, needs: [Need]?, settings: Settings?, direct: [Direct]?, read: [String: Double]?, zones: [Zone]?
     }
 
     public init(whole: Data, cells list: Data, searchers: Data, grid: Double? = Geo.grid) throws {
@@ -245,6 +254,7 @@ public struct Live: Sendable {
         (info, can, role, mine) = (w.case, w.can, w.role, w.mine)
         (pins, resources, areas, tasks, grounds, messages, stats) = (w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats)
         (team, offers, needs, settings, direct, read) = (w.team ?? [], w.offers ?? [], w.needs ?? [], w.settings, w.direct ?? [], w.read ?? [:])
+        zones = w.zones ?? []
         self.searchers = try d.decode([Searcher].self, from: searchers)
         for c in try d.decode([[Double]].self, from: list) where c.count >= 3 {
             for at in ours(Int(c[0]), Int(c[1])) {
@@ -270,6 +280,7 @@ public struct Live: Sendable {
         case "areas": areas = try value()
         case "tasks": tasks = try value()
         case "grounds": grounds = try value()
+        case "zones": zones = try value()
         case "team": team = try value()
         case "offers": offers = try value()
         case "offer-at":

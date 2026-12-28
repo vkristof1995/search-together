@@ -80,7 +80,7 @@ private class Held(val id: String, val at: LatLng)
     /** For the team: something needed, or somebody on the way there without an offer. */ onNeed: ((String) -> Unit)? = null,
     /** During a walk the map goes along, except for a while after somebody has looked elsewhere. */ tracks: Boolean = false,
     /** Where I went on this walk. */ path: List<List<Fix>> = emptyList(),
-    /** An area was tapped. */ onArea: ((String) -> Unit)? = null,
+    /** An area was tapped. */ onArea: ((String) -> Unit)? = null, onZone: ((String) -> Unit)? = null,
     /** A place was held, or clicked with the other button of a mouse; `held` marks it while its menu is open. */ onHold: ((LatLng) -> Unit)? = null, held: LatLng? = null,
     /** Somebody available was held and dragged there. */ onDrop: ((String, LatLng) -> Unit)? = null,
 ) {
@@ -88,7 +88,7 @@ private class Held(val id: String, val at: LatLng)
     val density = LocalDensity.current
     val picks = onCenter != null
     val report by rememberUpdatedState(onCenter); val tap by rememberUpdatedState(onTap); val pin by rememberUpdatedState(onPin); val drawing by rememberUpdatedState(draft != null); val marked by rememberUpdatedState(draft); val grab by rememberUpdatedState(onGrab)
-    val helped by rememberUpdatedState(onHelp); val needed by rememberUpdatedState(onNeed); val chosen by rememberUpdatedState(onArea); val drop by rememberUpdatedState(onDrop); val hold by rememberUpdatedState(onHold); val here = held
+    val helped by rememberUpdatedState(onHelp); val needed by rememberUpdatedState(onNeed); val chosen by rememberUpdatedState(onArea); val zoned by rememberUpdatedState(onZone); val drop by rememberUpdatedState(onDrop); val hold by rememberUpdatedState(onHold); val here = held
     val online = LocalModel.current.online
     LaunchedEffect(online) { if (online) Tiles.again() }
     var held by remember { mutableStateOf<Held?>(null) } // stays in the hand during live updates
@@ -117,7 +117,8 @@ private class Held(val id: String, val at: LatLng)
                     hit?.let(pin); if (offer != null) helped(offer) else help?.getStringProperty("need")?.let { needed?.invoke(it) }
                     // What stands on the map comes before the area under it.
                     val area = if (drawing || hit != null || help != null) null else m.queryRenderedFeatures(p, "area-fill").lastOrNull()?.getStringProperty("id")
-                    area?.let { chosen?.invoke(it) }; hit != null || help != null || area != null
+                    val zone = if (drawing || hit != null || help != null || area != null) null else m.queryRenderedFeatures(p, "zone-fill").lastOrNull()?.getStringProperty("id")
+                    area?.let { chosen?.invoke(it) }; zone?.let { zoned?.invoke(it) }; hit != null || help != null || area != null || zone != null
                 }
                 // The map waits after every tap in case a second one follows. Corners tapped quickly must all count.
                 val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
@@ -238,6 +239,7 @@ private class Held(val id: String, val at: LatLng)
         fun polygon(p: List<List<Double>>) = Feature.fromGeometry(Polygon.fromLngLats(listOf((p + p.take(1)).filter { it.size == 2 }.map { Point.fromLngLat(it[1], it[0]) })))
         // Nobody can confirm what they can't see. What is not confirmed yet has no colour inside.
         set("grounds", l.grounds.map { polygon(it.polygon).apply { addStringProperty("status", it.status) } })
+        set("zones", if (!layers.zones) emptyList() else l.zones.filter { it.polygon.size > 2 }.map { z -> polygon(z.polygon).apply { addStringProperty("id", z.id); addStringProperty("kind", z.kind); val kind = t(lookOf(z.kind).label); addStringProperty("name", if (picks || z.name == kind) kind else kind + "\n" + z.name) } })
         set("areas", if (!showJobs || !layers.jobs) emptyList() else l.areas.mapNotNull { a -> a.polygon?.let(::polygon)?.apply { addStringProperty("id", a.id); addStringProperty("status", a.status); addBooleanProperty("mine", a.mine)
             addStringProperty("name", listOf(a.name.orEmpty(), t(if (a.status == "done") "Done" else if (a.mine) "You took it" else if (a.status == "taken") "Taken" else "Free to take")).filter { it.isNotEmpty() }.joinToString("\n")) } })
         val helpers = showJobs && layers.offers && l.staff
@@ -283,11 +285,14 @@ private class Held(val id: String, val at: LatLng)
 
 private fun layers(s: Style, context: Context) {
     fun shade(id: Int) = context.getColor(id)
-    for (id in listOf("grounds", "areas", "walked", "people", "draft", "corners", "ways", "goals", "wanted", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
+    for (id in listOf("grounds", "zones", "areas", "walked", "people", "draft", "corners", "ways", "goals", "wanted", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
     fun below(l: Layer) = if (s.getLayer("overlay-anchor") != null) s.addLayerBelow(l, "overlay-anchor") else s.addLayer(l)
     // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
     below(FillLayer("ground-fill", "grounds").withProperties(fillColor(shade(R.color.ground)), fillOpacity(0.32f)).withFilter(eq(get("status"), literal("verified"))))
     below(LineLayer("ground-line", "grounds").withProperties(lineColor(shade(R.color.ground)), lineWidth(2f), lineDasharray(arrayOf(2f, 2f))))
+    val tone = match(get("kind"), color(shade(R.color.ink)), *zoneLooks.map { stop(it.kind, color(shade(it.color))) }.toTypedArray())
+    below(FillLayer("zone-fill", "zones").withProperties(fillColor(tone), fillOpacity(match(get("kind"), literal(0.1f), stop("danger", literal(0.18f)), stop("closed", literal(0.18f))))))
+    below(LineLayer("zone-line", "zones").withProperties(lineColor(tone), lineWidth(2f), lineDasharray(arrayOf(3f, 2f))))
     val state = switchCase(eq(get("status"), literal("done")), color(shade(R.color.live)), eq(get("status"), literal("taken")), color(shade(R.color.blue)), color(shade(R.color.ink)))
     val mine = eq(get("mine"), literal(true))
     below(FillLayer("area-fill", "areas").withProperties(fillColor(state), fillOpacity(switchCase(mine, literal(0.16f), literal(0.07f)))))
@@ -301,6 +306,7 @@ private fun layers(s: Style, context: Context) {
     s.addLayer(CircleLayer("goals", "goals").withProperties(circleColor(Color.WHITE), circleRadius(8f), circleStrokeColor(switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))), circleStrokeWidth(5f)))
     dot("people", circleColor(switchCase(eq(get("live"), literal(true)), color(shade(R.color.live)), color(shade(R.color.gone)))), 7f)
     s.addLayer(label("area-name", "areas", "name", 14f))
+    s.addLayer(label("zone-name", "zones", "name", 13f).withProperties(textOffset(arrayOf(0f, 1.8f)))) // a report in the middle stays visible
     val wanted = switchCase(eq(get("taken"), literal(true)), color(shade(R.color.go)), color(shade(R.color.asked)))
     s.addLayer(FillLayer("wanted", "wanted").withProperties(fillColor(wanted), fillOpacity(0.12f)))
     s.addLayer(LineLayer("wanted-line", "wanted").withProperties(lineColor(wanted), lineWidth(2f)))

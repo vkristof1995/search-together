@@ -129,16 +129,8 @@ import org.maplibre.android.geometry.LatLng
 @Composable fun Privacy(now: Settings?, close: () -> Unit) {
     val model = LocalModel.current; val first = remember { now }; var s by remember { mutableStateOf(now ?: Settings.balanced) }
     var picked by remember { mutableStateOf(false) } // one of the three as a whole
-    FormPage(t("Who sees what"), t("Save"), close, submit = {
-        // Only what was changed: another admin may have protected the place while this was open.
-        val all = json.encodeToJsonElement(s).jsonObject; val old = first?.let { json.encodeToJsonElement(it).jsonObject }.orEmpty()
-        val changes = all.filter { (k, v) -> picked || old[k] != v }
-        changes.isEmpty() || model.act("POST", "settings") { for ((k, v) in changes) put(k, v) }
-    }) {
-        for ((name, hint, preset) in listOf(Triple("Open", "For a well-known, simple search", Settings.open), Triple("Balanced", "Health and unchecked reports stay with the team", Settings.balanced), Triple("Protected", "If someone may want to harm them: strangers see neither the place nor the map", Settings.protected)))
-            Row(Modifier.fillMaxWidth().selectable(s == preset, role = Role.RadioButton) { s = preset; picked = true }, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) { RadioButton(s == preset, null); Column { Text(t(name), style = MaterialTheme.typography.titleMedium); Hint(t(hint)) } }
-        Hint(t("Anyone can join, even anonymously. If someone dangerous may be watching, choose “approved volunteers”."))
-        HorizontalDivider()
+    val old = remember { model.live?.info?.layers.orEmpty() }; var rules by remember { mutableStateOf(old) }; var advanced by remember { mutableStateOf(false) } // what the map shows to the others
+    if (advanced) return Page(t("Advanced"), { advanced = false }) { padding -> Form(padding) {
         Text(t("Fine-tune"), style = MaterialTheme.typography.titleMedium)
         Level("Exact place last seen", s.place) { s = s.copy(place = it); picked = false }
         Level("Health", s.health) { s = s.copy(health = it); picked = false }
@@ -148,6 +140,26 @@ import org.maplibre.android.geometry.LatLng
         Level("Chat", s.chat, 1) { s = s.copy(chat = it); picked = false }
         Toggle(t("The team checks reports first"), s.review, t("Volunteers see a sighting only after it is confirmed.")) { s = s.copy(review = it); picked = false }
         Toggle(t("Hide everything once closed"), s.hide_closed, t("Name, photo and map disappear for everyone but the team.")) { s = s.copy(hide_closed = it); picked = false }
+        HorizontalDivider()
+        Text(t("What others see"), style = MaterialTheme.typography.titleMedium)
+        Hint(t("Everybody can change what is shown or hidden at first, on their own phone."))
+        for ((key, name) in Layers.all) {
+            val level = key in listOf("heat", "people", "pins") // who may see these is decided above
+            if (level && rules[key] == "team") Hint(t(name) + ": " + t("Only the team"))
+            else Choice(t(name), listOf("on" to "Shown at first", "off" to "Hidden at first", "must" to "Always shown") + if (level) emptyList() else listOf("team" to "Only the team"), rules[key] ?: "on") { rules = rules + (key to it) }
+        }
+    } }
+    FormPage(t("Who sees what"), t("Save"), close, submit = {
+        // Only what was changed: another admin may have protected the place while this was open.
+        val all = json.encodeToJsonElement(s).jsonObject; val before = first?.let { json.encodeToJsonElement(it).jsonObject }.orEmpty()
+        val changes = all.filter { (k, v) -> picked || before[k] != v }
+        val shown = rules.filter { (k, v) -> old[k] != v }
+        (changes.isEmpty() || model.act("POST", "settings") { for ((k, v) in changes) put(k, v) }) && (shown.isEmpty() || model.act("POST", "layers") { for ((k, v) in shown) put(k, v) })
+    }) {
+        for ((name, hint, preset) in listOf(Triple("Open", "For a well-known, simple search", Settings.open), Triple("Balanced", "Health and unchecked reports stay with the team", Settings.balanced), Triple("Protected", "If someone may want to harm them: strangers see neither the place nor the map", Settings.protected)))
+            Row(Modifier.fillMaxWidth().selectable(s == preset, role = Role.RadioButton) { s = preset; picked = true }, Arrangement.spacedBy(16.dp), Alignment.CenterVertically) { RadioButton(s == preset, null); Column { Text(t(name), style = MaterialTheme.typography.titleMedium); Hint(t(hint)) } }
+        Hint(t("Anyone can join, even anonymously. If someone dangerous may be watching, choose “approved volunteers”."))
+        Go(t("Advanced"), Icons.Default.Tune) { advanced = true }
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
@@ -213,18 +225,3 @@ fun JsonObjectBuilder.outline(corners: List<List<Double>>) { putJsonArray("polyg
     }
 }
 
-@Composable fun LayerForm(live: Live, desk: Desk, close: () -> Unit) {
-    val model = LocalModel.current; val l = model.layers
-    Page(t("Map layers"), close) { padding ->
-        Form(padding) {
-            Toggle(t("Satellite"), desk.satellite) { desk.satellite = it }
-            HorizontalDivider()
-            Toggle(t("Searched ground"), l.heat, t("Searched only means that somebody walked there. The missing person can still be there.")) { model.show(l.copy(heat = it)) }
-            Toggle(t("Searchers"), l.people) { model.show(l.copy(people = it)) }
-            Toggle(t("Reports"), l.pins) { model.show(l.copy(pins = it)) }
-            Toggle(t("Areas"), l.jobs) { model.show(l.copy(jobs = it)) }
-            if (live.staff) Toggle(t("Offers of help"), l.offers) { model.show(l.copy(offers = it)) }
-            Toggle(t("Requests and who goes where"), l.needs, if (live.staff) t("The places where help is needed, and the lines to those who were asked or are on the way.") else null) { model.show(l.copy(needs = it)) }
-        }
-    }
-}

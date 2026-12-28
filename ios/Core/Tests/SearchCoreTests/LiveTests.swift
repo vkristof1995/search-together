@@ -135,3 +135,21 @@ private final class Refusing: Server, @unchecked Sendable {
     #expect(About("notice") == About(kind: "notice", id: nil))
     #expect(About("") == nil)
 }
+
+@Test func zonesWarnWhoeverWalksIn() throws {
+    var l = try live()
+    #expect(l.zones.isEmpty && l.info.layers == nil) // an older server sends neither
+    let ring = "[[47.501,19.0],[47.501,19.002],[47.5,19.002],[47.5,19.0]]"
+    try l.apply("zones", Data(#"[{"id":"a","kind":"danger","name":"Quarry","note":"","polygon":\#(ring),"t":1},{"id":"b","kind":"base","name":"Car park","note":null,"polygon":\#(ring),"t":1},{"id":"c","kind":"new","name":"?","polygon":[],"t":1}]"#.utf8))
+    #expect(l.zones.map(\.warns) == [true, false, false])
+    #expect(l.zones[0].has(47.5005, 19.001) && !l.zones[0].has(47.502, 19.001) && !l.zones[2].has(47.5005, 19.001))
+}
+
+@Test func anOutlineHasItsOwnLimitForEveryUse() {
+    let o = Outline(.circle, lat: 47.5, lng: 19, size: 2000)
+    var far = o
+    far.move("edge", lat: 47.53, lng: 19)
+    #expect(o.fits(Outline.largest) && !far.fits(Outline.largest) && far.fits(Outline.widest))
+    let c = Outline.around(47.5, 19, radius: 100)
+    #expect(c.allSatisfy { abs(Geo.distance(47.5, 19, $0[0], $0[1]) - 100) < 1 })
+}

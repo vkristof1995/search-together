@@ -6,7 +6,7 @@ public struct Outline: Equatable, Sendable {
     public enum Kind: String, CaseIterable, Sendable { case box, circle, free }
     /// Something to pull. `middle` moves everything, `turn` turns a rectangle, `edge` is the radius, a number is a corner.
     public struct Handle: Equatable, Sendable { public let id: String; public let lat, lng: Double }
-    public static let largest = 10.0 // km², as on the server
+    public static let largest = 10.0, widest = 100.0 // km², as on the server: ground to search, and anything else
 
     public private(set) var kind: Kind
     private var lat, lng: Double
@@ -34,7 +34,10 @@ public struct Outline: Equatable, Sendable {
         }
     }
     public var tooLarge: Bool { km2 > Self.largest }
-    public var ready: Bool { polygon.count > 2 && !tooLarge }
+    public var ready: Bool { fits(Self.largest) }
+    public func fits(_ most: Double) -> Bool { polygon.count > 2 && km2 <= most }
+    /// A circle around a place that somebody reported.
+    public static func around(_ lat: Double, _ lng: Double, radius: Double) -> [[Double]] { Outline(.circle, lat: lat, lng: lng, size: radius * 2).polygon }
 
     public var polygon: [[Double]] {
         switch kind {

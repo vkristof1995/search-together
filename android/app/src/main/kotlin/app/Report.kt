@@ -160,7 +160,7 @@ val states = mapOf("alive" to "Alive", "dead" to "Not alive", "unsure" to "Not s
                 if (state == "dead") Text(t("Don’t touch anything and wait there for the police. Don’t write about it anywhere: the family must not learn it from a message."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium)
                 else if (state != "alive") Hint(t("Only the organisers learn this. No notification tells it."))
             }
-            Field(text, { text = it }, t(if (now) "What happened?" else "When, which way were they going, what were they wearing?"), lines = 3)
+            Field(text, { text = it }, t(if (now) "What happened?" else when (kind) { "danger" -> "What should others watch out for?"; "clue" -> "What did you find?"; else -> "When, which way were they going, what were they wearing?" }), lines = 3)
             if (kind != "sos") FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(pick) { Icon(if (photo == null) Icons.Default.Image else Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t(if (photo == null) "Add a photo" else "Photo attached to the report")) }
                 if (camera != null) FilledTonalButton(camera) { Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(8.dp)); Text(t("Camera")) }

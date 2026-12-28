@@ -32,6 +32,7 @@ struct Search: View {
     @State private var help: Help?
     @State private var need: Shown?
     @State private var area: Shown?
+    @State private var zone: Shown?
     private struct Shown: Identifiable { let id: String }
     @State private var talk: Shown?
     @State private var aiming: Aiming? // the crosshair is on the map, to show where this person should go, or without one where help is needed
@@ -45,12 +46,11 @@ struct Search: View {
     /// The outline is where something is needed, and this is who is asked first.
     @State private var needing: Sending?
     @State private var walkedBefore = false // the outline is ground searched without the app, not a new task
-    @State private var naming = false
     @State private var noticing = false
     @State private var text = ""
     @State private var halfOpen = false
 
-    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, manage, edit, privacy, contact, close, layers, ground, center, guide, thanks; var id: Self { self } }
+    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, manage, what, edit, privacy, contact, close, layers, ground, center, guide, thanks; var id: Self { self } }
 
     var body: some View {
         pages(page, !narrow)
@@ -85,7 +85,7 @@ struct Search: View {
     /// Shows it on the map and opens it. What is gone, or has no place, leads to the list it belongs to.
     private func point(_ x: About, _ live: Live) {
         func at(_ lat: Double, _ lng: Double) { show([.init(latitude: lat, longitude: lng)]) }
-        func list(_ s: Section_) { pin = nil; section = s; if !wide { stop = .middle } }
+        func list(_ s: Section_) { pin = nil; section = s; if !wide { stop = .full } }
         switch x.kind {
         case "pin":
             guard let p = live.pins.first(where: { $0.id == x.id }) else { return list(.reports) }
@@ -104,6 +104,9 @@ struct Search: View {
             guard let a = live.areas.first(where: { $0.id == x.id }) else { return list(.jobs) }
             if let p = a.polygon, p.count > 2 { show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }
             area = Shown(id: a.id)
+        case "zone":
+            guard let z = live.zones.first(where: { $0.id == x.id }) else { return list(.jobs) }
+            show(z.polygon.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }); zone = Shown(id: z.id)
         case "walk":
             guard let s = live.searchers.first(where: { $0.id == x.id }) else { return list(.people) }
             at(s.lat, s.lng); stop = .low
@@ -132,8 +135,8 @@ struct Search: View {
         Task {
             try? await Task.sleep(for: .seconds(0.6)) // the guide is still closing
             switch what {
-            case .reports: section = .reports; if !wide { stop = .middle }
-            case .people: section = .people; if !wide { stop = .middle }
+            case .reports: section = .reports; if !wide { stop = .full }
+            case .people: section = .people; if !wide { stop = .full }
             case .area: mark(false)
             case .call: aiming = Aiming(who: nil)
             case .notice: text = model.live?.info.notice ?? ""; noticing = true
@@ -186,6 +189,12 @@ struct Search: View {
                 case .chat: Page(title: t("Chat")) { ChatView(goTo: { sheet = nil; show([$0]) }) }.halfSheet()
                 case .offer: Offer()
                 case .invite: Invite().halfSheet()
+                case .what: if let draft { What(o: draft, task: { search in
+                    let p = draft.polygon, k = Double(p.count)
+                    sheet = nil; self.draft = nil
+                    let next = Sending(who: nil, at: .init(latitude: p.map { $0[0] }.reduce(0, +) / k, longitude: p.map { $0[1] }.reduce(0, +) / k), area: nil, polygon: p, km2: draft.km2, search: search)
+                    Task { try? await Task.sleep(for: .seconds(0.6)); order = next } // one sheet has to close before the next opens
+                }, done: { sheet = nil; self.draft = nil }) }
                 case .manage: Manage(open: { sheet = $0 })
                 case .edit: CaseForm(old: model.live?.info)
                 case .center: Center()
@@ -202,19 +211,12 @@ struct Search: View {
         .sheet(item: Binding { on && !wide ? pin : nil } set: { pin = $0 }) { p in ReportCard(id: p.id) { show([$0]) }.environment(model).halfSheet() }
         .sheet(item: Binding { on ? help : nil } set: { help = $0 }) { o in HelpCard(id: o.id, goTo: { show([$0]) }, send: { o in show([.init(latitude: o.lat, longitude: o.lng)]); aiming = Aiming(who: o) }, show: { need = Shown(id: $0) }).environment(model).halfSheet() }
         .sheet(item: Binding { on ? area : nil } set: { area = $0 }) { a in AreaCard(id: a.id, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, start: { sheet = .start }).environment(model).halfSheet() }
+        .sheet(item: Binding { on ? zone : nil } set: { zone = $0 }) { ZoneCard(id: $0.id).environment(model).halfSheet() }
         .sheet(item: Binding { on ? need : nil } set: { need = $0 }) { n in NeedCard(id: n.id) { show([$0]) }.environment(model).halfSheet() }
         .sheet(item: Binding { on ? talk : nil } set: { talk = $0 }) { TalkPage(with: $0.id, name: "").environment(model).above { over { talk = nil } } }
-        .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { o in NeedForm(to: o) { mark(false, at: o.at, need: o) }.environment(model).above { over { order = nil } }.presentationDetents([.medium, .large]) }
+        .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { o in NeedForm(to: o) { mark(false, at: $0.at, need: $0) }.environment(model).above { over { order = nil } }.presentationDetents([.medium, .large]) }
         .sheet(item: Binding { on ? here : nil } set: { here = $0 }) { p in
             HereMenu(at: p.at, send: { o in if let live = model.live { send(o, p.at, live) } }, mark: { mark($0, at: p.at) }, report: { place = p.at; sheet = .report }).environment(model).halfSheet()
-        }
-        .alert(t("New area"), isPresented: Binding { on && naming } set: { naming = $0 }) {
-            TextField(t("Area name"), text: $text)
-            Button(t("Save")) {
-                let corners = outline, name = text
-                Task { if await model.act("POST", "areas", ["name": name, "polygon": corners]) { draft = nil } }
-            }
-            Button(t("Cancel"), role: .cancel) {}
         }
         .alert(t("Announcement"), isPresented: Binding { on && noticing } set: { noticing = $0 }) {
             TextField(t("Announcement"), text: $text, axis: .vertical)
@@ -228,24 +230,28 @@ struct Search: View {
             .modifier(Asks(on: true))
             .overlay(alignment: .top) { if stop == .full { Toast() } }
             .presentationDetents(detents, selection: detent)
-            .presentationBackgroundInteraction(!busy ? .enabled(upThrough: .medium) : .enabled)
+            .presentationBackgroundInteraction(busy ? .enabled : .enabled(upThrough: half ? .medium : .height(low)))
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled()
             .sheetGlass()
     }
-    private var detents: Set<PresentationDetent> { !busy ? [.height(low), .medium, .large] : [.height(low)] }
+    private var detents: Set<PresentationDetent> { busy ? [.height(low)] : half ? [.height(low), .medium, .large] : [.height(low), .large] }
+    /// Only useful if it shows more than what always shows.
+    private var half: Bool { low < size.height * 0.45 }
+    /// Pulled all the way up, the lists get the room, and only the name stays over them.
+    private var short: Bool { !wide && !busy && stop == .full }
     /// The map is waiting for a place, so the panel only holds the buttons for that.
     private var busy: Bool { draft != nil || aiming != nil }
     private var detent: Binding<PresentationDetent> {
         Binding {
-            if busy || stop == .low { return .height(low) }
+            if busy || stop == .low || stop == .middle && !half { return .height(low) }
             return stop == .middle ? .medium : .large
         } set: { stop = $0 == .large ? .full : $0 == .medium ? .middle : .low }
     }
     private func stack(_ live: Live) -> some View {
         VStack(spacing: 0) {
             Group { if let draft { drawing(draft) } else if let aiming { targeting(aiming, live) } else { panel(live) } }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 10)
-                .fixedSize(horizontal: false, vertical: true).onGeometryChange(for: Double.self) { $0.size.height } action: { low = $0 }
+                .fixedSize(horizontal: false, vertical: true).onGeometryChange(for: Double.self) { $0.size.height } action: { if !short { low = $0 } }
             if !busy {
                 VStack(spacing: 0) {
                     picker.padding(.horizontal, 20).padding(.vertical, 8)
@@ -265,15 +271,16 @@ struct Search: View {
     private func mark(_ before: Bool, _ kind: Outline.Kind = .box, at: CLLocationCoordinate2D? = nil, need: Sending? = nil) {
         guard let c = at ?? sight.at() else { return }
         walkedBefore = before; needing = need; draft = Outline(kind, lat: c.latitude, lng: c.longitude, size: (sight.across() ?? 600) * 0.5)
+        if at != nil { focus = .init(at: outline.map { .init(latitude: $0[0], longitude: $0[1]) }) } // marked near the edge, half of it would be out of sight
     }
     /// Room for the chat as a third column.
     private var roomy: Bool { size.width >= 1000 }
 
     private func map(_ live: Live) -> some View {
         MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, follow: follow, tracks: model.walk?.caseId == live.info.id && draft == nil && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || draft != nil || live.staff, layers: model.layers,
-                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .low || busy ? low : size.height / 2, right: 0),
+                covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .low || busy || !half ? low : size.height / 2, right: 0),
                 focus: focus, draft: draft, onGrab: { draft?.move($0, lat: $1.latitude, lng: $1.longitude) }, sight: sight, onTap: draft?.kind != .free ? nil : { draft?.add(lat: $0.latitude, lng: $0.longitude) }, onPin: { id in pin = live.pins.first { $0.id == id } },
-                aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: draft != nil || aiming != nil ? nil : { area = Shown(id: $0) }, onHold: draft != nil || aiming != nil || live.info.status != "active" ? nil : { here = Place(at: $0) }, held: here?.at, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
+                aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: draft != nil || aiming != nil ? nil : { area = Shown(id: $0) }, onZone: draft != nil || aiming != nil ? nil : { zone = Shown(id: $0) }, onHold: draft != nil || aiming != nil || live.info.status != "active" ? nil : { here = Place(at: $0) }, held: here?.at, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
             .ignoresSafeArea()
             .ignoresSafeArea(.keyboard)
             .accessibilityLabel(t("Map"))
@@ -335,31 +342,32 @@ struct Search: View {
     }
 
     private func drawing(_ o: Outline) -> some View {
-        VStack(spacing: 12) {
+        let most = walkedBefore ? Outline.largest : Outline.widest
+        return VStack(spacing: 12) {
             Picker(t("Shape"), selection: Binding { o.kind } set: { if let same = o.becoming($0) { draft = same } else { mark(walkedBefore, $0, need: needing) } }) {
                 Text(t("Rectangle")).tag(Outline.Kind.box); Text(t("Circle")).tag(Outline.Kind.circle); Text(t("Draw")).tag(Outline.Kind.free)
             }.pickerStyle(.segmented)
             Text(o.kind == .box ? "\(km(o.width)) × \(km(o.height))" : o.kind == .circle ? t("Radius {km}", ["km": km(o.radius)])
                  : o.count < 3 ? t("Tap the corners of the area on the map.") : t("{n} corners. Save when the outline is complete.", ["n": o.count])).font(.headline).monospacedDigit().multilineTextAlignment(.center)
-            if o.tooLarge { Text(t("The area is too large (max. 10 km²). Split it up so people can take parts of it.")).font(.footnote).foregroundStyle(Color(.red)).multilineTextAlignment(.center) }
+            if o.km2 > most { Text(t("The area is too large (max. {max} km²).", ["max": Int(most)])).font(.footnote).foregroundStyle(Color(.red)).multilineTextAlignment(.center) }
             else if o.kind != .free { Text(t(o.kind == .box ? "Pull the corners, turn it with the arrow, move it by the middle." : "Pull the edge, move it by the middle.")).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
             HStack {
                 Button(t("Cancel")) { draft = nil }.keyboardShortcut(.cancelAction)
                 if o.kind == .free { Button(t("Undo"), systemImage: "arrow.uturn.backward") { draft?.undo() }.disabled(o.count == 0).keyboardShortcut("z") }
                 Spacer()
-                Button(t(needing == nil ? "Save" : "Next")) {
+                Button(t(walkedBefore ? "Save" : "Next")) {
                     if let n = needing {
                         let p = o.polygon, k = Double(p.count)
-                        order = Sending(who: n.who, at: .init(latitude: p.map { $0[0] }.reduce(0, +) / k, longitude: p.map { $0[1] }.reduce(0, +) / k), area: nil, polygon: p, km2: o.km2)
+                        order = Sending(who: n.who, at: .init(latitude: p.map { $0[0] }.reduce(0, +) / k, longitude: p.map { $0[1] }.reduce(0, +) / k), area: nil, polygon: p, km2: o.km2, kind: n.kind, text: n.text, count: n.count)
                         (draft, needing) = (nil, nil)
-                    } else if walkedBefore { sheet = .ground } else { text = ""; naming = true } }.buttonStyle(.borderedProminent).disabled(!o.ready)
+                    } else if walkedBefore { sheet = .ground } else { sheet = .what } }.buttonStyle(.borderedProminent).disabled(!o.fits(most))
             }.buttonStyle(.bordered).buttonBorderShape(.capsule)
         }
     }
 
     private func targeting(_ a: Aiming, _ live: Live) -> some View {
         VStack(spacing: 12) {
-            Text(a.who.map { t("Send {name}", ["name": who($0.name)]) } ?? t("Ask for something")).font(.headline)
+            Text(a.who.map { t("Send {name}", ["name": who($0.name)]) } ?? t("New task")).font(.headline)
             Text(a.who == nil ? t("Drag the map to where help is needed.") : t("Drag the map to where they should go.")).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack {
                 Button(t("Cancel")) { aiming = nil }.buttonStyle(.bordered).keyboardShortcut(.cancelAction)
@@ -385,7 +393,7 @@ struct Search: View {
         case .jobs: JobRows(live: live, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { mark($0) }, report: { p in
             if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
             pin = p
-        }, need: { need = Shown(id: $0) })
+        }, need: { need = Shown(id: $0) }, zone: { zone = Shown(id: $0) })
         case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite }, help: { help = $0 }, need: { need = Shown(id: $0) }, call: { aiming = Aiming(who: nil) })
         }
     }
@@ -394,17 +402,22 @@ struct Search: View {
         photo = UIImage(data: d)
     }
 
+    /// A phone on its side is too low for a panel that stays: there it scrolls away with the list.
+    private var tall: Bool { size.height >= 700 }
     private func sidePanel(_ live: Live) -> some View {
         VStack(spacing: 0) {
-            panel(live).padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 12)
+            if tall { panel(live).padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 12) }
             if let pin { // a report opens in place, so the map and the list stay in sight
                 HStack {
                     Button(t("Back"), systemImage: "chevron.backward") { self.pin = nil }.labelStyle(.iconOnly).buttonStyle(.bordered).buttonBorderShape(.circle).keyboardShortcut(.cancelAction)
                     Text(t(PinLook.names[pin.type] ?? "Other")).font(.headline)
                     Spacer()
                 }.padding(.horizontal, 14)
-            } else { picker.padding(.horizontal, 14) }
-            List { if let pin { ReportDetail(id: pin.id, goTo: { focus = .init(at: [$0]) }, close: { self.pin = nil }) } else { rows(live) } }
+            } else if tall { picker.padding(.horizontal, 14) }
+            List {
+                if !tall, pin == nil { Section { panel(live).buttonStyle(.borderless); picker }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4)).listRowSeparator(.hidden) }
+                if let pin { ReportDetail(id: pin.id, goTo: { focus = .init(at: [$0]) }, close: { self.pin = nil }) } else { rows(live) }
+            }
                 .listStyle(.insetGrouped).scrollContentBackground(.hidden).contentMargins(.horizontal, 14, for: .scrollContent).contentMargins(.top, 12, for: .scrollContent)
         }
         .clipShape(.rect(cornerRadius: 32)).frame(width: side).glass(32).padding(.leading, 10).padding(.bottom, 10)
@@ -413,7 +426,7 @@ struct Search: View {
     private func panel(_ live: Live) -> some View {
         VStack(spacing: 14) {
             HStack(spacing: 12) {
-                Button { stop = stop == .low ? .middle : .low } label: {
+                Button { stop = stop != .low ? .low : half ? .middle : .full } label: {
                     HStack(spacing: 12) {
                         Face(photo: live.info.photo, size: 52)
                         VStack(alignment: .leading, spacing: 2) {
@@ -424,8 +437,13 @@ struct Search: View {
                         if !wide { Image(systemName: stop == .low ? "chevron.up" : "chevron.down").foregroundStyle(.tertiary).accessibilityHidden(true) }
                     }.contentShape(.rect)
                 }.buttonStyle(.plain).allowsHitTesting(!wide).accessibilityHint(wide ? "" : t("Details"))
+                if short, live.info.status == "active" { Button { sheet = .sos } label: { Text(t("SOS")).font(.headline) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(.red) }
             }
             if model.unheard { Unheard().padding(14).background(Color(.red).opacity(0.12), in: .rect(cornerRadius: 22)) }
+            if !short { rest(live) }
+        }
+    }
+    @ViewBuilder private func rest(_ live: Live) -> some View {
             if model.left { Left() }
             if live.info.status != "active" { Text(live.info.status == "found" ? t("Thank you to everyone who helped.") : t("The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.")).fixedSize(horizontal: false, vertical: true) }
             if live.info.thanks == true { big(t("What we did together"), "heart.fill", Color(.green)) { sheet = .thanks } }
@@ -447,7 +465,7 @@ struct Search: View {
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(live.role == "pending")
             }
             if live.staff, live.info.status == "active", asked == nil, model.walk == nil {
-                quietly("Ask for something", "person.wave.2") { aiming = Aiming(who: nil) }
+                quietly("New task", "plus") { aiming = Aiming(who: nil) }
             }
             // Somebody in trouble, or beside the missing person, must not have to answer a request first.
             if live.info.status == "active" {
@@ -459,7 +477,6 @@ struct Search: View {
             }
             if !model.online { offline }
             else if model.waiting + model.unsent > 0, model.walk == nil { Text(t("Waiting to be sent: {n}", ["n": model.waiting + model.unsent])).font(.footnote).foregroundStyle(.secondary) }
-        }
     }
     private func quietly(_ text: String, _ icon: String, _ go: @escaping () -> Void) -> some View {
         Button(action: go) { Label(t(text), systemImage: icon).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
@@ -479,7 +496,7 @@ struct Search: View {
         }
     }
     private func decide(_ icon: String, _ tint: Color, _ text: String, _ n: Int, _ to: Section_) -> some View {
-        Button { pin = nil; section = to; if !wide { stop = .middle } } label: {
+        Button { pin = nil; section = to; if !wide { stop = .full } } label: {
             HStack(spacing: 12) {
                 Image(systemName: icon).foregroundStyle(tint).frame(width: 28).accessibilityHidden(true)
                 Text(text).font(.subheadline.weight(.semibold))
@@ -492,7 +509,7 @@ struct Search: View {
     /// Who could be sent somewhere, right on the first screen.
     private func helpers(_ live: Live, _ free: [Help]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { pin = nil; section = .people; if !wide { stop = .middle } } label: {
+            Button { pin = nil; section = .people; if !wide { stop = .full } } label: {
                 HStack { Text("\(t("Who offered help")) · \(live.offers.count)").font(.subheadline.weight(.semibold)); Spacer(); Text(t("All")).font(.subheadline); Image(systemName: "chevron.right").font(.footnote).accessibilityHidden(true) }.contentShape(.rect)
             }.buttonStyle(.plain)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -703,7 +720,7 @@ struct Report: View {
                 else if state != "alive" { Text(t("Only the organisers learn this. No notification tells it.")) }
             }
         }
-        Section { TextField(urgent ? t("What happened?") : t("When, which way were they going, what were they wearing?"), text: $text, axis: .vertical).lineLimit(3...8) }
+        Section { TextField(t(urgent ? "What happened?" : type == "danger" ? "What should others watch out for?" : type == "clue" ? "What did you find?" : "When, which way were they going, what were they wearing?"), text: $text, axis: .vertical).lineLimit(3...8) }
         if type != "sos" {
             Section {
                 let has = photo != nil
@@ -996,5 +1013,5 @@ struct Offer: View {
 
 private extension View {
     /// An inset around a page does not reach the button at the bottom of that page, so this takes room of its own.
-    func above(@ViewBuilder _ bar: () -> some View) -> some View { VStack(spacing: 0) { self; bar() } }
+    func above(@ViewBuilder _ bar: () -> some View) -> some View { VStack(spacing: 0) { self; bar() }.background(Color(.systemGroupedBackground), ignoresSafeAreaEdges: .bottom) }
 }

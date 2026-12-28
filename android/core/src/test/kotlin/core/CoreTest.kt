@@ -307,6 +307,20 @@ class CoreTest {
         assertEquals(47.5 to -19.04, roughly(47.49812) to roughly(-19.0449))
     }
 
+    @Test fun zonesWarnWhoeverWalksIn() {
+        val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0}}"""
+        val l = Live.load(whole, "[]", "[]")
+        assertTrue(l.zones.isEmpty() && l.info.layers == null) // an older server sends neither
+        val ring = "[[47.501,19.0],[47.501,19.002],[47.5,19.002],[47.5,19.0]]"
+        val z = l.apply("zones", """[{"id":"a","kind":"danger","name":"Quarry","note":"","polygon":$ring,"t":1},{"id":"b","kind":"base","name":"Car park","note":null,"polygon":$ring,"t":1},{"id":"c","kind":"new","name":"?","polygon":[],"t":1}]""").zones
+        assertEquals(listOf(true, false, false), z.map { it.warns })
+        assertTrue(z[0].has(47.5005, 19.001) && !z[0].has(47.502, 19.001) && !z[2].has(47.5005, 19.001))
+    }
+    @Test fun anOutlineHasItsOwnLimitForEveryUse() {
+        val o = Outline.start(Outline.Kind.CIRCLE, 47.5, 19.0, 2000.0); val far = o.moved("edge", 47.53, 19.0)
+        assertTrue(o.fits(Outline.LARGEST) && !far.fits(Outline.LARGEST) && far.fits(Outline.WIDEST))
+        assertTrue(Outline.around(47.5, 19.0, 100.0).all { kotlin.math.abs(Geo.distance(47.5, 19.0, it[0], it[1]) - 100) < 1 })
+    }
     @Test fun countsWhatIsUnreadInEveryConversation() {
         val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true,"direct":true},"role":"admin","mine":[],"pins":[],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0},"direct":[{"id":"a","with":"w","name":"C","avatar":null,"mine":false,"team":false,"author":"X","text":"a","t":5}],"read":{"w":5}}"""
         val l = Live.load(whole, "[]", "[]")

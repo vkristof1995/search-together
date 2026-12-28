@@ -155,7 +155,7 @@ fun doing(n: Need, live: Live): String {
 /** What the team needs and how that stands, then everybody who offered help, those who can be sent first. */
 fun LazyListScope.resources(live: Live, desk: Desk) {
     val ready = live.offers.any { it.job != null }; val active = live.info.status == "active"
-    if (active) item("call") { Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Big(t("Ask for something")) { desk.sheet(true); desk.aiming = Aiming(null) } } }
+    if (active) item("call") { Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Big(t("New task")) { desk.sheet(true); desk.aiming = Aiming(null) } } }
     if (ready || live.needs.isNotEmpty()) item("board") {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
             for ((job, n, name) in listOf(Triple(Help.Job.ASKED, live.needs.count { it.status == "open" }, "looking for somebody"), Triple(Help.Job.MOVING, live.needs.count { it.status == "taken" }, "on the way"), Triple(Help.Job.FREE, live.offers.count { it.job == Help.Job.FREE }, "available")))
@@ -241,40 +241,48 @@ private val said = mapOf("sent" to "waiting for an answer", "accepted" to "on th
 
 /** The crosshair is for this person, or without one for a place where help is needed. */
 class Aiming(val who: Help?)
-/** A place was chosen. `who`: the person dropped on it, or the one the crosshair was for, is asked first. Otherwise the nearest are. */
-class Sending(val who: Help?, val at: LatLng, val polygon: List<List<Double>>? = null, val km2: Double = 0.0)
+/** A place or an area was chosen for something to do. `who`: the person dropped on it, or the one the crosshair was for, is asked first. Otherwise the nearest are.
+ *  `search`: the area is to be searched, and volunteers take it by themselves. */
+data class Sending(val who: Help?, val at: LatLng, val polygon: List<List<Double>>? = null, val km2: Double = 0.0, val search: Boolean = false, val kind: String = "", val text: String = "", val count: Int = 1)
 
 /** The buttons for the crosshair. */
 @Composable fun Targeting(desk: Desk, modifier: Modifier) {
     val a = desk.aiming ?: return
     ElevatedCard(modifier.widthIn(max = 520.dp), RoundedCornerShape(28.dp)) {
         Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
-            Text(a.who?.let { t("Send {name}", "name" to who(it.name)) } ?: t("Ask for something"), style = MaterialTheme.typography.titleMedium)
+            Text(a.who?.let { t("Send {name}", "name" to who(it.name)) } ?: t("New task"), style = MaterialTheme.typography.titleMedium)
             Text(t(if (a.who == null) "Drag the map to where help is needed." else "Drag the map to where they should go."))
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { TextButton({ desk.aiming = null }) { Text(t("Cancel")) }; Button({ desk.aim.at()?.let { desk.aiming = null; desk.order = Sending(a.who, it) } }) { Text(t("Here")) } }
         }
     }
 }
 
-/** What is needed there? On an open area it is about that area. */
+/** One form for everything there is to do: what, where, and how many people. On an open area it is about that area. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun NeedForm(live: Live, desk: Desk) {
-    val to = desk.order ?: return; val model = LocalModel.current; val o = to.who; val at = to.at
-    val area = remember(to) { if (to.polygon != null) null else live.areas.firstOrNull { a -> a.status == "open" && a.polygon?.let { p -> p.all { it.size == 2 } && Geo.inside(at.latitude, at.longitude, p) } == true } }
-    var text by remember(to) { mutableStateOf(area?.name.orEmpty()) }; var whole by remember(to) { mutableStateOf(area != null) }; var kind by remember(to) { mutableStateOf("") }; var count by remember(to) { mutableIntStateOf(1) }
-    FormPage(if (o == null) t("What do you need there?") else t("Send {name}", "name" to who(o.name)), t(if (o == null) "Find somebody" else "Send request"), { desk.order = null }, text.isNotBlank(), {
-        model.act("POST", "needs") { put("kind", kind); put("text", text); put("count", count); put("lat", at.latitude); put("lng", at.longitude); if (area != null && whole) put("area", area.id); if (o != null) put("offer", o.id); to.polygon?.let { outline(it) } }
+    val to = desk.order ?: return; val model = LocalModel.current; val o = to.who; val at = to.at; val outline = to.polygon
+    val area = remember(to) { if (outline != null) null else live.areas.firstOrNull { a -> a.status == "open" && a.polygon?.let { p -> p.all { it.size == 2 } && Geo.inside(at.latitude, at.longitude, p) } == true } }
+    var text by remember(to) { mutableStateOf(to.text.ifEmpty { area?.name.orEmpty() }) }; var whole by remember(to) { mutableStateOf(area != null && to.text.isEmpty()) }; var kind by remember(to) { mutableStateOf(to.kind) }; var count by remember(to) { mutableIntStateOf(to.count) }; var search by remember(to) { mutableStateOf(to.search) }
+    FormPage(if (o == null) t("New task") else t("Send {name}", "name" to who(o.name)), t(if (search) "Save" else if (o == null) "Find somebody" else "Send request"), { desk.order = null }, text.isNotBlank(), {
+        if (search && outline != null) model.act("POST", "areas") { put("name", text.take(60)); outline(outline) }
+        else model.act("POST", "needs") { put("kind", kind); put("text", text); put("count", count); put("lat", at.latitude); put("lng", at.longitude); if (area != null && whole) put("area", area.id); if (o != null) put("offer", o.id); outline?.let { outline(it) } }
             .also { if (it) model.toast = t("We are looking for somebody. You can follow it here.") }
     }) {
-        if (o == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((label, icon) in listOf("" to Icons.Default.Group) + kinds) FilterChip(kind == label, { kind = label }, { Text(t(label.ifEmpty { "Anybody" })) }, leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) })
-        } else Hint(o.text + " · " + t("{km} away", "km" to km(Geo.distance(o.lat, o.lng, at.latitude, at.longitude))))
         // Another text is another errand: "look into the well" doesn't finish the area.
-        Field(text, { text = it; whole = area != null && it.trim() == area.name }, t("What should they do there?"), lines = 2, hint = if (o == null) t("Look around the old mill") else t("If they cannot go or do not answer in 10 minutes, somebody else is asked."))
-        if (to.polygon != null) Hint(t("Area") + ": " + NumberFormat.getInstance(locale).apply { maximumFractionDigits = 2 }.format(to.km2) + " km²")
-        else if (area == null) TextButton({ desk.order = null; desk.draw(false, at, to) }) { Icon(Icons.Default.Draw, null); Spacer(Modifier.width(8.dp)); Text(t("Mark an area instead of a point")) }
+        Field(text, { text = it; whole = area != null && it.trim() == area.name }, t(if (search) "Area name" else "What should they do there?"), lines = if (search) 1 else 2, hint = if (search) null else if (o == null) t("Look around the old mill") else t("If they cannot go or do not answer in 10 minutes, somebody else is asked."))
+        if (outline != null) {
+            Hint(t("Area") + ": " + NumberFormat.getInstance(locale).apply { maximumFractionDigits = 2 }.format(to.km2) + " km²")
+            if (o == null && to.km2 <= Outline.LARGEST) Toggle(t("This is ground to search"), search, t("Volunteers can take it.")) { search = it }
+        } else if (area == null) TextButton({ desk.order = null; desk.draw(false, at, to.copy(kind = kind, text = text, count = count)) }) { Icon(Icons.Default.Draw, null); Spacer(Modifier.width(8.dp)); Text(t("Mark an area instead of a point")) }
         if (area != null) Toggle(t("Search the whole area “{name}”", "name" to area.name.orEmpty()), whole, t("When they are done, the area counts as done.")) { whole = it }
-        if (o == null) Stepper(t("How many people are needed?"), t("The 20 nearest are asked at once, and 20 more every 3 minutes until enough have accepted."), count) { count = it.coerceIn(1, 50) }
+        if (o != null) Hint(o.text + " · " + t("{km} away", "km" to km(Geo.distance(o.lat, o.lng, at.latitude, at.longitude))))
+        else if (!search) {
+            Text(t("What is needed"), style = MaterialTheme.typography.titleMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((label, icon) in listOf("" to Icons.Default.Group) + kinds) FilterChip(kind == label, { kind = label }, { Text(t(label.ifEmpty { "Anybody" })) }, leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) })
+            }
+            Stepper(t("How many people are needed?"), t("The 20 nearest are asked at once, and 20 more every 3 minutes until enough have accepted."), count) { count = it.coerceIn(1, 50) }
+        }
     }
 }
 
@@ -290,9 +298,9 @@ class Sending(val who: Help?, val at: LatLng, val polygon: List<List<Double>>? =
             if (choosing) for (o in free) Go(who(o.name), Icons.Default.Person, o.text) { pick { desk.order = Sending(o, at) } }
             else {
                 if (live.staff) {
-                    Go(t("Ask for something"), Icons.Default.PersonPinCircle) { pick { desk.order = Sending(null, at) } }
+                    Go(t("New task here"), Icons.Default.PersonPinCircle) { pick { desk.order = Sending(null, at) } }
                     if (free.isNotEmpty()) Go(t("Send somebody here"), Icons.AutoMirrored.Filled.DirectionsWalk) { choosing = true }
-                    Go(t("New area to search"), Icons.Default.Draw) { pick { desk.draw(false, at) } }
+                    Go(t("Mark an area"), Icons.Default.Draw) { pick { desk.draw(false, at) } }
                 }
                 Go(t("Report something here"), Icons.Default.AddLocationAlt) { pick { desk.open("report"); desk.place = at } }
                 if (live.can.ground) Go(t("Searched without the app"), Icons.Default.CheckBox) { pick { desk.draw(true, at) } }

@@ -25,6 +25,8 @@ import kotlinx.serialization.json.JsonElement
     /** Found alive, and this person helped: there are numbers to show. */
     val thanks: Boolean = false,
     val facts: List<Fact> = emptyList(),
+    /** What the team decided about the map: on, off, must or team for each layer. A missing one is left to the app. */
+    val layers: Map<String, String>? = null,
 )
 /** What everybody did together. Anonymous helpers are only in the total. */
 @Serializable data class Thanks(val mine: Mine, val total: Total, val people: List<Person> = emptyList()) {
@@ -57,6 +59,12 @@ import kotlinx.serialization.json.JsonElement
 /** An area or a task: something one can take, finish or give back. */
 @Serializable data class Job(val id: String, val status: String, val name: String? = null, val text: String? = null, val who: String? = null, val polygon: List<List<Double>>? = null, val mine: Boolean = false)
 @Serializable data class Ground(val id: String, val status: String, val polygon: List<List<Double>>, val note: String? = null, val people: Int = 1, val t: Double? = null)
+/** Marked by the team for anything but searching. `kind`: danger, closed, likely or base; newer ones may come. */
+@Serializable data class Zone(val id: String, val kind: String, val name: String, val note: String? = null, val polygon: List<List<Double>>) {
+    /** The phone warns whoever walks in. */
+    val warns get() = kind == "danger" || kind == "closed"
+    fun has(lat: Double, lng: Double) = polygon.size > 2 && polygon.all { it.size == 2 } && Geo.inside(lat, lng, polygon)
+}
 /** Somebody of the search as the organisers see them. No role: an ordinary volunteer. */
 @Serializable data class Member(val user_id: String, val name: String, val role: String? = null, val avatar: String? = null, val phone: String? = null, val account: Int = 0)
 @Serializable data class Help(val id: String, val text: String, val phone: String = "", val status: String, val name: String, val lat: Double, val lng: Double, val t: Double, val mine: Boolean = false,
@@ -119,6 +127,7 @@ data class Live(
     val direct: List<Direct> = emptyList(), val read: Map<String, Double> = emptyMap(),
     /** Into how many of ours, along one side, a square of the server is cut. 0: its grid does not fit on ours, so its ground is left out. */
     val split: Int = 1,
+    val zones: List<Zone> = emptyList(),
 ) {
     /** The private conversations, the newest first. The team has one with every helper, a helper only their own. */
     val talks get() = direct.groupBy { it.with }.map { (with, list) ->
@@ -143,7 +152,7 @@ data class Live(
     @Serializable private data class Whole(
         val case: Case, val can: Can, val role: String? = null, val mine: List<String>, val pins: List<Pin>, val resources: List<Resource>, val areas: List<Job>,
         val tasks: List<Job>, val grounds: List<Ground>, val messages: List<Message>, val stats: Stats,
-        val team: List<Member>? = null, val offers: List<Help>? = null, val needs: List<Need>? = null, val settings: Settings? = null, val direct: List<Direct>? = null, val read: Map<String, Double>? = null,
+        val team: List<Member>? = null, val offers: List<Help>? = null, val needs: List<Need>? = null, val settings: Settings? = null, val direct: List<Direct>? = null, val read: Map<String, Double>? = null, val zones: List<Zone>? = null,
     )
     @Serializable private data class Moved(val t: Double, val set: List<Searcher>, val gone: List<Int>, val origin: List<Double>? = null, val at: List<Double>)
     @Serializable private data class Squares(val c: List<Int>)
@@ -159,6 +168,7 @@ data class Live(
         "areas" -> copy(areas = decode(data))
         "tasks" -> copy(tasks = decode(data))
         "grounds" -> copy(grounds = decode(data))
+        "zones" -> copy(zones = decode(data))
         "team" -> copy(team = decode(data))
         "offers" -> copy(offers = decode(data))
         "offer-at" -> decode<At>(data).let { a -> copy(offers = offers.map { if (it.id == a.id) it.copy(lat = a.lat, lng = a.lng, at_t = a.t) else it }) }
@@ -200,7 +210,7 @@ data class Live(
             val list = decode<List<List<Double>>>(cells).filter { it.size >= 3 }.flatMap { c -> ours(c[0].toInt(), c[1].toInt(), split).map { it to c } }
             return Live(w.case, w.can, w.role, w.mine, w.pins, w.resources, w.areas, w.tasks, w.grounds, w.messages, w.stats, decode(searchers),
                 list.associate { (at, c) -> at to c[2].toInt() }, w.team.orEmpty(), w.offers.orEmpty(), w.settings,
-                list.filter { it.second.size > 3 }.associate { (at, c) -> at to c[3] }, w.needs.orEmpty(), w.direct.orEmpty(), w.read.orEmpty(), split)
+                list.filter { it.second.size > 3 }.associate { (at, c) -> at to c[3] }, w.needs.orEmpty(), w.direct.orEmpty(), w.read.orEmpty(), split, w.zones.orEmpty())
         }
         private fun ours(x: Int, y: Int, split: Int) = if (split == 1) listOf(Cell(x, y)) else (0 until split).flatMap { a -> (0 until split).map { b -> Cell(x * split + a, y * split + b) } }
     }

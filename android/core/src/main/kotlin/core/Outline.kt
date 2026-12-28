@@ -19,7 +19,8 @@ import kotlinx.serialization.Serializable
         Kind.FREE -> { val p = corners.map(::plane); abs(p.indices.sumOf { val (ax, ay) = p[it]; val (bx, by) = p[(it + 1) % p.size]; ax * by - bx * ay }) / 2e6 }
     }
     val tooLarge get() = km2 > LARGEST
-    val ready get() = polygon.size > 2 && !tooLarge
+    val ready get() = fits(LARGEST)
+    fun fits(most: Double) = polygon.size > 2 && km2 <= most
 
     val polygon: List<List<Double>> get() = when (kind) {
         Kind.BOX -> SIGNS.map { (x, y) -> place(turned(x * width / 2, y * height / 2)) }
@@ -63,7 +64,10 @@ import kotlinx.serialization.Serializable
     private fun back(x: Double, y: Double) = (angle * PI / 180).let { a -> x * cos(a) - y * sin(a) to y * cos(a) + x * sin(a) }
 
     companion object {
-        const val LARGEST = 10.0 // km², as on the server
+        const val LARGEST = 10.0 // km², as on the server: ground to search
+        const val WIDEST = 100.0 // and anything else
+        /** A circle around a place that somebody reported. */
+        fun around(lat: Double, lng: Double, radius: Double) = start(Kind.CIRCLE, lat, lng, radius * 2).polygon
         private const val DEGREE = 6371008.8 * PI / 180
         private val SIGNS = listOf(-1.0 to 1.0, 1.0 to 1.0, 1.0 to -1.0, -1.0 to -1.0)
         /** `size`: how large it should be at first, in meters. */

@@ -25,7 +25,7 @@ struct MapView: UIViewRepresentable {
     var aim: Aim? // a crosshair in the middle, to choose a place on the big map
     var onHelp: ((String) -> Void)?
     var onNeed: ((String) -> Void)? // for the team: something needed, or somebody on the way there without an offer
-    var onArea: ((String) -> Void)?
+    var onArea: ((String) -> Void)?, onZone: ((String) -> Void)?
     var onHold: ((CLLocationCoordinate2D) -> Void)? // a long press, or a click with the other button of a mouse
     var held: CLLocationCoordinate2D? // where that was, while the menu for it is open
     var onDrop: ((String, CLLocationCoordinate2D) -> Void)? // somebody available was dragged there
@@ -176,6 +176,7 @@ struct MapView: UIViewRepresentable {
             let p = m.convert(g.location(in: m), toCoordinateFrom: m)
             var hit = false
             defer { if !hit, ProcessInfo.processInfo.isiOSAppOnMac { v.onHold?(p) } }
+            defer { if !hit, v.layers.zones, let z = v.live?.zones.last(where: { p.latitude.isFinite && $0.has(p.latitude, p.longitude) }), let open = v.onZone { hit = true; look(for: MapView.pause, m); open(z.id) } }
             guard let open = v.onArea, v.showJobs, v.layers.jobs else { return }
             if let a = v.live?.areas.last(where: { a in a.polygon.map { p.latitude.isFinite && $0.allSatisfy { $0.count == 2 } && Geo.inside(p.latitude, p.longitude, $0) } == true }) { hit = true; look(for: MapView.pause, m); open(a.id) }
         }
@@ -271,7 +272,7 @@ struct MapView: UIViewRepresentable {
             r.strokeColor = s.line
             r.lineWidth = s.width
             r.lineJoin = .round
-            if s.dashed { r.lineDashPattern = [6, 5] }
+            if s.dashed { r.lineDashPattern = [5, 4]; r.lineCap = .butt }
             return r
         }
 
@@ -298,6 +299,15 @@ struct MapView: UIViewRepresentable {
             // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
             for (i, g) in l.grounds.enumerated() { // nobody can confirm what they can’t see; until then it has no colour inside
                 outline("ground \(i) \(g.status)", corners(g.polygon), rank: 1, fill: g.status == "verified" ? UIColor(resource: .ground).withAlphaComponent(0.32) : nil, line: UIColor(resource: .ground), width: 2, dashed: true)
+            }
+            if on.zones {
+                for z in l.zones where z.polygon.count > 2 {
+                    let look = ZoneLook.of(z.kind), p = corners(z.polygon)
+                    outline("zone \(z.id) \(z.kind)", p, rank: 2, fill: look.color.withAlphaComponent(z.warns ? 0.18 : 0.1), line: look.color, width: 2, dashed: true)
+                    let kind = t(look.label)
+                    // On the lower edge, so that it doesn't hide a report in the middle.
+                    if v.center == nil { spot("zone \(z.id)", .area, at(p.map(\.latitude).min() ?? 0, p.map(\.longitude).reduce(0, +) / Double(p.count)), label: z.name == kind ? kind : "\(kind)\n\(z.name)") }
+                }
             }
             if v.showJobs && on.jobs {
                 for (i, a) in l.areas.enumerated() {
@@ -443,7 +453,7 @@ private final class SpotView: MKAnnotationView {
         face.layer.borderWidth = s.look.icon == nil ? 3 : 0
         label.isHidden = s.look.label == nil
         label.text = s.look.label
-        label.sizeToFit()
+        label.bounds.size = label.sizeThatFits(CGSize(width: 400, height: 200)) // a used label would keep its old width
         label.center = CGPoint(x: bounds.midX, y: size == 0 ? bounds.midY : middle.maxY + 4 + label.bounds.height / 2)
         zPriority = MKAnnotationViewZPriority(Float(100 + s.kind.rawValue * 100))
         isAccessibilityElement = true

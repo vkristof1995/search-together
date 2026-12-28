@@ -126,6 +126,7 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
             Go(t("On map"), Icons.Default.Map) { desk.look(LatLng(lat, lng)) }
             Go(t("Directions"), Icons.Default.Directions) { go(web("geo:$lat,$lng?q=$lat,$lng")) }
         }
+        if (live.staff && lat != null && lng != null && p.type != "sos" && p.type != "found" && live.zones.none { it.has(lat, lng) }) { val other = t(pinNames[p.type] ?: "Other"); Go(t("Make it a zone on the map"), Icons.Default.Draw) { model.launch { zoneFrom(p, lat, lng, other) } } }
         if (live.staff || p.mine) Go(t("Delete"), Icons.Default.Delete, danger = true) { asking = "delete" }
     }
     if (asking == "tell") Confirm(t("Tell everyone"), t("Every searcher sees that somebody was found, but not where. This can’t be undone."), t("Tell everyone"), close = { asking = null }) { model.launch { act("POST", "pins/${p.id}/tell") } }
@@ -137,7 +138,6 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
     val calls = if (active) live.pins.filter { it.type == "sos" && it.status in listOf("open", "verified") } else emptyList()
     val needs = if (active) live.needs.filter { it.status != "done" }.sortedWith(compareBy<Need> { if (it.status == "open") 0 else 1 }.thenByDescending { it.changed_t }) else emptyList()
     if (calls.isNotEmpty() || needs.isNotEmpty()) {
-        item { Heading(t("What is needed")) }
         items(calls, { "call" + it.id }) { p -> val red = MaterialTheme.colorScheme.error
             Item({ Text(t("{who} needs help", "who" to (p.author?.let(::who) ?: t("A searcher"))), color = red, style = MaterialTheme.typography.titleMedium) }, Modifier.clickable { desk.show(p); desk.sheet(false) },
                 supportingContent = { Text(listOf(p.text.orEmpty(), time(p.t)).filter { it.isNotEmpty() }.joinToString(" · ")) }, leadingContent = { Icon(pinIcons["sos"] ?: Icons.Default.Info, null, tint = red) })
@@ -145,18 +145,13 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
         items(needs, { "wanted" + it.id }) { Wanted(live, it, desk) }
     }
     if (live.areas.isEmpty() && live.tasks.isEmpty() && !runs && calls.isEmpty() && needs.isEmpty()) item { Item({ Text(t("No tasks")) }, supportingContent = { Text(t("When the team posts one, you can take it on here.")) }) }
-    if (live.areas.isNotEmpty() || runs) {
-        item { Heading(t("Search an area")) }
-        items(live.areas, { "area" + it.id }) { JobRow(live, "areas", it, shares[it.id] ?: 0, desk) }
-        if (runs) item { Go(t("Draw an area on the map"), Icons.Default.Draw) { desk.draw(false) } }
-    }
-    if (live.tasks.isNotEmpty() || runs) {
-        item { Heading(t("Help in other ways")) }
-        items(live.tasks, { "task" + it.id }) { JobRow(live, "tasks", it, null, desk) }
-        if (runs) item {
-            val model = LocalModel.current; var adding by remember { mutableStateOf(false) }
-            Go(t("Add a task"), Icons.Default.Add) { adding = true }
-            if (adding) Prompt(t("Add a task"), t("Add a task"), "", t("Add"), 2, close = { adding = false }) { x -> model.launch { act("POST", "tasks") { put("text", x) } } }
+    items(live.areas, { "area" + it.id }) { JobRow(live, "areas", it, shares[it.id] ?: 0, desk) }
+    items(live.tasks, { "task" + it.id }) { JobRow(live, "tasks", it, null, desk) }
+    if (runs) item("new") { Hint(t("To add one, hold your finger on the map where it is."), Modifier.padding(16.dp, 12.dp)) }
+    if (live.zones.isNotEmpty()) {
+        item { Heading(t("Marked on the map")) }
+        items(live.zones, { "zone" + it.id }) { z -> val look = lookOf(z.kind)
+            Item({ Text(z.name) }, Modifier.clickable { desk.look(z.polygon); desk.zone = z.id }, supportingContent = { Text(t(look.label)) }, leadingContent = { Icon(look.icon, null, tint = androidx.compose.ui.res.colorResource(look.color)) })
         }
     }
     val shown = if (live.staff) live.grounds else emptyList()

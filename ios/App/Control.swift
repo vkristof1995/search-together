@@ -106,6 +106,9 @@ struct ReportDetail: View {
                 }
                 Section {
                     if p.status != "done", p.status != "rejected" { Button(p.type == "sos" ? t("Resolved") : t("Settled"), systemImage: "checkmark.circle") { set(p, "done") } }
+                    if p.type != "sos", p.type != "found", let lat = p.lat, let lng = p.lng, !live.zones.contains(where: { $0.has(lat, lng) }) {
+                        Button(t("Make it a zone on the map"), systemImage: "skew") { mark(p, lat, lng) }
+                    }
                     if p.quiet == true, p.state == nil || p.state == "alive" { Button(t("Tell everyone"), systemImage: "megaphone") { asking = .tell } }
                 }
             } else if p.mine == true, p.type == "sos", p.status != "done" { Button(t("Resolved"), systemImage: "checkmark.circle") { set(p, "done") } }
@@ -132,6 +135,16 @@ struct ReportDetail: View {
     private func decide(_ title: String, _ icon: String, _ p: Pin, _ status: String) -> some View {
         Button { set(p, status) } label: { Label { Text(title) } icon: { Image(systemName: icon).foregroundStyle(status == "verified" ? Color.white : .accentColor) }.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
     }
+    /// One tap: a circle around it that everybody sees. Its name and kind can be changed later.
+    private func mark(_ p: Pin, _ lat: Double, _ lng: Double) {
+        let danger = p.type == "danger", words = p.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let body: [String: any Sendable] = ["kind": danger ? "danger" : p.type == "meeting" ? "base" : "likely", "name": words.isEmpty ? t(PinLook.names[p.type] ?? "Other") : String(words.prefix(60)), "note": String(words.dropFirst(60).prefix(200)), "polygon": Outline.around(lat, lng, radius: danger ? 100 : 250)]
+        Task {
+            guard await model.act("POST", "zones", body) else { return }
+            if p.status == "open" { await model.change("pins", p.id, "verified") }
+            model.toast = t("It is on the map now. Tap it to change it.")
+        }
+    }
     private func set(_ p: Pin, _ status: String) { Task { await model.change("pins", p.id, status) } }
 }
 
@@ -140,17 +153,16 @@ struct JobRows: View {
     let live: Live
     var goTo: ([[Double]]) -> Void = { _ in }
     var draw: ((Bool) -> Void)?
-    var report: (Pin) -> Void = { _ in }, need: (String) -> Void = { _ in }
+    var report: (Pin) -> Void = { _ in }, need: (String) -> Void = { _ in }, zone: (String) -> Void = { _ in }
     @State private var taking: Need?
-    @State private var adding = false
-    @State private var text = ""
     @State private var shares: [String: Int] = [:]
     var body: some View {
         let runs = live.staff && live.info.status == "active"
         let active = live.info.status == "active"
-        let calls = active ? live.pins.filter { $0.type == "sos" && ["open", "verified"].contains($0.status) } : [], needs = active ? live.needs.filter { $0.status != "done" }.sorted { ($0.status == "open" ? 0 : 1, -$0.changed_t) < ($1.status == "open" ? 0 : 1, -$1.changed_t) } : []
-        if !calls.isEmpty || !needs.isEmpty {
-            Section(t("What is needed")) {
+        let calls = active ? live.pins.filter { $0.type == "sos" && ["open", "verified"].contains($0.status) } : []
+        let needs = active ? wantedNow : []
+        if !calls.isEmpty || !needs.isEmpty || !live.areas.isEmpty || !live.tasks.isEmpty || runs {
+            Section {
                 ForEach(calls) { p in
                     Button { report(p) } label: {
                         HStack(spacing: 12) {
@@ -164,28 +176,22 @@ struct JobRows: View {
                     }.buttonStyle(.plain)
                 }
                 ForEach(needs) { wanted($0) }
-            }
+                ForEach(live.areas) { JobRow(live: live, kind: "areas", j: $0, share: shares[$0.id] ?? 0, goTo: goTo) }
+                ForEach(live.tasks) { JobRow(live: live, kind: "tasks", j: $0, share: 0) }
+            } footer: { if runs { Text(t("To add one, hold your finger on the map where it is.")) } }
+            .task(id: "\(live.cellsVersion / 20) \(live.areas.map(\.id))") { await measure() }
             .confirmationDialog(taking?.text ?? "", isPresented: Binding { taking != nil } set: { if !$0 { taking = nil } }, titleVisibility: .visible, presenting: taking) { n in
                 Button(t((n.going ?? 0) > 0 ? "I’m going too" : "I’m going")) { Task { await model.act("POST", "needs/\(n.id)/take") } }
                 Button(t("Cancel"), role: .cancel) {}
             } message: { _ in Text(t("If you go, the team sees where you are until you are done.")) }
         }
         if live.areas.isEmpty && live.tasks.isEmpty && !runs && calls.isEmpty && needs.isEmpty { ContentUnavailableView(t("No tasks"), systemImage: "checklist", description: Text(t("When the team posts one, you can take it on here."))) }
-        if !live.areas.isEmpty || runs {
-            Section(t("Search an area")) {
-                ForEach(live.areas) { JobRow(live: live, kind: "areas", j: $0, share: shares[$0.id] ?? 0, goTo: goTo) }
-                if runs, let draw { Button(t("Draw an area on the map"), systemImage: "skew") { draw(false) } }
-            }.task(id: "\(live.cellsVersion / 20) \(live.areas.map(\.id))") { await measure() }
-        }
-        if !live.tasks.isEmpty || runs {
-            Section(t("Help in other ways")) {
-                ForEach(live.tasks) { JobRow(live: live, kind: "tasks", j: $0, share: 0) }
-                if runs { Button(t("Add a task"), systemImage: "plus") { text = ""; adding = true } }
-            }
-            .alert(t("Add a task"), isPresented: $adding) {
-                TextField(t("Add a task"), text: $text)
-                Button(t("Add")) { let x = text; Task { await model.act("POST", "tasks", ["text": x]) } }
-                Button(t("Cancel"), role: .cancel) {}
+        if !live.zones.isEmpty {
+            Section(t("Marked on the map")) {
+                ForEach(live.zones) { z in
+                    let look = ZoneLook.of(z.kind)
+                    Button { goTo(z.polygon); zone(z.id) } label: { Entry(z.name, look.icon, Color(look.color), hint: t(look.label)) }.buttonStyle(.plain)
+                }
             }
         }
         let shown = live.staff ? live.grounds : []
@@ -206,6 +212,10 @@ struct JobRows: View {
                 }
             }
         }
+    }
+    private var wantedNow: [Need] {
+        func rank(_ n: Need) -> Int { n.status == "open" ? 0 : 1 }
+        return live.needs.filter { $0.status != "done" }.sorted { (rank($0), -$0.changed_t) < (rank($1), -$1.changed_t) }
     }
     /// Something the team needs at a place. Whoever can may take it on, asked or not.
     private func wanted(_ n: Need) -> some View {
@@ -295,7 +305,7 @@ struct AreaCard: View {
     @State private var share = 0
     var body: some View {
         let j = model.live?.areas.first { $0.id == id }
-        Page(title: j?.name ?? t("Search an area")) {
+        Page(title: j?.name ?? t("Area to search")) {
             if let live = model.live, let j {
                 List {
                     Section { JobRow(live: live, kind: "areas", j: j, share: share, goTo: { p in dismiss(); goTo(p) }, start: { dismiss(); start() }) } footer: { Text(says(j)) }
@@ -377,7 +387,7 @@ struct PeopleRows: View {
         let ready = live.offers.contains { $0.job != nil }, active = live.info.status == "active"
         if active || ready || !live.needs.isEmpty {
             Section {
-                if active { Button(action: call) { Text(t("Ask for something")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
+                if active { Button(action: call) { Text(t("New task")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
                 if ready || !live.needs.isEmpty { Board(live: live) }
             }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)).listRowSeparator(.hidden)
         }

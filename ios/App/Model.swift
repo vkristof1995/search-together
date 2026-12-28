@@ -89,8 +89,27 @@ import SwiftUI
     private var stream: Task<Void, Never>?
 
     enum Ask: Identifiable { case join, terms, register, start, signIn, reset(String); var id: String { "\(self)" } }
-    var layers = UserDefaults.standard.data(forKey: "layers").flatMap { try? JSONDecoder().decode(Layers.self, from: $0) } ?? Layers() {
-        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(layers), forKey: "layers") }
+    /// What this person chose to see, search by search. The rest is up to the team, then to the app.
+    private var chosen = UserDefaults.standard.dictionary(forKey: "chosenLayers") as? [String: [String: Bool]] ?? [:] {
+        didSet { UserDefaults.standard.set(chosen, forKey: "chosenLayers") }
+    }
+    var layers: Layers { Layers(team: live?.info.layers ?? [:], own: chosen[caseId ?? ""] ?? [:]) }
+    func show(_ layer: String, _ on: Bool) { chosen[caseId ?? "", default: [:]][layer] = on }
+    /// The zones this phone stands in, so that each warns once when it is entered.
+    private var within: Set<String> = []
+    private func warn(_ p: Fix) {
+        guard let live, p.acc <= 100 else { return }
+        let now = live.zones.filter { $0.warns && $0.has(p.lat, p.lng) }
+        for z in now where !within.contains(z.id) {
+            let title = "\(t(ZoneLook.of(z.kind).label)): \(z.name)", text = [z.note ?? "", z.kind == "danger" ? t("Take care, or go round it.") : t("Please leave this place.")].filter { !$0.isEmpty }.joined(separator: " ")
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            toast = "\(title). \(text)"
+            guard UIApplication.shared.applicationState != .active else { continue }
+            let c = UNMutableNotificationContent()
+            (c.title, c.body, c.sound) = (title, text, .default)
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "zone \(z.id)", content: c, trigger: nil))
+        }
+        within = Set(now.map(\.id))
     }
     var mail = false
     /// The notification centre. `unread` is also the number on the bell.
@@ -522,6 +541,7 @@ import SwiftUI
         power()
         if saving, let walk, let last = position, p.t - last.t < walk.mode.pause * 1000 - 500, last.acc <= 40 || p.acc > 40 { return }
         position = p
+        warn(p)
         gpsProblem = walk != nil && gps.rough ? t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.") : nil
         Task { await tellTeam() }
         guard walk != nil, var r = recorder else { return }

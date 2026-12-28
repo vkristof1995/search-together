@@ -34,13 +34,13 @@ struct Row<Content: View>: View {
 
 /// A row that opens a page, with a coloured picture like in the Settings of the phone.
 struct Entry: View {
-    let label: String, icon: String, color: Color
-    init(_ label: String, _ icon: String, _ color: Color) { (self.label, self.icon, self.color) = (label, icon, color) }
+    let label: String, icon: String, color: Color, hint: String
+    init(_ label: String, _ icon: String, _ color: Color, hint: String = "") { (self.label, self.icon, self.color, self.hint) = (label, icon, color, hint) }
     var body: some View {
         HStack(spacing: 14) {
             Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(.white).frame(width: 30, height: 30).background(color.gradient, in: .rect(cornerRadius: 8, style: .continuous)).accessibilityHidden(true)
-            Text(label)
-        }
+            VStack(alignment: .leading, spacing: 2) { Text(label); if !hint.isEmpty { Text(hint).font(.footnote).foregroundStyle(.secondary) } }
+        }.contentShape(.rect)
     }
 }
 

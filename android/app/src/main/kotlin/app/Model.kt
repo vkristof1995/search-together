@@ -78,8 +78,22 @@ class Model(private val app: Application) {
     /** The link somebody uses to choose a new password. */
     var reset = ""; private set
     private val saved = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    var layers by mutableStateOf(saved.getString("layers", null)?.let { runCatching { json.decodeFromString<Layers>(it) }.getOrNull() } ?: Layers()); private set
-    fun show(l: Layers) { layers = l; saved.edit().putString("layers", json.encodeToString(l)).apply() }
+    /** What this person chose to see, search by search. The rest is up to the team, then to the app. */
+    private var chosen by mutableStateOf(saved.getString("chosenLayers", null)?.let { runCatching { json.decodeFromString<Map<String, Map<String, Boolean>>>(it) }.getOrNull() }.orEmpty())
+    val layers get() = Layers.of(live?.info?.layers.orEmpty(), chosen[caseId].orEmpty())
+    fun show(layer: String, on: Boolean) { val id = caseId ?: return; chosen = chosen + (id to chosen[id].orEmpty() + (layer to on)); saved.edit().putString("chosenLayers", json.encodeToString(chosen)).apply() }
+    /** The zones this phone stands in, so that each warns once when it is entered. */
+    private var within = emptySet<String>()
+    private fun warn(p: Fix) {
+        val l = live ?: return; if (p.acc > 100) return
+        val now = l.zones.filter { it.warns && it.has(p.lat, p.lng) }
+        for (z in now) if (z.id !in within) {
+            val title = t(lookOf(z.kind).label) + ": " + z.name; val text = listOf(z.note.orEmpty(), t(if (z.kind == "danger") "Take care, or go round it." else "Please leave this place.")).filter { it.isNotEmpty() }.joinToString(" ")
+            alerts++; toast = "$title. $text"
+            if (!visible) Push.show(app, "zone ${z.id}", title, text, "/s/${l.info.id}?about=zone.${z.id}", "messages")
+        }
+        within = now.map { it.id }.toSet()
+    }
     var list by mutableStateOf(emptyList<Summary>()); private set
     var loaded by mutableStateOf(false); private set
     var found by mutableStateOf<Int?>(null); private set // people found so far, on the whole site
@@ -536,6 +550,7 @@ class Model(private val app: Application) {
         // The app was alive, but the phone gave it no place.
         if (w != null && last != null && last.t > w.started && p.t - last.t > 3 * 60_000) gap += ((p.t - last.t) / 60_000).toInt()
         position = p
+        warn(p)
         gpsProblem = if (has(Manifest.permission.ACCESS_FINE_LOCATION)) null else t("Precise location is off, so covered ground can’t be recorded. Turn it on in Settings.")
         launch { tellTeam() }
         if (walk == null) return
@@ -685,6 +700,3 @@ class Model(private val app: Application) {
         left = withContext(Dispatchers.IO) { walks.left(who) || outbox.left(who) }
     }
 }
-
-/** What the map shows. Remembered on this phone. */
-@Serializable data class Layers(val heat: Boolean = true, val people: Boolean = true, val pins: Boolean = true, val jobs: Boolean = true, val offers: Boolean = true, val needs: Boolean = true)
