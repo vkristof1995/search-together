@@ -140,6 +140,8 @@ struct JobRows: View {
     let live: Live
     var goTo: ([[Double]]) -> Void = { _ in }
     var draw: ((Bool) -> Void)?
+    var report: (Pin) -> Void = { _ in }, need: (String) -> Void = { _ in }
+    @State private var taking: Need?
     @State private var adding = false
     @State private var text = ""
     @State private var partly: Job?
@@ -147,7 +149,30 @@ struct JobRows: View {
     @State private var shares: [String: Int] = [:]
     var body: some View {
         let runs = live.staff && live.info.status == "active"
-        if live.areas.isEmpty && live.tasks.isEmpty && !runs { ContentUnavailableView(t("No tasks"), systemImage: "checklist", description: Text(t("When the team posts one, you can take it on here."))) }
+        let active = live.info.status == "active"
+        let calls = active ? live.pins.filter { $0.type == "sos" && ["open", "verified"].contains($0.status) } : [], needs = active ? live.needs.filter { $0.status != "done" }.sorted { ($0.status == "open" ? 0 : 1, -$0.changed_t) < ($1.status == "open" ? 0 : 1, -$1.changed_t) } : []
+        if !calls.isEmpty || !needs.isEmpty {
+            Section(t("What is needed")) {
+                ForEach(calls) { p in
+                    Button { report(p) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: PinLook.icons["sos"] ?? "").font(.title3).foregroundStyle(Color(.red)).frame(width: 34).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(t("{who} needs help", ["who": p.author.map { who($0) } ?? t("A searcher")])).font(.headline).foregroundStyle(Color(.red))
+                                Text([p.text ?? "", when(p.t)].filter { !$0.isEmpty }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }.contentShape(.rect)
+                    }.buttonStyle(.plain)
+                }
+                ForEach(needs) { wanted($0) }
+            }
+            .confirmationDialog(taking?.text ?? "", isPresented: Binding { taking != nil } set: { if !$0 { taking = nil } }, titleVisibility: .visible, presenting: taking) { n in
+                Button(t((n.going ?? 0) > 0 ? "I’m going too" : "I’m going")) { Task { await model.act("POST", "needs/\(n.id)/take") } }
+                Button(t("Cancel"), role: .cancel) {}
+            } message: { _ in Text(t("If you go, the team sees where you are until you are done.")) }
+        }
+        if live.areas.isEmpty && live.tasks.isEmpty && !runs && calls.isEmpty && needs.isEmpty { ContentUnavailableView(t("No tasks"), systemImage: "checklist", description: Text(t("When the team posts one, you can take it on here."))) }
         if !live.areas.isEmpty || runs {
             Section(t("Search an area")) {
                 ForEach(live.areas) { job("areas", $0) }
@@ -187,6 +212,26 @@ struct JobRows: View {
                     }.swipeActions { Button(t("Delete"), systemImage: "trash", role: .destructive) { Task { await model.act("DELETE", "grounds/\(g.id)") } } }
                 }
             }
+        }
+    }
+    /// Something the team needs at a place. Whoever can may take it on, asked or not.
+    private func wanted(_ n: Need) -> some View {
+        let going = n.going ?? 0, mine = n.mine?.status == "accepted"
+        let away = model.position.map { km(Geo.distance($0.lat, $0.lng, n.lat, n.lng)) }
+        let others = live.staff ? doing(n, live) : mine ? t("On your way") : n.count > 1 ? t("{count} people needed, {n} going so far", ["count": n.count, "n": going]) : going > 0 ? t("Somebody is going already. You can go too, if you like.") : ""
+        return VStack(alignment: .leading, spacing: 8) {
+            Button { if live.staff { need(n.id) } else { goTo([[n.lat, n.lng]]) } } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: Kind.icon(n.kind)).font(.title3).foregroundStyle(n.status == "open" ? Color(.asked) : Color(.blue)).frame(width: 34).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(n.text).font(.headline)
+                        let line = [n.kind.isEmpty ? "" : t(n.kind), away ?? "", others].filter { !$0.isEmpty }.joined(separator: " · ")
+                        if !line.isEmpty { Text(line).font(.footnote).foregroundStyle(.secondary) }
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(.rect)
+            }.buttonStyle(.plain)
+            if !mine { Button(t(going > 0 ? "I’m going too" : "I’m going")) { if model.joined { taking = n } else { model.asking = .join } }.buttonStyle(.bordered) }
         }
     }
     private func measure() async {

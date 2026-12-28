@@ -344,7 +344,10 @@ struct Search: View {
             if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
             pin = p
         }
-        case .jobs: JobRows(live: live, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { before in walkedBefore = before; draft = [] })
+        case .jobs: JobRows(live: live, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { before in walkedBefore = before; draft = [] }, report: { p in
+            if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
+            pin = p
+        }, need: { need = Shown(id: $0) })
         case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite }, help: { help = $0 }, need: { need = Shown(id: $0) }, call: { aiming = Aiming(who: nil) })
         }
     }

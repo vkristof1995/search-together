@@ -104,6 +104,8 @@ public struct Help: Decodable, Identifiable, Equatable, Sendable {
 public struct Need: Decodable, Identifiable, Equatable, Sendable {
     public let id, kind, text, status: String
     public let count: Int, lat, lng, changed_t: Double, mine: Mine?
+    /// How many said yes so far. Missing on an older server.
+    public let going: Int?
     /// Everybody who was asked. Only the team gets them.
     public var people: [Person]?
     /// My own request. `others`: so many are going already.

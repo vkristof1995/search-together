@@ -135,7 +135,17 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
 
 fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
     val active = live.info.status == "active"; val runs = live.staff && active
-    if (live.areas.isEmpty() && live.tasks.isEmpty() && !runs) item { Item({ Text(t("No tasks")) }, supportingContent = { Text(t("When the team posts one, you can take it on here.")) }) }
+    val calls = if (active) live.pins.filter { it.type == "sos" && it.status in listOf("open", "verified") } else emptyList()
+    val needs = if (active) live.needs.filter { it.status != "done" }.sortedWith(compareBy<Need> { if (it.status == "open") 0 else 1 }.thenByDescending { it.changed_t }) else emptyList()
+    if (calls.isNotEmpty() || needs.isNotEmpty()) {
+        item { Heading(t("What is needed")) }
+        items(calls, { "call" + it.id }) { p -> val red = MaterialTheme.colorScheme.error
+            Item({ Text(t("{who} needs help", "who" to (p.author?.let(::who) ?: t("A searcher"))), color = red, style = MaterialTheme.typography.titleMedium) }, Modifier.clickable { desk.show(p); desk.sheet(false) },
+                supportingContent = { Text(listOf(p.text.orEmpty(), time(p.t)).filter { it.isNotEmpty() }.joinToString(" · ")) }, leadingContent = { Icon(pinIcons["sos"] ?: Icons.Default.Info, null, tint = red) })
+        }
+        items(needs, { "wanted" + it.id }) { Wanted(live, it, desk) }
+    }
+    if (live.areas.isEmpty() && live.tasks.isEmpty() && !runs && calls.isEmpty() && needs.isEmpty()) item { Item({ Text(t("No tasks")) }, supportingContent = { Text(t("When the team posts one, you can take it on here.")) }) }
     if (live.areas.isNotEmpty() || runs) {
         item { Heading(t("Search an area")) }
         items(live.areas, { "area" + it.id }) { JobRow(live, "areas", it, shares[it.id] ?: 0, desk) }
@@ -162,6 +172,21 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
             if (asking) Confirm(t("Delete"), g.note, t("Delete"), true, { asking = false }) { model.launch { act("DELETE", "grounds/${g.id}") } }
         }
     }
+}
+/** Something the team needs at a place. Whoever can may take it on, asked or not. */
+@Composable private fun Wanted(live: Live, n: Need, desk: Desk) {
+    val model = LocalModel.current; var taking by remember { mutableStateOf(false) }; val mine = n.mine?.status == "accepted"
+    val go = t(if (n.going > 0) "I’m going too" else "I’m going")
+    val others = when {
+        live.staff -> doing(n, live); mine -> t("On your way")
+        n.count > 1 -> t("{count} people needed, {n} going so far", "count" to n.count, "n" to n.going)
+        n.going > 0 -> t("Somebody is going already. You can go too, if you like."); else -> ""
+    }
+    val line = listOf(if (n.kind.isEmpty()) "" else t(n.kind), model.position?.let { km(Geo.distance(it.lat, it.lng, n.lat, n.lng)) }.orEmpty(), others).filter { it.isNotEmpty() }.joinToString(" · ")
+    Item({ Text(n.text) }, Modifier.clickable { if (live.staff) desk.need = n.id else desk.look(LatLng(n.lat, n.lng)) },
+        leadingContent = { Icon(iconOf(n.kind), null, tint = androidx.compose.ui.res.colorResource(if (n.status == "open") R.color.asked else R.color.blue)) },
+        supportingContent = { Column { if (line.isNotEmpty()) Text(line); if (!mine) FilledTonalButton({ if (model.joined) taking = true else model.asking = Model.Ask.JOIN }) { Text(go) } } })
+    if (taking) Confirm(n.text, t("If you go, the team sees where you are until you are done."), go, close = { taking = false }) { model.launch { act("POST", "needs/${n.id}/take") } }
 }
 @Composable private fun JobRow(live: Live, kind: String, j: Job, share: Int?, desk: Desk) {
     val model = LocalModel.current; var asking by remember { mutableStateOf(false) }; var partly by remember { mutableStateOf(false) }; var marking by remember { mutableStateOf(false) }

@@ -37,7 +37,7 @@ import org.maplibre.android.geometry.LatLng
 /** The kinds of help, as in `public/help.js`. */
 val kinds = listOf("Dog" to Icons.Default.Pets, "Drone" to Icons.Default.Air, "Search by boat" to Icons.Default.Sailing, "Plane, helicopter" to Icons.Default.Flight, "Off-road vehicle" to Icons.Default.LocalShipping, "Transport" to Icons.Default.DirectionsCar,
     "Accommodation" to Icons.Default.Hotel, "Camera footage" to Icons.Default.Videocam, "First aid" to Icons.Default.MedicalServices, "Food" to Icons.Default.Restaurant, "Posters" to Icons.Default.Print, "Phone calls" to Icons.Default.Call, "On foot" to Icons.AutoMirrored.Filled.DirectionsWalk)
-private fun iconOf(kind: String) = kinds.firstOrNull { it.first == kind }?.second ?: Icons.Default.LocationOn
+fun iconOf(kind: String) = kinds.firstOrNull { it.first == kind }?.second ?: Icons.Default.LocationOn
 
 const val AVAILABLE = "You get a request each time, and you decide. Until you turn it off, the team sees roughly where you are, and exactly only while you are on the way. You can still search on your own."
 
@@ -58,7 +58,7 @@ private fun doing(o: Help): String {
 }
 
 /** How far the search for somebody has got. */
-private fun doing(n: Need, live: Live): String {
+fun doing(n: Need, live: Live): String {
     val asked = n.people("sent"); val going = n.people("accepted"); val did = n.people("done"); val name = who((going.firstOrNull() ?: did.firstOrNull())?.name.orEmpty())
     val left = kotlin.math.ceil(((asked.firstOrNull()?.until ?: 0.0) - System.currentTimeMillis()) / 60_000).toInt().coerceAtLeast(1)
     return when {
