@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +59,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.max
@@ -188,6 +191,21 @@ private val pictures = LruCache<String, Bitmap>(40)
     val shape = Modifier.size(size).clip(CircleShape)
     if (p != null) Image(p.asImageBitmap(), null, shape, contentScale = ContentScale.Crop)
     else Box(shape.background(MaterialTheme.colorScheme.surfaceContainerHighest), Alignment.Center) { Icon(Icons.Default.Person, null, Modifier.size(size / 2)) }
+}
+/**
+ * A chosen photo that is still there after the app was put away. The saved state only has the name of a file:
+ * Android closes an app whose saved state is bigger than about half a megabyte, and a photo often is.
+ */
+@Composable fun rememberPhoto(): MutableState<ByteArray?> {
+    val dir = File(LocalContext.current.cacheDir, "chosen")
+    return rememberSaveable(saver = Saver<MutableState<ByteArray?>, String>(
+        save = { it.value?.let { x -> runCatching {
+            dir.mkdirs()
+            for (f in dir.listFiles().orEmpty()) if (System.currentTimeMillis() - f.lastModified() > 86_400_000) f.delete()
+            File(dir, "${x.contentHashCode()}.jpg").apply { writeBytes(x) }.name
+        }.getOrNull() } },
+        restore = { name -> mutableStateOf(File(dir, name).takeIf { it.isFile }?.readBytes()) },
+    )) { mutableStateOf(null) }
 }
 @Composable fun PhotoField(label: String, old: String?, photo: ByteArray?, change: (ByteArray) -> Unit) {
     val context = LocalContext.current; val scope = rememberCoroutineScope()

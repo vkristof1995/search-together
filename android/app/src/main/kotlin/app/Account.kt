@@ -137,7 +137,7 @@ import kotlinx.serialization.json.put
 @Composable private fun EditMe(close: () -> Unit) {
     val model = LocalModel.current; val me = model.me
     var name by rememberSaveable { mutableStateOf(me?.name.orEmpty()) }; var phone by rememberSaveable { mutableStateOf(me?.phone.orEmpty()) }
-    var anon by rememberSaveable { mutableStateOf(me?.anon == true) }; var photo by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+    var anon by rememberSaveable { mutableStateOf(me?.anon == true) }; var photo by rememberPhoto()
     FormPage(t("Profile"), t("Save"), close, anon || name.isNotBlank(), {
         var avatar = me?.avatar
         (photo == null || anon || model.attempt { avatar = model.upload(photo!!) }) && model.update("/api/me") { put("name", name); put("anon", anon); put("phone", phone); put("avatar", avatar) }

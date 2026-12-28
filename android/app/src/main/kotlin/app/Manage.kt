@@ -42,7 +42,7 @@ import org.maplibre.android.geometry.LatLng
     var seen by rememberSaveable { mutableLongStateOf(old?.seen_at?.toLong() ?: System.currentTimeMillis()) }; var place by rememberSaveable { mutableStateOf(old?.seen_place.orEmpty()) }
     var clothing by rememberSaveable { mutableStateOf(old?.clothing.orEmpty()) }; var text by rememberSaveable { mutableStateOf(old?.description.orEmpty()) }
     var health by rememberSaveable { mutableStateOf(old?.health.orEmpty()) }; var police by rememberSaveable { mutableStateOf(old?.police_ref.orEmpty()) }
-    var photo by rememberSaveable { mutableStateOf<ByteArray?>(null) }; var allowed by rememberSaveable { mutableStateOf(false) }
+    var photo by rememberPhoto(); var allowed by rememberSaveable { mutableStateOf(false) }
     val start = remember {
         val here = if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) null
             else context.getSystemService(LocationManager::class.java).run { getProviders(true).firstNotNullOfOrNull { getLastKnownLocation(it) } }

@@ -75,16 +75,17 @@ private val kinds = listOf(
     val model = LocalModel.current
     var type by rememberSaveable { mutableStateOf(fixed) }
     var text by rememberSaveable { mutableStateOf("") }; var staff by rememberSaveable { mutableStateOf(false) }; var tell by rememberSaveable { mutableStateOf(false) }
-    var photo by rememberSaveable { mutableStateOf<ByteArray?>(null) }; var at by remember { mutableStateOf<LatLng?>(null) }; var busy by remember { mutableStateOf(false) }
+    var photo by rememberPhoto(); var at by remember { mutableStateOf<LatLng?>(null) }; var busy by remember { mutableStateOf(false) }
     val (pick, camera) = photos { photo = it }
 
     Page(t(when (type) { "sos" -> "Are you in trouble?"; "found" -> "I found them"; else -> "What are you reporting?" }), close) { padding ->
         val kind = type
         if (kind == null) Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(16.dp, 8.dp)) { Panel { for ((id, label, icon) in kinds) Go(t(label), icon) { type = id } } }
         else Form(padding) {
-            if (kind == "sos" || kind == "found") Emergency()
+            val now = kind == "sos" || kind == "found"
+            if (now) { Emergency(); Hint(t(if (kind == "sos") "Call 112 first. If you also report it here, other searchers can see where you are." else "Call 112 first and stay with them. Only the organisers see the exact place.")) }
             Place(live, here(live)) { at = it }
-            Field(text, { text = it }, t("When, which way were they going, what were they wearing?"), lines = 3)
+            Field(text, { text = it }, t(if (now) "What happened?" else "When, which way were they going, what were they wearing?"), lines = 3)
             if (kind != "sos") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(pick) { Icon(if (photo == null) Icons.Default.Image else Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t(if (photo == null) "Add a photo" else "Photo attached to the report")) }
                 if (camera != null) FilledTonalButton(camera) { Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(8.dp)); Text(t("Camera")) }
