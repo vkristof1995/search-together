@@ -48,7 +48,7 @@ export async function api(method, url, body, now) {
   } catch {
     throw Object.assign(new Error(t('Can’t reach the server')), { offline: true });
   } finally { clearTimeout(timer); }
-  if (!r.ok) throw Object.assign(new Error(data.error ? t(data.error, translated(data.params)) : t('Error ({code})', { code: r.status })), { code: r.status });
+  if (!r.ok) throw Object.assign(new Error(data.error ? t(data.error, translated(data.params)) : t('Error ({code})', { code: r.status })), { code: r.status, wait: Number(r.headers.get('Retry-After')) * 1000 || 0 });
   if (r.headers.get('X-Saved')) old.add(data);
   return data;
 }

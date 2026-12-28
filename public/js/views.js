@@ -220,8 +220,9 @@ export const takeCard = (n) => html`<p class="hint">${goingText(n)}</p><p>${t('I
 function needed() {
   if (!active()) return '';
   const sos = S.data.pins.filter((p) => p.type === 'sos' && !p.hidden && ['open', 'verified'].includes(p.status)), list = S.data.needs.filter((n) => n.status !== 'done').sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.t - a.t);
+  const busy = myJob()?.mine.status === 'accepted'; // one at a time
   return sos.length || list.length ? html`<h2>${t('What is needed')}</h2><div class="group" id="needed">${sos.map((p) => html`<div class="row"><button data-act="pin-goto" data-id="${p.id}"><span class="ic sos">${icon('siren')}</span><span class="t two"><b>${t('{who} needs help', { who: who(p.author) ?? t('A searcher') })}</b><small>${[p.text, ago(p.t)].filter(Boolean).join(' · ')}</small></span></button></div>`)}
-    ${list.map((n) => html`<div class="row"><button data-act="need-see" data-id="${n.id}"><span class="ic job ${jobTone[n.status]}">${icon(needIcon(n))}</span><span class="t two"><b>${n.text}</b><small>${n.mine?.status === 'accepted' ? t('On your way') : goingText(n)}</small></span></button>${n.mine?.status === 'accepted' ? '' : html`<button class="btn sm" data-act="need-take" data-id="${n.id}">${goLabel(n)}</button>`}</div>`)}</div>` : '';
+    ${list.map((n) => html`<div class="row"><button data-act="need-see" data-id="${n.id}"><span class="ic job ${jobTone[n.status]}">${icon(needIcon(n))}</span><span class="t two"><b>${n.text}</b><small>${n.mine?.status === 'accepted' ? t('On your way') : goingText(n)}</small></span></button>${busy ? '' : html`<button class="btn sm" data-act="need-take" data-id="${n.id}">${goLabel(n)}</button>`}</div>`)}</div>` : '';
 }
 function areas() {
   const { areas: list, tasks, grounds, can } = S.data, staff = isStaff() && active();

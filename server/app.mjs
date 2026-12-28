@@ -11,6 +11,7 @@ import { openDb } from './db.mjs';
 import { mark, regrid } from './ground.mjs';
 import { helpers, keepHelpers, mayThank, thanks } from './thanks.mjs';
 import { LEVELS, FLAGS, PRESETS, access, caseView, levelOf, settingsOf } from './privacy.mjs';
+import { createLoad } from './load.mjs';
 import { createDispatch } from './dispatch.mjs';
 import { createNotifier } from './notify.mjs';
 import { isPushService } from './push.mjs';
@@ -84,7 +85,7 @@ const QUIET = 2;
 const isStaff = (role) => role === 'admin' || role === 'moderator';
 const byAdmin = (role) => role === 'admin' || role === 'family'; // only admins give and take these
 
-export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, pusher = null, lan = null, now = Date.now, weather = fetchWeather, limits = true, backups = false, operator = {} }) {
+export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en', privacy = 'balanced', mail = null, pusher = null, lan = null, now = Date.now, weather = fetchWeather, limits = true, backups = false, operator = {}, load = createLoad({ log: (s) => console.warn(new Date().toISOString(), s) }) }) {
   if (!PRESETS[privacy]) throw new Error(`Unknown privacy preset: ${privacy}`);
   const photoDir = path.join(dataDir, 'photos');
   const archiveDir = path.join(dataDir, 'archives');
@@ -296,12 +297,13 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const list = [...room.streams], go = (i) => { for (const s of list.slice(i, i + 40)) send(s); if (i + 40 < list.length) setTimeout(go, 100, i + 40).unref(); };
     go(0);
   };
-  const pace = (room) => Math.min(20_000, Math.max(2000, (room?.count ?? 0) * 10));
+  const calm = (people) => Math.min(20_000, Math.max(2000, people * 10));
+  const crowd = () => [...rooms.values()].reduce((n, r) => n + r.count, 0); // everybody who is followed, in every search
   // walking: just new positions, for which the ready lists may be a little old until the next update.
   const moved = (cid, walking = false) => {
     const room = rooms.get(cid);
     if (!walking) forget(cid);
-    if (room) room.timer ??= setTimeout(tick, pace(room), cid).unref();
+    if (room) room.timer ??= setTimeout(tick, load.news(calm(room.count)), cid).unref();
     else forget(cid);
   };
   const enter = (s) => {
@@ -1131,7 +1133,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     // What was walked before another device took over still counts: that phone may have been without signal for hours.
     const points = body.points.map((q) => ({ ...q, client: q.t, t: Math.min(now(), Math.round(q.t + skew)) })).filter((q) => !s.ended || q.t <= s.ended);
     need(!s.ended || points.length, 'You started searching on another device', 410);
-    return { meters: record(s, points, { battery, walker: user.id }), every: pace(rooms.get(s.case_id)) }; // sending more often than the others are told would be a waste
+    return { meters: record(s, points, { battery, walker: user.id }), every: load.every(calm(crowd())) }; // sending more often than the others are told would be a waste
   });
   // Stores the points of a walk and marks the ground they cover. walker: passes of the same walker count once per half an hour.
   const record = (s, points, { battery = null, walker }) => {
@@ -1353,7 +1355,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     // Whoever only waits tells roughly where they are, and seldom. Exactly and often only on the way.
     const at = position(body), going = !!db.get("SELECT 1 FROM orders WHERE case_id=? AND user_id=? AND status='accepted'", c.id, user.id);
     need(seenAt(c.id, user.id, { ...(going ? at : roughly(at)), t: now() }), 'You are not available any more', 410);
-    return { every: going ? 15_000 : 5 * 60_000 };
+    return { every: going ? load.going(15_000) : 5 * 60_000, going };
   });
   // The team says what is needed and where; dispatch.mjs finds somebody. offer: whom to ask first.
   const needed = ({ c, user, body }) => {
@@ -1459,6 +1461,12 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   };
 
   async function api(req, res, url, ip) {
+    // Only the points of a walk can wait: the phone keeps them. Decided before anything is read or looked up.
+    if (req.method === 'POST' && /^\/api\/sessions\/[\w-]+\/points$/.test(url.pathname)) {
+      const wait = load.refused();
+      if (wait) res.setHeader('Retry-After', wait);
+      need(!wait, 'Too many requests, wait a moment.', 503);
+    }
     if (req.method !== 'GET') {
       // Other websites must not send requests on behalf of the visitor.
       const o = req.headers.origin;
@@ -1613,7 +1621,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   });
   const close = () => new Promise((ok) => {
     closed = true;
-    clearInterval(beat); clearInterval(hourly);
+    clearInterval(beat); clearInterval(hourly); load.stop?.();
     for (const r of rooms.values()) clearTimeout(r.timer);
     for (const s of streams) s.res.end();
     server.close(() => { db.close(); ok(); });

@@ -149,6 +149,25 @@ test('standing around does not raise the number of passes, another person does',
   assert.equal(await max(), 2);
 });
 
+test('an overwhelmed server only turns the points of a walk away; help, reports and messages always get through', async (t) => {
+  const load = { every: () => 90_000, going: () => 40_000, news: (ms) => ms, refused: () => 0 };
+  const w = await world(t, { load }), s = await w.start(w.anna), points = [0, 6, 12, 18].map((k) => ({ ...east(k), acc: 5, t: w.clock.t + k * 1000 }));
+  w.clock.t += 20_000;
+  const send = () => fetch(`${w.base}/api/sessions/${s.id}/points`, { method: 'POST', headers: { cookie: w.anna.cookie() }, body: JSON.stringify({ now: w.clock.t, points }) });
+  load.refused = () => 45;
+  const no = await send();
+  assert.equal(no.status, 503);
+  assert.equal(no.headers.get('retry-after'), '45');
+  await w.anna.ok('POST', `${w.url}/pins`, { type: 'sos', text: 'help', ...HOME });
+  await w.anna.ok('POST', `${w.url}/pins`, { type: 'clue', text: 'glove', ...HOME });
+  await w.anna.ok('POST', `${w.url}/messages`, { text: 'hello' });
+  await w.anna.ok('GET', w.url);
+  load.refused = () => 0;
+  const yes = await (await send()).json();
+  assert.ok(yes.meters > 10, 'the same points are taken later, nothing is lost');
+  assert.equal(yes.every, 90_000);
+});
+
 test('standing still adds no distance, however the points are uploaded', async (t) => {
   const w = await world(t), s = await w.start(w.anna);
   const before = (await w.anna.walk(s.id, HOME, 120)).meters;
@@ -555,12 +574,14 @@ test('only those who agreed can be sent, and they can stop at any time', async (
 test('the team follows somebody who is available live; nobody else does, and only the last place is stored', async (t) => {
   const w = await world(t), vol = await courier(w), other = await w.person('Olga'), staff = await w.anna.stream(w.cid), rest = await other.stream(w.cid);
   assert.equal((await vol.ok('POST', `${w.url}/here`, east(300))).every, 5 * 60_000);
+  assert.equal((await vol.ok('POST', `${w.url}/here`, east(300))).going, false);
   const rough = await staff.next('offer-at');
   assert.deepEqual([rough.id, rough.lng], [vol.offer, 18.95], 'while waiting, only roughly');
   const { id: job } = await w.anna.ok('POST', `${w.url}/orders`, { offer: vol.offer, text: 'Mill', ...HOME });
   await vol.ok('PATCH', `${w.url}/orders/${job}`, { status: 'accepted' });
   staff.events.length = 0;
   assert.equal((await vol.ok('POST', `${w.url}/here`, east(300))).every, 15_000);
+  assert.equal((await vol.ok('POST', `${w.url}/here`, east(300))).going, true);
   await vol.ok('POST', `${w.url}/here`, east(600));
   assert.equal((await vol.seen()).lng, east(600).lng);
   assert.equal(rest.events.some((e) => e.event === 'offer-at'), false);

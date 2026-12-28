@@ -19,7 +19,9 @@ export const track = {
   terms: () => {}, signedOut: () => {}, // why nothing is accepted for now
 };
 export const isMine = (s) => s.id === track.on?.sid || !!S.data?.mine?.includes(s.id);
-let every = 0, sentAt = 0; // the server asks for fewer uploads when very many people are searching
+let every = 0, sentAt = 0; // the server asks for fewer uploads when it is busy
+let fails = 0, notBefore = 0, noSignal = false; // after a failed upload: longer pauses each time, and never everybody at the same moment
+const pause = (e) => { noSignal = !!e.offline; notBefore = Date.now() + (e.wait || Math.min(e.offline ? 30_000 : 120_000, FLUSH_MS * 2 ** fails++) * (0.5 + Math.random() / 2)); };
 let jobs = [], watch = null, lock = null, sending = false, last = null, hiddenAt = 0, battery = null;
 
 // Only one tab may write the track, otherwise they would overwrite each other. The one looked at last has it.
@@ -89,7 +91,7 @@ function keep({ coords: c, timestamp }) {
 // Uploads jobs in order: finishes the old one before starting the next.
 // ask: even if there is nothing to upload, to hear whether the walk was ended by closing the search or by a ban.
 export async function flush(ask) {
-  if (sending || !owner) return;
+  if (sending || !owner || Date.now() < notBefore) return;
   sending = true;
   try {
     for (;;) {
@@ -100,7 +102,7 @@ export async function flush(ask) {
         while (owner && j.queue.length) {
           const points = j.queue.slice(0, 400);
           every = (await api('POST', `/api/sessions/${j.sid}/points`, { now: Date.now(), battery, points })).every ?? 0;
-          sentAt = Date.now();
+          sentAt = Date.now(); fails = 0;
           j.queue.splice(0, points.length);
           save();
         }
@@ -110,7 +112,7 @@ export async function flush(ask) {
       } catch (e) {
         if (e.code === 401) track.signedOut();
         if (e.code === 428) track.terms();
-        if (!owner || e.offline || e.code === 401 || e.code === 428 || e.code === 429 || e.code >= 500) break; // try again later
+        if (!owner || e.offline || e.code === 401 || e.code === 428 || e.code === 429 || e.code >= 500) { if (e.code !== 401 && e.code !== 428) pause(e); break; } // try again later
         console.error('The server rejected the search:', e.message);
         if (track.on?.once === j.once) halt();
         track.dropped(e.message);
@@ -175,7 +177,7 @@ async function take() {
 export async function resume() {
   if (!document.hidden) await take();
   setInterval(() => { if (Date.now() - sentAt > every - 2000) flush(); if (track.on) track.change(); }, FLUSH_MS);
-  addEventListener('online', flush);
+  addEventListener('online', () => { if (noSignal) notBefore = 0; flush(); });
   flush();
 }
 
