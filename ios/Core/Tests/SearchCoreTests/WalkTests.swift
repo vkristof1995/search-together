@@ -75,7 +75,7 @@ private func fix(_ i: Int) -> Fix { Fix(lat: 47.5 + Double(i) * 1e-4, lng: 19, a
 @Test func aFastStretchIsOnTheRouteButNotSearched() {
     var r = Recorder(mode: .car)
     for i in 0..<5 { #expect(r.take(Fix(lat: 47.5 + Double(i) * 0.0002, lng: 19, acc: 5, t: Double(i) * 1000))?.isEmpty == true) } // 80 km/h
-    #expect(r.fast && r.meters == 0 && r.mode.limit == 50 && r.speed == 80 && r.path.map(\.count) == [5])
+    #expect(r.fast && r.meters == 0 && r.mode.limit == 50 && r.speed == 81 && r.path.map(\.count) == [5])
     _ = r.take(Fix(lat: 47.5009, lng: 19, acc: 5, t: 6000))
     #expect(!r.fast && r.meters > 0)
     _ = r.take(Fix(lat: 47.6, lng: 19, acc: 5, t: 600_000)) // nobody knows the way over a gap

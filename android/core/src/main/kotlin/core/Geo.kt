@@ -101,7 +101,7 @@ class Recorder(val mode: Mode) {
     fun keep(p: Fix, cells: List<Cell>) {
         last?.let {
             if (cells.isNotEmpty()) meters += Geo.distance(it, p)
-            if (p.t > it.t) { val v = Geo.distance(it, p) / (p.t - it.t) * 1000; fast = v > mode.maxSpeed && maxOf(it.acc, p.acc) <= 40; speed = Math.round(v * 3.6).toInt() }
+            if (p.t > it.t) { val v = Geo.distance(it, p) / (p.t - it.t) * 1000; fast = v > mode.maxSpeed && maxOf(it.acc, p.acc) <= 40; speed = Math.ceil(v * 3.6).toInt() }
         }
         if (p.acc <= 100) { val end = path.lastOrNull()?.last(); path = if (end != null && p.t - end.t <= 120_000) path.dropLast(1).plusElement(path.last() + p) else path.plusElement(listOf(p)) }
         last = p

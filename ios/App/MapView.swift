@@ -136,6 +136,7 @@ struct MapView: UIViewRepresentable {
         }
         func mapView(_ m: MKMapView, didSelect a: any MKAnnotation) {
             m.deselectAnnotation(a, animated: false)
+            look(for: MapView.pause, m)
             if let s = a as? Spot, s.kind == .pin { view?.onPin?(s.id) }
         }
         /// Somebody available is held for a moment, then carried a little above the finger, where it can be seen.
@@ -164,7 +165,8 @@ struct MapView: UIViewRepresentable {
             }
         }
         func track(_ m: MKMapView) {
-            guard let v = view, v.tracks, held == nil, let me = v.me, rest < .now else { return }
+            guard let v = view, v.tracks else { tracked = nil; return }
+            guard held == nil, let me = v.me, rest < .now else { return }
             let to = CLLocationCoordinate2D(latitude: me.lat, longitude: me.lng)
             if let t = tracked, t.latitude == to.latitude, t.longitude == to.longitude { return }
             tracked = to
@@ -182,7 +184,7 @@ struct MapView: UIViewRepresentable {
             let v = m.dequeueReusableAnnotationView(withIdentifier: "spot") as? SpotView ?? SpotView(annotation: a, reuseIdentifier: "spot")
             v.annotation = a
             v.onHold = { [weak self, weak m] g, v in if let m { self?.carry(g, v, m) } }
-            v.onTap = { [weak self] s in if self?.isDrawing == true { return }; if let need = s.look.need { self?.view?.onNeed?(need) } else { self?.view?.onHelp?(String(s.id.dropFirst(6))) } }
+            v.onTap = { [weak self, weak m] s in if self?.isDrawing == true { return }; if let m { self?.look(for: MapView.pause, m) }; if let need = s.look.need { self?.view?.onNeed?(need) } else { self?.view?.onHelp?(String(s.id.dropFirst(6))) } }
             v.show(s, view?.photo)
             v.isEnabled = s.kind == .pin && isDrawing != true
             return v

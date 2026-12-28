@@ -171,7 +171,7 @@ public struct Recorder: Sendable {
         if let last, p.t > last.t {
             let v = Geo.distance(last, p) / (p.t - last.t) * 1000
             fast = v > mode.maxSpeed && max(last.acc, p.acc) <= 40
-            speed = Int((v * 3.6).rounded())
+            speed = Int((v * 3.6).rounded(.up)) // never "too fast: 50" where 50 is allowed
         }
         if p.acc <= 100 {
             if let end = path.last?.last, p.t - end.t <= 120_000 { path[path.count - 1].append(p) } else { path.append([p]) }
