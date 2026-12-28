@@ -59,6 +59,8 @@ The terms themselves are the pages `/terms` and `/privacy`.
 | `GET /api/cases/:id/cells` | Covered ground: `[[x, y, passes, t], …]`, squares of a Mercator grid with `grid` squares around the world (see `/api/config`). Do not draw them with another `grid` |
 | `GET /api/cases/:id/searchers` | People on the ground |
 | `GET /api/cases/:id/weather` | |
+| `GET /api/cases/:id/thanks` | What everybody did together, once somebody was found alive: `{ mine: { meters, ms, walks, reports }, total: { helpers, meters, ms, km2, reports }, people: [{ name, avatar, meters, mine }] }`. Only for those who helped and the team, who have `thanks: true` in `case`; 404 for everybody else. `people` leaves out anonymous helpers, and is empty for those who may not see who searches |
+| `POST /api/cases/:id/status` | `{ status: found|closed|active, outcome?, backup? }`. The team closes, admins reopen. `outcome`: `alive` with `found`, `dead` with `closed`. Only the team can read it, in `settings.outcome` |
 | `POST /api/cases/:id/join` | Ask to be approved, in a protected search |
 | `GET /api/cases/:id/stream` | Live updates, see below |
 
@@ -80,14 +82,14 @@ What counts as searched is in `public/geo.js`. Clients repeat it to colour the s
 
 | `POST /api/cases/:id/…` | |
 |---|---|
-| `pins` | `{ type, lat, lng, text?, photo?, staff?, tell?, once, late }`; type: `sighting clue danger camera building meeting other sos found` |
+| `pins` | `{ type, lat, lng, text?, photo?, staff?, tell?, state?, once, late }`; type: `sighting clue danger camera building meeting other sos found` |
 | `offers` | `{ text, phone, lat, lng, ready?, late }`; one per person, a new one replaces it. `ready`: may be asked to go somewhere, see below |
 | `messages` | `{ text?, photo?, lat?, lng?, staff?, once, late }` |
 | `grounds` | `{ polygon, people, note, late }` |
 
 `PATCH …/areas/:id` or `…/tasks/:id` with `{ status: "taken" | "done" | "open" }` takes, finishes or gives back a job. `PATCH …/pins/:id` `{ status: "done" }` settles my own SOS. `DELETE` works on my own pins, offers, messages and grounds.
 
-`found` goes to the organisers only, unless `tell: true`. Do not notify other volunteers in any other way: nobody should learn bad news from an alert.
+`found` goes to the organisers only, unless `tell: true`. `state`: `alive`, `dead` or `unsure`; only the team and the sender ever get it, and unless it is `alive`, `tell` is ignored. Do not notify other volunteers in any other way: nobody should learn bad news from an alert.
 
 ## Finding somebody for what the team needs
 

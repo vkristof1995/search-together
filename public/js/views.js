@@ -62,9 +62,10 @@ function mainAction() {
   if (track.on) return html`${elsewhere()}${active() ? btn('report', t('Report'), { cls: 'big' }) : ''}`;
   if (!active()) return '';
   if (!S.data.can.ground) return html`<div class="duo">${S.data.role === 'pending' ? html`<button class="btn go" disabled>${t('Waiting for approval')}</button>` : btn('join', t('Ask to join'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
-  // The two ways to help are equally big. Whoever leads the search, or is available already, needs only the first.
-  if (isStaff() || myOffer()?.ready) return html`<div class="duo">${btn('start', t('Search'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
-  return html`<div class="duo even">${btn('start', t('Search'), { ic: 'footprints', cls: 'go' })}${btn('offer', t('I can help'), { ic: 'heart-handshake', cls: 'green' })}</div>${btn('report', t('Report'), { cls: 'big' })}`;
+  const call = isStaff() ? btn('need-new', t('I need help somewhere'), { ic: 'user-plus', cls: 'big' }) : '';
+  // The two ways to help are equally big. Whoever is available already needs only the first.
+  if (myOffer()?.ready) return html`<div class="duo">${btn('start', t('Search'), { cls: 'go' })}${btn('report', t('Report'))}</div>${call}`;
+  return html`<div class="duo even">${btn('start', t('Search'), { ic: 'footprints', cls: 'go' })}${btn('offer', t('I can help'), { ic: 'heart-handshake', cls: 'green' })}</div>${call}${btn('report', t('Report'), { cls: 'big' })}`;
 }
 function tracking() {
   const j = track.on, min = Math.floor((Date.now() - j.started) / 60_000), acc = track.pos?.acc;
@@ -121,7 +122,7 @@ function info() {
   const km2 = ((S.data.can.ground ? S.cells.size + [...S.manual].filter((k) => !S.cells.has(k)).length : stats.cells) * cellMeters(c.seen_lat) ** 2) / 1e6;
   const fact = (label, v) => v && html`<div class="fact"><small>${label}</small><p>${v}</p></div>`;
   return html`
-    ${c.status === 'found' ? html`<div class="notice good"><b>${t('Found')}</b><p>${t('Thank you to everyone who helped.')}</p></div>` : c.status === 'closed' ? html`<div class="notice"><b>${t('This search is closed.')}</b><p>${t('The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.')}</p></div>` : ''}
+    ${c.status === 'found' ? html`<div class="notice good"><b>${t('Found')}</b><p>${t('Thank you to everyone who helped.')}</p>${c.thanks ? btn('thanks', t('What you did together'), { cls: 'go' }) : ''}</div>` : c.status === 'closed' ? html`<div class="notice"><b>${t('This search is closed.')}</b><p>${t('The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.')}</p>${S.data.settings?.outcome === 'dead' ? html`<small>${icon('lock')} ${t('Found, not alive')} · ${t('Only visible to the team')}</small>` : ''}</div>` : ''}
     ${!c.listed ? html`<div class="notice"><b>${t('Only reachable by link')}</b><p>${t('It appears on the public list once the site operator approves it. You can share the link in the meantime.')}</p>${S.me?.admin ? btn('approve', t('Approve'), { cls: 'go' }) : ''}</div>` : ''}
     ${c.vague && active() ? html`<div class="notice"><b>${t('Some details are protected')}</b><p>${t('For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.', { name: c.name })}</p></div>` : ''}
     ${c.notice ? html`<div class="notice"><p>${c.notice}</p><small>${when(c.notice_t)}</small></div>` : ''}
@@ -173,11 +174,11 @@ export function pinCard(p) {
   const staff = isStaff();
   const set = (status, label) => html`<button type="button" class="btn" data-act="pin-status" data-id="${p.id}" data-v="${status}">${label}</button>`;
   return html`${p.photo ? html`<button type="button" class="photo" data-act="photo" data-id="${p.photo}"><img src="photos/${p.photo}" alt="${t('Photo attached to the report')}"></button>` : ''}
-    ${p.text ? html`<p class="big">${p.text}</p>` : ''}
+    ${p.state ? html`<p class="big"><b>${{ alive: t('Alive'), dead: t('Not alive'), unsure: t('Not sure') }[p.state]}</b></p>` : ''}${p.text ? html`<p class="big">${p.text}</p>` : ''}
     <p class="hint">${when(p.t)}${p.author && html` · ${who(p.author)}`} · ${PIN_STATUS[p.status]}</p>
     <div class="duo"><button type="button" class="btn" data-act="pin-goto" data-id="${p.id}">${t('On map')}</button><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}">${t('Directions')}</a></div>
     ${p.phone ? html`<a class="btn big ${p.type === 'sos' ? 'red' : ''}" href="tel:${tel(p.phone)}">${icon('phone')}<span>${t('Call')} · ${p.phone}</span></a>` : ''}
-    ${p.quiet ? html`<p class="hint">${icon('lock')} ${t('Only the organisers and the sender know about this.')}</p>${staff ? html`<button type="button" class="btn" data-act="pin-tell" data-id="${p.id}">${t('Tell everyone')}</button>` : ''}` : ''}
+    ${p.quiet ? html`<p class="hint">${icon('lock')} ${t('Only the organisers and the sender know about this.')}</p>${staff && (!p.state || p.state === 'alive') ? html`<button type="button" class="btn" data-act="pin-tell" data-id="${p.id}">${t('Tell everyone')}</button>` : ''}` : ''}
     ${staff ? html`<div class="duo">${p.status !== 'verified' && p.type !== 'sos' ? set('verified', t('Confirm')) : ''}${p.status !== 'rejected' ? set('rejected', t('Rule out')) : ''}</div>` : ''}
     ${(staff || (p.mine && p.type === 'sos')) && !['done', 'rejected'].includes(p.status) ? set('done', p.type === 'sos' ? t('Resolved') : t('Settled')) : ''}
     ${staff || p.mine ? html`<button type="button" class="btn bad" data-act="pin-del" data-id="${p.id}">${t('Delete')}</button>` : ''}`;

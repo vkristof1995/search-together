@@ -27,7 +27,8 @@ export function access(c, level, preset, family = false) {
 }
 // The case as a person with this access may see it. Without access to the place, only a ~5 km area is given,
 // and no announcement: "we meet at the mill" would tell it.
-export function caseView({ settings, ...c }, can, staff) {
+// The outcome never leaves the server here: the team gets it with the settings.
+export function caseView({ settings, outcome, ...c }, can, staff) {
   const v = { ...c, listed: !!c.listed, demo: !!c.demo };
   const about = (x) => Math.round(x * 20) / 20;
   if (!can.health) v.health = '';

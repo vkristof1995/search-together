@@ -17,4 +17,7 @@
 | END-13 | A moderator closes the search | It is over, and a backup is always saved; the backup, reopening and deleting are only there for admins | both |
 | END-15 | Closing is chosen in the form | It asks once more, and says what everybody will see | both |
 | END-16 | A search ends without a reason given | The page does not suggest that somebody was found | both |
+| END-17 | "Found alive" is chosen | Everybody who helped is thanked in a notification, and sees the common numbers and their own; anonymous helpers are only in the sums | both |
+| END-18 | "Found, not alive" is chosen | Asks whether the family has been told in person; nobody outside the team can tell it from "no reason given", neither from the page nor from a notification | both |
+| END-19 | "I found them" is reported as not alive or not sure | Only the team and the sender see that; it cannot be told to everyone | both |
 | END-14 | A volunteer or a close relative looks for a way to close the search | There is none | both |

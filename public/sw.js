@@ -20,6 +20,13 @@ self.addEventListener('activate', (e) => {
 // Only the first answer has a time limit: a slow download that has started may finish. After one timeout the saved copy
 // of the page itself comes first for a while, otherwise every single file would wait on a bad signal.
 let slowUntil = 0;
+// With everything below it: a search that is gone takes its lists along.
+const forget = async (cache, url) => { for (const k of await cache.keys()) if (k.url === url || k.url.startsWith(`${url}/`)) await cache.delete(k); };
+// Nothing about anybody stays on a phone for longer than a month after it was last loaded.
+async function tidy() {
+  const cache = await caches.open(DATA);
+  for (const k of await cache.keys()) { const at = Date.parse((await cache.match(k))?.headers.get('Date')); if (at < Date.now() - 30 * 86400_000) await cache.delete(k); }
+}
 async function fresh(req, name, key = req) {
   const cache = await caches.open(name), ctl = new AbortController();
   if (name === SHELL && Date.now() < slowUntil) { const hit = await cache.match(key); if (hit) return hit; }
@@ -28,6 +35,7 @@ async function fresh(req, name, key = req) {
     const r = await fetch(req, { signal: ctl.signal });
     clearTimeout(timer);
     if (r.ok) cache.put(key, r.clone()).catch(() => {}); // the download broke off, or the phone is full
+    else if (name === DATA && [401, 403, 404].includes(r.status)) await forget(cache, req.url); // gone, or no longer theirs
     return r;
   } catch (err) {
     clearTimeout(timer);
@@ -93,7 +101,7 @@ self.addEventListener('fetch', (e) => {
   if (req.url === 'https://tiles.openfreemap.org/planet') { e.respondWith(fresh(req, DATA)); return; }
   if (!req.url.startsWith(ROOT) || url.pathname.endsWith('/stream') || url.pathname.endsWith('/gpx')) return;
   const path = url.pathname.slice(HOME.length - 1);
-  if (req.mode === 'navigate') { if (!/^\/(poster|paper|phone|terms|privacy)/.test(path)) e.respondWith(fresh(req, SHELL, ROOT)); return; }
-  if (path.startsWith('/api/')) { if (/^\/api\/(me|config|overview|cases\/[\w-]+(\/(cells|searchers|weather))?)$/.test(path)) e.respondWith(fresh(req, DATA)); return; }
+  if (req.mode === 'navigate') { e.waitUntil(tidy().catch(() => {})); if (!/^\/(poster|paper|phone|terms|privacy)/.test(path)) e.respondWith(fresh(req, SHELL, ROOT)); return; }
+  if (path.startsWith('/api/')) { if (/^\/api\/(me|me\/notices|config|overview|cases\/[\w-]+(\/(cells|searchers|weather|thanks))?)$/.test(path)) e.respondWith(fresh(req, DATA)); return; }
   e.respondWith(path.startsWith('/photos/') ? photo(req) : fresh(req, SHELL));
 });

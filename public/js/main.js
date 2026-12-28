@@ -146,6 +146,7 @@ const reload = () => loadCase(true).then(() => { if (!S.fitted && S.data) { S.fi
 let tries = 0, nextTry = 0;
 const pause = () => Math.min(30_000, 4000 * 2 ** tries) * (0.5 + Math.random() / 2);
 setInterval(() => { if (S.caseId && (S.stale || !S.data) && !loading && Date.now() >= nextTry) reload().then(() => { tries = S.stale || !S.data ? tries + 1 : 0; nextTry = Date.now() + pause(); }); }, 2000);
+const mapped = new Set();
 async function openCase(id, push = true) {
   D.closeDialog(); placing?.done(null);
   es?.close(); es = null;
@@ -161,6 +162,8 @@ async function openCase(id, push = true) {
   // Someone arriving through a shared link first needs to see who is missing.
   if (!S.me && !wide.matches) { S.open = true; draw(); }
   M.fitCase(); S.fitted = true;
+  // The map around it, so that it is there when the signal is gone. Once for each search, and not where people pay for every megabyte.
+  if (!S.stale && S.data.case.status === 'active' && !mapped.has(id) && !navigator.connection?.saveData) { mapped.add(id); M.saveMapAround({ lat: S.data.case.seen_lat, lng: S.data.case.seen_lng }); }
   api('GET', `/api/cases/${id}/weather`).then((r) => { if (S.caseId === id) { S.weather = r.weather; draw(); } }).catch(() => {});
 }
 const fitHome = () => M.fit(S.overview.filter((c) => c.status === 'active' && !c.deleted_t).map((c) => [c.seen_lat, c.seen_lng]), 12);
@@ -505,6 +508,7 @@ const ACT = {
     if (S.data.case.status === 'active') { if ((await D.closeForm())?.backup && isAdmin()) await ACT.backups(); }
     else if (await D.confirmBox(t('Reopen the search?'), t('People can search and report again.'), t('Reopen'))) await api('POST', `${url()}/status`, { status: 'active' });
   },
+  thanks: D.thanks,
   async backups() {
     const r = await D.backups();
     if (!r?.remove || !await D.confirmBox(t('Delete from the server'), t('Everything about this search disappears for everyone. For 30 days the site operator can still restore it, then only your saved file remains.'), t('Delete for good'), 'red')) return;

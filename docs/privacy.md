@@ -47,6 +47,12 @@ Each line can be changed on its own. The operator can choose the preset for new 
 - A deleted search disappears for everyone at once, but for 30 days the site operator can still restore it, because an admin could be involved in the disappearance. After that, or when the operator deletes it for good, its data and photos are removed. During the 30 days a photo still opens for somebody who kept its exact address.
 - The server also keeps a daily copy of the database (without photos) for 7 days, so anything deleted stays in those copies for up to a week longer. This applies to deleted profiles too.
 
+## Found, alive or not
+
+- Whether somebody was found alive is asked in the report and when the search is closed. Only the team and the sender of the report can read it. Notifications to the team only say that there is a report.
+- If they did not survive, everybody else, relatives in the app too, gets exactly what they get when no reason is given: the same page, the same notification. The search is not counted as a success. The team has to confirm that the family has been told in person.
+- If they are alive, those who helped see what they did together. Names appear only for people who helped with their name and only to those who could see the searchers during the search; anonymous helpers are only in the sums. These numbers are kept until the search is deleted, without the tracks.
+
 ## Backup as evidence
 
 - Closing a search first saves everything into one ZIP file: a readable report, the raw data, the GPS tracks and the photos. Saving and closing are one step, so nothing can be lost in between.
