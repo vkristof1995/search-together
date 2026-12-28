@@ -1,7 +1,7 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
 import { MODES } from '../geo.js';
 import { lang, setLang, t } from './i18n.js';
-import { $, MODE_ICON, PINS, ROOT, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, km, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
+import { $, MODE_ICON, PINS, ROOT, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, km, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { distance } from '../geo.js';
 import { caseTitle, manage as tools, offerCard, pinCard } from './views.js';
 import { satellite } from './map.js';
@@ -23,7 +23,7 @@ addEventListener('popstate', () => closeDialog());
 export function dialog(title, body, submit) {
   if (current) closeDialog();
   el.onclick = null;
-  el.innerHTML = html`<form method="dialog" novalidate><header><h2>${title}</h2><button type="button" class="mini" data-act="close" aria-label="${t('Dismiss')}">${icon('x')}</button></header>
+  el.innerHTML = html`<form method="dialog" novalidate><header><h2 id="dialog-t">${title}</h2><button type="button" class="mini" data-act="close" aria-label="${t('Dismiss')}">${icon('x')}</button></header>
     <div class="body">${body}<p class="err" role="alert"></p></div></form>`;
   const form = $('form', el);
   form.onsubmit = async (e) => {
@@ -218,7 +218,7 @@ export function showLink(title, text, url) {
 // ---- a search ----
 export const first112 = () => dialog(t('Call 112 first'), html`<p>${t('Don’t wait. This site supports the police search, it doesn’t replace it.')}</p><a class="btn big red" href="tel:112">${icon('phone')}<span>${t('Call 112')}</span></a>${submitBtn(t('Continue'), '')}`, () => true);
 const localTime = (at) => { const d = new Date(at - new Date(at).getTimezoneOffset() * 60_000); return d.toISOString().slice(0, 16); };
-export const caseForm = (c, pos) => dialog(c ? t('Edit details') : t('Someone is missing'), html`
+export const caseForm = (c, pos, once = onceKey()) => dialog(c ? t('Edit details') : t('Someone is missing'), html`
   ${c ? '' : html`<a class="banner red" href="tel:112">${icon('phone')}<div><b>${t('Call 112 first')}</b><p>${t('Don’t wait. This site supports the police search, it doesn’t replace it.')}</p></div></a>`}
   <div class="named">${photoField(t('Picture'), c?.photo)}${field('name', t('Name'), { value: c?.name, max: 80, req: true })}</div>
   <div class="two-f">${field('age', t('Age'), { value: c?.age ?? '', type: 'number' })}${field('seen_at', t('Last seen'), { value: localTime(c?.seen_at ?? Date.now()), type: 'datetime-local', req: true })}</div>
@@ -237,7 +237,7 @@ export const caseForm = (c, pos) => dialog(c ? t('Edit details') : t('Someone is
     if (!file && !Object.keys(body).length) return true;
   }
   if (file) body.photo = await uploadPhoto(file);
-  return c ? api('PATCH', `/api/cases/${c.id}`, body) : api('POST', '/api/cases', body);
+  return c ? api('PATCH', `/api/cases/${c.id}`, body) : api('POST', '/api/cases', { ...body, once });
 });
 
 // ---- searching, reporting ----
@@ -395,6 +395,7 @@ export function trackForm() {
   return done;
 }
 export const closeForm = () => dialog(t('Close the search'), html`<p>${t('GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains.')}</p>
+  ${S.data.searchers.length ? html`<p class="warn">${t('Still out there: {n}. Tell them first that it is over.', { n: S.data.searchers.reduce((n, s) => n + s.people, 0) })}</p>` : ''}
   ${check('backup', t('Save everything first'), t('Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.'), true)}
   <button class="btn big green" name="status" value="found">${icon('heart')}<span>${t('Found')}</span></button><button class="btn big" name="status" value="closed">${t('Close without a reason')}</button>
   <p class="hint">${t('Everyone sees “Found” or “Closed”. If the news is bad, choose the second one, and tell the family first.')}</p>`,
@@ -489,7 +490,7 @@ export const memberForm = ({ user_id, name, role, account }) => dialog(who(name)
   ${isAdmin() ? html`${account ? '' : html`<p class="hint">${t('They can only join the team once they have registered.')}</p>`}${role !== 'admin' ? html`<button class="btn big" name="role" value="admin">${t('Make admin')}</button>` : ''}${role !== 'moderator' ? html`<button class="btn big" name="role" value="moderator">${t('Make moderator')}</button>` : ''}${role !== 'family' ? html`<button class="btn big" name="role" value="family">${t('Mark as close relative')}</button>` : ''}` : ''}
   ${role !== 'trusted' && !['admin', 'moderator'].includes(role) ? html`<button class="btn big" name="role" value="trusted">${t('Approve as volunteer')}</button>` : ''}
   ${role ? html`<button class="btn big" name="role" value="">${role === 'blocked' ? t('Lift the ban') : t('Make regular volunteer')}</button>` : ''}
-  ${role !== 'blocked' ? html`<button class="btn big red" name="role" value="blocked">${t('Ban from this search')}</button>` : ''}</div>`,
+  ${role !== 'blocked' ? html`<button class="btn big red" name="role" value="blocked">${t('Ban from this search')}</button>` : ''}${role === 'trusted' ? html`<p class="hint">${t('A ban also ends the invitation link of the approved volunteers. Make a new one for the others.')}</p>` : ''}</div>`,
 (d) => api('POST', `/api/cases/${S.caseId}/roles`, { user_id, role: d.role || null }));
 export async function logBox() {
   const rows = await api('GET', `/api/cases/${S.caseId}/log`);

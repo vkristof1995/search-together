@@ -30,6 +30,7 @@ const save = () => {
 const mine = (j) => !j.user || j.user === S.me?.id;
 export const waiting = () => jobs.filter(mine).reduce((n, j) => n + j.queue.length, 0);
 export const left = () => jobs.some((j) => !mine(j)); // a walk of somebody who is not signed in here now
+export const forgetLeft = () => { jobs = jobs.filter(mine); save(); };
 export const gpsProblem = () => {
   if (!isSecureContext) return 'insecure';
   return 'geolocation' in navigator ? null : 'missing';
@@ -57,7 +58,7 @@ async function wake() {
 function keep({ coords: c, timestamp }) {
   if (!track.on) return;
   const p = { lat: c.latitude, lng: c.longitude, acc: Math.round(c.accuracy), t: Math.round(timestamp) };
-  track.pos = p; track.error = '';
+  track.pos = p; track.error = ''; track.on.seen = Date.now();
   // Thinning: one point every 5 seconds or 8 meters is enough.
   if (!last || p.t - last.t >= 5000 || distance(last, p) >= 8) {
     const cells = searchedCells(last, p, track.on.mode);
@@ -145,7 +146,11 @@ async function take() {
   try { jobs = JSON.parse(localStorage.getItem(KEY)) ?? []; } catch { jobs = []; }
   track.on = jobs.find((j) => !j.done) ?? null;
   if (track.on && gpsProblem()) { track.on.done = true; track.on = null; }
-  if (track.on) run();
+  if (!track.on) return;
+  // The page was closed in the meantime, and the browser records nothing then.
+  const off = Date.now() - (track.on.seen ?? track.on.started);
+  if (off > 60_000) track.gap = Math.round(off / 60_000);
+  run();
 }
 export async function resume() {
   if (!document.hidden) await take();

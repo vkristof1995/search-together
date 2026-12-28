@@ -9,6 +9,8 @@ export const route = () => `/${location.href.split(/[?#]/)[0].slice(ROOT.length)
 // Who uses this phone is remembered: without signal the server can't say it, and what waits here is sent only for them.
 let me = null;
 try { me = JSON.parse(localStorage.getItem('search-me')); } catch {}
+// Another tab may have signed in or out: this one must not send things in the wrong name.
+addEventListener('storage', (e) => { if (e.key === 'search-me') try { me = JSON.parse(e.newValue); } catch {} });
 export const S = {
   get me() { return me; },
   set me(v) { me = v; try { if (v) localStorage.setItem('search-me', JSON.stringify(v)); else localStorage.removeItem('search-me'); } catch {} },

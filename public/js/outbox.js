@@ -13,8 +13,8 @@ const run = async (mode, fn) => {
 };
 
 // unheard: a call for help, or a find, that nobody has received yet. stuck: it will not go out by itself any more.
-// left: something of somebody who is not signed in here now.
-export const outbox = { count: 0, unheard: false, stuck: false, left: false, change: () => {}, failed: () => {}, terms: () => {}, signedOut: () => {} };
+// asleep: such a call would still go out if its sender signed in. left: something of somebody who is not signed in here now.
+export const outbox = { count: 0, unheard: false, stuck: false, asleep: false, left: false, change: () => {}, failed: () => {}, terms: () => {}, signedOut: () => {} };
 // Whoever uses this phone next must not send it in their own name.
 const mine = (item) => !item.user || item.user === S.me?.id;
 export const vital = (body) => ['sos', 'found'].includes(body.type);
@@ -26,17 +26,24 @@ async function waiting() {
   return [...rows.filter((x) => x.item), ...held.map((item) => ({ item }))];
 }
 const drop = ({ key, item }) => (key === undefined ? held.splice(held.indexOf(item), 1) : run('readwrite', (s) => s.delete(key)));
-async function recount() {
+export async function recount() {
   const all = (await waiting()).map((x) => x.item), calls = all.filter((x) => vital(x.body));
   outbox.count = all.filter((x) => mine(x) && !x.refused).length;
   outbox.unheard = calls.length > 0;
   outbox.stuck = calls.length > 0 && calls.every((x) => x.refused || !mine(x));
+  outbox.asleep = calls.some((x) => !x.refused && (!S.me || !mine(x)));
   outbox.left = all.some((x) => !mine(x));
   outbox.change();
 }
 // Puts away the warning about calls for help that will not go out any more.
 export async function dismiss() {
   for (const x of await waiting()) if (vital(x.item.body) && (x.item.refused || !mine(x.item))) await drop(x);
+  await recount();
+}
+
+// Deletes what somebody left here who can't, or won't, sign in again.
+export async function forget() {
+  for (const x of await waiting()) if (!mine(x.item)) await drop(x);
   await recount();
 }
 

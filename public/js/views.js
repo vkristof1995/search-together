@@ -61,7 +61,7 @@ function tracking() {
   else if (!acc) note = html`<p class="hint">${t('Looking for GPS signal…')}</p>`;
   else if (acc > 40) note = html`<p class="warn">${t('Weak GPS (±{acc} m), this doesn’t count as searched', { acc })}</p>`;
   else if (!S.online) note = html`<p class="hint">${t('No signal · {n} points waiting on your phone', { n: waiting() })}</p>`;
-  if (track.gap) note = html`<button class="warn" data-act="gap-ok">${t('Tracking was off for {n} minutes because the screen was off. Keep this page open, or use pocket mode.', { n: track.gap })}</button>`;
+  if (track.gap) note = html`<button class="warn" data-act="gap-ok">${t('Tracking was off for {n} minutes, because the screen was off or the page was closed. Keep this page open, or use pocket mode.', { n: track.gap })}</button>`;
   const { notice, notice_t: at } = S.data.case;
   return html`${notice && at > j.started && !S.heard ? html`<button class="warn" data-act="notice-ok">${notice}</button>` : ''}<div class="nums"><div><b>${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}</b><small>${t('time')}</small></div><div><b>${km(j.meters)}</b><small>${t('searched')}</small></div>${btn('stop', t('Finish'), { cls: 'stop' })}</div>
     ${note}

@@ -3,11 +3,11 @@ import { $, PINS, ROOT, S, api, html, icon, isStaff, km, matches, old, route, to
 import * as V from './views.js';
 import * as D from './dialogs.js';
 import * as M from './map.js';
-import { flush, gpsProblem, left, locate, resume, start, stop, track, waiting } from './track.js';
+import { flush, forgetLeft, gpsProblem, left, locate, resume, start, stop, track, waiting } from './track.js';
 import { drawCard } from './card.js';
 import { duty, followDuty, myOffer } from './duty.js';
-import { inPolygon } from '../geo.js';
-import { dismiss, flushOutbox, outbox, send, vital } from './outbox.js';
+import { crosses, inPolygon } from '../geo.js';
+import { dismiss, flushOutbox, forget, outbox, recount, send, vital } from './outbox.js';
 
 // ---- rendering ----
 const put = (sel, content) => {
@@ -137,7 +137,10 @@ async function loadCase(now) {
 }
 // The search may have been deleted in the meantime.
 const reload = () => loadCase(true).then(() => { if (!S.fitted && S.data) { S.fitted = true; M.fitCase(); } }).catch(async (e) => { if (e.code === 404) { toast(e.message, true); await openCase(null); } else { S.stale = true; draw(); } });
-setInterval(() => { if (S.caseId && (S.stale || !S.data) && !loading) reload(); }, 8000);
+// After an outage thousands of phones come back at once, so each waits a little longer every time, and none at the same moment.
+let tries = 0, nextTry = 0;
+const pause = () => Math.min(30_000, 4000 * 2 ** tries) * (0.5 + Math.random() / 2);
+setInterval(() => { if (S.caseId && (S.stale || !S.data) && !loading && Date.now() >= nextTry) reload().then(() => { tries = S.stale || !S.data ? tries + 1 : 0; nextTry = Date.now() + pause(); }); }, 2000);
 async function openCase(id, push = true) {
   D.closeDialog(); placing?.done(null);
   es?.close(); es = null;
@@ -170,7 +173,7 @@ function connect() {
   });
   let first = true;
   src.onopen = () => { setOnline(true); if (!first) reload(); first = false; };
-  src.onerror = () => { setOnline(false); if (src.readyState === EventSource.CLOSED) setTimeout(() => { if (es === src) reconnect(); }, 5000); };
+  src.onerror = () => { setOnline(false); if (src.readyState === EventSource.CLOSED) setTimeout(() => { if (es === src) reconnect(); }, pause()); };
   on('ping', () => { lastPing = Date.now(); setOnline(true); });
   on('cells', M.addMoved);
   on('moved', ({ t: at, set, gone, origin, at: list }) => {
@@ -210,17 +213,18 @@ addEventListener('offline', () => setOnline(false));
 // Emergency bar at the top until someone settles it.
 const muted = new Set();
 function drawAlert() {
-  if (outbox.unheard) {
+  const all = S.data?.pins.filter((x) => (x.status === 'open' ? x.type === 'sos' || x.type === 'found' : x.type === 'sos' && x.status === 'verified') && !muted.has(x.id) && Date.now() - x.t < 12 * 3600_000) ?? [], p = all.find((x) => x.type === 'sos') ?? all[0]; // whoever needs help comes first
+  // One's own that nobody has received; but one that will not go out by itself must not hide somebody else's.
+  if (outbox.unheard && !(outbox.stuck && p?.type === 'sos')) {
     $('#alert').hidden = false; $('#alert').className = 'sos';
-    put('#alert', html`${icon('siren')}<b>${outbox.stuck ? t('This could not be delivered, so nobody knows about it. Call 112!') : t('This has not been sent yet, so nobody knows about it. Call 112!')}</b><a class="btn sm" href="tel:112">${t('Call 112')}</a>${outbox.stuck ? html`<button class="mini" data-act="unheard-ok" aria-label="${t('Hide')}">${icon('x')}</button>` : ''}`);
+    put('#alert', html`${icon('siren')}<b>${outbox.stuck ? t('This could not be delivered, so nobody knows about it. Call 112!') : t('This has not been sent yet, so nobody knows about it. Call 112!')}</b>${outbox.asleep && S.online ? html`<button class="btn sm" data-act="${S.me ? 'sign-in' : 'me-again'}">${t('Sign in')}</button>` : ''}<a class="btn sm" href="tel:112">${t('Call 112')}</a>${outbox.stuck ? html`<button class="mini" data-act="unheard-ok" aria-label="${t('Hide')}">${icon('x')}</button>` : ''}`);
     return;
   }
-  const all = S.data?.pins.filter((x) => (x.status === 'open' ? x.type === 'sos' || x.type === 'found' : x.type === 'sos' && x.status === 'verified') && !muted.has(x.id) && Date.now() - x.t < 12 * 3600_000) ?? [], p = all.find((x) => x.type === 'sos') ?? all[0]; // whoever needs help comes first
   const waits = !p && !muted.has('left') && (outbox.left || left());
   $('#alert').hidden = !p && !waits;
   if (waits) {
     $('#alert').className = 'left';
-    put('#alert', html`<b>${t('Something here was not sent, because its sender is signed out. Sign in and it goes.')}</b><button class="btn sm" data-act="sign-in">${t('Sign in')}</button><button class="mini" data-act="mute" data-id="left" aria-label="${t('Hide')}">${icon('x')}</button>`);
+    put('#alert', html`<b>${t('Something here was not sent, because its sender is signed out. Sign in and it goes.')}</b><button class="btn sm" data-act="sign-in">${t('Sign in')}</button><button class="mini" data-act="left-no" aria-label="${t('Hide')}">${icon('x')}</button>`);
   }
   if (!p) return;
   $('#alert').className = p.type;
@@ -250,10 +254,14 @@ async function outline(save) {
   document.body.classList.add('placing');
   $('#placing').hidden = false;
   put('#placing', html`<p>${t('Tap the corners of the area on the map.')}</p><div><button class="btn" data-act="place-no">${t('Cancel')}</button></div>`);
-  const ok = await new Promise((done) => { placing = { done, undo: () => tool.undo() }; });
+  let ok;
+  do {
+    ok = await new Promise((done) => { placing = { done, undo: () => tool.undo() }; });
+    if (ok && !crosses(tool.pts)) break;
+    if (ok) toast(t('The lines cross each other. Draw it again.'), true);
+  } while (ok);
   placing = null; document.body.classList.remove('placing'); $('#placing').hidden = true;
-  if (ok) await save(tool.pts);
-  tool.stop();
+  try { if (ok) await save(tool.pts); } finally { tool.stop(); }
   showTab('areas');
 }
 
@@ -390,7 +398,10 @@ const ACT = {
   async 'pin-tell'(id) { if (await D.confirmBox(t('Tell everyone?'), t('Every searcher sees that somebody was found, but not where. This can’t be undone.'), t('Tell everyone'))) await api('POST', `${url()}/pins/${id}/tell`); },
   async 'pin-del'(id) { if (await D.confirmBox(t('Delete this report?'), t('This can’t be undone.'), t('Delete'), 'red')) await api('DELETE', `${url()}/pins/${id}`); },
   mute: (id) => { muted.add(id); drawAlert(); },
-  'unheard-ok': dismiss,
+  async 'unheard-ok'() { if (!outbox.asleep || await D.confirmBox(t('Delete it?'), t('It has not been sent. It would still go if you signed in.'), t('Delete'), 'red')) await dismiss(); },
+  // A guest can't sign in again, so what they left must not follow the next person forever.
+  async 'left-no'() { if (await D.confirmBox(t('Delete it?'), t('It has not been sent. It would still go if its sender signed in.'), t('Delete'), 'red')) { await forget(); forgetLeft(); } muted.add('left'); drawAlert(); },
+  async 'me-again'() { if (await D.guest()) afterMe(); },
   async 'sign-in'() { if (await D.account('login')) afterMe(); },
   'area-goto'(id) { const a = S.data.areas.find((x) => x.id === id); S.open = false; draw(); M.fit(a.polygon, 17); },
   'person-goto'(id) { const s = S.data.searchers.find((x) => x.id === id); S.open = false; draw(); M.goTo(s.lat, s.lng); },
@@ -530,6 +541,7 @@ outbox.terms = track.terms = async () => {
 // Signed out from another device. What waits here stays until they are back.
 outbox.signedOut = track.signedOut = () => refreshMe().then(() => { draw(); drawAlert(); }, () => {});
 S.busy = busy;
+addEventListener('storage', (e) => { if (e.key === 'search-me') { draw(); drawAlert(); } });
 outbox.failed = (msg) => toast(t('A saved report could not be sent: {error}', { error: msg }), true);
 
 // ---- startup ----
@@ -560,6 +572,7 @@ async function acceptLink(code) {
 }
 async function refreshMe() { const me = await api('GET', '/api/me', undefined, true); S.me = me.id ? me : null; }
 async function boot() {
+  recount().catch((e) => console.error(e)); // first of all: a call for help may still wait here
   if ('serviceWorker' in navigator) navigator.serviceWorker.register(`${ROOT}sw.js`).catch((e) => console.error('Offline mode unavailable:', e));
   const [me, config] = await Promise.all([api('GET', '/api/me').catch(() => null), api('GET', '/api/config').catch(() => ({}))]);
   if (me && !old.has(me)) S.me = me.id ? me : null; // otherwise whoever was here last
