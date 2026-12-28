@@ -46,12 +46,12 @@ function onDuty() {
   else if (n.count > 1) company = t('{count} people needed, {n} going so far', { count: n.count, n: others });
   const top = html`<div class="spread"><small>${!going ? t('The team needs you') : checking ? t('Are you still on it?') : t('On your way')}${at ? ` · ${km(distance(at, n))}` : ''}</small><button class="lnk" data-act="order-map">${t('On map')}</button></div>${kind ? html`<b class="kind">${icon(kind.icon)}${kind.label}</b>` : ''}<p class="big">${n.text}</p>${company ? html`<p class="hint">${company}</p>` : ''}`;
   const links = html`<div class="links">${!track.on && S.data.can.ground ? html`<button class="lnk" data-act="start">${t('Search')}</button>` : ''}${track.on ? '' : html`<button class="lnk" data-act="report">${t('Report')}</button>`}${S.data.can.direct ? html`<button class="lnk" data-act="talk" data-id="${S.me.id}">${t('Message the team')}</button>` : ''}<button class="lnk" data-act="order-back" data-id="${id}">${t('I can’t go after all')}</button></div>`;
-  if (!going) return html`<div class="notice">${top}<div class="duo">${full ? btn('order-also', t('I’m going too'), { cls: 'go', id }) : btn('order-go', t('I’m going'), { cls: 'go', id })}${btn('order-no', t('I can’t'), { id })}</div>${o ? '' : html`<p class="hint">${t('If you go, the team sees where you are until you are done.')}</p>`}${track.on ? '' : html`<div class="links"><button class="lnk" data-act="found">${t('I found them')}</button><button class="lnk" data-act="sos">${t('Help')}</button></div>`}</div>`; // nobody in trouble has to answer first
+  if (!going) return html`<div class="notice">${top}<div class="duo">${full ? btn('order-also', t('I’m going too'), { cls: 'go', id }) : btn('order-go', t('I’m going'), { cls: 'go', id })}${btn('order-no', t('I can’t'), { id })}</div>${o ? '' : html`<p class="hint">${t('If you go, the team sees where you are until you are done.')}</p>`}${track.on ? '' : html`<div class="links"><button class="lnk" data-act="found">${t('I found them')}</button><button class="lnk" data-act="sos">${t('SOS')}</button></div>`}</div>`; // nobody in trouble has to answer first
   if (checking) return html`<div class="notice">${top}<div class="duo">${btn('order-go', t('Still on it'), { cls: 'go', id })}${btn('order-done', t('Done'), { id })}</div>${links}</div>`;
   return html`<div class="notice">${top}<div class="duo"><a class="btn go" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${n.lat},${n.lng}">${t('Directions')}</a>${btn('order-done', t('Done'), { id })}</div>${links}</div>`;
 }
 // Somebody who is out searching must find the way back, and help, from everywhere.
-const elsewhere = () => html`<div class="notice"><p>${t('You are still searching for {name}.', { name: track.on.name ?? t('somebody') })}</p><div class="duo">${btn('open-case', t('Go back'), { id: track.on.caseId })}${btn('sos', t('Help'), { ic: 'siren', cls: 'red' })}</div></div>`;
+const elsewhere = () => html`<div class="notice"><p>${t('You are still searching for {name}.', { name: track.on.name ?? t('somebody') })}</p><div class="duo">${btn('open-case', t('Go back'), { id: track.on.caseId })}${btn('sos', t('SOS'), { ic: 'siren', cls: 'red' })}</div></div>`;
 export function main() {
   if (!S.data) return track.on ? elsewhere() : '';
   // One question at a time: with a request on the screen, the usual two buttons would only compete with it.
@@ -62,10 +62,10 @@ function mainAction() {
   if (track.on) return html`${elsewhere()}${active() ? btn('report', t('Report'), { cls: 'big' }) : ''}`;
   if (!active()) return '';
   if (!S.data.can.ground) return html`<div class="duo">${S.data.role === 'pending' ? html`<button class="btn go" disabled>${t('Waiting for approval')}</button>` : btn('join', t('Ask to join'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
-  const call = isStaff() ? btn('need-new', t('I need help somewhere'), { ic: 'user-plus', cls: 'big' }) : '';
+  const call = isStaff() ? btn('need-new', t('Ask for something'), { ic: 'map-pin', cls: 'big ask' }) : '';
   // The two ways to help are equally big. Whoever is available already needs only the first.
   if (myOffer()?.ready) return html`<div class="duo">${btn('start', t('Search'), { cls: 'go' })}${btn('report', t('Report'))}</div>${call}`;
-  return html`<div class="duo even">${btn('start', t('Search'), { ic: 'footprints', cls: 'go' })}${btn('offer', t('I can help'), { ic: 'heart-handshake', cls: 'green' })}</div>${call}${btn('report', t('Report'), { cls: 'big' })}`;
+  return html`<div class="duo even">${btn('start', t('Search'), { ic: 'footprints', cls: 'go' })}${btn('offer', t('Offer something'), { ic: 'heart-handshake', cls: 'green' })}</div>${call}${btn('report', t('Report'), { cls: 'big' })}`;
 }
 function tracking() {
   const j = track.on, min = Math.floor((Date.now() - j.started) / 60_000), acc = track.pos?.acc;
@@ -80,7 +80,7 @@ function tracking() {
   const { notice, notice_t: at } = S.data.case;
   return html`${notice && at > j.started && !S.heard ? html`<button class="warn" data-act="notice-ok">${notice}</button>` : ''}<div class="nums"><div><b>${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}</b><small>${t('time')}</small></div><div><b>${km(j.meters)}</b><small>${t('searched')}</small></div>${btn('stop', t('Finish'), { cls: 'stop' })}</div>
     ${note}
-    <div class="quad">${[['report', 'plus', t('Report')], ['pocket', 'moon', t('Pocket')], ['found', 'heart', t('I found them')], ['sos', 'siren', t('Help')]].map(([act, ic, label]) => html`<button data-act="${act}" class="${act}"><span>${icon(ic)}</span>${label}</button>`)}</div>`;
+    <div class="quad">${[['report', 'plus', t('Report')], ['pocket', 'moon', t('Pocket')], ['found', 'heart', t('I found them')], ['sos', 'siren', t('SOS')]].map(([act, ic, label]) => html`<button data-act="${act}" class="${act}"><span>${icon(ic)}</span>${label}</button>`)}</div>`;
 }
 
 export const unread = () => {
@@ -270,7 +270,7 @@ export const needRows = () => html`${needList()}`;
 function offers() {
   if (!isStaff()) return '';
   const free = S.data.offers.filter((o) => o.ready && jobOf(o) === 'free').length, n = (s) => S.data.needs.filter((x) => x.status === s).length;
-  return html`${active() ? html`<button class="btn big go" data-act="need-new">${t('I need help somewhere')}</button>` : ''}
+  return html`${active() ? html`<button class="btn big ask" data-act="need-new">${t('Ask for something')}</button>` : ''}
     ${free || S.data.needs.length ? html`<div class="board">${[['asked', n('open'), t('looking for somebody')], ['moving', n('taken'), t('on the way')], ['free', free, t('available')]].map(([k, v, l]) => html`<div class="job ${k}"><b>${v}</b><small>${l}</small></div>`)}</div>` : ''}
     ${S.data.needs.length ? html`<h2>${t('What is needed')}</h2><div class="group">${needRows()}</div>` : ''}
     ${S.data.offers.length ? html`<h2>${t('Who offered help')}</h2><label class="search">${icon('search')}<input name="query" type="search" placeholder="${t('What do you need?')}" aria-label="${t('What do you need?')}" value="${S.query}" autocomplete="off" enterkeyhint="search"></label>

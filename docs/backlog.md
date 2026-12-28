@@ -56,7 +56,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 - During a walk the map goes along with you, and returns by itself 15 seconds after you looked elsewhere (both apps and the web)
 - Your whole route is drawn during a walk. Above the speed limit of the way you search the app says that the ground does not count as searched (both apps and the web)
 - 22 map scenarios and the map fixes they led to, by László Szelenczey (pull request 2); the ones iOS needed are there too
-- The team has "I can help" and "I need help somewhere" on the main panel too (both apps and the web)
+- The team has "Offer something" and "Ask for something" on the main panel too (both apps and the web)
 - Server and web: found alive, or not. The team says how a search ended. *Alive*: everybody who helped is thanked and sees the common numbers. *Not alive*: only the team knows, and is asked first whether the family has been told in person; everybody else gets what they get when no reason is given.
 - Everything that was loaded once is there without signal in both apps, with the time of the copy: profile, list, searches with chat and reports, notices, weather, photos, and on Android the map 5 km around. Apple's map has no way to save an area, so there only what was looked at may be left. *On the web notices and the map at first opening are still to come.*
 - Searched ground is drawn whichever grid the server uses
