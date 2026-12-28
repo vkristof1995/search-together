@@ -11,6 +11,7 @@ import { createApp } from '../server/app.mjs';
 import { distance } from '../public/geo.js';
 import { liveWalkers, seed, walk } from './demo.mjs';
 
+os.setPriority(os.constants.priority.PRIORITY_LOW); // the browser inherits it, so that nothing else on this machine is slowed down
 const { devices } = playwright;
 const opt = (name, or) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : or);
 const lang = opt('lang', 'hu'), kind = opt('browser', 'chrome');
@@ -350,6 +351,57 @@ try {
     await phone.waitForTimeout(1500);
     assert.equal(await phone.evaluate(async () => (await (await fetch('/api/me/notices')).json()).unread.messages), 0, 'reading it is enough');
     await desk.locator('[name=query]').fill('');
+  });
+  await step('the empty map offers what can be done there; a request for an area; a notification opens what it is about', async () => {
+    const menu = desk.locator('#here'), at = [820, 560];
+    await tab(desk, 'info'); await desk.waitForTimeout(500);
+    await desk.locator('#first-helpers .row').first().waitFor();
+    await desk.mouse.click(...at, { button: 'right' });
+    await menu.waitFor();
+    await shot(desk, 'desktop-4-here');
+    await desk.keyboard.press('Escape');
+    assert.equal(await menu.isHidden(), true);
+    await desk.mouse.click(...at, { button: 'right' });
+    await menu.locator('[data-id=need]').click();
+    await act(desk, 'need-area').click();
+    await desk.locator('.handle').nth(1).waitFor();
+    await act(desk, 'place-ok').click();
+    await desk.locator('dialog [name=text]').fill('E2E nádas');
+    await submit(desk);
+    await desk.locator('dialog[open]').waitFor({ state: 'detached' });
+    const need = (await state()).needs.find((n) => n.text === 'E2E nádas');
+    assert.equal(need.polygon.length, 48);
+    await shot(desk, 'desktop-4-need-area');
+    const tapped = await open(desktop, `/s/${ids[0]}?about=need.${need.id}`, admin.cookie);
+    await tapped.locator('dialog h2', { hasText: 'E2E nádas' }).waitFor();
+    assert.ok(!tapped.url().includes('about'), 'not again after a reload');
+    await act(tapped, 'close').click();
+    await shot(tapped, 'desktop-4-about');
+    await tapped.context().close();
+    await admin.call('DELETE', `${caseUrl}/needs/${need.id}`);
+    // A long press on a phone; strangers and volunteers get only what is for them.
+    await phone.evaluate(() => document.querySelector('[data-act=tab][data-id=info]').click());
+    const cdp = kind === 'chrome' && await phone.context().newCDPSession(phone);
+    if (cdp) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 60, y: 180 }] }); await phone.waitForTimeout(900);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await phone.locator('#here').waitFor();
+      assert.equal(await phone.locator('#here button').count(), 2);
+      await shot(phone, 'phone-10-here');
+      await phone.touchscreen.tap(60, 260);
+      await phone.locator('#here').waitFor({ state: 'hidden' });
+    }
+  });
+  await step('without the live stream the page goes on with ordinary requests, and shows no outage', async () => {
+    const ctx = await browser.newContext({ locale: lang, serviceWorkers: 'block' }); await ctx.addCookies([{ name: 'st', value: admin.cookie.split('=')[1], url: base }]);
+    await ctx.route('**/stream', (r) => r.abort());
+    const cut = await ctx.newPage(); await cut.goto(`${base}/s/${ids[0]}`); await cut.locator('#view .photo').waitFor(); await cut.waitForTimeout(3000);
+    assert.equal(await cut.locator('#head .off').count(), 0);
+    const { id } = await admin.call('POST', `${caseUrl}/needs`, { text: 'E2E stream', lat: home.lat, lng: home.lng });
+    await tab(cut, 'people'); await act(cut, 'crew', '[data-id="offers"]').click();
+    await cut.locator('[data-act="need-open"]', { hasText: 'E2E stream' }).waitFor({ timeout: 45_000 });
+    await admin.call('DELETE', `${caseUrl}/needs/${id}`);
+    await ctx.close();
   });
   const draw = async (page, pts) => { await act(page, 'shape', '[data-id="free"]').click(); for (const [x, y] of pts) { await page.mouse.click(x, y); await page.waitForTimeout(400); } await act(page, 'place-ok').click(); };
   await step('areas, and ground searched without the app', async () => {

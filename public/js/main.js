@@ -93,9 +93,25 @@ function findOffers(query) {
   if (hits.length && wide.matches) M.fit([[S.data.case.seen_lat, S.data.case.seen_lng], ...hits.map((o) => [o.lat, o.lng])], 14);
 }
 const showNeed = (id) => { const n = S.data?.needs.find((x) => x.id === id); if (n && !placing) { if (isStaff()) D.need(n); else if (n.mine?.status !== 'accepted') ACT['need-take'](id); } };
+const toNeed = (n, zoom) => (n.polygon ? M.fit(n.polygon, 17) : M.goTo(n.lat, n.lng, zoom));
+// Opens what a notification is about, in the middle of the map. What is gone or not for this person leaves the search open.
+function showAbout({ kind, id }) {
+  const d = S.data, find = (list) => list?.find((x) => x.id === id), go = (view, map) => { if (view === 'people' && isStaff()) S.crew = kind === 'walk' || kind === 'join' ? 'ground' : 'offers'; showTab(view, !map); map?.(); };
+  const x = { need: () => find(d.needs), offer: () => find(d.offers), pin: () => find(d.pins), area: () => find(d.areas), task: () => find(d.tasks), zone: () => find(d.zones), ground: () => find(d.grounds), walk: () => find(d.searchers), join: () => isStaff() }[kind]?.();
+  if (kind === 'chat' || kind === 'team_chat') ACT['inbox-chat'](kind === 'chat' ? 'all' : 'staff');
+  else if (!x) showTab('info');
+  else if (kind === 'need') { go(isStaff() ? 'people' : 'areas', () => toNeed(x, 15)); showNeed(id); }
+  else if (kind === 'offer') { go(isStaff() ? 'people' : 'info', () => M.goTo(x.lat, x.lng, 14)); if (isStaff()) showOffer(id); }
+  else if (kind === 'pin') { go('pins', x.hidden ? null : () => M.goTo(x.lat, x.lng, 16)); if (!x.hidden) showPin(id); }
+  else if (kind === 'area' || kind === 'zone' || kind === 'ground') { go('areas', () => M.fit(x.polygon, 17)); if (kind === 'area') showArea(id); if (kind === 'zone') showZone(id); }
+  else if (kind === 'walk') go('people', () => M.goTo(x.lat, x.lng));
+  else showTab(kind === 'task' ? 'areas' : 'people');
+}
 const showOffer = (id, guest) => (guest ? showNeed(id) : D.offer(S.data.offers.find((o) => o.id === id)));
-const sendTo = async (id, pos) => {
-  const sent = await D.needForm(pos, S.data.areas.find((a) => a.status === 'open' && inPolygon(pos.lat, pos.lng, a.polygon)), S.data.offers.find((o) => o.id === id));
+let wanted = null; // the place the open form is about
+const sendTo = async (id, pos, polygon) => {
+  wanted = pos;
+  const sent = await D.needForm(pos, !polygon && S.data.areas.find((a) => a.status === 'open' && inPolygon(pos.lat, pos.lng, a.polygon)), S.data.offers.find((o) => o.id === id), polygon);
   if (sent) toast(t('We are looking for somebody. You can follow it here.'));
 };
 const drawHelpers = () => M.drawOffers(showOffer, sendTo);
@@ -287,28 +303,51 @@ function place(text, from) {
 const cross = () => { const r = $('#cross').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
 const crossPos = () => { const { x, y } = cross(); return M.atPixel(x, y); };
 // limit: km². what: what comes next, for the button.
-async function outline(save, limit) {
+// at: where it starts. point: a point will do too, then save gets no outline. then: what to show afterwards.
+const middle = (pts) => ({ lat: pts.reduce((n, p) => n + p[0], 0) / pts.length, lng: pts.reduce((n, p) => n + p[1], 0) / pts.length });
+async function outline(save, limit, { at, point, then = () => showTab('areas') } = {}) {
   S.open = false; draw();
-  let kind = 'rect';
-  const SHAPES = [['rect', t('Rectangle')], ['circle', t('Circle')], ['free', t('Draw')]];
+  let kind = point ? 'point' : at ? 'circle' : 'rect';
+  const SHAPES = [...(point ? [['point', t('Point')]] : []), ['rect', t('Rectangle')], ['circle', t('Circle')], ['free', t('Draw')]];
   const show = ({ pts, km2, w, h, r }) => {
     const n = pts.length, big = km2 > limit, area = `${km2.toLocaleString(lang, { maximumFractionDigits: km2 < 0.1 ? 3 : km2 < 10 ? 2 : 0 })} km²`;
-    const size = big ? t('The area is too large (max. {max} km²).', { max: limit }) : kind === 'rect' ? `${km(w)} × ${km(h)} · ${area}` : kind === 'circle' ? `${t('Radius {km}', { km: km(r) })} · ${area}` : n < 3 ? t('Tap the corners of the area on the map.') : `${t('{n} corners', { n })} · ${area}`;
-    put('#placing', html`<div class="seg">${SHAPES.map(([id, label]) => html`<button data-act="shape" data-id="${id}" aria-pressed="${String(id === kind)}">${label}</button>`)}</div><p class="${big ? 'err' : ''}">${size}</p><div><button class="btn" data-act="place-no">${t('Cancel')}</button>${kind === 'free' ? html`<button class="btn" data-act="area-undo" aria-label="${t('Undo')}" ${n ? '' : html`disabled`}>${icon('undo-2')}</button>` : ''}<button class="btn solid" data-act="place-ok" ${n < 3 || big ? html`disabled` : ''}>${t('Done')}</button></div>`);
+    $('#cross').hidden = kind !== 'point';
+    const size = kind === 'point' ? t('Drag the map to where help is needed.') : big ? t('The area is too large (max. {max} km²).', { max: limit }) : kind === 'rect' ? `${km(w)} × ${km(h)} · ${area}` : kind === 'circle' ? `${t('Radius {km}', { km: km(r) })} · ${area}` : n < 3 ? t('Tap the corners of the area on the map.') : `${t('{n} corners', { n })} · ${area}`;
+    put('#placing', html`<div class="seg">${SHAPES.map(([id, label]) => html`<button data-act="shape" data-id="${id}" aria-pressed="${String(id === kind)}">${label}</button>`)}</div><p class="${big ? 'err' : ''}">${size}</p><div><button class="btn" data-act="place-no">${t('Cancel')}</button>${kind === 'free' ? html`<button class="btn" data-act="area-undo" aria-label="${t('Undo')}" ${n ? '' : html`disabled`}>${icon('undo-2')}</button>` : ''}<button class="btn solid" data-act="place-ok" ${kind !== 'point' && (n < 3 || big) ? html`disabled` : ''}>${kind === 'point' ? t('Here') : t('Done')}</button></div>`);
   };
   document.body.classList.add('placing');
   $('#placing').hidden = false;
-  const tool = M.drawArea(kind, show);
+  const tool = M.drawArea(kind, show, at);
   let ok;
   do {
     ok = await new Promise((done) => { placing = { done, undo: () => tool.undo(), shape: (id) => { kind = id; tool.begin(id); } }; });
     if (ok && !crosses(tool.points())) break;
     if (ok) toast(t('The lines cross each other. Draw it again.'), true);
   } while (ok);
-  placing = null; document.body.classList.remove('placing'); $('#placing').hidden = true;
-  try { if (ok) await save(tool.points()); } finally { tool.stop(); }
-  showTab('areas');
+  placing = null; document.body.classList.remove('placing'); $('#placing').hidden = true; $('#cross').hidden = true;
+  const pts = tool.points();
+  try { if (ok) await save(pts.length ? pts : null, pts.length ? middle(pts) : ok); } finally { tool.stop(); }
+  then();
 }
+
+// ---- what can be done at a place of the map ----
+let spot = null, closed = 0;
+const closeSpot = () => { if (!spot) return; spot = null; M.dropSpot(null); $('#here').hidden = true; };
+M.onSpot((pos) => {
+  if (Date.now() - closed < 500 || placing || D.isOpen() || !S.data || S.data.case.status !== 'active' || !$('#pocket').hidden) return;
+  const staff = isStaff(), list = [staff && ['need', 'heart-handshake', t('Ask for something')], staff && V.freeHelpers(pos).length && ['send', 'navigation', t('Send somebody here')], ['report', 'flag', t('Report')], staff && ['area', 'pencil', t('Mark an area')], ['sos', 'siren', t('SOS')]].filter(Boolean);
+  spot = pos;
+  M.dropSpot(pos);
+  const box = $('#here'), at = M.toPixel(pos);
+  put('#here', html`${list.map(([id, i, label]) => html`<button data-act="here" data-id="${id}" class="${id === 'sos' ? 'bad' : ''}">${icon(i)}<span>${label}</span></button>`)}`);
+  box.hidden = false;
+  // Beside the point, and always whole on the screen.
+  const { offsetWidth: w, offsetHeight: h } = box, x = at.x + 24 + w > innerWidth - 8 ? at.x - 24 - w : at.x + 24;
+  box.style.left = `${Math.max(8, x)}px`; box.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, at.y - h / 2))}px`;
+});
+M.map.on('movestart', closeSpot);
+document.addEventListener('pointerdown', (e) => { if (spot && !e.target.closest('#here')) { closeSpot(); closed = Date.now(); } }, true); // the press that closes it opens no other
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSpot(); });
 
 // ---- pocket mode: black screen that ignores accidental touches ----
 const pocketView = () => html`<div><b>${t('{n} min', { n: Math.max(0, Math.floor((Date.now() - (track.on?.started ?? Date.now())) / 60_000)) })}</b><p>${track.error || t('Tracking is on.')}</p></div><button id="hold">${t('Hold for 2 seconds to exit')}</button>`;
@@ -396,11 +435,25 @@ const ACT = {
   },
   'offer-open': (id) => showOffer(id),
   async 'need-new'() {
-    S.open = false; draw();
-    const pos = await place(t('Drag the map to where help is needed.'));
-    S.open = true; draw();
-    if (pos) await sendTo(null, pos);
+    await outline((polygon, pos) => sendTo(null, pos, polygon ?? undefined), D.MAX_ZONE, { point: true, then: () => { S.open = true; draw(); drawMap(); } });
   },
+  async 'need-area'() {
+    const at = wanted;
+    D.closeDialog();
+    await outline((polygon, pos) => sendTo(null, pos, polygon), D.MAX_ZONE, { at, then: () => { draw(); drawMap(); } });
+  },
+  'all-helpers'() { S.crew = 'offers'; showTab('people'); },
+  // What can be done at the place that was picked on the map.
+  async here(what) {
+    const pos = spot;
+    closeSpot();
+    if (what === 'need') await sendTo(null, pos);
+    else if (what === 'send') { wanted = pos; await D.pickHelper(pos); }
+    else if (what === 'area') await outline(D.areaForm, D.MAX_ZONE, { at: pos });
+    else if (what === 'sos') await urgent('sos', pos);
+    else if (await needMe(t('Join with your name or anonymously to report.'))) { const r = await D.report(); if (r) await sendPin({ ...r.body, ...pos }, r.file); }
+  },
+  async 'here-who'(id) { const pos = wanted; D.closeDialog(); await sendTo(id, pos); },
   async inbox() {
     await loadInbox();
     inbox.fresh = new Set(inbox.notices.filter((n) => !n.read).map((n) => n.id));
@@ -415,7 +468,7 @@ const ACT = {
     D.closeDialog();
     if (n.case !== S.caseId) await openCase(n.case);
     if (!S.data) return;
-    if (n.pin) showPin(n.pin); else { S.open = true; draw(); }
+    if (n.about || n.pin) showAbout(n.about ?? { kind: 'pin', id: n.pin }); else { S.open = true; draw(); }
   },
   async 'notice-say'(id, { v }) {
     const n = inbox.notices.find((x) => x.id === id);
@@ -433,8 +486,8 @@ const ACT = {
   async 'del-direct'(id) { await api('DELETE', `${url()}/direct/${id}`); },
   contact(id) { const p = S.data.needs.flatMap((n) => n.people ?? []).find((x) => x.id === id); if (p) D.contact(p); },
   'need-open'(id) { D.closeDialog(); showNeed(id); },
-  'need-goto'(id) { const n = S.data.needs.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); M.goTo(n.lat, n.lng, 14); },
-  'need-see'(id) { const n = S.data.needs.find((x) => x.id === id); S.open = false; draw(); M.goTo(n.lat, n.lng, 15); },
+  'need-goto'(id) { const n = S.data.needs.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); toNeed(n, 14); },
+  'need-see'(id) { const n = S.data.needs.find((x) => x.id === id); S.open = false; draw(); toNeed(n, 15); },
   async 'need-take'(id) {
     if (!await needMe(t('You can help with your name or anonymously.'))) return;
     const n = S.data.needs.find((x) => x.id === id);
@@ -454,7 +507,7 @@ const ACT = {
   async 'order-no'(id) { await answer(id, 'declined'); },
   async 'order-done'(id) { await answer(id, 'done'); toast(t('Thank you!')); },
   async 'order-back'(id) { if (await D.confirmBox(t('I can’t go after all'), t('The team is told, and can send somebody else.'), t('I can’t'))) await answer(id, 'declined'); },
-  'order-map'() { const g = myJob(); S.open = false; draw(); M.goTo(g.lat, g.lng); },
+  'order-map'() { const g = myJob(); S.open = false; draw(); toNeed(g, 16); },
   async 'available-off'() { await api('POST', `${url()}/available`, { on: false }); toast(t('The team no longer sees where you are.')); },
   'offer-goto'(id) { const o = S.data.offers.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); M.goTo(o.lat, o.lng, 14); },
   'offer-status': async (id, d) => { await api('PATCH', `${url()}/offers/${id}`, { status: d.v }); D.closeDialog(); },
@@ -552,12 +605,14 @@ const ACT = {
 };
 let answered = null; // what this person has just ended themselves
 const answer = (id, status) => { if (['declined', 'done'].includes(status)) answered = id; return api('PATCH', `${url()}/orders/${id}`, { status }); };
-async function urgent(type) {
+// at: shown on the map; otherwise it is where this phone is.
+async function urgent(type, at) {
   // Finding the position can take 20 seconds, so it starts while they are still typing, unless the browser would ask for permission over the 112 button.
   // Someone may have walked on for an hour with the screen off since the last position.
   const known = track.pos, exact = known && Date.now() - known.t < 120_000 && known.acc <= 100;
   const allowed = !exact && await mayLocate();
   const cid = track.on?.caseId ?? S.caseId; // whoever is out searching needs their own team, whatever they are looking at
+  if (at) { const r = await D.urgent(type); if (r && await needMe()) await sendPin({ ...r.body, ...at }, null); return; }
   const early = allowed ? locate(true).catch(() => null) : null;
   const r = await D.urgent(type);
   if (!r) return;
@@ -670,6 +725,15 @@ outbox.failed = (msg) => toast(t('A saved report could not be sent: {error}', { 
 // ---- startup ----
 const linked = () => /^\/s\/([\w-]+)/.exec(route())?.[1] ?? null;
 addEventListener('popstate', () => openCase(linked(), false));
+// A notification was tapped: /s/<id>?about=<kind>.<id>
+const aboutIn = (search) => { const [, kind, id] = /^([a-z_]+)(?:\.(.+))?$/.exec(new URLSearchParams(search).get('about') ?? '') ?? []; return kind ? { kind, id } : null; };
+navigator.serviceWorker?.addEventListener('message', async ({ data }) => {
+  if (!data?.open) return;
+  const u = new URL(data.open), cid = /\/s\/([\w-]+)$/.exec(u.pathname)?.[1], about = aboutIn(u.search);
+  if (!cid || placing) return;
+  if (cid !== S.caseId) await openCase(cid); else { D.closeDialog(); await reload(); }
+  if (about && S.data) showAbout(about);
+});
 async function acceptLink(code) {
   history.replaceState(null, '', ROOT);
   const l = await api('GET', `/api/links/${code}`), app = V.inApp(`join/${code}`);
@@ -707,7 +771,10 @@ async function boot() {
   flushOutbox().catch((e) => console.error(e));
   const invite = /^\/join\/([\w-]+)/.exec(route())?.[1];
   if (invite) { draw(); fitHome(); try { id = await acceptLink(invite); S.solo = !!id; await loadOverview(); } catch (e) { fail(e); } }
+  const about = aboutIn(location.search);
+  if (about) history.replaceState(history.state, '', location.pathname); // not again after a reload
   await openCase(id ?? track.on?.caseId ?? null, route() !== '/phone' && id !== linked());
+  if (about && S.data) showAbout(about);
   drawAlert();
   if (S.me && !S.me.terms && S.online) D.terms();
   if (route() === '/phone' && gpsProblem()) D.insecure();

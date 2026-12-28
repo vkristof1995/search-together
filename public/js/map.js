@@ -48,9 +48,12 @@ map.on('style.load', () => {
   // Who is on the way where; dashed until they have accepted.
   const way = dark ? '#5eb0ff' : COLORS.go[0];
   map.addLayer({ id: 'route', type: 'line', source: 'path', paint: { 'line-color': way, 'line-width': 2 }, layout: { 'line-join': 'round', 'line-cap': 'round' } });
+  const need = ['match', ['get', 'status'], 'accepted', way, COLORS.asked[dark ? 1 : 0]];
+  map.addLayer({ id: 'order-fill', type: 'fill', source: 'orders', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': need, 'fill-opacity': 0.12 } });
+  map.addLayer({ id: 'order-edge', type: 'line', source: 'orders', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'line-color': need, 'line-width': 3 }, layout: { 'line-join': 'round' } });
   map.addLayer({ id: 'order-asked', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'sent']], paint: { 'line-color': way, 'line-width': 3, 'line-dasharray': [1.5, 1.5] } });
   map.addLayer({ id: 'order-way', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'accepted']], paint: { 'line-color': way, 'line-width': 4 } });
-  map.addLayer({ id: 'order-goal', type: 'circle', source: 'orders', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 8, 'circle-color': '#ffffff', 'circle-stroke-color': ['match', ['get', 'status'], 'accepted', way, COLORS.asked[dark ? 1 : 0]], 'circle-stroke-width': 5 } });
+  map.addLayer({ id: 'order-goal', type: 'circle', source: 'orders', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 8, 'circle-color': '#ffffff', 'circle-stroke-color': need, 'circle-stroke-width': 5 } });
   map.addLayer({ id: 'crowd', type: 'circle', source: 'crowd', paint: { 'circle-radius': 6, 'circle-color': ['case', ['get', 'live'], COLORS.go[0], COLORS.gone[0]], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
   heat.draw();
 });
@@ -190,9 +193,10 @@ export function drawOffers(onPick, onSend) {
   }
   // Where help is needed, and who is asked or on the way. Volunteers see where to go on every tab, the team when it looks at its helpers or tasks.
   const as = (type, coordinates, properties) => ({ type: 'Feature', properties, geometry: { type, coordinates } });
-  setShape('orders', needs.filter((n) => shown || n.mine || !isStaff() || S.view === 'areas').flatMap((n) => {
-    const goal = [n.lng, n.lat], busy = shown ? n.people.filter((p) => ['sent', 'accepted'].includes(p.status)).map((p) => [p, ids.get(p.offer ?? p.id)]).filter(([, at]) => at) : [];
-    return [...busy.map(([p, at]) => as('LineString', [[at.lng, at.lat], goal], { status: p.status })), as('Point', goal, { id: n.id, status: n.status === 'taken' ? 'accepted' : 'sent' })];
+  const lines = isStaff() && (shown || S.layers.needs), where = new Map([...S.data?.offers ?? [], ...needs.flatMap((n) => (n.people ?? []).filter((p) => !p.offer && p.lat !== null))].map((o) => [o.id, o]));
+  setShape('orders', needs.filter((n) => shown || n.mine || S.layers.needs || S.view === 'areas').flatMap((n) => {
+    const goal = [n.lng, n.lat], busy = lines ? n.people.filter((p) => ['sent', 'accepted'].includes(p.status)).map((p) => [p, where.get(p.offer ?? p.id)]).filter(([, at]) => at) : [];
+    return [...(n.polygon ? [polygon(n.polygon, { status: n.status === 'taken' ? 'accepted' : 'sent' })] : []), ...busy.map(([p, at]) => as('LineString', [[at.lng, at.lat], goal], { status: p.status })), as('Point', goal, { id: n.id, status: n.status === 'taken' ? 'accepted' : 'sent' })];
   }));
 }
 let needPick = () => {};
@@ -276,14 +280,36 @@ export async function saveMapAround({ lat, lng }, km = 5) {
   }
 }
 
+// ---- a place picked on the empty map ----
+// A right click or a long press anywhere; with a mouse also a plain click where nothing else is.
+let spot = null;
+export const dropSpot = (p) => { spot?.remove(); spot = p && mark(p.lat, p.lng, html`<i class="spot">${icon('map-pin')}</i>`, { z: 15, anchor: 'bottom' }); };
+export function onSpot(open) {
+  // Not on a marker. What was touched is looked up, because a long press does not always say it.
+  const mouse = matchMedia('(hover: hover) and (pointer: fine)'), bare = (e) => { const r = map.getContainer().getBoundingClientRect(); return document.elementFromPoint(r.x + e.point.x, r.y + e.point.y) === map.getCanvas(); };
+  let timer = 0, last = 0;
+  const once = (e) => { if (Date.now() - last > 800) { last = Date.now(); if (bare(e)) open({ lat: e.lngLat.lat, lng: e.lngLat.lng }); } }; // some phones report a long press as a right click too
+  map.on('contextmenu', once);
+  map.on('touchstart', (e) => { clearTimeout(timer); if (e.originalEvent.touches.length === 1) timer = setTimeout(once, 550, e); });
+  for (const k of ['touchend', 'touchcancel', 'movestart']) map.on(k, () => clearTimeout(timer));
+  map.on('click', (e) => {
+    clearTimeout(timer);
+    if (!mouse.matches || !bare(e) || map.queryRenderedFeatures(e.point, { layers: ['order-goal', 'crowd', 'area-fill', 'zone-fill'] }).length) return;
+    timer = setTimeout(once, 260, e); // a double click zooms
+  });
+  map.on('dblclick', () => clearTimeout(timer));
+}
+export const toPixel = (p) => { const r = map.getContainer().getBoundingClientRect(), q = map.project([p.lng, p.lat]); return { x: r.x + q.x, y: r.y + q.y }; };
+
 // ---- marking an area ----
 // A rectangle or a circle is there at once and is pulled into place by its handles; or the corners are tapped one by one.
 // The apps do the same: android/core/src/main/kotlin/core/Outline.kt
 const LEAST = 20; // metres
-export function drawArea(kind, onChange) {
+// from: where it starts, without it in the middle of what is visible. The kind 'point' has no outline: the cross of the page shows it.
+export function drawArea(kind, onChange, from) {
   const box = map.getContainer().getBoundingClientRect(), p = pad(), mid = map.unproject([(p.left + box.width - p.right) / 2, (p.top + box.height - p.bottom) / 2]);
   const scale = () => (2 * Math.PI * 6371008.8 * Math.cos((at.lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom()); // metres in a pixel
-  let at = { lat: mid.lat, lng: mid.lng }, angle = 0, pts = [], held = null;
+  let at = from ?? { lat: mid.lat, lng: mid.lng }, angle = 0, pts = [], held = null;
   const size = Math.max(40, Math.min(2500, scale() * Math.min(box.width - p.left - p.right, box.height - p.top - p.bottom) * 0.5));
   let w = size, h = size * 0.7, r = size / 2;
   const handles = new Map();
@@ -298,7 +324,8 @@ export function drawArea(kind, onChange) {
   };
   const put = (id, x, y) => { if (held !== id) { const q = shifted(at, turned({ x, y }, angle)); handles.get(id).setLngLat([q.lng, q.lat]); } };
   const redraw = () => {
-    if (kind === 'free') {
+    if (kind === 'point') pts = [];
+    else if (kind === 'free') {
       clear('corners');
       for (const q of pts) groups.corners.push(mark(q[0], q[1], html`<i class="corner"></i>`));
     } else {
@@ -317,7 +344,7 @@ export function drawArea(kind, onChange) {
     if (kind === 'circle') w = 2 * r; else r = w / 2;
     if (next !== kind) h = w * 0.7;
     kind = next; clear('corners'); handles.clear(); angle = 0; pts = [];
-    if (kind !== 'free') handle('mid', html`<i class="grip">${icon('move')}</i>`, t('Move'), (q) => { at = { lat: q.lat, lng: q.lng }; });
+    if (kind !== 'free' && kind !== 'point') handle('mid', html`<i class="grip">${icon('move')}</i>`, t('Move'), (q) => { at = { lat: q.lat, lng: q.lng }; });
     if (kind === 'circle') handle('edge', html`<i class="corner"></i>`, t('Size'), (q) => { r = Math.max(LEAST / 2, distance(at, q)); });
     if (kind === 'rect') {
       // The opposite corner stays where it is.

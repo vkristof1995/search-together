@@ -1120,5 +1120,7 @@
   "Open the website": "Weboldal megnyitása",
   "The log, the backup and GPX files are on the website.": "A napló, a mentés és a GPX-fájlok a weboldalon vannak.",
   "It is off until you turn it on, and everything works without it.": "Ki van kapcsolva, amíg be nem kapcsolod, és nélküle is minden működik.",
-  "You can let the app send crash reports. Nothing is sent unless you say yes.": "Engedélyezheted, hogy az app hibajelentést küldjön. Csak akkor küld bármit, ha igent mondasz."
+  "You can let the app send crash reports. Nothing is sent unless you say yes.": "Engedélyezheted, hogy az app hibajelentést küldjön. Csak akkor küld bármit, ha igent mondasz.",
+  "Point": "Pont",
+  "Mark an area": "Terület kijelölése"
 }

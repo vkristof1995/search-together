@@ -90,7 +90,9 @@ self.addEventListener('notificationclick', (e) => {
 function show(url) {
   return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((all) => {
     const open = all.find((c) => new URL(c.url).pathname === url.pathname);
-    return open ? open.focus() : self.clients.openWindow(url.href);
+    if (!open) return self.clients.openWindow(url.href);
+    open.postMessage({ open: url.href });
+    return open.focus();
   });
 }
 
