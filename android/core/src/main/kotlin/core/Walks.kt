@@ -13,6 +13,8 @@ import kotlinx.serialization.json.*
     val sid: String? = null, val done: Boolean = false,
     /** How many bytes of the points file the server has already received. */
     val sent: Long = 0,
+    /** Whose walk it is. */
+    val user: String? = null,
 )
 
 /** Written whole or not at all, so an empty battery cannot leave half a file. */
@@ -46,13 +48,14 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
         val i = walks.indexOfFirst { it.once == once }
         if (i >= 0) { walks[i] = change(walks[i]); save(walks[i]) }
     }
-    @Synchronized private fun first() = walks.firstOrNull()
+    /** A walk of somebody else who used this phone waits until they are back. */
+    @Synchronized private fun first(user: String?) = walks.firstOrNull { it.user == null || it.user == user }
 
     val current: Walk? @Synchronized get() = walks.lastOrNull { !it.done }
 
-    @Synchronized fun start(caseId: String, mode: Mode, people: Int): Walk {
+    @Synchronized fun start(caseId: String, mode: Mode, people: Int, user: String? = null): Walk {
         finish()
-        val w = Walk(onceKey(), caseId, mode, people, now())
+        val w = Walk(onceKey(), caseId, mode, people, now(), user = user)
         file(w, "points").writeBytes(ByteArray(0))
         save(w)
         walks += w
@@ -79,7 +82,7 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
     fun points(w: Walk) = read(w, 0, Int.MAX_VALUE).first
 
     /** Number of points the server does not have yet. */
-    fun waiting(): Int { val all = synchronized(this) { walks.toList() }; return all.sumOf { read(it, it.sent, Int.MAX_VALUE).first.size } }
+    fun waiting(user: String? = null): Int { val all = synchronized(this) { walks.filter { it.user == null || it.user == user } }; return all.sumOf { read(it, it.sent, Int.MAX_VALUE).first.size } }
 
     private fun read(w: Walk, from: Long, max: Int): Pair<List<Fix>, Long> {
         val f = file(w, "points")
@@ -100,13 +103,13 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
     @Serializable private data class Answer(val every: Long = 0)
 
     /** Uploads the walks in the order they were made. Safe to call at any time and as often as you like. */
-    suspend fun upload(server: Server, battery: Int?): Outcome {
+    suspend fun upload(server: Server, battery: Int?, user: String? = null): Outcome {
         if (!sending.tryLock()) return Outcome.Idle
         try {
             while (true) {
-                val once = first()?.once ?: return Outcome.Idle
+                val once = first(user)?.once ?: return Outcome.Idle
                 try {
-                    val f = first()!!
+                    val f = first(user)!!
                     if (f.sid == null) {
                         val s = decode<Started>(server.post("/api/cases/${f.caseId}/sessions") {
                             put("mode", f.mode.name); put("people", f.people); put("once", f.once); put("late", maxOf(0, now() - f.started))
@@ -114,7 +117,7 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
                         update(once) { it.copy(sid = s.id) }
                     }
                     while (true) {
-                        val w = first()!!
+                        val w = first(user)!!
                         val (points, end) = read(w, w.sent, 400)
                         if (points.isEmpty()) break
                         val a = decode<Answer>(server.post("/api/sessions/${w.sid}/points") {
@@ -123,7 +126,7 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
                         every = a.every
                         update(once) { it.copy(sent = end) }
                     }
-                    val w = first()!!
+                    val w = first(user)!!
                     if (!w.done) return Outcome.Idle
                     if (read(w, w.sent, 1).first.isNotEmpty()) continue // points that arrived in the meantime
                     server.post("/api/sessions/${w.sid}/stop")
@@ -147,30 +150,32 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
 
 /** Reports and messages. Everything is written to disk first and removed when the server has it. */
 class Outbox(private val dir: File, private val now: () -> Long = System::currentTimeMillis) {
-    @Serializable private data class Item(val path: String, val body: JsonObject, val at: Long, val photo: Boolean)
+    @Serializable private data class Item(val path: String, val body: JsonObject, val at: Long, val photo: Boolean, val user: String? = null)
     private val lock = Mutex()
     init { dir.mkdirs() }
 
     private fun files() = dir.listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }
-    val count get() = files().size
+    private fun read(f: File) = runCatching { json.decodeFromString<Item>(f.readText()) }.getOrNull()
+    fun count(user: String? = null) = files().count { f -> read(f)?.user.let { it == null || it == user } }
 
-    /** `photo`: JPEG, already shrunk and without metadata. */
-    fun add(path: String, body: JsonObject, photo: ByteArray? = null) {
+    /** `photo`: JPEG, already shrunk and without metadata. `user`: whoever uses this phone next must not send it in their own name. */
+    fun add(path: String, body: JsonObject, photo: ByteArray? = null, user: String? = null) {
         val at = now(); val name = "$at-${onceKey().take(6)}"
         photo?.let { File(dir, "$name.jpg").replace(it) } // first, so an item never exists without its picture
-        File(dir, "$name.json").replace(json.encodeToString(Item(path, JsonObject(body + ("once" to JsonPrimitive(onceKey()))), at, photo != null)).toByteArray())
+        File(dir, "$name.json").replace(json.encodeToString(Item(path, JsonObject(body + ("once" to JsonPrimitive(onceKey()))), at, photo != null, user)).toByteArray())
     }
 
     @Serializable private data class Uploaded(val photo: String)
 
     /** Returns the messages of what the server refused for good. */
-    suspend fun flush(server: Server): List<String> {
+    suspend fun flush(server: Server, user: String? = null): List<String> {
         if (!lock.tryLock()) return emptyList()
         try {
             val refused = mutableListOf<String>()
             for (f in files()) {
                 val picture = File(dir, f.nameWithoutExtension + ".jpg")
-                val item = runCatching { json.decodeFromString<Item>(f.readText()) }.getOrNull()
+                val item = read(f)
+                if (item?.user != null && item.user != user) continue
                 if (item != null) try {
                     val extra = mutableMapOf<String, JsonElement>()
                     if (item.photo) extra["photo"] = JsonPrimitive(decode<Uploaded>(server.send("POST", "/api/photos", picture.readBytes())).photo)

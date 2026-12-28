@@ -84,7 +84,7 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
     if (live.staff && waiting.isNotEmpty()) item { Heading(t("To be checked") + " · " + waiting.size) }
     @Composable fun row(p: Pin) = Item({ Text(p.text?.ifEmpty { null } ?: t(pinNames[p.type] ?: "Other"), maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.show(p); desk.sheet(false) },
         supportingContent = { Text(time(p.t) + (pinStates[p.status]?.let { " · " + t(it) } ?: "")) },
-        leadingContent = { Icon(pinIcons[p.type] ?: Icons.Default.Info, t(pinNames[p.type] ?: "Other"), tint = if (p.type == "sos" && p.status == "open") MaterialTheme.colorScheme.error else LocalContentColor.current) },
+        leadingContent = { Icon(pinIcons[p.type] ?: Icons.Default.Info, t(pinNames[p.type] ?: "Other"), tint = if (p.type == "sos" && p.status in listOf("open", "verified")) MaterialTheme.colorScheme.error else LocalContentColor.current) },
         trailingContent = { if (p.photo != null) Icon(Icons.Default.Image, t("Photo")) })
     items(waiting, { "pin" + it.id }) { row(it) }
     if (live.staff && waiting.isNotEmpty() && rest.isNotEmpty()) item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
@@ -101,9 +101,10 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
             if (!p.text.isNullOrEmpty()) Text(p.text!!, style = MaterialTheme.typography.bodyLarge)
             Hint(time(p.t) + (p.author?.let { " · " + who(it) } ?: "") + (pinStates[p.status]?.let { " · " + t(it) } ?: ""))
             if (p.quiet) Hint(t("Only the organisers and the sender know about this."))
+            p.phone?.takeIf { it.isNotBlank() }?.let { n -> Button({ go(dial(n)) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Default.Call, null); Spacer(Modifier.width(8.dp)); Text(t("Call") + " · " + n) } }
             if (live.staff) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (p.status != "verified") Button({ set("verified") }, Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t("Confirm")) }
+                    if (p.status != "verified" && p.type != "sos") Button({ set("verified") }, Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t("Confirm")) }
                     if (p.status != "rejected") OutlinedButton({ set("rejected") }, Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.Close, null); Spacer(Modifier.width(8.dp)); Text(t("Rule out")) }
                 }
                 if (p.status != "done") FilledTonalButton({ set("done") }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(t(if (p.type == "sos") "Resolved" else "Settled")) }

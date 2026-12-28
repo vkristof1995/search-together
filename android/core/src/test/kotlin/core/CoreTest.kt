@@ -99,7 +99,7 @@ class CoreTest {
         box.add("/x", buildJsonObject { put("text", "a") }, byteArrayOf(1))
         server.fail = ApiError(503, "no")
         assertEquals(emptyList(), box.flush(server))
-        assertEquals(1, box.count)
+        assertEquals(1, box.count())
         server.fail = null
         assertEquals(emptyList(), Outbox(dir).flush(server))
         assertEquals("x.jpg", server.bodies[0]["photo"]!!.jsonPrimitive.content)
@@ -108,6 +108,27 @@ class CoreTest {
         server.fail = ApiError(403, "no")
         assertEquals(listOf("no"), box.flush(server))
         assertEquals(0, dir.list()!!.size)
+    }
+
+    @Test fun nothingIsSentInTheNameOfTheNextPerson() = runBlocking {
+        val dir = folder(); val server = Fake(); val box = Outbox(dir)
+        box.add("/anna", buildJsonObject { put("text", "a") }, user = "anna")
+        box.add("/bob", buildJsonObject { put("text", "b") }, user = "bob")
+        assertEquals(emptyList(), box.flush(server, "bob"))
+        assertEquals(listOf("/bob"), server.calls)
+        assertEquals(0, box.count("bob")); assertEquals(1, box.count("anna"))
+        server.fail = ApiError(401, "Join first") // signed out from another device: kept until they are back
+        assertEquals(emptyList(), box.flush(server, "anna"))
+        server.fail = null
+        assertEquals(emptyList(), box.flush(server, "anna"))
+        assertEquals(listOf("/bob", "/anna"), server.calls)
+
+        val walks = WalkStore(folder())
+        walks.start("c", Mode.foot, 1, "anna"); walks.add(fix(1)); walks.finish()
+        assertEquals(WalkStore.Outcome.Idle, walks.upload(server, null, "bob"))
+        assertEquals(1, walks.waiting("anna")); assertEquals(0, walks.waiting("bob"))
+        walks.upload(server, null, "anna")
+        assertEquals(0, walks.waiting("anna"))
     }
 
     @Test fun appliesMovementAndSquares() {

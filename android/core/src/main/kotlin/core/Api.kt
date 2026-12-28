@@ -21,7 +21,7 @@ val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 /** code null: no answer at all. The message is an English text, the key of the dictionary. */
 class ApiError(val code: Int?, override val message: String, val params: Map<String, String> = emptyMap()) : Exception(message) {
     /** Worth sending again later. Everything else in the 4xx range is final. */
-    val temporary get() = code == null || code == 428 || code == 429 || code >= 500
+    val temporary get() = code == null || code == 401 || code == 428 || code == 429 || code >= 500
 }
 
 interface Server { suspend fun send(method: String, path: String, body: ByteArray? = null): String }

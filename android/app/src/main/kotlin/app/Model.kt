@@ -54,6 +54,9 @@ class Model(private val app: Application) {
     private val urgent = Outbox(File(app.filesDir, "urgent"))
 
     var me by mutableStateOf<Me?>(null); private set
+    /** The profile this phone used last. Known without signal too. */
+    private val who get() = me?.id ?: saved.getString("who", null)
+    private fun remember() = saved.edit().putString("who", me?.id).apply()
     private var terms = ""
     /** The server can send e-mail. */
     var mail by mutableStateOf(false); private set
@@ -138,7 +141,7 @@ class Model(private val app: Application) {
     suspend fun refresh() {
         online = try {
             val c = get<Config>("/api/config"); terms = c.terms; mail = c.mail; found = c.found
-            me = get("/api/me")
+            me = get("/api/me"); remember()
             list = get("/api/overview")
             if (joined && me?.terms == false && asking == null && walk == null) asking = Ask.TERMS // nothing would be accepted from them until then
             canPush = c.push?.android?.let { g -> runCatching { Push.prepare(app, g); saved.edit().putString("google", json.encodeToString(g)).apply() }.isSuccess } == true
@@ -177,7 +180,13 @@ class Model(private val app: Application) {
     }
     /** Changes the profile. The answer is always the new profile. */
     suspend fun update(path: String, body: JsonObjectBuilder.() -> Unit) = attempt { me = decode(server.post(path, body = body)) }
-    suspend fun signOut() { for (id in duty) available(false, id); attempt { server.post("/api/logout") }; leave() }
+    /** What waits on this phone belongs to the profile used until now. */
+    private suspend fun busy(): Boolean {
+        if (walk == null && withContext(Dispatchers.IO) { walks.waiting(who) + outbox.count(who) + urgent.count(who) } == 0) return false
+        toast = t("Finish your search and wait until it is uploaded.")
+        return true
+    }
+    suspend fun signOut() { if (busy()) return; for (id in duty) available(false, id); attempt { server.post("/api/logout") }; leave() }
     suspend fun upload(photo: ByteArray): String = json.parseToJsonElement(server.send("POST", "/api/photos", photo)).jsonObject["photo"]!!.jsonPrimitive.content
     suspend fun acceptTerms() = attempt {
         terms = get<Config>("/api/config").terms // they may have changed while the app was open
@@ -185,6 +194,7 @@ class Model(private val app: Application) {
         launch { sync() } // what has been waiting for this
     }
     suspend fun account(register: Boolean, name: String, email: String, password: String): Boolean {
+        if (!register && joined && busy()) return false
         val ok = attempt {
             me = decode(server.post(if (register) "/api/register" else "/api/login") { put("email", email); put("password", password); put("terms", terms); if (register) put("name", name) })
         }
@@ -216,15 +226,17 @@ class Model(private val app: Application) {
     fun opened(link: Uri) {
         val parts = (if (link.scheme == "searchtogether") listOfNotNull(link.host) else emptyList()) + link.pathSegments
         if (parts.size != 2) return
-        if (parts[0] == "s") { open(parts[1]) }
+        if (parts[0] == "s") visit(parts[1])
         if (parts[0] == "join") launch { useLink(parts[1]) }
     }
     /** Accepts the address of a search or an invitation, as it was copied from a message. */
     fun use(text: String): Boolean {
         val (kind, code) = Regex("/(s|join)/([\\w-]+)").find(text)?.destructured ?: return false
-        if (kind == "s") { open(code) } else launch { useLink(code) }
+        if (kind == "s") visit(code) else launch { useLink(code) }
         return true
     }
+    /** Whoever is out searching stays in their own search, so that their reports and calls for help reach the right team. */
+    private fun visit(id: String) { if (walk == null || walk?.caseId == id) open(id) else toast = t("You are still searching for {name}.", "name" to (live?.info?.name ?: t("somebody"))) }
     @Serializable private data class Link(val kind: String, val role: String? = null, val case_name: String? = null)
     @Serializable private data class Used(val case_id: String? = null)
     /** A link that needs a yes, because it changes who this person is or what they may do. */
@@ -310,12 +322,12 @@ class Model(private val app: Application) {
     }
     /** Reports, messages and offers. They are on disk when this returns, with or without signal. */
     suspend fun send(kind: String, photo: ByteArray? = null, body: JsonObjectBuilder.() -> Unit) {
-        val id = caseId ?: return
         val what = buildJsonObject(body); val now = kind == "pins" && what["type"]?.jsonPrimitive?.content in listOf("sos", "found")
-        if (!attempt { withContext(Dispatchers.IO) { (if (now) urgent else outbox).add("/api/cases/$id/$kind", what, photo) } }) return
+        val id = (if (now) walk?.caseId else null) ?: caseId ?: return
+        if (!attempt { withContext(Dispatchers.IO) { (if (now) urgent else outbox).add("/api/cases/$id/$kind", what, photo, who) } }) return
         if (now) {
             launch { if (call()) toast = t("Sent, thank you") }
-            launch { delay(1500); unheard = withContext(Dispatchers.IO) { urgent.count } > 0 } // says so while it is still trying
+            launch { delay(1500); unheard = withContext(Dispatchers.IO) { urgent.count(who) } > 0 } // says so while it is still trying
             return
         }
         launch { 
@@ -330,7 +342,7 @@ class Model(private val app: Application) {
     /** Location permission has been granted by now. */
     suspend fun start(mode: Mode, people: Int) {
         val id = caseId ?: return
-        if (!attempt { walk = withContext(Dispatchers.IO) { walks.start(id, mode, people) } }) return
+        if (!attempt { walk = withContext(Dispatchers.IO) { walks.start(id, mode, people, who) } }) return
         recorder = Recorder(mode); meters = 0.0; gap = 0; gpsProblem = null
         runGps()
         sync()
@@ -418,23 +430,23 @@ class Model(private val app: Application) {
     }
     /** Sends what is urgent. Returns whether all of it has arrived. */
     private suspend fun call(): Boolean {
-        val refused = withContext(Dispatchers.IO) { urgent.flush(server) }
+        val refused = withContext(Dispatchers.IO) { urgent.flush(server, who) }
         for (e in refused) toast = t("A saved report could not be sent: {error}", "error" to t(e))
-        unheard = withContext(Dispatchers.IO) { urgent.count } > 0
+        unheard = withContext(Dispatchers.IO) { urgent.count(who) } > 0
         return !unheard && refused.isEmpty()
     }
     private suspend fun sync() {
         if (System.currentTimeMillis() - lastUpload >= walks.every - 2000) {
             lastUpload = System.currentTimeMillis()
             val battery = app.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).takeIf { it in 0..100 }
-            val result = withContext(Dispatchers.IO) { walks.upload(server, battery) }
+            val result = withContext(Dispatchers.IO) { walks.upload(server, battery, who) }
             if (result is WalkStore.Outcome.Rejected) {
                 if (walks.current == null && walk != null) stopped()
                 toast = t("Tracking stopped: {error}", "error" to t(result.why))
             }
         }
-        for (e in withContext(Dispatchers.IO) { outbox.flush(server) }) toast = t("A saved report could not be sent: {error}", "error" to t(e))
-        val (w, u) = withContext(Dispatchers.IO) { walks.waiting() to outbox.count }
+        for (e in withContext(Dispatchers.IO) { outbox.flush(server, who) }) toast = t("A saved report could not be sent: {error}", "error" to t(e))
+        val (w, u) = withContext(Dispatchers.IO) { walks.waiting(who) to outbox.count(who) }
         waiting = w; unsent = u
     }
 }

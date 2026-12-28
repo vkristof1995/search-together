@@ -324,12 +324,13 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
 /** Somebody needs help, or somebody was found: nobody may miss it, whatever else is open. */
 @Composable private fun Alarm(live: Live, desk: Desk, modifier: Modifier) {
     val model = LocalModel.current
-    val p = live.pins.firstOrNull { (it.type == "sos" || it.type == "found") && it.status == "open" && it.id !in model.muted && System.currentTimeMillis() - it.t < 12 * 3_600_000 } ?: return
+    val p = live.pins.firstOrNull { (it.status == "open" && (it.type == "sos" || it.type == "found") || it.status == "verified" && it.type == "sos") && it.id !in model.muted && System.currentTimeMillis() - it.t < 12 * 3_600_000 } ?: return
     val sos = p.type == "sos"; val c = MaterialTheme.colorScheme
     Surface(modifier.widthIn(max = 560.dp).semantics { liveRegion = LiveRegionMode.Assertive }, RoundedCornerShape(28.dp), if (sos) c.error else c.tertiaryContainer, if (sos) c.onError else c.onTertiaryContainer, shadowElevation = 6.dp) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (sos) Icons.Default.Sos else Icons.Default.Favorite, null)
             Text(if (sos) t("{who} needs help", "who" to (p.author?.let(::who) ?: t("A searcher"))) else if (p.quiet) t("Found? Only the organisers know") else t("Someone reported finding them"), Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.titleSmall)
+            Call(p.phone)
             if (!p.hidden) TextButton({ desk.show(p); desk.sheet(false) }, colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)) { Text(t("Show")) }
             IconButton({ model.muted += p.id }) { Icon(Icons.Default.Close, t("Hide")) }
         }
@@ -384,7 +385,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             val c = MaterialTheme.colorScheme
             Action(Icons.Default.AddLocationAlt, t("Report"), c.secondaryContainer, c.onSecondaryContainer) { open("report") }
             if (chat) Action(Icons.AutoMirrored.Filled.Chat, t("Chat"), c.secondaryContainer, c.onSecondaryContainer) { open("chat") }
-            Action(Icons.Default.Favorite, t("Found"), c.tertiaryContainer, c.onTertiaryContainer) { open("found") }
+            Action(Icons.Default.Favorite, t("I found them"), c.tertiaryContainer, c.onTertiaryContainer) { open("found") }
             Action(Icons.Default.Sos, t("Help"), c.error, c.onError) { open("sos") }
         }
         val note = when {

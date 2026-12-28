@@ -52,11 +52,17 @@ import org.maplibre.android.geometry.LatLng
     FormPage(t(if (old == null) "Someone is missing" else "Edit details"), t(if (old == null) "Start the search" else "Save"), close, name.isNotBlank() && (old != null || allowed), {
         model.attempt {
             val picture = photo?.let { model.upload(it) }
-            val body: JsonObjectBuilder.() -> Unit = {
+            val all = buildJsonObject {
                 put("name", name.trim()); put("age", age.trim().toIntOrNull()); put("seen_at", seen); put("seen_lat", at.latitude); put("seen_lng", at.longitude); put("seen_place", place)
                 put("clothing", clothing); put("description", text); put("health", health); put("police_ref", police); if (picture != null) put("photo", picture)
             }
-            if (old != null) model.server.post("/api/cases/${old.id}", "PATCH", body)
+            // Only what was changed here, so that two people can edit at the same time.
+            val same = if (old == null) emptySet() else buildSet {
+                if (name.trim() == old.name) add("name"); if (age.trim().toIntOrNull() == old.age) add("age"); if (seen == old.seen_at.toLong()) add("seen_at"); if (Geo.distance(at.latitude, at.longitude, old.seen_lat, old.seen_lng) < 1) { add("seen_lat"); add("seen_lng") }
+                if (place == old.seen_place.orEmpty()) add("seen_place"); if (clothing == old.clothing.orEmpty()) add("clothing"); if (text == old.description.orEmpty()) add("description"); if (health == old.health.orEmpty()) add("health"); if (police == old.police_ref.orEmpty()) add("police_ref")
+            }
+            val body: JsonObjectBuilder.() -> Unit = { for ((k, v) in all) if (k !in same) put(k, v) }
+            if (old != null) { if (all.keys != same) model.server.post("/api/cases/${old.id}", "PATCH", body) }
             else { val new = decode<New>(model.server.post("/api/cases", body = body)); model.refresh(); model.open(new.id) }
         }
     }) {

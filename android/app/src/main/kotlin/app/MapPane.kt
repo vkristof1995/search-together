@@ -194,7 +194,7 @@ private class Held(val id: String, val at: LatLng)
         set("ways", if (!helpers) emptyList() else sent.map { o -> Feature.fromGeometry(LineString.fromLngLats(listOf(Point.fromLngLat(o.lng, o.lat), Point.fromLngLat(o.order!!.lng, o.order!!.lat)))).apply { addBooleanProperty("asked", o.job == Help.Job.ASKED) } })
         set("people", if (!layers.people) emptyList() else l.searchers.filter { me == null || it.id !in l.mine }.map { p -> point(p.lat, p.lng).apply { addBooleanProperty("live", p.live) } })
         set("pins", if (!layers.pins) emptyList() else l.pins.filter { it.lat != null && it.lng != null && !it.hidden && it.status != "rejected" }
-            .map { p -> point(p.lat!!, p.lng!!).apply { addStringProperty("id", p.id); addBooleanProperty("urgent", p.type == "sos" && p.status == "open") } })
+            .map { p -> point(p.lat!!, p.lng!!).apply { addStringProperty("id", p.id); addBooleanProperty("urgent", p.type == "sos" && p.status in listOf("open", "verified")) } })
         val c = l.info
         set("seen", if (picks) emptyList() else listOf(point(c.seen_lat, c.seen_lng).apply { addStringProperty("label", t(if (c.vague) "Somewhere around here" else "Last seen here")) }))
         val rings = if (layers.rings && !c.vague && !picks) listOf(1, 3, 5) else emptyList()
