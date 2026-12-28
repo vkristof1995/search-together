@@ -115,7 +115,9 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     /** Moves the sheet of a phone out of the way of the map (true), or up. */
     var sheet: (away: Boolean) -> Unit = {}
 
-    fun open(to: String) { place = null; if (model.joined || to in listOf("layers", "sos", "found", "report")) page = to else model.asking = Model.Ask.JOIN }
+    fun open(to: String) { place = null; if (model.joined || to in listOf("layers", "sos", "found", "report")) page = to else { later = to; model.asking = Model.Ask.JOIN } }
+    /** What somebody wanted before the app asked who they are. It opens by itself once they have joined. */
+    var later: String? = null
     fun look(vararg at: LatLng) { focus = Focus(at.toList()); sheet(true) }
     fun look(outline: List<List<Double>>) = look(*outline.filter { it.size == 2 }.map { LatLng(it[0], it[1]) }.toTypedArray())
     fun show(p: Pin) { pin = p.id; if (p.lat != null && p.lng != null) focus = Focus(listOf(LatLng(p.lat!!, p.lng!!))) }
@@ -276,6 +278,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     // The guide opens by itself once, and once more for who becomes part of the team.
     val quiet = live.info.status == "active" && model.walk == null && model.wish == null && model.asking == null && model.offer == null && desk.page == null && desk.talk == null && desk.pin == null
     LaunchedEffect(live.staff, quiet) { delay(1000); if (quiet && model.firstTime(if (live.staff) "guideTeam" else "guide")) desk.page = "guide" }
+    LaunchedEffect(model.asking) { if (model.asking == null) { if (model.joined) desk.later?.let { desk.page = it }; desk.later = null } }
     val close = { desk.page = null }
     if (model.volunteer && desk.page == null) Confirm(t("Do you offer other help too?"), t("Your search is being recorded already. If you have a dog, a drone or a car, or would go where you are needed, tell the team."), t("Yes, I offer help"), close = { model.volunteer = false }, no = t("Now I only search")) { desk.page = "offer" }
     when (desk.page) {

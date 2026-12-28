@@ -20,8 +20,13 @@ How to check a screen: count the taps from opening the app; can it be used with 
 
 ## Start here: the first twelve
 
-1. The crash on iPhone (part 1)
-2. The automatic walk through the main paths, so that no build goes out with a dead button (1)
+**Before all of them, asked for on 28 December 2026:**
+
+- **People who are not at home with technology have to be able to use it.** Too many features make it too complicated, and then nobody uses it. So: every new thing has to earn its place, what few people need goes one level deeper or away, and nothing is added to a first screen without taking something off it.
+- **Whoever has taken on a task sees only that task.** Where to go, how to get there, "I am here", "Done", report, SOS, and what is really important (danger, "found", called off, a message to them). Everything else, on the map too, is out of the way until it is done, with one way to see it all.
+
+1. ~~The crash on iPhone~~ done
+2. ~~The automatic walk through the main paths, so that no build goes out with a dead button~~ done, the rest is in part 1
 3. Better pages for whatever is tapped on the map (2)
 4. ~~What one has to know about the missing person, as chips~~ done
 5. The first screen of the team: one list of what needs a decision, decided there (4)
@@ -37,13 +42,8 @@ Then the other P1 items from the top.
 
 ## 1. Reliability
 
-- P1 · **(precaution built: only one page can be open at a time; watch the next reports) Crash on iPhone when a page opens** (TestFlight report of 2026-12-28, iOS 27.2.1, 36 seconds after the start, after a tap). UIKit fails while it puts a sheet on the screen: `UIWindow addKeyboardLayoutGuideIfNeeded` → `UIKeyboardLayoutGuide constrainToReference` → `NSLayoutConstraint _setActive`. **Not reproduced and not proven fixed.**
-   - Tried without a crash: about 250 quick switches of pages and searches by links on iPhone and iPad simulators; a notification opened from the list of searches; random taps with a UI test.
-   - Changed as a precaution: a notification opened from the list of searches waits until its sheet is gone (`Center.swift`).
-   - Next: ask what was tapped; try the camera, which only a real phone has (`Camera` is shown in a `.sheet` from the report and full screen from the chat), another keyboard than Apple's, a tap on a push notification while a page is open, and coming back from the background.
-   - `App.swift` swaps `Home` and `Search` as the root view, and `Search.swift` hangs about ten `.sheet` modifiers on one view. One enum for everything that can be open (one sheet at a time) would make two pages opening at once impossible, and is simpler too.
 - P1 · **Know about crashes without being told.** Look at the TestFlight reports after every test build. Crash reports in the apps are built in but switched off, see "Crash reports" below.
-- P1 · **An automatic walk through the main paths before every test build,** on iPhone, iPad, Android phone and tablet: open a search, start, report with a photo, SOS and cancel it, answer a request, filter, find, chat, close every page. It fails on a crash or a dead button. Today this is done by hand, and only partly. `tools/e2e.mjs` does it for the web; its map filter step has to follow the new layout (the filter panel is folded at first, the legend row is new).
+- P1 · **The automatic walk, what is left** (`tools/walk.mjs`, see Done): iPad and Android phone, a photo with the report, the team's side (decide a report, send somebody), and the web's `tools/e2e.mjs`, whose filter step has to follow the new layout. To be run before every test build.
 - P1 · **Seen in code or tests only, not yet by eye:** the line "Join to see the searchers and reports" on all three; an opened marker that the filter hides, by tapping in the apps; "delete all they wrote"; the mute form and the rules page on iPhone; the list scroll fix on Android.
 - P1 · **The red bar of a call for help covers the newest message** in the chat on Android.
 - P2 · **Web in Safari:** the page used much processor and graphics power. The endless animation on every live searcher is gone; to be measured in Safari with the crowd test. Whether the service worker registers in Safari is not checked either.
@@ -209,6 +209,9 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- The crash on iPhone when a page opens (28 December 2026): reproduced by typing in Find and tapping what was found. The new page opened while the old one was closing with its keyboard. Now a page is always gone before the next one comes.
+- `tools/walk.mjs`: plays through ten main paths in the real app on iPhone and Android, and looks on the server whether everything arrived (28 December 2026).
+- Whoever has to join first gets what they asked for right after it, without a second tap (28 December 2026).
 - Android: opened again from a link or a notification, the app could lose its connection for good and load for ever, because the old window stopped after the new one had started (28 December 2026).
 - What one has to know about the missing person, as chips (28 December 2026): condition and behaviour for the team, only instructions for searchers; danger to others, set by an admin with the source, warns everybody, calls back who is out and stops new walks and calls for volunteers. Server, web, iOS, Android, poster, backup.
 - **Filter by a place:** a rectangle, a circle or a drawn outline; the map and every list show only what is inside.

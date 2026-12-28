@@ -81,7 +81,15 @@ targets:
           - { CFBundleURLName: org.searchtogether.app, CFBundleURLSchemes: [searchtogether] }
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+  # Plays through the main paths, driven by tools/walk.mjs.
+  Walk:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [Walk]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5", CODE_SIGNING_ALLOWED: NO, USES_XCTRUNNER: YES } }
 schemes:
+  Walk: { build: { targets: { Walk: [test] } }, test: { targets: [Walk] } }
   SearchTogether:
     build: { targets: { SearchTogether: all } }
     run: { config: Debug }

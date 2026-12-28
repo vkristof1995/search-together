@@ -57,6 +57,22 @@ struct Search: View {
         }
     }
     private func open(_ x: Over) { lying = x }
+    /// The page that is on the screen. It follows `top`, but one page is always gone before the next one comes:
+    /// UIKit crashes when a sheet opens while another one, with its keyboard, is still closing.
+    @State private var out: Over?
+    @State private var leaving = false
+    private func shown(_ now: Over?) -> Over? { now?.id == out?.id ? now : out } // the same page with news in it
+    private func turn() {
+        if let out {
+            guard out.id != top?.id else { return }
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            (leaving, self.out) = (true, nil)
+            Task { try? await Task.sleep(for: .seconds(1.5)); if leaving, self.out == nil { leaving = false; turn() } } // the window changed meanwhile, and nobody said that it was gone
+        } else if !leaving { out = top }
+    }
+    /// What somebody wanted before the app asked who they are. It opens by itself once they have joined.
+    @State private var later: Sheet?
+    private func joined(_ x: Sheet) { if model.joined { sheet = x } else { later = x; model.asking = .join } }
     @State private var finishing = false
     @State private var size = CGSize.zero
     /// The panel of a narrow window is a sheet that stays: only the name, low over the map, half way, or the whole page.
@@ -114,6 +130,12 @@ struct Search: View {
                 sheet = .thanks
             }
             .task(id: "\(model.live?.role ?? "") \(quiet)") { await welcome() }
+            .task(id: model.asking?.id) {
+                guard model.asking == nil, let next = later else { return }
+                later = nil
+                try? await Task.sleep(for: .seconds(0.7)) // the question has to be off the screen first
+                if !Task.isCancelled, model.joined, top == nil { sheet = next }
+            }
             .onDisappear { (model.panel, model.covered) = (false, false) }
             .onChange(of: sheet) { _, now in if now == nil { (early, place) = (false, nil) } }
             .task(id: "\(narrow) \(top?.id ?? "")") {
@@ -121,6 +143,7 @@ struct Search: View {
                 try? await Task.sleep(for: .seconds(0.7))
                 if !Task.isCancelled { (settled, calm) = (narrow, true) }
             }
+            .onChange(of: top?.id) { turn() }
             .onChange(of: !calm || top != nil, initial: true) { _, now in model.covered = now }
             // A question can't open while something else lies over the map. A card makes room for it, a form with something typed in stays.
             .onChange(of: model.asking?.id) { _, now in if now != nil, card { top = nil } }
@@ -234,7 +257,7 @@ struct Search: View {
 
     /// The other pages and questions. They have to come from the topmost view, which is the panel's sheet in a narrow window.
     private func pages(_ view: some View, _ on: Bool) -> some View {
-        view.sheet(item: Binding { on ? top : nil } set: { top = $0 }) { x in
+        view.sheet(item: Binding { on ? shown(top) : nil } set: { if $0 == nil, let old = out { if top?.id == old.id { top = nil }; turn() } }, onDismiss: { leaving = false; turn() }) { x in
             switch x {
             case .sheet(let s): form(s).environment(model).above { if s != .sos, s != .found { over { sheet = nil } } }
             case .pin(let p): ReportCard(id: p.id) { show([$0]) }.environment(model).halfSheet()
@@ -545,7 +568,7 @@ struct Search: View {
                     }.contentShape(.rect)
                 }.buttonStyle(.plain).allowsHitTesting(!wide).accessibilityHint(wide ? "" : t("Details"))
                 if tiny, live.info.status == "active" {
-                    if model.walk == nil, !live.held, live.can.ground || !model.joined, live.role != "pending" { round("Search", "figure.walk", .accentColor) { if model.joined { sheet = .start } else { model.asking = .join } } }
+                    if model.walk == nil, !live.held, live.can.ground || !model.joined, live.role != "pending" { round("Search", "figure.walk", .accentColor) { joined(.start) } }
                     round("Report", "plus", Color(.tertiarySystemFill), .primary) { sheet = .report }
                     round("SOS", "light.beacon.max", .red) { sheet = .sos }
                 }
@@ -571,8 +594,8 @@ struct Search: View {
             else if live.held {} // what to do is on the red card
             else if live.info.status == "active", asked == nil, live.can.ground, live.duty == nil {
                 // One thing stands out. Whoever is available already needs only this.
-                big(t("Search"), "figure.walk", .accentColor) { if model.joined { sheet = .start } else { model.asking = .join } }
-                if !live.staff { quietly("Help in another way", "hands.sparkles") { if model.joined { sheet = .offer } else { model.asking = .join } } }
+                big(t("Search"), "figure.walk", .accentColor) { joined(.start) }
+                if !live.staff { quietly("Help in another way", "hands.sparkles") { joined(.offer) } }
             }
             else if live.info.status == "active", asked == nil {
                 Button { if !model.joined { model.asking = .join } else if live.can.ground { sheet = .start } else { ask() } } label: {
@@ -708,7 +731,7 @@ struct Search: View {
     private func action(_ icon: String, _ label: String, _ tint: Color?, _ to: Sheet) -> some View {
         VStack(spacing: 6) {
             let go = {
-                guard model.joined || to == .sos || to == .found || to == .report else { model.asking = .join; return }
+                guard model.joined || to == .sos || to == .found || to == .report else { joined(to); return }
                 early = model.live == nil
                 sheet = to
             }

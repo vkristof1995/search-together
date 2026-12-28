@@ -1,0 +1,50 @@
+/** The main paths, the same on every platform. Names are the English texts of the apps. */
+export default async function ({ ui, step, until, state, admin, cid, home, sleep, assert }) {
+  const pin = async (text) => (await state()).pins.find((p) => p.text === text);
+  const me = async () => (await admin.call('GET', `/api/cases/${cid}/searchers`)).find((s) => s.name === 'Walker' || s.user?.name === 'Walker');
+  await ui.place(home);
+
+  await step('a stranger opens a search from a link', async () => {
+    await ui.start(); await ui.see('Someone is missing', 20);
+    await ui.link(`searchtogether://s/${cid}`); await ui.tap('Got it', 20); await ui.see('Search');
+  });
+  await step('joins and starts to search', async () => {
+    await ui.tap('Search'); await ui.type('Your name', 'Walker'); await ui.tap('I accept the terms and the privacy notice'); await ui.tap('Join');
+    await ui.see('How many of you are there?', 8); // by itself, without a second tap on Search
+    await ui.tap('Start searching'); await ui.quiet?.();
+    await ui.tap('Now I only search', 20); await ui.see('Finish');
+    await until('the walk', me);
+  });
+  await step('reports something found', async () => {
+    await ui.tap('Report'); await ui.tap('I found something'); await ui.type('What did you find?', 'red glove'); await ui.tap('Send');
+    await until('the report', () => pin('red glove')); await ui.see('Finish');
+  });
+  await step('calls for help', async () => {
+    await ui.tap('SOS'); await ui.see('Call 112'); await ui.type('What happened?', 'broken ankle'); await ui.tap('Send');
+    await until('the call for help', async () => (await pin('broken ankle'))?.type === 'sos'); 
+  });
+  await step('writes in the chat', async () => {
+    await ui.tap('Chat'); await ui.type('Message', 'hello from the wood'); await ui.tap('Send');
+    await until('the message', async () => (await state()).messages.some((m) => m.text === 'hello from the wood')); await ui.close(); await ui.gone('Message'); await ui.see('Finish');
+  });
+  await step('finds a report and opens it', async () => {
+    await ui.tap('Find a person, request, report…'); await ui.type('Name, word, phone number', 'glove'); await ui.tap('red glove');
+    await ui.see('Clue, object');
+  });
+  await step('opens and closes the other pages', async () => {
+    await ui.close(); await ui.see('Report');
+    for (const [name, inside] of [['Map layers', 'Searched ground'], ['Notifications', 'Messages']]) {
+      await ui.tap(name); await sleep(800);
+      if (name === 'Map layers' && await ui.is('Satellite') && !await ui.is(inside)) await ui.tap(name); // on a phone it is a menu first
+      await ui.see(inside); await ui.close(); await ui.gone(inside);
+    }
+  });
+  await step('goes where somebody is needed', async () => {
+    await ui.tap('Tasks'); await ui.tap('I’m going', 20); await ui.see('If you go, the team sees where you are until you are done.'); await ui.tap('I’m going');
+    await until('the answer', async () => JSON.stringify((await state()).needs).includes('Walker'));
+  });
+  await step('comes back from the home screen', async () => { await ui.home(); await sleep(1500); await ui.front(); await ui.see('Finish'); });
+  await step('finishes the walk', async () => {
+    await ui.tap('Finish'); await sleep(800); await ui.tap('Finish'); await ui.see('Search', 15); await until('the end of the walk', async () => !await me());
+  });
+}
