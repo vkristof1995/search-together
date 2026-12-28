@@ -66,6 +66,8 @@ The terms themselves are the pages `/terms` and `/privacy`.
 
 `GET /api/cases/:id` returns `case`, `role` (`admin`, `moderator`, `family`, `trusted`, `pending`, `blocked` or `null`), `can` (what this person may see: `details`, `place`, `health`, `people`, `ground`, `reports`, `chat`), `pins`, `areas`, `tasks`, `grounds`, `offers`, `resources`, `messages`, `team`, `stats`, `settings`, and `mine`: ids of my running walks. **Build the screen from `can`, never from guesses**: the server has already removed what must not be seen. With `case.vague` the place is only a rounded area; never draw it as an exact point. A closed search may have an empty name.
 
+`case.facts`: any other details about the person, `[{ label, value, photo, staff }]`, in the order to show them. `label` 1 to 100 characters, `value` up to 2000, `photo` from `POST /api/photos` or `null`; one of `value` and `photo` is needed; at most 50. `POST /api/cases` and `PATCH /api/cases/:id` take the whole list: left out, nothing changes; `[]` removes all. With `staff: true` only the team gets it. The list is empty for those who have not joined, and for those who may not see the exact place.
+
 A person who opened the link of one search (`/s/:id`) sees that search only, without a way to the list. This is on purpose: people must not mix up the searches.
 
 ## Recording a walk

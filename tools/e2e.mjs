@@ -195,6 +195,32 @@ try {
     const { case: c } = await state(), page = await (await fetch(`${base}/s/${ids[0]}`)).text();
     assert.ok(c.card && page.includes(`/photos/${c.card}`), 'the preview picture is in the page');
   });
+  await step('other details with a picture; one is for the team only', async () => {
+    const add = async (label, value) => { await desk.locator('[data-fact=add]').click(); const f = desk.locator('.fact-f').last(); await f.locator('[data-k=label]').fill(label); await f.locator('[data-k=value]').fill(value); return f; };
+    await act(desk, 'manage').click(); await act(desk, 'edit-case').click();
+    const car = await add('Rendszám', 'ABC-123');
+    await car.locator('[data-k=file]').setInputFiles(path.join(shots, 'phone-1-home.png'));
+    await (await add('', 'x')).locator('[data-k=value]').waitFor();
+    await submit(desk);
+    await desk.locator('.err:not(:empty)').waitFor(); // a detail needs a name
+    await desk.locator('.fact-f [data-fact=drop]').last().click();
+    await (await add('Bankkártya', 'Győr, 14:20')).locator('.check input').check();
+    await shot(desk, 'desktop-1b-other-details-form');
+    await submit(desk);
+    await desk.locator('dialog[open]').waitFor({ state: 'detached' });
+    await desk.locator('.fact.more').nth(1).scrollIntoViewIfNeeded();
+    assert.equal(await desk.locator('.fact.more').count(), 2);
+    await shot(desk, 'desktop-1c-other-details');
+    await phone.locator('.fact.more img').waitFor({ state: 'attached' });
+    assert.equal(await phone.locator('.fact.more').count(), 1);
+    // Opened again and saved without a change, or with only one removed, the rest stays.
+    await act(desk, 'manage').click(); await act(desk, 'edit-case').click();
+    await desk.locator('.fact-f [data-fact=drop]').last().click();
+    await submit(desk);
+    await desk.locator('dialog[open]').waitFor({ state: 'detached' });
+    const { case: c } = await state();
+    assert.ok(c.facts.length === 1 && c.facts[0].photo);
+  });
   await step('offer help in own words; the team finds it by typing and calls', async () => {
     await phone.locator('#grip').click();
     await tab(phone, 'info');

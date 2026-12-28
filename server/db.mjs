@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS totals(name TEXT PRIMARY KEY, n INTEGER NOT NULL);
 const ADDED = [
   ['users', 'email', 'TEXT'], ['users', 'pass', 'TEXT'], ['users', 'verified', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'terms', 'TEXT'], ['users', 'terms_t', 'INTEGER'],
   ['tokens', 'device', "TEXT NOT NULL DEFAULT ''"], ['tokens', 'last_t', 'INTEGER NOT NULL DEFAULT 0'],
-  ['cases', 'deleted_t', 'INTEGER'], ['links', 'email', 'TEXT'], ['links', 't', 'INTEGER NOT NULL DEFAULT 0'],
+  ['cases', 'facts', "TEXT NOT NULL DEFAULT '[]'"], ['cases', 'deleted_t', 'INTEGER'], ['links', 'email', 'TEXT'], ['links', 't', 'INTEGER NOT NULL DEFAULT 0'],
   ['offers', 'ready', 'INTEGER NOT NULL DEFAULT 0'], ['offers', 'at_t', 'INTEGER'],
   // The team confirmed it at some time, so it stays public when it is settled.
   ['pins', 'checked', 'INTEGER NOT NULL DEFAULT 1'],

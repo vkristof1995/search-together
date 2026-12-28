@@ -28,8 +28,9 @@ export function access(c, level, preset, family = false) {
 // The case as a person with this access may see it. Without access to the place, only a ~5 km area is given,
 // and no announcement: "we meet at the mill" would tell it.
 // The outcome never leaves the server here: the team gets it with the settings.
-export function caseView({ settings, outcome, ...c }, can, staff) {
-  const v = { ...c, listed: !!c.listed, demo: !!c.demo };
+// Facts are free text of any kind, a licence plate too: never for strangers, and like an announcement they can give the place away.
+export function caseView({ settings, outcome, facts, ...c }, can, staff) {
+  const v = { ...c, listed: !!c.listed, demo: !!c.demo, facts: can.names && can.place && can.details ? JSON.parse(facts).filter((x) => staff || !x.staff) : [] };
   const about = (x) => Math.round(x * 20) / 20;
   if (!can.health) v.health = '';
   if (!can.place) Object.assign(v, { seen_place: '', seen_lat: about(c.seen_lat), seen_lng: about(c.seen_lng), vague: true, notice: '', notice_t: null });

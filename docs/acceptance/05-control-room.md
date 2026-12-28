@@ -22,5 +22,8 @@
 | CTRL-18 | Two coordinators change things at the same time | Both see the other's change without reloading | both |
 | CTRL-19 | A coordinator looks at the log | Who changed what, and when | both |
 | CTRL-20 | The details are edited (clothing) | Everybody sees the new text, at once | both |
+| CTRL-23 | "Licence plate" with a value and a photo of the car is added under other details | Those who joined see it; the page without joining, the poster and the shared picture do not have it | both |
+| CTRL-24 | One of these is marked "Only the team sees it" | Volunteers do not get it, nor its photo | both |
+| CTRL-25 | A detail is removed | Its photo is deleted from the server too | both |
 | CTRL-21 | Somebody is sent to one corner of an area ("the well behind the church") | The area does not count as done when that is done | both |
 | CTRL-22 | An outline is half drawn, and a call comes in | The corners are still there afterwards | app |

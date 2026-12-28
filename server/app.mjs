@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promi
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { gunzip as gunzipCb, gzip as gzipCb } from 'node:zlib';
-import { Zip, collect, photosOf, report } from './archive.mjs';
+import { Zip, collect, factPhotos, photosOf, report } from './archive.mjs';
 import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
 import { mark, regrid } from './ground.mjs';
@@ -391,6 +391,18 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     return v;
   };
   const dropPhoto = (f) => { if (f) unlink(path.join(photoDir, f)).catch((e) => console.error('Could not delete photo:', e.message)); };
+  // Anything else about the person, in the order the team wants: { label, value, photo, staff }. The whole list is sent at once.
+  const MAX_FACTS = 50;
+  const factsOf = (list, user, old = '[]') => {
+    if (list === undefined) return old;
+    const name = 'other details', had = factPhotos({ facts: old });
+    need(Array.isArray(list) && list.length <= MAX_FACTS && list.every((x) => x && typeof x === 'object'), 'Invalid value: {field}', 400, { field: name });
+    const facts = list.map((x) => ({ label: text(x.label, 100, 'name of the detail', true), value: text(x.value, 2000, 'value'), photo: x.photo || null, staff: !!x.staff }));
+    need(facts.every((x) => x.value || x.photo), 'Missing field: {field}', 400, { field: 'value' });
+    // Pictures come last, because taking one uses it up.
+    for (const x of facts) if (!had.includes(x.photo)) x.photo = photoOf(x.photo, user);
+    return JSON.stringify(facts);
+  };
   const caseFields = (b, user, old) => {
     const seen = b.seen_at ?? old?.seen_at;
     need(Number.isFinite(seen) && seen <= now() + 60_000, 'Invalid time last seen');
@@ -403,7 +415,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       name: f('name', 80, 'name', true), age, photo: b.photo === undefined ? old?.photo ?? null : photoOf(b.photo, user, old?.photo),
       description: f('description', 3000, 'description'), clothing: f('clothing', 600, 'clothing'), health: f('health', 600, 'health'),
       seen_at: seen, seen_lat: pos.lat, seen_lng: pos.lng, seen_place: f('seen_place', 200, 'place last seen'),
-      police_ref: f('police_ref', 80, 'police case number'),
+      police_ref: f('police_ref', 80, 'police case number'), facts: factsOf(b.facts, user, old?.facts),
     };
   };
 
@@ -824,6 +836,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     }
     db.run(`UPDATE cases SET ${Object.keys(f).map((k) => `${k}=?`)} WHERE id=?`, ...Object.values(f), c.id);
     if (c.photo && c.photo !== f.photo) dropPhoto(c.photo);
+    const kept = factPhotos(f);
+    for (const x of factPhotos(c)) if (!kept.includes(x)) dropPhoto(x);
     dropCard(c);
     if (body.notice === undefined) log(c.id, user, 'edited the details');
     else if (f.notice) {

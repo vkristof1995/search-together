@@ -1299,6 +1299,42 @@ test('nobody can attach, and so delete, a picture somebody else uploaded', async
   assert.equal((await vol.call('GET', `/photos/${photo}`)).status, 200);
 });
 
+test('other details: any name and value, with a picture; the team decides who sees them, strangers never do', async (t) => {
+  const w = await world(t), vol = await w.person('Vili'), stranger = w.client();
+  const up = async () => (await w.anna.ok('POST', '/api/photos', JPG)).photo, car = await up(), key = await up();
+  const facts = [{ label: 'Licence plate', value: 'ABC-123', photo: car, staff: false }, { label: 'Spare key', value: '', photo: key, staff: true }];
+  const of = async (who) => (await who.ok('GET', w.url)).case.facts, has = async (f) => (await w.anna.call('GET', `/photos/${f}`)).status === 200;
+  assert.deepEqual(await of(w.anna), []);
+  const live = await listen(`${w.base}${w.url}/stream`, vol.cookie);
+  await live.next('case').catch(() => {});
+  await w.anna.ok('PATCH', w.url, { facts });
+  assert.deepEqual(await of(w.anna), facts);
+  assert.deepEqual(await of(vol), [facts[0]]);
+  const page = (await stranger.call('GET', `/s/${w.cid}`)).data, open = JSON.stringify([await stranger.ok('GET', w.url), await stranger.ok('GET', '/api/overview'), page]);
+  for (const secret of ['ABC-123', 'Licence', car, key]) assert.ok(!open.includes(secret), secret);
+  assert.ok(!JSON.stringify(await vol.ok('GET', w.url)).includes(key));
+
+  await w.anna.ok('PATCH', w.url, { clothing: 'red coat' });
+  assert.deepEqual(await of(w.anna), facts, 'an edit of something else leaves them alone');
+  await w.anna.ok('PATCH', w.url, { facts: [facts[1], { label: 'Car', value: 'blue' }] });
+  assert.deepEqual((await of(w.anna)).map((x) => x.label), ['Spare key', 'Car'], 'in the order that was given');
+  assert.deepEqual([await has(car), await has(key)], [false, true], 'a picture goes with its detail');
+
+  for (const bad of ['x', [null], [{ label: '', value: 'x' }], [{ label: 'x' }], [{ label: 'x'.repeat(101), value: 'x' }], [{ label: 'x', value: 'x'.repeat(2001) }], [{ label: 'x', photo: car }], Array(51).fill({ label: 'a', value: 'b' })]) {
+    assert.equal((await w.anna.call('PATCH', w.url, { facts: bad })).status, 400, JSON.stringify(bad).slice(0, 60));
+  }
+  assert.equal((await vol.call('PATCH', w.url, { facts: [] })).status, 403);
+  assert.equal((await of(w.anna)).length, 2);
+
+  // Where the exact place is protected, these could give it away.
+  await w.anna.ok('POST', `${w.url}/settings`, { place: 2 });
+  assert.deepEqual(await of(vol), []);
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'found', backup: true });
+  assert.equal((await of(w.anna)).length, 2);
+  await w.anna.ok('PATCH', w.url, { facts: [] });
+  assert.deepEqual([await of(w.anna), await has(key)], [[], false]);
+});
+
 test('something sent again after a lost answer is stored once', async (t) => {
   const w = await world(t), vol = await w.person('Vili'), other = await w.person('Olga'), once = 'a1b2c3d4e5f6a7b8';
   const pin = { type: 'danger', text: 'well', once, ...HOME };

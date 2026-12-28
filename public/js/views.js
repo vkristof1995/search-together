@@ -137,6 +137,7 @@ function info() {
       ${fact(t('Description'), c.description)}
       ${fact(t('Health'), c.health)}
       ${fact(t('Police case number'), c.police_ref)}
+      ${c.facts.map((x) => html`<div class="fact more"><div><small>${x.staff ? html`${icon('lock')} ` : ''}${x.label}</small>${x.value ? html`<p>${x.value}</p>` : ''}</div>${x.photo ? html`<button data-act="photo" data-id="${x.photo}"><img src="photos/${x.photo}" alt="${x.label}"></button>` : ''}</div>`)}
     </div>
     <div class="group">
       ${row(html`<span class="t two"><b>${live() ? t('{n} searching now', { n: live() }) : t('Nobody is searching right now')}</b><small>${t('{n} people helped · {km2} km² searched', { n: stats.helpers, km2: km2.toLocaleString(lang, { maximumFractionDigits: 1 }) })}</small></span>`, 'tab', 'people')}

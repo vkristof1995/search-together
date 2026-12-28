@@ -254,7 +254,26 @@ export function showLink(title, text, url) {
 // ---- a search ----
 export const first112 = () => dialog(t('Call 112 first'), html`<p>${t('Don’t wait. This site supports the police search, it doesn’t replace it.')}</p><a class="btn big red" href="tel:112">${icon('phone')}<span>${t('Call 112')}</span></a>${submitBtn(t('Continue'), '')}`, () => true);
 const localTime = (at) => { const d = new Date(at - new Date(at).getTimezoneOffset() * 60_000); return d.toISOString().slice(0, 16); };
-export const caseForm = (c, pos, once = onceKey()) => dialog(c ? t('Edit details') : t('Someone is missing'), html`
+// Any other detail, with a name of its own. The inputs have no name, so they stay out of the data of the form.
+const factForm = (x = {}) => html`<fieldset class="fact-f" data-photo="${x.photo ?? ''}"><button type="button" class="mini" data-fact="drop" aria-label="${t('Remove')}">${icon('x')}</button>
+  <input data-k="label" value="${x.label ?? ''}" maxlength="100" placeholder="${t('Name, for example licence plate')}" aria-label="${t('Name, for example licence plate')}">
+  <textarea data-k="value" rows="1" maxlength="2000" placeholder="${t('Value')}" aria-label="${t('Value')}">${x.value ?? ''}</textarea>
+  <label class="photo-f">${x.photo ? html`<img src="photos/${x.photo}" alt="">` : icon('camera')}<span>${t('Picture')}</span><input type="file" data-k="file" accept="image/*" hidden></label>
+  ${check('', t('Only the team sees it'), '', x.staff)}</fieldset>`;
+const readFacts = (form) => [...form.querySelectorAll('.fact-f')].map((f) => {
+  const k = (name) => f.querySelector(`[data-k="${name}"]`);
+  return { label: k('label').value.trim(), value: k('value').value.trim(), photo: f.dataset.photo || null, staff: f.querySelector('.check input').checked, file: k('file').files[0] };
+}).filter((x) => x.label || x.value || x.photo || x.file);
+export function caseForm(c, pos, once) {
+  const done = caseDialog(c, pos, once);
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-fact]');
+    if (b?.dataset.fact === 'drop') b.closest('.fact-f').remove();
+    if (b?.dataset.fact === 'add') { b.insertAdjacentHTML('beforebegin', factForm()); b.previousElementSibling.querySelector('input').focus(); }
+  };
+  return done;
+}
+const caseDialog = (c, pos, once = onceKey()) => dialog(c ? t('Edit details') : t('Someone is missing'), html`
   ${c ? '' : html`<a class="banner red" href="tel:112">${icon('phone')}<div><b>${t('Call 112 first')}</b><p>${t('Don’t wait. This site supports the police search, it doesn’t replace it.')}</p></div></a>`}
   <div class="named">${photoField(t('Picture'), c?.photo)}${field('name', t('Name'), { value: c?.name, max: 80, req: true })}</div>
   <div class="two-f">${field('age', t('Age'), { value: c?.age ?? '', type: 'number' })}${field('seen_at', t('Last seen'), { value: localTime(c?.seen_at ?? Date.now()), type: 'datetime-local', req: true })}</div>
@@ -263,16 +282,22 @@ export const caseForm = (c, pos, once = onceKey()) => dialog(c ? t('Edit details
   ${field('description', t('Description'), { value: c?.description, max: 3000, rows: 3, ph: t('Height, hair, distinguishing marks, where they may be heading') })}
   ${field('health', t('Health'), { value: c?.health, max: 600, hint: t('Under “Who sees what” you decide who can read this. By default only the team.') })}
   ${field('police_ref', t('Police case number'), { value: c?.police_ref, max: 80 })}
+  <div class="facts-f"><b>${t('Other details')}</b><p class="hint">${t('Shown to those who have joined the search, not on the public page, poster or shared picture.')}</p>
+    ${(c?.facts ?? []).map(factForm)}<button type="button" class="btn" data-fact="add">${icon('plus')}<span>${t('Add a detail')}</span></button></div>
   ${c ? '' : check('ok', t('I am a relative, or acting at their request'), t('I may share these details and the photo, and I know that they become public. We don’t look for people who are fleeing abuse. Misuse gets reported.'))}
-  ${submitBtn(c ? t('Save') : t('Start the search'))}`, async (d) => {
+  ${submitBtn(c ? t('Save') : t('Start the search'))}`, async (d, form) => {
   if (!c && !d.ok) throw new Error(t('Tick the box to confirm you may start this search.'));
+  const list = readFacts(form), missing = list.find((x) => !x.label || !(x.value || x.photo || x.file));
+  if (missing) throw new Error(t('Missing field: {field}', { field: t(missing.label ? 'value' : 'name of the detail') }));
+  const factsChanged = list.some((x) => x.file) || JSON.stringify(list) !== JSON.stringify(c?.facts ?? []);
   const file = fileOf(d), body = { ...d, seen_at: new Date(d.seen_at).getTime(), ...pos };
   delete body.photo; delete body.ok;
   if (c) { // only what was changed here, so that two people can edit at the same time
     for (const [k, v] of Object.entries(body)) if (k === 'seen_at' ? d.seen_at === localTime(c.seen_at) : String(v) === String(c[k] ?? '')) delete body[k];
-    if (!file && !Object.keys(body).length) return true;
+    if (!file && !factsChanged && !Object.keys(body).length) return true;
   }
   if (file) body.photo = await uploadPhoto(file);
+  if (factsChanged) { body.facts = []; for (const { file: f, ...x } of list) body.facts.push(f ? { ...x, photo: await uploadPhoto(f) } : x); }
   return c ? api('PATCH', `/api/cases/${c.id}`, body) : api('POST', '/api/cases', { ...body, once });
 });
 

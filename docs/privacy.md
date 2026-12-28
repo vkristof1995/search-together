@@ -25,6 +25,7 @@ Each line can be changed on its own. The operator can choose the preset for new 
 - **Anyone can join, even anonymously.** "Joined" is therefore not protection. Only "approved" and "team" keep a determined stranger out.
 - Whatever would reveal the place (searchers, covered ground, reports, chat) is never more visible than the place itself. Others see a rounded area of about 5 km.
 - Name, photo, clothing and description are always public while the search is active: that is the poster.
+- Other details (a licence plate, a car, anything with a name of its own) are never shown to strangers, and are not on the page of the link, the poster or the shared picture. Those who joined and may see the exact place get them, unless the team keeps one to itself. **Anyone can join, so mark as team-only what must not get around.**
 - The rules are applied on the server. Hidden data never reaches the browser.
 
 ## Always

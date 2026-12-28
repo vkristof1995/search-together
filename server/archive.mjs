@@ -38,10 +38,11 @@ export class Zip {
 }
 
 // Everything stored about the search. Anonymous helpers stay anonymous here too.
+const withFacts = (c) => ({ ...c, facts: JSON.parse(c.facts) });
 export function collect(db, cid) {
   const rows = (table, order = 't') => db.all(`SELECT * FROM ${table} WHERE case_id=? ORDER BY ${order}`, cid).map(({ case_id, ...r }) => r);
   const d = {
-    case: db.get('SELECT * FROM cases WHERE id=?', cid), roles: rows('roles', 'role'), reports: rows('pins'), messages: rows('messages'), private_messages: rows('direct'), offers: rows('offers'), needs: rows('needs'), requests: rows('orders'),
+    case: withFacts(db.get('SELECT * FROM cases WHERE id=?', cid)), roles: rows('roles', 'role'), reports: rows('pins'), messages: rows('messages'), private_messages: rows('direct'), offers: rows('offers'), needs: rows('needs'), requests: rows('orders'),
     areas: rows('areas'), grounds: rows('grounds'), tasks: rows('tasks'), contacts: rows('resources'), log: rows('log', 'id'),
     tracks: rows('sessions', 'started').map((s) => ({ ...s, points: db.all('SELECT t,lat,lng,acc FROM points WHERE session_id=? ORDER BY t', s.id) })),
     covered_grid: GRID, covered_cells: db.all('SELECT x,y,passes,t FROM cells WHERE case_id=?', cid),
@@ -50,7 +51,8 @@ export function collect(db, cid) {
   d.people = [...ids].map((u) => db.get('SELECT id,name,phone FROM people WHERE id=?', u)).filter(Boolean);
   return d;
 }
-export const photosOf = (db, c) => [...new Set([c.photo, ...db.all('SELECT photo FROM pins WHERE case_id=? UNION SELECT photo FROM messages WHERE case_id=?', c.id, c.id).map((r) => r.photo)].filter(Boolean))];
+export const factPhotos = (c) => (typeof c.facts === 'string' ? JSON.parse(c.facts) : c.facts).map((x) => x.photo).filter(Boolean);
+export const photosOf = (db, c) => [...new Set([c.photo, ...factPhotos(c), ...db.all('SELECT photo FROM pins WHERE case_id=? UNION SELECT photo FROM messages WHERE case_id=?', c.id, c.id).map((r) => r.photo)].filter(Boolean))];
 
 export function report(d, { t, lang, by, at }) {
   const names = new Map(d.people.map((p) => [p.id, p.name.replace(/^Anonymous /, `${t('Anonymous')} `)])), who = (id) => names.get(id) ?? '';
@@ -63,6 +65,7 @@ export function report(d, { t, lang, by, at }) {
   return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><title>${esc(c.name)}</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:1000px;margin:40px auto;padding:0 20px;color:#1d1d1f}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:7px 10px 7px 0;text-align:left;vertical-align:top;white-space:pre-line}h2{margin-top:36px}img{max-width:220px;max-height:220px;border-radius:8px}</style>
 <h1>${esc(c.name)}</h1><p>${esc(t('Backup made by {name}, {when} ({zone})', { name: by, when: time(at), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }))}</p>${pic(c.photo).html ?? ''}
 <h2>${esc(t('Details'))}</h2><table>${fact(t('Last seen'), `${time(c.seen_at)}\n${c.seen_place}\n${c.seen_lat}, ${c.seen_lng}`)}${fact(t('Age'), c.age)}${fact(t('Clothing'), c.clothing)}${fact(t('Description'), c.description)}${fact(t('Health'), c.health)}${fact(t('Police case number'), c.police_ref)}${fact(t('Announcement'), c.notice)}${fact(t('Outcome'), { alive: t('Found alive'), dead: t('Found, not alive') }[c.outcome])}</table>
+${table(t('Other details'), c.facts, [(r) => r.label, (r) => r.value, (r) => pic(r.photo), (r) => (r.staff ? t('Only the team sees it') : '')])}
 ${table(t('Team'), d.roles, [(r) => who(r.user_id), (r) => r.role, (r) => d.people.find((p) => p.id === r.user_id)?.phone])}
 ${table(t('Reports'), d.reports, [(r) => time(r.t), (r) => who(r.user_id), (r) => [r.type, r.state, r.status].filter(Boolean).join(' · '), (r) => r.text, place, (r) => pic(r.photo)])}
 ${table(t('Tracks'), d.tracks, [(r) => `${time(r.started)} – ${time(r.ended)}`, (r) => who(r.user_id), (r) => r.mode, (r) => t('{n} people', { n: r.people }), (r) => `${Math.round(r.meters)} m`])}
