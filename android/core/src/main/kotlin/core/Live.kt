@@ -17,9 +17,19 @@ import kotlinx.serialization.json.JsonElement
 @Serializable data class Case(
     val id: String, val name: String, val age: Int? = null, val photo: String? = null, val description: String = "", val clothing: String = "", val health: String = "",
     val seen_place: String = "", val police_ref: String = "", val seen_at: Double, val seen_lat: Double, val seen_lng: Double, val notice: String? = null, val vague: Boolean = false, val status: String, val listed: Boolean? = null, val card: String? = null,
+    /** Found alive, and this person helped: there are numbers to show. */
+    val thanks: Boolean = false,
 )
+/** What everybody did together. Anonymous helpers are only in the total. */
+@Serializable data class Thanks(val mine: Mine, val total: Total, val people: List<Person> = emptyList()) {
+    @Serializable data class Mine(val meters: Double, val ms: Double, val walks: Int, val reports: Int)
+    @Serializable data class Total(val helpers: Int, val meters: Double, val ms: Double, val km2: Double, val reports: Int)
+    @Serializable data class Person(val name: String, val avatar: String? = null, val meters: Double, val mine: Boolean = false)
+}
 /** Who sees what. 0: anyone, 1: joined volunteers, 2: volunteers approved by the team, 3: the team. */
-@Serializable data class Settings(val place: Int, val health: Int, val people: Int, val ground: Int, val reports: Int, val chat: Int, val review: Boolean, val hide_closed: Boolean) {
+@Serializable data class Settings(val place: Int, val health: Int, val people: Int, val ground: Int, val reports: Int, val chat: Int, val review: Boolean, val hide_closed: Boolean,
+    /** `alive` or `dead`, once the search is closed. For the team only. */
+    val outcome: String? = null) {
     /** The same as in `server/privacy.mjs`. */
     companion object {
         val open = Settings(0, 0, 0, 0, 0, 1, review = false, hide_closed = true)
@@ -32,6 +42,8 @@ import kotlinx.serialization.json.JsonElement
 @Serializable data class Pin(
     val id: String, val type: String, val status: String, val t: Double, val lat: Double? = null, val lng: Double? = null, val text: String? = null, val photo: String? = null,
     val author: String? = null, val mine: Boolean = false, val hidden: Boolean = false, val staff: Boolean = false, val quiet: Boolean = false,
+    /** Of a find: `alive`, `dead` or `unsure`. Only the team and the sender get it. */
+    val state: String? = null,
     /** Of the sender, for the organisers. */
     val phone: String? = null,
 )

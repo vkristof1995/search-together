@@ -93,6 +93,7 @@ struct ReportDetail: View {
             Section {
                 if let x = p.text, !x.isEmpty { Text(x).font(.title3).textSelection(.enabled) }
                 Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "") + " · \(t(PinLook.states[p.status] ?? ""))").foregroundStyle(.secondary)
+                if let s = Report.states.first(where: { $0.0 == p.state }) { LabeledContent(t("How are they?"), value: t(s.1)).font(.headline) }
                 if p.quiet == true { Label(t("Only the organisers and the sender know about this."), systemImage: "lock").font(.subheadline) }
             }
             if live.staff {
@@ -105,7 +106,7 @@ struct ReportDetail: View {
                 }
                 Section {
                     if p.status != "done", p.status != "rejected" { Button(p.type == "sos" ? t("Resolved") : t("Settled"), systemImage: "checkmark.circle") { set(p, "done") } }
-                    if p.quiet == true { Button(t("Tell everyone"), systemImage: "megaphone") { asking = .tell } }
+                    if p.quiet == true, p.state == nil || p.state == "alive" { Button(t("Tell everyone"), systemImage: "megaphone") { asking = .tell } }
                 }
             } else if p.mine == true, p.type == "sos", p.status != "done" { Button(t("Resolved"), systemImage: "checkmark.circle") { set(p, "done") } }
             if let f = p.photo {

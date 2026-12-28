@@ -25,11 +25,22 @@ public struct Case: Decodable, Equatable, Sendable {
     public let notice: String?, vague: Bool?
     public let status: String
     public let listed: Bool?, card: String?
+    /// Found alive, and this person helped: there are numbers to show.
+    public let thanks: Bool?
+}
+/// What everybody did together. Anonymous helpers are only in the total.
+public struct Thanks: Decodable, Equatable, Sendable {
+    public struct Mine: Decodable, Equatable, Sendable { public let meters, ms: Double, walks, reports: Int }
+    public struct Total: Decodable, Equatable, Sendable { public let helpers, reports: Int, meters, ms, km2: Double }
+    public struct Person: Decodable, Equatable, Sendable { public let name: String, avatar: String?, meters: Double, mine: Bool? }
+    public let mine: Mine, total: Total, people: [Person]
 }
 /// Who sees what. 0: anyone, 1: joined volunteers, 2: volunteers approved by the team, 3: the team.
 public struct Settings: Codable, Equatable, Sendable {
     public var place, health, people, ground, reports, chat: Int
     public var review, hide_closed: Bool
+    /// `alive` or `dead`, once the search is closed. For the team only.
+    public var outcome: String?
     /// The same as in `server/privacy.mjs`.
     public static let open = Settings(place: 0, health: 0, people: 0, ground: 0, reports: 0, chat: 1, review: false, hide_closed: true)
     public static let balanced = Settings(place: 0, health: 3, people: 1, ground: 0, reports: 1, chat: 1, review: true, hide_closed: true)
@@ -44,6 +55,8 @@ public struct Pin: Decodable, Identifiable, Equatable, Sendable {
     /// Of the sender, for the organisers.
     public let phone: String?
     public let mine, waiting, hidden, staff, quiet: Bool?
+    /// Of a find: `alive`, `dead` or `unsure`. Only the team and the sender get it.
+    public let state: String?
 }
 public struct Resource: Decodable, Identifiable, Equatable, Sendable { public let id, kind, title, value: String; public let staff: Bool? }
 /// An area or a task: something one can take, finish or give back.
@@ -143,7 +156,8 @@ public struct Searcher: Decodable, Identifiable, Equatable, Sendable {
 public struct Live: Sendable {
     public private(set) var info: Case
     public let can: Can
-    public let role: String?, mine: [String]
+    public let role: String?
+    public private(set) var mine: [String]
     public private(set) var pins: [Pin], resources: [Resource], areas: [Job], tasks: [Job], grounds: [Ground], messages: [Message], stats: Stats
     public private(set) var team: [Member], offers: [Help], needs: [Need], settings: Settings?
     public private(set) var direct: [Direct], read: [String: Double]
@@ -274,6 +288,8 @@ public struct Live: Sendable {
         }
     }
 
+    /// The search was loaded before this walk had a number, and nobody is somebody else on their own map.
+    public mutating func own(_ walk: String) { if !mine.contains(walk) { mine.append(walk) } }
     /// Read on this device or on another one. It never goes backwards.
     public mutating func seen(_ with: String, _ t: Double) { read[with] = max(t, read[with] ?? 0) }
 

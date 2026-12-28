@@ -170,9 +170,12 @@ fun JsonObjectBuilder.outline(corners: List<LatLng>) { putJsonArray("polygon") {
 
 @Composable fun CloseForm(close: () -> Unit) {
     val model = LocalModel.current; var backup by rememberSaveable { mutableStateOf(true) }; var busy by remember { mutableStateOf(false) }
-    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    fun end(status: String) { busy = true; model.launch { if (act("POST", "status") { put("status", status); put("backup", backup) }) close(); busy = false } }
-    chosen?.let { s -> Confirm(t(if (s == "found") "Found" else "Close without a reason"), t("GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains."), t("Close the search"), danger = true, close = { chosen = null }) { end(s) } }
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) } // alive, dead or closed
+    fun end(how: String) { busy = true; model.launch { if (act("POST", "status") { put("status", if (how == "alive") "found" else "closed"); put("backup", backup); if (how != "closed") put("outcome", how) }) close(); busy = false } }
+    chosen?.let { s ->
+        if (s == "dead") Confirm(t("Has the family been told in person?"), t("Everyone else only learns that the search has ended. Only the team sees the reason."), t("Yes, close the search"), danger = true, close = { chosen = null }) { end(s) }
+        else Confirm(t("Close the search?"), t("Everyone will see: {what}", "what" to t(if (s == "alive") "Found" else "Closed")) + " " + t("It ends for everyone at once, and everybody who helped is told."), t("Close the search"), danger = true, close = { chosen = null }) { end(s) }
+    }
     Page(t("Close the search"), close) { padding ->
         Form(padding) {
             Text(t("GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains."))
@@ -180,9 +183,11 @@ fun JsonObjectBuilder.outline(corners: List<LatLng>) { putJsonArray("polygon") {
             if (out > 0) Text(t("Still out there: {n}. Tell them first that it is over.", "n" to out), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium)
             // Closing deletes the tracks. Only an admin may do that without a backup, and only an admin can download it.
             if (model.live?.role == "admin") Toggle(t("Save everything first"), backup, t("Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.")) { backup = it }
-            Big(t("Found"), !busy) { chosen = "found" }
+            else Hint(t("Everything is saved first. Only an admin can open the saved file or reopen the search."))
+            Big(t("Found alive"), !busy) { chosen = "alive" }
+            OutlinedButton({ chosen = "dead" }, Modifier.fillMaxWidth().heightIn(min = 56.dp), !busy) { Text(t("Not found alive"), style = MaterialTheme.typography.titleMedium) }
             OutlinedButton({ chosen = "closed" }, Modifier.fillMaxWidth().heightIn(min = 56.dp), !busy) { Text(t("Close without a reason"), style = MaterialTheme.typography.titleMedium) }
-            Hint(t("Everyone sees “Found” or “Closed”. If the news is bad, choose the second one, and tell the family first."))
+            Hint(t("“Found alive” thanks everybody who helped and shows what they did together. In the other two cases everyone reads the same: the search has ended."))
         }
     }
 }

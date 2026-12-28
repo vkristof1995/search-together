@@ -53,7 +53,7 @@ struct MapView: UIViewRepresentable {
         cross.sizeToFit()
         cross.isHidden = true
         m.addSubview(cross)
-        let at = me.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) } ?? live.map { CLLocationCoordinate2D(latitude: $0.info.seen_lat, longitude: $0.info.seen_lng) } ?? center?.wrappedValue ?? CLLocationCoordinate2D()
+        let at = live.map { CLLocationCoordinate2D(latitude: $0.info.seen_lat, longitude: $0.info.seen_lng) } ?? me.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) } ?? center?.wrappedValue ?? CLLocationCoordinate2D()
         let metres = live?.info.vague == true ? 12_000.0 : live == nil ? 5000 : center != nil ? 700 : 1500
         m.setRegion(MKCoordinateRegion(center: at, latitudinalMeters: metres, longitudinalMeters: metres), animated: false)
         return m
@@ -63,6 +63,7 @@ struct MapView: UIViewRepresentable {
         c.view = self
         if c.satellite != satellite {
             c.satellite = satellite
+            m.overrideUserInterfaceStyle = satellite ? .dark : .unspecified // a photo from above is dark by day too
             if satellite { m.preferredConfiguration = MKHybridMapConfiguration(elevationStyle: .flat) }
             else { let plain = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted); plain.showsTraffic = false; m.preferredConfiguration = plain }
         }
@@ -81,7 +82,7 @@ struct MapView: UIViewRepresentable {
             } else if let p = focus.at.first { go(m, p) }
         }
         c.focus = focus
-        c.draw(m, dark: scheme == .dark)
+        c.draw(m, dark: satellite || scheme == .dark)
     }
     /// Moves there, and closer if the map shows more than the surroundings.
     private func go(_ m: MKMapView, _ to: CLLocationCoordinate2D) {

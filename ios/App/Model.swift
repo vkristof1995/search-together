@@ -636,6 +636,7 @@ import SwiftUI
         }
         for e in await outbox.flush(to: server, user: who) { toast = t("A saved report could not be sent: {error}", ["error": t(e)]) }
         await noticed()
+        if let w = await walks.current, let sid = w.sid, w.caseId == live?.info.id, live?.mine.contains(sid) == false { live?.own(sid) }
         waiting = await walks.waiting(who)
         unsent = await outbox.count(who)
         let (a, b) = await (walks.left(who), outbox.left(who))

@@ -7,6 +7,7 @@ struct Search: View {
     @Environment(Model.self) private var model
     @State private var satellite = false
     @State private var follow = 0
+    @State private var shown: String? // the walk that the map has moved to
     @State private var photo: UIImage?
     @State private var sheet: Sheet?
     @State private var finishing = false
@@ -41,13 +42,22 @@ struct Search: View {
     @State private var text = ""
     @State private var halfOpen = false
 
-    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, log, edit, privacy, contact, track, close, backups, layers, ground, center, guide; var id: Self { self } }
+    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, log, edit, privacy, contact, track, close, backups, layers, ground, center, guide, thanks; var id: Self { self } }
 
     var body: some View {
         pages(page, !narrow)
             .sheet(isPresented: Binding { narrow } set: { _ in }) { if let live = model.live { bottom(live).environment(model) } }
             .onChange(of: narrow, initial: true) { model.panel = narrow }
             .task(id: model.live == nil ? nil : model.wish) { await grant() }
+            // Whoever sets off sees where they are, wherever that is. After that the map is theirs.
+            .onChange(of: model.live != nil && model.position != nil && model.walk?.caseId == model.caseId ? model.walk?.once : nil, initial: true) { _, off in if let off, off != shown { shown = off; follow += 1 } }
+            .task(id: model.live?.info.thanks == true ? model.caseId : nil) { // once by itself, later from the panel
+                guard let id = model.caseId, model.live?.info.thanks == true, !UserDefaults.standard.bool(forKey: "thanks \(id)") else { return }
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, sheet == nil, model.wish == nil else { return }
+                UserDefaults.standard.set(true, forKey: "thanks \(id)")
+                sheet = .thanks
+            }
             .task(id: "\(model.live?.role ?? "") \(quiet)") { await welcome() }
             .onDisappear { model.panel = false }
             .onChange(of: sheet) { _, now in if now == nil { early = false } }
@@ -142,6 +152,7 @@ struct Search: View {
                 case .log: LogPage()
                 case .edit: CaseForm(old: model.live?.info)
                 case .center: Center()
+                case .thanks: Together()
                 case .guide: Guide(team: staff, both: staff, start: staff ? { lead($0) } : nil, admin: model.live?.role == "admin")
                 case .privacy: Privacy()
                 case .contact: ContactForm()
@@ -376,6 +387,8 @@ struct Search: View {
             if model.unheard { Unheard().padding(14).background(Color(.red).opacity(0.12), in: .rect(cornerRadius: 22)) }
             if model.left { Left() }
             if live.info.status != "active" { Text(live.info.status == "found" ? t("Thank you to everyone who helped.") : t("The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.")).fixedSize(horizontal: false, vertical: true) }
+            if live.info.thanks == true { big(t("What we did together"), "heart.fill", Color(.green)) { sheet = .thanks } }
+            if live.settings?.outcome == "dead" { Label(t("Not found alive. Only the team sees this."), systemImage: "lock").font(.subheadline).foregroundStyle(.secondary) }
             gpsWarning
             DutyCard(live: live, goTo: { show([$0]) }, search: { sheet = .start })
             // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
@@ -548,6 +561,8 @@ struct Report: View {
         }.sheet(isPresented: $camera) { Camera { photo = shrink($0) }.ignoresSafeArea() }
     }
     private var urgent: Bool { type == "sos" || type == "found" }
+    static let states = [("alive", "Alive"), ("dead", "Not alive"), ("unsure", "Not sure")]
+    @State private var state = ""
     private var seen: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: model.live?.info.seen_lat ?? 47.4979, longitude: model.live?.info.seen_lng ?? 19.0402) }
     private var at: CLLocationCoordinate2D { moving ? center : mine ?? seen }
     private func form(_ type: String) -> some View {
@@ -575,6 +590,14 @@ struct Report: View {
                 .overlay { Image(systemName: "mappin").font(.largeTitle).foregroundStyle(.red).offset(y: -16).allowsHitTesting(false) }
                 .overlay(alignment: .bottom) { if !moving { Button(t("Change the place")) { (center, focus) = (at, .init(at: [at])); moving = true }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(12) } }
         } footer: { if moving { Text(t("Drag the map to the exact place.")) } }
+        if type == "found" {
+            Section {
+                Picker(t("How are they?"), selection: $state) { ForEach(Self.states, id: \.0) { Text(t($0.1)).tag($0.0) } }.pickerStyle(.segmented)
+            } header: { Text(t("How are they?")).textCase(nil) } footer: {
+                if state == "dead" { Text(t("Don’t touch anything and wait there for the police. Don’t write about it anywhere: the family must not learn it from a message.")).font(.subheadline.bold()).foregroundStyle(.red) }
+                else if state != "alive" { Text(t("Only the organisers learn this. No notification tells it.")) }
+            }
+        }
         Section { TextField(urgent ? t("What happened?") : t("When, which way were they going, what were they wearing?"), text: $text, axis: .vertical).lineLimit(3...8) }
         if type != "sos" {
             Section {
@@ -583,8 +606,8 @@ struct Report: View {
                 if UIImagePickerController.isSourceTypeAvailable(.camera) { Button { camera = true } label: { Label(t("Camera"), systemImage: "camera") } }
             }
         }
-        if type == "found" { Section { Toggle(t("Tell everyone"), isOn: $tell) } footer: { Text(tell ? t("Only if they are well. Searchers see that somebody was found, but not where.") : t("Only the organisers and the sender know about this.")) } }
-        else if type != "sos" { Section { Toggle(t("Only visible to the team"), isOn: $staffOnly) } }
+        if type == "found", state == "alive" { Section { Toggle(t("Tell everyone"), isOn: $tell) } footer: { Text(tell ? t("Only if they are well. Searchers see that somebody was found, but not where.") : t("Only the organisers and the sender know about this.")) } }
+        else if !urgent { Section { Toggle(t("Only visible to the team"), isOn: $staffOnly) } }
         Section {
             Button { send(type) } label: { Text(t("Send")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(type == "sos" ? .red : .blue).disabled(busy || needsText || (urgent && mine == nil && !moving))
@@ -622,7 +645,7 @@ struct Report: View {
         busy = true
         let words = urgent && !moving ? [text, rough ?? ""].filter { !$0.isEmpty }.joined(separator: "\n") : text
         var body: [String: any Sendable] = ["type": type, "lat": at.latitude, "lng": at.longitude, "text": words]
-        if type == "found" { body["tell"] = tell } else if staffOnly { body["staff"] = true }
+        if type == "found" { body["tell"] = tell && state == "alive"; if !state.isEmpty { body["state"] = state } } else if staffOnly { body["staff"] = true }
         Task { await model.send("pins", body, photo: photo); dismiss() }
     }
 }

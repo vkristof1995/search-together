@@ -260,7 +260,7 @@ struct CloseForm: View {
     @Environment(\.dismiss) private var dismiss
     @State private var backup = true
     @State private var busy = false
-    @State private var chosen: String?
+    @State private var chosen: End?
     var body: some View {
         Page(title: t("Close the search")) {
             Form {
@@ -269,19 +269,70 @@ struct CloseForm: View {
                 if out > 0 { Section { Text(t("Still out there: {n}. Tell them first that it is over.", ["n": out])).font(.headline).foregroundStyle(.red) } }
                 // Closing deletes the tracks. Only an admin may do that without a backup, and only an admin can download it.
                 let admin = model.live?.role == "admin"
-                Section { Toggle(t("Save everything first"), isOn: $backup).disabled(!admin) } footer: { if admin { Text(t("Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.")) } }
+                Section { Toggle(t("Save everything first"), isOn: $backup).disabled(!admin) } footer: { Text(admin ? t("Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.") : t("Everything is saved first. Only an admin can open the saved file or reopen the search.")) }
                 Section {
-                    Button(t("Found"), systemImage: "heart") { chosen = "found" }.tint(Color(.green))
-                    Button(t("Close without a reason"), systemImage: "xmark.circle") { chosen = "closed" }
-                } footer: { Text(t("Everyone sees “Found” or “Closed”. If the news is bad, choose the second one, and tell the family first.")) }
+                    Button(t("Found alive"), systemImage: "heart") { chosen = .alive }.tint(Color(.green))
+                    Button(t("Not found alive"), systemImage: "moon") { chosen = .dead }
+                    Button(t("Close without a reason"), systemImage: "xmark.circle") { chosen = .open }
+                } footer: { Text(t("“Found alive” thanks everybody who helped and shows what they did together. In the other two cases everyone reads the same: the search has ended.")) }
             }.disabled(busy).overlay(alignment: .top) { Toast() }
-                .alert(chosen == "found" ? t("Found") : t("Close without a reason"), isPresented: Binding { chosen != nil } set: { if !$0 { chosen = nil } }, presenting: chosen) { status in
-                    Button(t("Close the search"), role: .destructive) { close(status) }
+                .alert(chosen == .dead ? t("Has the family been told in person?") : t("Close the search?"), isPresented: Binding { chosen != nil } set: { if !$0 { chosen = nil } }, presenting: chosen) { end in
+                    Button(end == .dead ? t("Yes, close the search") : t("Close the search"), role: .destructive) { close(end) }
                     Button(t("Cancel"), role: .cancel) {}
-                } message: { _ in Text(t("GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains.")) }
+                } message: { end in
+                    Text(end == .dead ? t("Everyone else only learns that the search has ended. Only the team sees the reason.")
+                         : t("Everyone will see: {what}", ["what": end == .alive ? t("Found") : t("Closed")]) + " " + t("It ends for everyone at once, and everybody who helped is told."))
+                }
         }
     }
-    private func close(_ status: String) { busy = true; Task { if await model.act("POST", "status", ["status": status, "backup": backup]) { dismiss() }; busy = false } }
+    private enum End { case alive, dead, open }
+    private func close(_ end: End) {
+        busy = true
+        var body: [String: any Sendable] = ["status": end == .alive ? "found" : "closed", "backup": backup]
+        if end != .open { body["outcome"] = end == .alive ? "alive" : "dead" }
+        Task { if await model.act("POST", "status", body) { dismiss() }; busy = false }
+    }
+}
+
+/// After somebody was found alive: a thank-you with what everybody did.
+struct Together: View {
+    @Environment(Model.self) private var model
+    @State private var all: Thanks?
+    @State private var failed = false
+    var body: some View {
+        Page(title: t("Thank you!")) {
+            List {
+                if let all {
+                    Section {
+                        VStack(spacing: 10) {
+                            Image(systemName: "heart.fill").font(.system(size: 44)).foregroundStyle(Color(.green)).accessibilityHidden(true)
+                            Text(t("{name} has been found alive.", ["name": model.live?.info.name ?? ""])).font(.title2.bold())
+                            if all.mine.meters > 0 { Text(t("You walked {distance} for this.", ["distance": km(all.mine.meters)])).font(.headline) }
+                        }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 8)
+                    }
+                    Section(t("What we did together")) {
+                        row("figure.walk", t("Distance"), km(all.total.meters))
+                        row("clock", t("Time spent searching"), t("{n} hours", ["n": number(all.total.ms / 3_600_000)]))
+                        row("map", t("Searched ground"), "\(number(all.total.km2)) km²")
+                        row("person.2", t("Helpers"), "\(all.total.helpers)")
+                        row("mappin.and.ellipse", t("Reports"), "\(all.total.reports)")
+                    }
+                    if !all.people.isEmpty {
+                        Section {
+                            ForEach(Array(all.people.enumerated()), id: \.offset) { _, p in
+                                HStack(spacing: 12) { Face(photo: p.avatar, size: 36); Text(p.name).fontWeight(p.mine == true ? .bold : .regular); Spacer(); Text(km(p.meters)).monospacedDigit().foregroundStyle(.secondary) }.accessibilityElement(children: .combine)
+                            }
+                        } header: { Text(t("Who walked how much")) } footer: { Text(t("Anonymous helpers are only in the total.")) }
+                    }
+                } else if failed { Text(t("Can’t reach the server")).foregroundStyle(.secondary) } else { ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear) }
+            }
+        }.task(id: model.online) {
+            guard let id = model.caseId else { return }
+            do { all = try await model.read("/api/cases/\(id)/thanks") } catch { failed = true }
+        }
+    }
+    private func number(_ x: Double) -> String { x.formatted(.number.precision(.fractionLength(0...(x < 10 ? 1 : 0))).locale(Texts.locale)) }
+    private func row(_ icon: String, _ what: String, _ much: String) -> some View { LabeledContent { Text(much).font(.headline).foregroundStyle(.primary) } label: { Label(what, systemImage: icon) } }
 }
 
 /// Backups of a closed search. Deleting is only offered once the saved file has been checked.

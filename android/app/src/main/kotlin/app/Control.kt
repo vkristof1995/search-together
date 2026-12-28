@@ -104,6 +104,7 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
             if (!p.text.isNullOrEmpty()) Text(p.text!!, style = MaterialTheme.typography.bodyLarge)
             Hint(time(p.t) + (p.author?.let { " · " + who(it) } ?: "") + (pinStates[p.status]?.let { " · " + t(it) } ?: ""))
+            states[p.state]?.let { Text(t("How are they?") + " " + t(it), style = MaterialTheme.typography.titleMedium) }
             if (p.quiet) Hint(t("Only the organisers and the sender know about this."))
             p.phone?.takeIf { it.isNotBlank() }?.let { n -> Button({ go(dial(n)) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Default.Call, null); Spacer(Modifier.width(8.dp)); Text(t("Call") + " · " + n) } }
             if (live.staff) {
@@ -115,7 +116,7 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
             } else if (p.mine && p.type == "sos" && p.status != "done") Big(t("Resolved")) { set("done") }
             Photo(p.photo, 420.dp)
         }
-        if (live.staff && p.quiet) Go(t("Tell everyone"), Icons.Default.Campaign) { asking = "tell" }
+        if (live.staff && p.quiet && p.state in listOf(null, "alive")) Go(t("Tell everyone"), Icons.Default.Campaign) { asking = "tell" }
         val lat = p.lat; val lng = p.lng
         if (lat != null && lng != null) {
             Go(t("On map"), Icons.Default.Map) { desk.look(LatLng(lat, lng)) }

@@ -204,6 +204,8 @@ class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walk
         desk.page = null; desk.help = null; desk.need = null; desk.talk = null; model.wish = null
         when (wish) { is Model.Wish.Talk -> desk.talk = wish.with; is Model.Wish.Report -> live.pins.firstOrNull { it.id == wish.id }?.let { desk.show(it); desk.sheet(false) } }
     }
+    // Once by itself, later from the panel.
+    LaunchedEffect(live.info.id, live.info.thanks) { if (live.info.thanks) { delay(1000); if (desk.page == null && model.wish == null && model.firstTime("thanks ${live.info.id}")) desk.page = "thanks" } }
     // The guide opens by itself once, and once more for who becomes part of the team.
     val quiet = live.info.status == "active" && model.walk == null && model.wish == null && model.asking == null && model.offer == null && desk.page == null && desk.talk == null && desk.pin == null
     LaunchedEffect(live.staff, quiet) { delay(1000); if (quiet && model.firstTime(if (live.staff) "guideTeam" else "guide")) desk.page = "guide" }
@@ -214,6 +216,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walk
         "sos", "found" -> urgent(live, desk.page)
         "chat" -> Page(t("Chat"), close) { ChatView(live, Modifier.padding(it)) { at -> desk.page = null; desk.look(at) } }
         "offer" -> Offer(live, close)
+        "thanks" -> Together(live.info.name, close)
         "layers" -> LayerForm(live, desk, close)
         "invite" -> Invite(live, close)
         "log" -> LogPage(close)
@@ -424,6 +427,10 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
                 }
             }
         }
+        if (live.info.thanks) Button({ desk.page = "thanks" }, Modifier.fillMaxWidth().heightIn(min = 56.dp), colors = ButtonDefaults.buttonColors(colorResource(R.color.green), colorResource(R.color.solid))) {
+            Icon(Icons.Default.Favorite, null); Spacer(Modifier.width(8.dp)); Text(t("What we did together"), style = MaterialTheme.typography.titleMedium)
+        }
+        if (live.settings?.outcome == "dead") Hint(t("Not found alive. Only the team sees this."))
         DutyCard(live, desk)
         val walk = model.walk
         // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.

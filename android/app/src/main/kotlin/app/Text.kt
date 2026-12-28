@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
 
 /** The English text is the key, as on the web. The translations come from shared/texts. */
 private var words = emptyMap<String, String>()
-private var locale = Locale.UK
+var locale = Locale.UK
 
 /** The language the texts are shown in, for messages the server writes. */
 val language get() = if (words.isEmpty()) "en" else "hu"

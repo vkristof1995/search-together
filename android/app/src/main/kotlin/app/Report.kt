@@ -107,11 +107,14 @@ private val reports = listOf(
     Triple("camera", "Camera", Icons.Default.Videocam), Triple("building", "Checked building", Icons.Default.Home), Triple("meeting", "Meeting point", Icons.Default.Flag), Triple("other", "Other", Icons.Default.Info),
 )
 
+val states = mapOf("alive" to "Alive", "dead" to "Not alive", "unsure" to "Not sure")
+
 /** `live` is missing when the app was started again without signal, in the middle of a walk. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable fun Report(live: Live?, fixed: String?, close: () -> Unit) {
     val model = LocalModel.current
     var type by rememberSaveable { mutableStateOf(fixed) }
-    var text by rememberSaveable { mutableStateOf("") }; var staff by rememberSaveable { mutableStateOf(false) }; var tell by rememberSaveable { mutableStateOf(false) }
+    var text by rememberSaveable { mutableStateOf("") }; var staff by rememberSaveable { mutableStateOf(false) }; var tell by rememberSaveable { mutableStateOf(false) }; var state by rememberSaveable { mutableStateOf<String?>(null) }
     var photo by rememberPhoto(); var at by rememberSaveable { mutableStateOf<LatLng?>(null) }; var busy by remember { mutableStateOf(false) }
     val (pick, camera) = photos { photo = it }
     // Help has to come to where this person is, not to where the missing person was last seen.
@@ -150,18 +153,26 @@ private val reports = listOf(
                 if (!moved()) rough?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium) }
                 key(mine) { Place(live, at ?: mine ?: seen) { at = it } }
             }
+            if (kind == "found") {
+                Text(t("How are they?"), style = MaterialTheme.typography.titleMedium)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    states.entries.forEachIndexed { i, (id, label) -> SegmentedButton(state == id, { state = id }, SegmentedButtonDefaults.itemShape(i, states.size)) { Text(t(label)) } }
+                }
+                if (state == "dead") Text(t("Don’t touch anything and wait there for the police. Don’t write about it anywhere: the family must not learn it from a message."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium)
+                else if (state != "alive") Hint(t("Only the organisers learn this. No notification tells it."))
+            }
             Field(text, { text = it }, t(if (now) "What happened?" else "When, which way were they going, what were they wearing?"), lines = 3)
             if (kind != "sos") FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(pick) { Icon(if (photo == null) Icons.Default.Image else Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t(if (photo == null) "Add a photo" else "Photo attached to the report")) }
                 if (camera != null) FilledTonalButton(camera) { Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(8.dp)); Text(t("Camera")) }
             }
-            if (kind == "found") Toggle(t("Tell everyone"), tell, t(if (tell) "Only if they are well. Searchers see that somebody was found, but not where." else "Only the organisers and the sender know about this.")) { tell = it }
-            else if (kind != "sos") Toggle(t("Only visible to the team"), staff) { staff = it }
+            if (kind == "found" && state == "alive") Toggle(t("Tell everyone"), tell, t(if (tell) "Only if they are well. Searchers see that somebody was found, but not where." else "Only the organisers and the sender know about this.")) { tell = it }
+            else if (!now) Toggle(t("Only visible to the team"), staff) { staff = it }
             Big(t("Send"), !busy && at != null && (!now || mine != null || moved()) && (kind !in listOf("sighting", "clue", "other") || text.isNotBlank()), kind == "sos") {
                 val place = at ?: return@Big
                 busy = true
                 model.launch {
-                    send("pins", photo) { put("type", kind); put("lat", place.latitude); put("lng", place.longitude); put("text", listOfNotNull(text.ifBlank { null }, rough.takeIf { now && !moved() }).joinToString("\n")); if (kind == "found") put("tell", tell) else if (staff) put("staff", true) }
+                    send("pins", photo) { put("type", kind); put("lat", place.latitude); put("lng", place.longitude); put("text", listOfNotNull(text.ifBlank { null }, rough.takeIf { now && !moved() }).joinToString("\n")); if (kind == "found") { put("tell", tell && state == "alive"); state?.let { put("state", it) } } else if (staff) put("staff", true) }
                     close()
                 }
             }
