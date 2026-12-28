@@ -1,10 +1,10 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
 import { MODES } from '../geo.js';
 import { lang, setLang, t } from './i18n.js';
-import { $, MODE_ICON, PINS, ROOT, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, km, maxKmh, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
+import { $, MODE_ICON, PINS, ROOT, S, ago, api, areaState, face, HELP, html, icon, isAdmin, isStaff, km, maxKmh, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { distance } from '../geo.js';
 import { inbox as box, inboxView } from './inbox.js';
-import { bubbles, contactCard, caseTitle, goLabel, manage as tools, needCard, takeCard, offerCard, pinCard } from './views.js';
+import { areaCard, bubbles, contactCard, caseTitle, goLabel, manage as tools, needCard, takeCard, offerCard, pinCard } from './views.js';
 import { satellite } from './map.js';
 import { drawCard } from './card.js';
 
@@ -333,6 +333,7 @@ export const urgent = (type) => dialog(type === 'sos' ? t('Are you in trouble?')
     <label><input type="radio" name="tell" value="1"><span><b>${t('Everyone')}</b><small>${t('Only if they are well. Searchers see that somebody was found, but not where.')}</small></span></label></div></div>` : ''}
   ${field('text', t('What happened?'), { max: 1500, rows: 2 })}
   ${submitBtn(type === 'sos' ? t('Ask searchers for help') : t('Report that I found them'), type === 'sos' ? 'solid' : 'green')}`, (d) => ({ body: { type, text: d.text, ...(type === 'found' ? { state: d.state, tell: d.state === 'alive' && !!d.tell } : {}) }, file: null }));
+export const area = (a) => dialog(a.name || areaState(a), areaCard(a));
 export const pin = (p) => dialog(PINS[p.type].long, pinCard(p));
 export const photo = (f) => dialog(t('Photo'), html`<img class="full" src="photos/${f}" alt="${t('Large photo')}">`);
 

@@ -80,7 +80,7 @@ function showTab(view, open = true) {
   else $('#view').scrollTop = 0;
 }
 const showPin = (id) => { const p = S.data.pins.find((x) => x.id === id); if (p) D.pin(p); };
-const showArea = () => { if (!placing) showTab('areas'); };
+const showArea = (id) => { const a = !placing && S.data?.areas.find((x) => x.id === id); if (a) D.area(a); };
 const showPerson = () => { if (!placing) showTab('people'); };
 function findOffers(query) {
   S.query = query;
@@ -492,7 +492,7 @@ const ACT = {
   'person-goto'(id) { const s = S.data.searchers.find((x) => x.id === id); S.open = false; draw(); M.goTo(s.lat, s.lng); },
   'person-menu'(id) { const s = S.data.searchers.find((x) => x.id === id); D.memberForm({ ...s, role: S.data.team.find((m) => m.user_id === s.user_id)?.role }); },
   member: (id) => D.memberForm(S.data.team.find((m) => m.user_id === id)),
-  async claim(id, d) { if (await needMe(t('Tell us who is taking it.'))) {
+  async claim(id, d) { D.closeDialog(); if (await needMe(t('Tell us who is taking it.'))) {
     await api('PATCH', `${url()}/${d.kind}/${id}`, { status: d.v });
     const a = d.v === 'done' && d.kind === 'areas' && S.data.areas.find((x) => x.id === id), p = a && V.covered(a);
     if (a && p < 60 && await D.confirmBox(t('Was the rest searched too?'), t('Phones recorded only {n}% of this area. If others searched it without the app, mark it as searched.', { n: p }), t('Yes, mark it'))) await D.groundForm(a.polygon);

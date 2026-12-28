@@ -1,7 +1,7 @@
 // What we show: the side sheet (header, main action, tabs, views) and the chat.
 import { cellMeters, polygonCoverage, GRID } from '../geo.js';
 import { lang, t } from './i18n.js';
-import { PINS, PIN_STATUS, S, HELP, ago, face, helpIcon, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, ultra, when, who } from './core.js';
+import { PINS, PIN_STATUS, S, HELP, ago, areaState, face, helpIcon, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, ultra, when, who } from './core.js';
 import { isMine, track, waiting } from './track.js';
 import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
@@ -62,7 +62,7 @@ function mainAction() {
   if (track.on) return html`${elsewhere()}${active() ? btn('report', t('Report'), { cls: 'big' }) : ''}`;
   if (!active()) return '';
   if (!S.data.can.ground) return html`<div class="duo">${S.data.role === 'pending' ? html`<button class="btn go" disabled>${t('Waiting for approval')}</button>` : btn('join', t('Ask to join'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
-  const call = isStaff() ? btn('need-new', t('Ask for something'), { ic: 'map-pin', cls: 'big ask' }) : '';
+  const call = isStaff() ? btn('need-new', t('Ask for something'), { ic: 'map-pin', cls: 'big orange' }) : '';
   // The two ways to help are equally big. Whoever is available already needs only the first.
   if (myOffer()?.ready) return html`<div class="duo">${btn('start', t('Search'), { cls: 'go' })}${btn('report', t('Report'))}</div>${call}`;
   return html`<div class="duo even">${btn('start', t('Search'), { ic: 'footprints', cls: 'go' })}${btn('offer', t('Offer something'), { ic: 'heart-handshake', cls: 'green' })}</div>${call}${btn('report', t('Report'), { cls: 'big' })}`;
@@ -200,6 +200,17 @@ function claimRow(kind, x) {
     ${area && isStaff() && x.status !== 'done' ? html`<a class="mini" href="paper/${S.caseId}/${x.id}" target="_blank" aria-label="${t('Print a paper map')}">${icon('printer')}</a>` : ''}
     ${isStaff() && x.status !== 'taken' ? html`<button class="mini" data-act="del-claim" data-kind="${kind}" data-id="${x.id}" aria-label="${t('Delete')}">${icon('trash-2')}</button>` : ''}</div>`;
 }
+// A tap on an area of the map: what it is, how far it is, and what I can do about it.
+export function areaCard(a) {
+  const at = myPlace(), mine = a.status === 'taken' && a.mine, may = active() && a.status !== 'open' && (a.mine || isStaff());
+  const claim = (v, label, cls = '') => html`<button type="button" class="btn ${cls}" data-act="claim" data-kind="areas" data-id="${a.id}" data-v="${v}">${label}</button>`;
+  const mid = a.polygon.reduce((s, [lat, lng]) => ({ lat: s.lat + lat / a.polygon.length, lng: s.lng + lng / a.polygon.length }), { lat: 0, lng: 0 });
+  return html`<p class="hint">${[t('{n}% covered', { n: covered(a) }), a.status === 'taken' && !a.mine ? who(a.who) ?? t('Taken') : areaState(a), at && t('{km} away', { km: km(distance(at, mid)) })].filter(Boolean).join(' · ')}</p>
+    ${a.status === 'open' && active() ? claim('taken', t('I’ll take it'), 'big go') : ''}
+    ${mine && active() && !track.on ? html`<button type="button" class="btn big go" data-act="start">${icon('footprints')}<span>${t('Search')}</span></button>` : ''}
+    ${may ? html`<div class="duo">${a.status === 'taken' ? claim('done', t('Done')) : ''}${claim('open', t('Give back'))}</div>` : ''}
+    <p>${{ open: t('The team marked this part to be searched. Take it, so that others go elsewhere.'), taken: a.mine ? t('Walk through it. The app draws where you have been.') : t('Somebody took it already. Choose another part, so that more ground is covered.'), done: t('This part has been searched.') }[a.status]}</p>`;
+}
 const groundRow = (g) => html`<div class="row"><button data-act="ground-goto" data-id="${g.id}"><span class="t two"><b>${g.note}</b><small>${t('{n} people', { n: g.people })} · ${when(g.t)}${g.status === 'open' && !isStaff() ? ` · ${t('the team is checking')}` : ''}</small></span></button>
   ${g.status === 'open' && isStaff() ? html`<button class="btn sm" data-act="ground-ok" data-id="${g.id}">${t('Confirm')}</button>` : ''}${isStaff() || g.mine ? html`<button class="mini" data-act="ground-del" data-id="${g.id}" aria-label="${t('Delete')}">${icon('trash-2')}</button>` : ''}</div>`;
 // What is needed, for everybody who may see the tasks: whoever is in trouble first, then what the team is looking for people for.
@@ -270,7 +281,7 @@ export const needRows = () => html`${needList()}`;
 function offers() {
   if (!isStaff()) return '';
   const free = S.data.offers.filter((o) => o.ready && jobOf(o) === 'free').length, n = (s) => S.data.needs.filter((x) => x.status === s).length;
-  return html`${active() ? html`<button class="btn big ask" data-act="need-new">${t('Ask for something')}</button>` : ''}
+  return html`${active() ? html`<button class="btn big orange" data-act="need-new">${t('Ask for something')}</button>` : ''}
     ${free || S.data.needs.length ? html`<div class="board">${[['asked', n('open'), t('looking for somebody')], ['moving', n('taken'), t('on the way')], ['free', free, t('available')]].map(([k, v, l]) => html`<div class="job ${k}"><b>${v}</b><small>${l}</small></div>`)}</div>` : ''}
     ${S.data.needs.length ? html`<h2>${t('What is needed')}</h2><div class="group">${needRows()}</div>` : ''}
     ${S.data.offers.length ? html`<h2>${t('Who offered help')}</h2><label class="search">${icon('search')}<input name="query" type="search" placeholder="${t('What do you need?')}" aria-label="${t('What do you need?')}" value="${S.query}" autocomplete="off" enterkeyhint="search"></label>
