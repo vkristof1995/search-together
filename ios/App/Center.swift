@@ -87,8 +87,10 @@ struct Center: View {
     private func open(_ n: Notice) {
         guard let id = n.case else { return }
         dismiss()
-        if model.caseId == id || model.visit(id) { model.wish = .about(n.target) }
+        if model.caseId == id { model.wish = .about(n.target) } else { after { if model.visit(id) { model.wish = .about(n.target) } } }
     }
+    /// Another search replaces the page this sheet stands on, so the sheet has to be gone by then.
+    private func after(_ go: @escaping @MainActor () -> Void) { Task { @MainActor in try? await Task.sleep(for: .seconds(0.6)); go() } }
 
     /// The open search with all its rooms, then the private conversations of the others.
     @ViewBuilder private var talks: some View {
@@ -104,7 +106,7 @@ struct Center: View {
         if !others.isEmpty {
             Section(model.live == nil ? "" : t("Other searches")) {
                 ForEach(others) { x in
-                    Button { dismiss(); if model.visit(x.case) { model.wish = .talk(x.with) } } label: { TalkRow(talk: x, staff: nil) }.buttonStyle(.plain)
+                    Button { dismiss(); after { if model.visit(x.case) { model.wish = .talk(x.with) } } } label: { TalkRow(talk: x, staff: nil) }.buttonStyle(.plain)
                 }
             }
         }

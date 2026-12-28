@@ -6,7 +6,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
-- **Crash on iPhone** when a page opens (TestFlight report, 2026-12-28): the system fails while it puts a sheet on the screen. To be reproduced and fixed first.
+- **Crash on iPhone** when a page opens (TestFlight report, 2026-12-28): UIKit fails while it puts a sheet on the screen (`addKeyboardLayoutGuideIfNeeded`). Not reproduced by quick switching of pages and searches; a notification opened from the list of searches now waits for its sheet to close. Needed: what was tapped.
 - **A much better page for whatever is tapped on the map,** with more data: a request, a report, a task, a zone, an offer of help, a searcher. Who, when, how far, what has happened to it, who is on it, photo, a small map, what is nearby, route there, share. The same order on every kind and platform.
 - **Anybody can ask for something, not only the team,** and anybody can take it (server, web, both apps). No approval. At most 2 open requests for one person, gone after 6 hours. Only people nearby get a push; everybody else sees it among the tasks. What the team asks for comes first, the others say "a searcher asks". The team can take one over or delete it, and can turn the whole thing off in a search. Whoever asked sees no phone number and no exact place of those who come; they write to each other in the app. SOS stays a thing of its own.
 - **Photos and videos with a report:** several of them in one report, from the camera or the gallery, on iOS, Android and the web. Today a report takes one photo. Uploads must survive weak signal, places and other hidden data are removed from the files, and the server limits size and length.
