@@ -18,7 +18,7 @@ import { baseOf, sharePage, withBase } from './share.mjs';
 import { translator } from './text.mjs';
 import { fetchWeather } from './weather.mjs';
 import { KINDS } from '../public/help.js';
-import { GRID, MODES, crosses, distance, roughly, polygonKm2, searchedCells } from '../public/geo.js';
+import { GRID, MODES, crosses, distance, roughly, polygonKm2, searchedCells, walked } from '../public/geo.js';
 
 const PUBLIC = path.join(import.meta.dirname, '..', 'public');
 const MIME = {
@@ -602,7 +602,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     for (const { case_id } of db.all("SELECT DISTINCT case_id FROM orders WHERE user_id=? AND status IN ('sent','accepted')", user.id)) dispatch.drop(getCase(case_id, { admin: 1 }), user);
     db.tx(() => {
       db.run('DELETE FROM points WHERE session_id IN (SELECT id FROM sessions WHERE user_id=?)', user.id);
-      db.run('UPDATE sessions SET ended=COALESCE(ended,?), lat=NULL, lng=NULL WHERE user_id=?', now(), user.id);
+      db.run('UPDATE sessions SET ended=COALESCE(ended,?), lat=NULL, lng=NULL, anchor=NULL WHERE user_id=?', now(), user.id);
       for (const table of ['cell_users', 'roles', 'orders', 'offers', 'links', 'follows', 'nearby', 'notices', 'reads', 'helped']) db.run(`DELETE FROM ${table} WHERE user_id=?`, user.id);
       db.run('DELETE FROM direct WHERE with_id=?', user.id);
       db.run("UPDATE users SET name='', anon=1, avatar=NULL, phone='', admin=0, email=NULL, pass=NULL, verified=0 WHERE id=?", user.id);
@@ -909,7 +909,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         db.run('DELETE FROM points WHERE session_id IN (SELECT id FROM sessions WHERE case_id=?)', c.id);
         db.run('DELETE FROM cell_users WHERE case_id=?', c.id);
         for (const table of ['needs', 'offers', 'direct']) db.run(`DELETE FROM ${table} WHERE case_id=?`, c.id);
-        db.run('UPDATE sessions SET lat=NULL, lng=NULL WHERE case_id=?', c.id);
+        db.run('UPDATE sessions SET lat=NULL, lng=NULL, anchor=NULL WHERE case_id=?', c.id);
         db.run("UPDATE pins SET status='done' WHERE case_id=? AND type IN ('sos','found')", c.id);
       }
       log(c.id, user, { alive: 'closed the search: found alive', dead: 'closed the search: found, not alive' }[outcome] ?? { active: 'reopened the search', found: 'closed the search: found', closed: 'closed the search' }[status]);
@@ -1136,6 +1136,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   // Stores the points of a walk and marks the ground they cover. walker: passes of the same walker count once per half an hour.
   const record = (s, points, { battery = null, walker }) => {
     let prev = s.last_t ? { lat: s.lat, lng: s.lng, acc: s.acc, t: s.last_t } : null, clientT = s.client_t ?? 0, meters = s.meters ?? 0;
+    let anchor = s.anchor ? JSON.parse(s.anchor) : prev;
     const cells = new Map();
     db.tx(() => {
       for (const q of points) {
@@ -1145,11 +1146,13 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         if (pt.t < s.started - 60_000 || (prev && pt.t <= prev.t)) continue;
         db.insert('points', { session_id: s.id, t: pt.t, lat: pt.lat, lng: pt.lng, acc: pt.acc });
         const marked = searchedCells(prev, pt, s.mode);
-        if (marked.length) meters += distance(prev, pt);
+        const step = walked(anchor, pt, marked.length > 0);
+        anchor = step.anchor;
+        meters += step.meters;
         for (const c of mark(db, s.case_id, walker, marked, pt.t)) cells.set(c[0] * GRID + c[1], c);
         prev = pt;
       }
-      if (prev) db.run('UPDATE sessions SET lat=?,lng=?,acc=?,last_t=?,client_t=?,meters=?,battery=? WHERE id=?', prev.lat, prev.lng, prev.acc, prev.t, clientT, meters, battery, s.id);
+      if (prev) db.run('UPDATE sessions SET lat=?,lng=?,acc=?,last_t=?,client_t=?,meters=?,anchor=?,battery=? WHERE id=?', prev.lat, prev.lng, prev.acc, prev.t, clientT, meters, JSON.stringify(anchor), battery, s.id);
     });
     if (walker === s.user_id && prev && !s.ended) seenAt(s.case_id, s.user_id, prev);
     const room = rooms.get(s.case_id);
@@ -1171,7 +1174,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     const s = { id: id(), case_id: c.id, user_id: user.id, mode: oneOf(body.mode, Object.keys(MODES), 'mode'), people: headcount(body.people), started, ended, track: 1 };
     db.insert('sessions', s);
     const meters = record(s, points, { walker: `track:${s.id}` });
-    db.run('UPDATE sessions SET lat=NULL, lng=NULL WHERE id=?', s.id);
+    db.run('UPDATE sessions SET lat=NULL, lng=NULL, anchor=NULL WHERE id=?', s.id);
     moved(c.id);
     log(c.id, user, 'added a recorded track: {detail}', `${(meters / 1000).toFixed(1)} km`);
     return { meters };

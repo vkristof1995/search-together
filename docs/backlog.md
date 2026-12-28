@@ -16,7 +16,6 @@ What was asked for and is not finished. Whoever finishes something moves it to *
   - *Alive*: everybody who helped gets a notification, and the app shows a thank-you with numbers: how far they walked, how far everybody walked together, hours, helpers, area, and who walked how much. Anonymous helpers stay anonymous.
   - *Not alive*: the team is asked first whether the family has been told in person. Everybody else only learns, in the same neutral words as for "closed without a reason", that the search has ended. No numbers, no celebration, not in the public counter. Only the team sees the outcome.
 - **A busy server asks for fewer uploads.** Live positions matter less than a server that keeps up: under load the phones collect their points and send them together, at most two minutes apart (after three minutes without news somebody counts as lost). The server measures its own load, not only the number of searchers; the phones wait longer after every refusal, and never all at the same moment. Calls for help, reports, requests and messages are never slowed down. Measured with a simulated crowd against a local server.
-- **Standing still must not add distance.** GPS wanders, so ten minutes on one spot add 150 to 450 m to "searched N m", and now to the thank-you numbers too. Distance should only count once somebody has really moved away, by the same rule on the server, the web and both apps (`test/vectors`). Found by László.
 - **Remove wrongly "searched" ground**, for example of somebody who drove through by car. Nobody can do it now, not even by banning them.
 2. **Moderation against noise.** The point gets lost when everybody writes and reports. The team can mute one person (chat and reports separately, for a time), delete all they wrote, slow the chat down or let only the team write, pin messages, limit reports per person, merge and bulk-handle similar reports. Calls for help and "found" always get through to the team.
 3. **Apply as moderator** when offering help. One tap of the team accepts it, without a link. The team can take rights away too. Moderators may accept too; an admin can only be changed by an admin.
@@ -46,6 +45,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- Standing still adds no distance: one rule for the server, the web and both apps, with shared test cases (server and web done; the apps run the same cases)
 - The strip of searched ground shows beside the blue line, also where it is one square wide (both apps and the web).
 - Three clear names: SOS, asking for something, offering something (both apps and the web)
 - Areas on the map say what they are and how they stand, and open with a tap (both apps and the web)
