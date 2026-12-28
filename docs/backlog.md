@@ -23,7 +23,7 @@ How to check a screen: count the taps from opening the app; can it be used with 
 1. The crash on iPhone (part 1)
 2. The automatic walk through the main paths, so that no build goes out with a dead button (1)
 3. Better pages for whatever is tapped on the map (2)
-4. What one has to know about the missing person, as chips: dementia, child, dangerous, armed (4)
+4. ~~What one has to know about the missing person, as chips~~ done
 5. The first screen of the team: one list of what needs a decision, decided there (4)
 6. The five main paths in fewer taps, SOS and the report first (2)
 7. The filter on a phone, and filters ready-made with one tap (3)
@@ -37,7 +37,7 @@ Then the other P1 items from the top.
 
 ## 1. Reliability
 
-- P1 · **Crash on iPhone when a page opens** (TestFlight report of 2026-12-28, iOS 27.2.1, 36 seconds after the start, after a tap). UIKit fails while it puts a sheet on the screen: `UIWindow addKeyboardLayoutGuideIfNeeded` → `UIKeyboardLayoutGuide constrainToReference` → `NSLayoutConstraint _setActive`. **Not reproduced and not proven fixed.**
+- P1 · **(precaution built: only one page can be open at a time; watch the next reports) Crash on iPhone when a page opens** (TestFlight report of 2026-12-28, iOS 27.2.1, 36 seconds after the start, after a tap). UIKit fails while it puts a sheet on the screen: `UIWindow addKeyboardLayoutGuideIfNeeded` → `UIKeyboardLayoutGuide constrainToReference` → `NSLayoutConstraint _setActive`. **Not reproduced and not proven fixed.**
    - Tried without a crash: about 250 quick switches of pages and searches by links on iPhone and iPad simulators; a notification opened from the list of searches; random taps with a UI test.
    - Changed as a precaution: a notification opened from the list of searches waits until its sheet is gone (`Center.swift`).
    - Next: ask what was tapped; try the camera, which only a real phone has (`Camera` is shown in a `.sheet` from the report and full screen from the chat), another keyboard than Apple's, a tap on a push notification while a page is open, and coming back from the background.
@@ -125,17 +125,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## 4. What matters now, to whom
 
-- P1 · **What one has to know about the missing person, as chips** (server, web, both apps). Several can be chosen when a search is started and later, and the team can add an own one that is offered from then on.
-   - *Who:* small child, child, elderly, pregnant.
-   - *Condition:* dementia, intellectual disability, autism, mental illness or confusion, may harm themselves, epilepsy, diabetes, needs medicine by a certain time, hard of hearing, does not speak, sees badly, walks badly, drunk or drugged.
-   - *Danger to others:* may be aggressive, has a weapon, wanted by the police, a dangerous dog with them.
-   - *How they may behave (idea):* hides from searchers, does not answer to the name, afraid of dogs or uniforms, drawn to water, likes to get on buses.
-   - **Two things are kept apart (idea):** what it is (a diagnosis is health data) and what a searcher has to do. The condition follows the rule of "Health" in "Who sees what", so by default only the team and close relatives see it. Everybody who searches sees the instruction, without the reason: "May not answer. Look into bushes and sheds too", "Speak calmly, do not touch, call the team", "Look at the waterside first".
-   - **Weapon or danger to others (idea):** this must never be hidden from those who are outside. When it is set, the app says to call 112 first and that this is a matter for the police. The team is asked whether volunteers should go out at all; the suggested answer is no: starting a walk is off, those outside get an urgent push "Go back, do not approach", and only sightings are taken, from a distance. In public it says only "Do not approach, call 112", because the word "armed" can hurt an innocent person and draws the curious. Only an admin can set it or take it off, with the source ("told by the police", "told by the family"), and it goes into the log.
-   - They are used elsewhere: how urgent it is, suggested places to search first, the first tasks, the texts of the poster (never the condition), the filter of the list of searches for the super admin.
-   - Where: at the top of the page of the missing person, in the start page of a walk, and on the page before the first walk. As icon and word, not only a colour.
-   - Never in a notification, the link preview or the poster: the condition. The privacy notice has to name it, and a lawyer should read it. Everything goes when the search is deleted.
-   - The free text "Health" stays for what no chip says.
+- P2 · **What one has to know about the missing person, what is left** (the chips themselves are done, see Done): the filter of the list of searches for the super admin, how urgent it is, suggested places and first tasks by the chips; the picture made for sharing does not say yet "Do not approach". The privacy notice should name them, and a lawyer should read it. An own chip stays with its search: offering it in another one would tell strangers something about somebody's health.
 - P1 · **The first screen of a searcher** answers four questions without scrolling: who are we looking for (photo, clothes, last seen), where should I go, what is new from the team, is there danger nearby (*idea*; today the details page lists everything one after the other).
 - P1 · **The first screen of the team** is one list of what needs a decision, the most urgent first, and each line can be decided there: calls for help, "found", reports to check, requests nobody took, searchers without signal. Today these are four counters that open lists.
 - P1 · **Notifications by weight.** With 150 searchers the list fills with "no signal for half an hour, are they all right?", one line for each person. Put the same kind together ("6 people have not sent a signal"), show what is urgent first, and let what is settled disappear.
@@ -219,6 +209,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- What one has to know about the missing person, as chips (28 December 2026): condition and behaviour for the team, only instructions for searchers; danger to others, set by an admin with the source, warns everybody, calls back who is out and stops new walks and calls for volunteers. Server, web, iOS, Android, poster, backup.
 - **Filter by a place:** a rectangle, a circle or a drawn outline; the map and every list show only what is inside.
 - **Every filter works on the lists too,** with a line that says how much is hidden and one tap to show everything.
 - **Switches instead of checkboxes in the apps;** checkboxes only on the web, always in sight there on a big screen, and foldable.

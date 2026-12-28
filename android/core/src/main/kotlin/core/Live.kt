@@ -5,11 +5,21 @@ import kotlinx.serialization.json.JsonElement
 
 @Serializable data class Me(val id: String? = null, val name: String? = null, val email: String? = null, val phone: String? = null, val anon: Boolean = false, val terms: Boolean = false,
     val verified: Boolean = false, val admin: Boolean = false, val avatar: String? = null)
-@Serializable data class Config(val terms: String, val mail: Boolean = false, val found: Int? = null, val push: Push? = null, val grid: Double? = null) {
+@Serializable data class Config(val terms: String, val mail: Boolean = false, val found: Int? = null, val push: Push? = null, val grid: Double? = null,
+    val traits: List<Trait> = emptyList(), val sources: List<Trait> = emptyList()) {
     @Serializable data class Push(val android: Google? = null)
 }
 /** The Google project a server sends notifications with. These are addresses, not secrets. */
 @Serializable data class Google(val projectId: String, val appId: String, val apiKey: String, val senderId: String)
+/** A chip for the missing person, or who says that they may be dangerous (without a group). */
+@Serializable data class Trait(val id: String, val label: String, val group: String? = null)
+/** Why somebody may be dangerous. Only for the team. */
+@Serializable data class Risk(val `is`: List<String> = emptyList(), val by: String = "police", val out: Boolean = false) {
+    companion object {
+        /** Something of one's own in the list of chips, as the server keeps it. */
+        fun with(own: String, list: List<String>): List<String> { val x = "own:" + own.trim().replace(Regex("\\s+"), " ").take(60).trim(); return if (x == "own:" || x in list) list else list + x }
+    }
+}
 @Serializable data class Summary(
     val id: String, val name: String, val age: Int? = null, val photo: String? = null, val seen_at: Double, val seen_place: String = "", val status: String, val live: Int = 0,
     val listed: Boolean? = null, val deleted_t: Double? = null,
@@ -27,6 +37,10 @@ import kotlinx.serialization.json.JsonElement
     val facts: List<Fact> = emptyList(),
     /** What the team decided about the map: on, off, must or team for each layer. A missing one is left to the app. */
     val layers: Map<String, String>? = null,
+    /** What one has to know about them (for whoever may see their health), and what everybody is told to do because of it. */
+    val traits: List<String> = emptyList(), val tell: List<String> = emptyList(),
+    /** Somebody who may be dangerous. hold: volunteers are not to go out. risk: why, for the team. */
+    val danger: Boolean = false, val hold: Boolean = false, val risk: Risk? = null,
 )
 /** What everybody did together. Anonymous helpers are only in the total. */
 @Serializable data class Thanks(val mine: Mine, val total: Total, val people: List<Person> = emptyList()) {
@@ -252,3 +266,6 @@ fun says(words: String, vararg texts: String): Boolean {
     return plain(words).split(' ').all { it in all }
 }
 private val marks = Regex("\\p{M}")
+
+/** Somebody who may be dangerous is being looked for, and this person is a volunteer: they stay at home. */
+val Live.held get() = info.hold && !staff

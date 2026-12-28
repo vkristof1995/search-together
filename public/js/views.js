@@ -82,7 +82,7 @@ function mainAction() {
   // One thing stands out. Whoever is available already has offered their help.
   if (isStaff()) return html`${btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo">${btn('need-new', t('New task'), { ic: 'plus' })}${btn('notice', t('Announcement'), { ic: 'megaphone' })}</div><div class="duo">${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
   const second = myOffer()?.ready ? '' : btn('offer', t('Help in another way'));
-  return html`${btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo three">${second}${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
+  return html`${S.data.case.hold ? dangerNote(S.data.case) : btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo three">${second}${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
 }
 function tracking() {
   const j = track.on, min = Math.floor((Date.now() - j.started) / 60_000), acc = track.pos?.acc;
@@ -152,7 +152,7 @@ function info() {
     ${c.notice ? html`<div class="notice"><p>${c.notice}</p><small>${when(c.notice_t)}</small></div>` : ''}
     ${mustJoin() ? html`<div class="notice"><b>${t('Join to see the searchers and reports')}</b><p>${t('Until then the map shows only the place and the searched ground. A name is enough, or stay anonymous.')}</p>${btn('profile', t('Join'), { cls: 'go' })}</div>` : ''}
     ${waitingForTeam()}
-    ${dangerNote(c)}
+    ${c.hold && !staff && S.data.can.ground && !track.on && !myJob() ? '' : dangerNote(c)}
     ${c.photo ? html`<button class="photo" data-act="photo" data-id="${c.photo}"><img src="photos/${c.photo}" alt="${t('Photo of {name}', { name: c.name })}"></button>` : ''}
     <div class="group">
       ${c.demo ? fact(t('Note'), t('Sample, fictional person')) : ''}

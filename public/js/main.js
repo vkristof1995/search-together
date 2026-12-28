@@ -563,6 +563,7 @@ const ACT = {
   async start() {
     if (gpsProblem()) { D.insecure(); return; }
     if (!await needMe(t('You can help with your name or anonymously.'))) return;
+    if (S.data.case.hold && !isStaff()) { S.view = 'info'; S.open = true; draw(); toast(t('This person may be dangerous, so nobody should go out now. If you see them, keep away and call 112.')); return; }
     const r = await D.startSearch();
     if (!r) return;
     await start(S.caseId, S.data.case.name, r.mode, r.people);

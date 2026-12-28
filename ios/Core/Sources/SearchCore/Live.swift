@@ -5,10 +5,22 @@ public struct Me: Decodable, Equatable, Sendable {
     public let name: String?, email: String?, phone: String?
     public let anon: Bool?, terms: Bool?, verified: Bool?, admin: Bool?, avatar: String?
 }
-public struct Config: Decodable, Sendable { public let terms: String, mail: Bool?, found: Int?, push: Push?, grid: Double?
+public struct Config: Decodable, Sendable { public let terms: String, mail: Bool?, found: Int?, push: Push?, grid: Double?, traits: [Trait]?, sources: [Trait]?
     public struct Push: Decodable, Sendable { public let ios: Bool? }
 }
 
+/// A chip for the missing person, or who says that they may be dangerous (without a group).
+public struct Trait: Codable, Identifiable, Equatable, Sendable { public let id, label: String, group: String? }
+/// Why somebody may be dangerous. Only for the team.
+public struct Risk: Codable, Equatable, Sendable {
+    public var `is`: [String] = [], by = "police", out = false
+    public init() {}
+    /// Something of one's own in the list of chips, as the server keeps it.
+    public static func with(_ own: String, _ list: [String]) -> [String] {
+        let x = "own:" + String(own.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(60))
+        return x == "own:" || list.contains(x) ? list : list + [x]
+    }
+}
 public struct Summary: Decodable, Identifiable, Equatable, Sendable {
     public let id, name: String
     public let age: Int?, photo: String?
@@ -38,6 +50,10 @@ public struct Case: Decodable, Equatable, Sendable {
     public let facts: [Fact]?
     /// What the team decided about the map: on, off, must or team for each layer. A missing one is left to the app.
     public let layers: [String: String]?
+    /// What one has to know about them (for whoever may see their health), and what everybody is told to do because of it.
+    public let traits, tell: [String]?
+    /// Somebody who may be dangerous. hold: volunteers are not to go out. risk: why, for the team.
+    public let danger, hold: Bool?, risk: Risk?
 }
 /// What everybody did together. Anonymous helpers are only in the total.
 public struct Thanks: Decodable, Equatable, Sendable {
@@ -400,4 +416,8 @@ public func says(_ words: String, _ texts: String...) -> Bool {
     func plain(_ s: String) -> String { s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil) }
     let all = plain(texts.joined(separator: " "))
     return plain(words).split(separator: " ").allSatisfy { all.contains($0) }
+}
+extension Live {
+    /// Somebody who may be dangerous is being looked for, and this person is a volunteer: they stay at home.
+    public var held: Bool { info.hold == true && !staff }
 }

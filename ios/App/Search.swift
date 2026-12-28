@@ -545,7 +545,7 @@ struct Search: View {
                     }.contentShape(.rect)
                 }.buttonStyle(.plain).allowsHitTesting(!wide).accessibilityHint(wide ? "" : t("Details"))
                 if tiny, live.info.status == "active" {
-                    if model.walk == nil, live.can.ground || !model.joined, live.role != "pending" { round("Search", "figure.walk", .accentColor) { if model.joined { sheet = .start } else { model.asking = .join } } }
+                    if model.walk == nil, !live.held, live.can.ground || !model.joined, live.role != "pending" { round("Search", "figure.walk", .accentColor) { if model.joined { sheet = .start } else { model.asking = .join } } }
                     round("Report", "plus", Color(.tertiarySystemFill), .primary) { sheet = .report }
                     round("SOS", "light.beacon.max", .red) { sheet = .sos }
                 }
@@ -562,11 +562,13 @@ struct Search: View {
             if live.info.thanks == true { big(t("What we did together"), "heart.fill", Color(.green)) { sheet = .thanks } }
             if live.settings?.outcome == "dead" { Label(t("Not found alive. Only the team sees this."), systemImage: "lock").font(.subheadline).foregroundStyle(.secondary) }
             gpsWarning
+            DangerCard(live: live, short: true)
             DutyCard(live: live, goTo: { show([$0]) }, search: { sheet = .start })
             if live.staff, live.info.status == "active", model.walk == nil { waiting(live) }
             // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
             let asked = model.walk == nil ? live.job?.mine?.status : nil
             if let walk = model.walk { recording(walk) }
+            else if live.held {} // what to do is on the red card
             else if live.info.status == "active", asked == nil, live.can.ground, live.duty == nil {
                 // One thing stands out. Whoever is available already needs only this.
                 big(t("Search"), "figure.walk", .accentColor) { if model.joined { sheet = .start } else { model.asking = .join } }
@@ -741,6 +743,8 @@ struct Start: View {
     var body: some View {
         Page(title: t("Start searching")) {
             Form {
+                if let live = model.live, live.info.danger == true { Section { DangerCard(live: live).listRowInsets(EdgeInsets()).listRowBackground(Color.clear) } }
+                if let tell = model.live?.info.tell, !tell.isEmpty { Section { TellList(tell: tell) } }
                 Section { ModePicker(mode: $mode) } footer: { Text(t("If you go faster, only your route is recorded. The ground does not count as searched, because nobody sees enough at that speed.")) }
                 Section { Stepper(value: $people, in: 1...500) { LabeledContent(t("How many of you are there?"), value: "\(people)") } } footer: { Text(t("One phone is enough for a group.")) }
                 Section {} footer: { Text(t("Your position is recorded only while you are searching, also with the screen off. Others see on the map where you have looked.")) }
@@ -748,7 +752,7 @@ struct Start: View {
             .listSectionSpacing(.compact).contentMargins(.top, 8, for: .scrollContent)
             .bottomBar { // in sight at half height too
                 Button { Task { dismiss(); await model.start(mode, people: people) } } label: { Text(t("Start searching")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(.horizontal, 20).padding(.vertical, 8)
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(model.live?.held == true).padding(.horizontal, 20).padding(.vertical, 8)
             }
         }
     }
@@ -913,6 +917,7 @@ struct DetailRows: View {
     struct Weather: Decodable { let temp, min: Double; let sunset: String }
     var body: some View {
         let c = live.info
+        if c.risk != nil { Section { DangerCard(live: live).listRowInsets(EdgeInsets()).listRowBackground(Color.clear) } }
         if let n = c.notice, !n.isEmpty { Section { Label(n, systemImage: "megaphone.fill").font(.headline) } }
         if live.can.join == true, model.me == nil, c.status == "active" {
             Section {
@@ -930,6 +935,8 @@ struct DetailRows: View {
         Section {
             row(t("Last seen"), when(c.seen_at) + (c.seen_place.isEmpty ? "" : "\n\(c.seen_place)"))
             row(t("Clothing"), c.clothing)
+            if c.status == "active", let tell = c.tell, !tell.isEmpty { TellList(tell: tell) }
+            if let x = c.traits, !x.isEmpty { VStack(alignment: .leading, spacing: 6) { Label(t("What one has to know about them"), systemImage: "lock.fill").font(.footnote).foregroundStyle(.secondary); Chips { ForEach(x, id: \.self) { Bubble(text: model.traitName($0)) } } } }
             row(t("Health"), c.health)
             if !c.description.isEmpty { Text(c.description) }
             row(t("Police case number"), c.police_ref)

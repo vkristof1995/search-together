@@ -71,6 +71,8 @@ import org.maplibre.android.geometry.LatLng
     var clothing by rememberSaveable { mutableStateOf(old?.clothing.orEmpty()) }; var text by rememberSaveable { mutableStateOf(old?.description.orEmpty()) }
     var health by rememberSaveable { mutableStateOf(old?.health.orEmpty()) }; var police by rememberSaveable { mutableStateOf(old?.police_ref.orEmpty()) }
     var facts by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<List<Fact>, String>({ json.encodeToString(it) }, { json.decodeFromString<List<Fact>>(it) })) { mutableStateOf(old?.facts.orEmpty()) }
+    var traits by rememberSaveable { mutableStateOf(old?.traits.orEmpty()) }; var own by rememberSaveable { mutableStateOf("") } // own: typed, not added yet
+    var risk by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<Risk, String>({ json.encodeToString(it) }, { json.decodeFromString<Risk>(it) })) { mutableStateOf(old?.risk ?: Risk()) }
     var photo by rememberPhoto(); var allowed by rememberSaveable { mutableStateOf(false) }
     val start = remember {
         val here = if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) null
@@ -85,9 +87,11 @@ import org.maplibre.android.geometry.LatLng
                 put("name", name.trim()); put("age", age.trim().toIntOrNull()); put("seen_at", seen); put("seen_lat", at.latitude); put("seen_lng", at.longitude); put("seen_place", place)
                 put("clothing", clothing); put("description", text); put("health", health); put("police_ref", police); if (picture != null) put("photo", picture)
                 put("facts", json.encodeToJsonElement(facts.filter { !it.empty }))
+                put("traits", json.encodeToJsonElement(Risk.with(own, traits))); put("danger", buildJsonObject { put("is", json.encodeToJsonElement(risk.`is`)); put("by", risk.by); put("out", risk.out) })
             }
             // Only what was changed here, so that two people can edit at the same time.
             val same = if (old == null) emptySet() else buildSet {
+                if (Risk.with(own, traits).toSet() == old.traits.toSet()) add("traits"); if (risk == (old.risk ?: Risk()) || risk.`is`.isEmpty() && old.risk == null) add("danger")
                 if (name.trim() == old.name) add("name"); if (age.trim().toIntOrNull() == old.age) add("age"); if (seen == old.seen_at.toLong()) add("seen_at"); if (Geo.distance(at.latitude, at.longitude, old.seen_lat, old.seen_lng) < 1) { add("seen_lat"); add("seen_lng") }
                 if (place == old.seen_place.orEmpty()) add("seen_place"); if (clothing == old.clothing.orEmpty()) add("clothing"); if (text == old.description.orEmpty()) add("description"); if (health == old.health.orEmpty()) add("health"); if (police == old.police_ref.orEmpty()) add("police_ref"); if (facts.filter { !it.empty } == old.facts) add("facts")
             }
@@ -106,6 +110,7 @@ import org.maplibre.android.geometry.LatLng
         Field(clothing, { clothing = it }, t("Clothing"), lines = 2)
         Field(text, { text = it }, t("Height, hair, distinguishing marks, where they may be heading"), lines = 3)
         Field(police, { police = it }, t("Police case number"))
+        TraitFields(traits, { traits = it }, risk, { risk = it }, old == null || model.live?.role == "admin", own) { own = it }
         Field(health, { health = it }, t("Health"), lines = 2, hint = t("Under “Who sees what” you decide who can read this. By default only the team."))
         FactFields(facts) { facts = it }
         if (old == null) Toggle(t("I am a relative, or acting at their request"), allowed, t("I may share these details and the photo, and I know that they become public. We don’t look for people who are fleeing abuse. Misuse gets reported.")) { allowed = it }

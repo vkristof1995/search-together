@@ -103,6 +103,8 @@ class Model(private val app: Application) {
     }
     var list by mutableStateOf(emptyList<Summary>()); private set
     var loaded by mutableStateOf(false); private set
+    var traits by mutableStateOf<List<Trait>>(emptyList()); private set // chips for the missing person
+    var sources by mutableStateOf<List<Trait>>(emptyList()); private set
     var found by mutableStateOf<Int?>(null); private set // people found so far, on the whole site
     /** Whether the server can reach Android phones, and whether this one is signed up. */
     var canPush by mutableStateOf(false); private set
@@ -210,7 +212,7 @@ class Model(private val app: Application) {
     init {
         // A message can start the process without a screen, so Google's part has to be ready before the server answers.
         saved.getString("google", null)?.let { g -> runCatching { Push.prepare(app, json.decodeFromString<Google>(g)) } }
-        kept<Config>("config")?.let { c -> terms = c.terms; mail = c.mail; found = c.found }
+        kept<Config>("config")?.let { c -> terms = c.terms; mail = c.mail; found = c.found; traits = c.traits; sources = c.sources }
         kept<Me>("me")?.takeIf { it.id == who }?.let { m ->
             me = m
             kept<List<Summary>>("overview")?.let { list = it; loaded = true }
@@ -264,7 +266,7 @@ class Model(private val app: Application) {
         loaded = true
     }
     private suspend fun refreshed() = try {
-        val c = fetch<Config>("/api/config", "config"); terms = c.terms; mail = c.mail; found = c.found
+        val c = fetch<Config>("/api/config", "config"); terms = c.terms; mail = c.mail; found = c.found; traits = c.traits; sources = c.sources
         val now = server.send("GET", "/api/me")
         me = decode(now); remember(); withContext(Dispatchers.IO) { shelf.put("me", now) } // in this order: another profile empties the shelf
         list = fetch("/api/overview", "overview"); fresh = true

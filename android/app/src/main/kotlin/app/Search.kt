@@ -386,7 +386,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
                         Text(live.info.name.ifEmpty { t("Closed search") }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (live.info.status == "active") {
                             val c = MaterialTheme.colorScheme
-                            if (model.walk == null && (live.can.ground || !model.joined) && live.role != "pending") Small(Icons.AutoMirrored.Filled.DirectionsWalk, t("Search"), c.primary, c.onPrimary) { desk.open("start") }
+                            if (model.walk == null && !live.held && (live.can.ground || !model.joined) && live.role != "pending") Small(Icons.AutoMirrored.Filled.DirectionsWalk, t("Search"), c.primary, c.onPrimary) { desk.open("start") }
                             Small(Icons.Default.AddLocationAlt, t("Report"), c.secondaryContainer, c.onSecondaryContainer) { desk.open("report") }
                             Small(Icons.Default.CrisisAlert, t("SOS"), c.error, c.onError) { desk.open("sos") }
                         }
@@ -541,11 +541,13 @@ private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, 
         }
         if (live.settings?.outcome == "dead") Hint(t("Not found alive. Only the team sees this."))
         val walk = model.walk
+        DangerCard(live, true)
         DutyCard(live, desk)
         if (live.staff && active && walk == null) Waiting(live, desk)
         // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
         val asked = if (walk == null) live.job?.mine?.status else null
         if (walk != null) Recording(walk)
+        else if (live.held) {} // what to do is on the red card
         else if (active && asked == null && (live.can.ground || !model.joined) && live.role != "pending" && live.duty == null) {
             // One thing stands out. Whoever is available already needs only this.
             Button({ open("start") }, Modifier.fillMaxWidth().heightIn(min = 60.dp)) { Icon(Icons.AutoMirrored.Filled.DirectionsWalk, null); Spacer(Modifier.width(8.dp)); Text(t("Search"), style = MaterialTheme.typography.titleMedium) }
@@ -680,6 +682,9 @@ private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, 
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), Arrangement.spacedBy(8.dp)) {
             Text(t("Start searching"), style = MaterialTheme.typography.headlineSmall)
+            val live = model.live
+            if (live != null) { DangerCard(live); if (live.info.tell.isNotEmpty()) { Text(t("What to look out for"), style = MaterialTheme.typography.titleMedium); TellList(live.info.tell) } }
+            if (live != null && live.held) return@Column
             ModePicker(mode) { mode = it }
             Hint(t("If you go faster, only your route is recorded. The ground does not count as searched, because nobody sees enough at that speed."))
             HorizontalDivider()

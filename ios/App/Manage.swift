@@ -122,6 +122,9 @@ struct CaseForm: View {
     @State private var police = ""
     @State private var photo: Data?
     @State private var facts: [FactDraft] = []
+    @State private var traits: [String] = []
+    @State private var own = "" // typed, not added yet
+    @State private var risk = Risk()
     @State private var center = CLLocationCoordinate2D(latitude: 47.4979, longitude: 19.0402)
     @State private var allowed = false
     /// As it was when the form was opened: somebody else may change it in the meantime.
@@ -145,6 +148,7 @@ struct CaseForm: View {
                 TextField(t("Height, hair, distinguishing marks, where they may be heading"), text: $text, axis: .vertical).lineLimit(3...10)
                 TextField(t("Police case number"), text: $police)
             }
+            TraitFields(traits: $traits, risk: $risk, admin: old == nil || model.live?.role == "admin", own: $own)
             Section { TextField(t("Health"), text: $health, axis: .vertical) } footer: { Text(t("Under “Who sees what” you decide who can read this. By default only the team.")) }
             FactFields(facts: $facts)
             if old == nil {
@@ -160,6 +164,7 @@ struct CaseForm: View {
                 (clothing, text, health, police) = (c.clothing, c.description, c.health, c.police_ref)
                 center = .init(latitude: c.seen_lat, longitude: c.seen_lng)
                 facts = (c.facts ?? []).map { FactDraft(fact: $0) }
+                (traits, risk) = (c.traits ?? [], c.risk ?? Risk())
             } else if let p = CLLocationManager().location { center = p.coordinate }
         }
     }
@@ -174,8 +179,11 @@ struct CaseForm: View {
                 for (k, equal) in same where equal { b[k] = nil }
                 if Geo.distance(center.latitude, center.longitude, c.seen_lat, c.seen_lng) < 1 { b["seen_lat"] = nil; b["seen_lng"] = nil }
             } else { b["once"] = once }
-            let own = facts.map(\.fact).filter { !$0.empty }
-            if own != first?.facts ?? [] { b["facts"] = own.map { ["label": $0.label, "value": $0.value, "photo": $0.photo.map { $0 as any Sendable } ?? NSNull(), "staff": $0.staff == true] as [String: any Sendable] } }
+            let details = facts.map(\.fact).filter { !$0.empty }
+            if details != first?.facts ?? [] { b["facts"] = details.map { ["label": $0.label, "value": $0.value, "photo": $0.photo.map { $0 as any Sendable } ?? NSNull(), "staff": $0.staff == true] as [String: any Sendable] } }
+            let known = Risk.with(own, traits)
+            if Set(known) != Set(first?.traits ?? []) { b["traits"] = known }
+            if risk.is.isEmpty ? first?.risk != nil : risk != first?.risk { b["danger"] = ["is": risk.is, "by": risk.by, "out": risk.out] as [String: any Sendable] }
             if let photo { b["photo"] = try await model.upload(photo) }
             if b.isEmpty { return }
             if let old { try await model.server.post("/api/cases/\(old.id)", b, method: "PATCH") }

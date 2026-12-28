@@ -29,6 +29,8 @@ import SwiftUI
     var terms = ""
     var list: [Summary] = []
     var loaded = false
+    var traits: [Trait] = [] // chips for the missing person
+    var sources: [Trait] = []
     var found: Int? // people found so far, on the whole site
     /// Whether the server can reach iPhones, and whether this one is signed up.
     private(set) var canPush = false
@@ -151,7 +153,7 @@ import SwiftUI
             urgent = try Outbox(dir: dir.appending(path: "urgent"), calls: true)
             shelf = try Shelf(dir: dir.appending(path: "shelf"))
         } catch { fatalError("No writable storage: \(error)") }
-        if let c: Config = kept("config") { (terms, mail, found) = (c.terms, c.mail == true, c.found) }
+        if let c: Config = kept("config") { (terms, mail, found) = (c.terms, c.mail == true, c.found); (traits, sources) = (c.traits ?? [], c.sources ?? []) }
         if let m: Me = kept("me"), m.id == who {
             me = m
             if let l: [Summary] = kept("overview") { (list, loaded) = (l, true) }
@@ -192,7 +194,7 @@ import SwiftUI
     private func refreshed(last: Bool) async -> Bool {
         do {
             let c: Config = try await fetch("/api/config", as: "config")
-            (terms, mail, found) = (c.terms, c.mail == true, c.found)
+            (terms, mail, found) = (c.terms, c.mail == true, c.found); (traits, sources) = (c.traits ?? [], c.sources ?? [])
             let now = try await server.send("GET", "/api/me", nil)
             me = try server.decode(now); shelf.put("me", now) // in this order: another profile empties the shelf
             list = try await fetch("/api/overview", as: "overview")

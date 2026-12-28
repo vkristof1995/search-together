@@ -39,6 +39,7 @@ private val roleNames = mapOf("admin" to "Admin", "moderator" to "Moderator", "f
 
 fun LazyListScope.details(live: Live, desk: Desk) {
     val c = live.info
+    if (c.risk != null) item { DangerCard(live, modifier = Modifier.padding(16.dp)) }
     if (!c.notice.isNullOrEmpty()) item { Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)) {
         Row(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp)) { Icon(Icons.Default.Campaign, null); Text(c.notice!!, style = MaterialTheme.typography.titleMedium) }
     } }
@@ -58,6 +59,8 @@ fun LazyListScope.details(live: Live, desk: Desk) {
     item { Box(Modifier.fillMaxWidth().padding(8.dp), Alignment.Center) { Face(c.photo, 144.dp) } }
     val facts = listOf("Last seen" to listOf(time(c.seen_at), c.seen_place).filter { it.isNotEmpty() }.joinToString("\n"), "Clothing" to c.clothing, "Health" to c.health, "Description" to c.description, "Police case number" to c.police_ref)
     items(facts.filter { it.second.isNotEmpty() }) { (label, value) -> Item({ Text(value) }, overlineContent = { Text(t(label)) }) }
+    if (c.tell.isNotEmpty() && c.status == "active") item { Item({ TellList(c.tell) }, overlineContent = { Text(t("What to look out for")) }) }
+    if (c.traits.isNotEmpty()) item { val model = LocalModel.current; Item({ Tags(c.traits.map { model.traitName(it) }) }, overlineContent = { Text(t("What one has to know about them")) }, trailingContent = { Icon(Icons.Default.Lock, null, Modifier.size(20.dp)) }) }
     items(c.facts) { f -> val go = starter(); val model = LocalModel.current
         Item({ Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { if (f.value.isNotEmpty()) SelectionContainer { Text(f.value) }; if (f.photo != null) Box(Modifier.clickable(onClickLabel = t("Large photo")) { go(web(model.server.url("/photos/${f.photo}"))) }) { Photo(f.photo) } } },
             overlineContent = { Text(f.label) }, trailingContent = if (f.staff) { { Icon(Icons.Default.Lock, t("Only the team sees it"), Modifier.size(20.dp)) } } else null)
