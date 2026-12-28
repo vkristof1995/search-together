@@ -30,6 +30,7 @@ struct Search: View {
     @State private var draft: [CLLocationCoordinate2D]?
     @State private var help: Help?
     @State private var need: Shown?
+    @State private var area: Shown?
     private struct Shown: Identifiable { let id: String }
     @State private var talk: Shown?
     @State private var aiming: Aiming? // the crosshair is on the map, to show where this person should go, or without one where help is needed
@@ -166,6 +167,7 @@ struct Search: View {
         }
         .sheet(item: Binding { on && !wide ? pin : nil } set: { pin = $0 }) { p in ReportCard(id: p.id) { show([$0]) }.environment(model).halfSheet() }
         .sheet(item: Binding { on ? help : nil } set: { help = $0 }) { o in HelpCard(id: o.id, goTo: { show([$0]) }, send: { o in show([.init(latitude: o.lat, longitude: o.lng)]); aiming = Aiming(who: o) }, show: { need = Shown(id: $0) }).environment(model).halfSheet() }
+        .sheet(item: Binding { on ? area : nil } set: { area = $0 }) { a in AreaCard(id: a.id, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, start: { sheet = .start }).environment(model).halfSheet() }
         .sheet(item: Binding { on ? need : nil } set: { need = $0 }) { n in NeedCard(id: n.id) { show([$0]) }.environment(model).halfSheet() }
         .sheet(item: Binding { on ? talk : nil } set: { talk = $0 }) { TalkPage(with: $0.id, name: "").environment(model).above { over { talk = nil } } }
         .sheet(item: Binding { on ? order : nil } set: { order = $0 }) { NeedForm(to: $0).environment(model).above { over { order = nil } }.presentationDetents([.medium, .large]) }
@@ -229,7 +231,7 @@ struct Search: View {
         MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, follow: follow, tracks: model.walk?.caseId == live.info.id && draft == nil && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || draft != nil || live.staff, layers: model.layers,
                 covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .low || busy ? low : size.height / 2, right: 0),
                 focus: focus, draft: draft ?? [], onTap: draft == nil ? nil : { draft?.append($0) }, onPin: { id in pin = live.pins.first { $0.id == id } },
-                aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
+                aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: draft != nil || aiming != nil ? nil : { area = Shown(id: $0) }, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
             .ignoresSafeArea()
             .ignoresSafeArea(.keyboard)
             .accessibilityLabel(t("Map"))

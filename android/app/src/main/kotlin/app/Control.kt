@@ -175,34 +175,53 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
 }
 /** Something the team needs at a place. Whoever can may take it on, asked or not. */
 @Composable private fun Wanted(live: Live, n: Need, desk: Desk) {
-    val model = LocalModel.current; var taking by remember { mutableStateOf(false) }; val mine = n.mine?.status == "accepted"
-    val go = t(if (n.going > 0) "I’m going too" else "I’m going")
+    val model = LocalModel.current; var taking by remember { mutableStateOf(false) }; val mine = n.mine?.status == "accepted"; val going = n.going ?: 0
+    val go = t(if (going > 0) "I’m going too" else "I’m going")
     val others = when {
         live.staff -> doing(n, live); mine -> t("On your way")
-        n.count > 1 -> t("{count} people needed, {n} going so far", "count" to n.count, "n" to n.going)
-        n.going > 0 -> t("{n} going already", "n" to n.going); else -> ""
+        n.count > 1 -> t("{count} people needed, {n} going so far", "count" to n.count, "n" to going)
+        going > 0 -> t("{n} going already", "n" to going); else -> ""
     }
     val line = listOf(if (n.kind.isEmpty()) "" else t(n.kind), model.position?.let { km(Geo.distance(it.lat, it.lng, n.lat, n.lng)) }.orEmpty(), others).filter { it.isNotEmpty() }.joinToString(" · ")
     Item({ Text(n.text) }, Modifier.clickable { if (live.staff) desk.need = n.id else desk.look(LatLng(n.lat, n.lng)) },
         leadingContent = { Icon(iconOf(n.kind), null, tint = androidx.compose.ui.res.colorResource(if (n.status == "open") R.color.asked else R.color.blue)) },
-        supportingContent = { Column { if (line.isNotEmpty()) Text(line); if (!mine) FilledTonalButton({ if (model.joined) taking = true else model.asking = Model.Ask.JOIN }) { Text(go) } } })
+        supportingContent = { Column { if (line.isNotEmpty()) Text(line); if (!mine && n.going != null) FilledTonalButton({ if (model.joined) taking = true else model.asking = Model.Ask.JOIN }) { Text(go) } } })
     if (taking) Confirm(n.text, t("If you go, the team sees where you are until you are done."), go, close = { taking = false }) { model.launch { act("POST", "needs/${n.id}/take") } }
 }
-@Composable private fun JobRow(live: Live, kind: String, j: Job, share: Int?, desk: Desk) {
+/** An area tapped on the map: what it is, how it stands, and the step that comes next. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable fun AreaCard(live: Live, desk: Desk, shares: Map<String, Int>) {
+    val j = live.areas.firstOrNull { it.id == desk.area }; val close = { desk.area = null }
+    if (j == null) return SideEffect(close)
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(bottom = 16.dp)) {
+            JobRow(live, "areas", j, shares[j.id] ?: 0, desk) { close(); desk.open("start") }
+            Text(t(when { j.status == "done" -> "This part has been searched."; j.mine -> "Walk through it. The app draws where you have been."
+                j.status == "taken" -> "Somebody took it already. Choose another part, so that more ground is covered."; else -> "The team marked this part to be searched. Take it, so that others go elsewhere." }),
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+@Composable private fun JobRow(live: Live, kind: String, j: Job, share: Int?, desk: Desk, start: (() -> Unit)? = null) {
     val model = LocalModel.current; var asking by remember { mutableStateOf(false) }; var partly by remember { mutableStateOf(false) }; var marking by remember { mutableStateOf(false) }
     fun set(status: String) { model.launch { change(kind, j.id, status) }; if (status == "done" && share != null && share < 60) partly = true }
     if (partly) Confirm(t("Was the rest searched too?"), t("Phones recorded only {n}% of this area. If others searched it without the app, mark it as searched.", "n" to (share ?: 0)), t("Yes, mark it"), close = { partly = false }) { marking = true }
     if (marking) GroundForm(live, j.polygon.orEmpty().map { LatLng(it[0], it[1]) }, {}) { marking = false }
     val state = when { j.status == "done" -> t("Done"); j.status != "taken" -> ""; j.mine -> t("You took it"); else -> j.who?.let(::who) ?: t("Taken") }
-    val line = listOf(share?.let { t("{n}% covered", "n" to it) }.orEmpty(), state).filter { it.isNotEmpty() }.joinToString(" · ")
-    Item({ Text(j.name ?: j.text.orEmpty()) }, if (j.polygon != null) Modifier.clickable { desk.look(j.polygon!!) } else Modifier,
+    val away = j.polygon?.takeIf { it.isNotEmpty() }?.let { p -> model.position?.let { t("{km} away", "km" to km(Geo.distance(it.lat, it.lng, p.sumOf { c -> c[0] } / p.size, p.sumOf { c -> c[1] } / p.size))) } }.orEmpty()
+    val line = listOf(share?.let { t("{n}% covered", "n" to it) }.orEmpty(), state, away).filter { it.isNotEmpty() }.joinToString(" · ")
+    Item({ Text(j.name ?: j.text.orEmpty()) }, if (j.polygon != null) Modifier.clickable { desk.area = null; desk.look(j.polygon!!) } else Modifier,
         leadingContent = { if (share != null) CircularProgressIndicator({ share / 100f }, Modifier.size(28.dp)) else Icon(if (j.status == "done") Icons.Default.CheckCircle else Icons.Default.TaskAlt, null) },
         supportingContent = {
             Column {
                 if (line.isNotEmpty()) Text(line)
                 if (live.info.status == "active") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (j.status == "open") FilledTonalButton({ if (model.joined) set("taken") else model.asking = Model.Ask.JOIN }) { Text(t("I’ll take it")) }
-                    else if (j.mine || live.staff) { if (j.status == "taken") Button({ set("done") }) { Text(t("Done")) }; OutlinedButton({ set("open") }) { Text(t("Give back")) } }
+                    else if (j.mine || live.staff) {
+                        val first = start?.takeIf { j.mine && j.status == "taken" && model.walk == null && live.can.ground } // one step stands out: the next one
+                        if (first != null) Button(first) { Text(t("Search")) }
+                        if (j.status == "taken") { if (first == null) Button({ set("done") }) { Text(t("Done")) } else FilledTonalButton({ set("done") }) { Text(t("Done")) } }
+                        OutlinedButton({ set("open") }) { Text(t("Give back")) } }
                 }
             }
         },

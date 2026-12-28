@@ -23,6 +23,7 @@ struct MapView: UIViewRepresentable {
     var aim: Aim? // a crosshair in the middle, to choose a place on the big map
     var onHelp: ((String) -> Void)?
     var onNeed: ((String) -> Void)? // for the team: something needed, or somebody on the way there without an offer
+    var onArea: ((String) -> Void)?
     var onDrop: ((String, CLLocationCoordinate2D) -> Void)? // somebody available was dragged there
     @Environment(\.colorScheme) private var scheme
 
@@ -48,6 +49,12 @@ struct MapView: UIViewRepresentable {
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
         m.addGestureRecognizer(tap)
         context.coordinator.tap = tap
+        // A tap on an area opens it. It waits for a second tap, which zooms.
+        let press = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pressed)), twice = UITapGestureRecognizer()
+        twice.numberOfTapsRequired = 2; twice.cancelsTouchesInView = false; press.cancelsTouchesInView = false
+        (press.delegate, twice.delegate) = (context.coordinator, context.coordinator)
+        press.require(toFail: twice)
+        m.addGestureRecognizer(twice); m.addGestureRecognizer(press)
         let cross = context.coordinator.cross
         cross.image = UIImage(systemName: "scope", withConfiguration: UIImage.SymbolConfiguration(pointSize: 44, weight: .semibold))
         cross.tintColor = UIColor(resource: .go)
@@ -114,7 +121,7 @@ struct MapView: UIViewRepresentable {
     /// From somebody on their way to where they are needed; dashed until they have accepted.
     final class Way: MKPolyline { var id = "", dashed = false, own = false }
 
-    @MainActor final class Coordinator: NSObject, MKMapViewDelegate {
+    @MainActor final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         var view: MapView?, satellite: Bool?, follow = 0, focus: Focus?, tap: UITapGestureRecognizer?
         let cross = UIImageView()
         private var spots: [String: Spot] = [:], shapes: [String: Shape] = [:], ways: [String: Way] = [:]
@@ -129,6 +136,18 @@ struct MapView: UIViewRepresentable {
             func all(_ v: UIView, _ depth: Int) -> [UIGestureRecognizer] { (v.gestureRecognizers ?? []) + (depth == 0 ? [] : v.subviews.flatMap { all($0, depth - 1) }) }
             for g in all(m, 2) where g !== tap && ((g as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 || (g as? UILongPressGestureRecognizer)?.numberOfTapsRequired == 1) { g.isEnabled = !on }
             for s in spots.values { m.view(for: s)?.isEnabled = !on && s.kind == .pin }
+        }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+        /// What stands on the map comes before the area under it.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var v = touch.view
+            while let x = v { if let a = x as? MKAnnotationView { return (a.annotation as? Spot)?.kind == .area }; v = x.superview }
+            return true
+        }
+        @objc func pressed(_ g: UITapGestureRecognizer) {
+            guard isDrawing != true, let m = g.view as? MKMapView, let v = view, let open = v.onArea, v.showJobs, v.layers.jobs else { return }
+            let p = m.convert(g.location(in: m), toCoordinateFrom: m)
+            if let a = v.live?.areas.last(where: { a in a.polygon.map { p.latitude.isFinite && $0.allSatisfy { $0.count == 2 } && Geo.inside(p.latitude, p.longitude, $0) } == true }) { look(for: MapView.pause, m); open(a.id) }
         }
         @objc func tapped(_ g: UITapGestureRecognizer) {
             guard let m = g.view as? MKMapView else { return }
@@ -236,8 +255,10 @@ struct MapView: UIViewRepresentable {
             if v.showJobs && on.jobs {
                 for (i, a) in l.areas.enumerated() {
                     guard let p = a.polygon.map(corners), p.count > 2 else { continue }
-                    outline("area \(i) \(a.status)", p, rank: 2, line: a.status == "done" ? UIColor(resource: .live) : a.status == "taken" ? UIColor(resource: .go) : UIColor(resource: .ink), width: 2.5)
-                    if let name = a.name, !name.isEmpty { spot("area \(i)", .area, at(p.map(\.latitude).reduce(0, +) / Double(p.count), p.map(\.longitude).reduce(0, +) / Double(p.count)), label: name) }
+                    let color = a.status == "done" ? UIColor(resource: .live) : a.status == "taken" ? UIColor(resource: .go) : UIColor(resource: .ink)
+                    outline("area \(i) \(a.status) \(a.mine)", p, rank: 2, fill: color.withAlphaComponent(a.mine ? 0.16 : 0.07), line: color.withAlphaComponent(a.mine ? 1 : 0.6), width: a.mine ? 3 : 1.5)
+                    let state = a.status == "done" ? t("Done") : a.mine ? t("You took it") : a.status == "taken" ? t("Taken") : t("Free to take")
+                    do { let name = [a.name ?? "", state].filter { !$0.isEmpty }.joined(separator: "\n"); spot("area \(i)", .area, at(p.map(\.latitude).reduce(0, +) / Double(p.count), p.map(\.longitude).reduce(0, +) / Double(p.count)), label: name) }
                 }
             }
             // In short pieces, so that only the last one is drawn again when it grows.
@@ -398,7 +419,7 @@ private final class Tag: UILabel {
         super.init(frame: frame)
         font = .systemFont(ofSize: 13, weight: .semibold)
         textColor = UIColor(resource: .ink)
-        textAlignment = .center
+        textAlignment = .center; numberOfLines = 2
         backgroundColor = UIColor(resource: .solid).withAlphaComponent(0.88)
         layer.cornerRadius = 9
         clipsToBounds = true

@@ -79,6 +79,8 @@ class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walk
     /** The offer of help and the need that are open, what the crosshair is for, and what is needed where. */
     var help by mutableStateOf<String?>(null)
     var need by mutableStateOf<String?>(null)
+    /** The area that was tapped on the map. */
+    var area by mutableStateOf<String?>(null)
     /** The private conversation that is open. */
     var talk by mutableStateOf<String?>(null)
     var aiming by mutableStateOf<Aiming?>(null)
@@ -200,12 +202,13 @@ class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walk
     BackHandler(desk.aiming != null) { desk.aiming = null }
     if (desk.help != null) HelpCard(live, desk)
     if (desk.need != null) NeedCard(live, desk)
+    if (desk.area != null) AreaCard(live, desk, shares)
     NeedForm(live, desk)
     desk.talk?.let { TalkPage(live, it) { desk.talk = null } }
     // What a notification, the centre or a person's row asked for.
     LaunchedEffect(model.wish) {
         val wish = model.wish ?: return@LaunchedEffect
-        desk.page = null; desk.help = null; desk.need = null; desk.talk = null; model.wish = null
+        desk.page = null; desk.help = null; desk.need = null; desk.area = null; desk.talk = null; model.wish = null
         when (wish) { is Model.Wish.Talk -> desk.talk = wish.with; is Model.Wish.Report -> live.pins.firstOrNull { it.id == wish.id }?.let { desk.show(it); desk.sheet(false) } }
     }
     // Once by itself, later from the panel.
@@ -270,7 +273,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     val model = LocalModel.current; val live = model.live ?: return
     MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.draft != null || model.walk != null || live.staff, bottom, model.layers, desk.focus, desk.draft,
         onTap = { desk.draft = desk.draft?.plus(it) }, onPin = { desk.pin = it; desk.sheet(false) },
-        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, path = if (model.walk?.caseId == live.info.id) model.path else emptyList(), tracks = model.walk?.caseId == live.info.id && desk.draft == null && desk.aiming == null, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
+        aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, path = if (model.walk?.caseId == live.info.id) model.path else emptyList(), tracks = model.walk?.caseId == live.info.id && desk.draft == null && desk.aiming == null, onArea = if (desk.draft != null || desk.aiming != null) null else ({ desk.area = it }), onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
 }
 
 /** One hand on a phone: the map fills the screen, the rest is in a sheet at the bottom. */

@@ -144,8 +144,6 @@ struct JobRows: View {
     @State private var taking: Need?
     @State private var adding = false
     @State private var text = ""
-    @State private var partly: Job?
-    @State private var marking: Job?
     @State private var shares: [String: Int] = [:]
     var body: some View {
         let runs = live.staff && live.info.status == "active"
@@ -175,18 +173,13 @@ struct JobRows: View {
         if live.areas.isEmpty && live.tasks.isEmpty && !runs && calls.isEmpty && needs.isEmpty { ContentUnavailableView(t("No tasks"), systemImage: "checklist", description: Text(t("When the team posts one, you can take it on here."))) }
         if !live.areas.isEmpty || runs {
             Section(t("Search an area")) {
-                ForEach(live.areas) { job("areas", $0) }
+                ForEach(live.areas) { JobRow(live: live, kind: "areas", j: $0, share: shares[$0.id] ?? 0, goTo: goTo) }
                 if runs, let draw { Button(t("Draw an area on the map"), systemImage: "skew") { draw(false) } }
             }.task(id: "\(live.cellsVersion / 20) \(live.areas.map(\.id))") { await measure() }
-                .confirmationDialog(t("Was the rest searched too?"), isPresented: Binding { partly != nil } set: { if !$0 { partly = nil } }, titleVisibility: .visible, presenting: partly) { j in
-                    Button(t("Yes, mark it")) { marking = j }
-                    Button(t("Cancel"), role: .cancel) {}
-                } message: { Text(t("Phones recorded only {n}% of this area. If others searched it without the app, mark it as searched.", ["n": shares[$0.id] ?? 0])) }
-                .sheet(item: $marking) { j in GroundForm(polygon: j.polygon ?? []) {}.environment(model) }
         }
         if !live.tasks.isEmpty || runs {
             Section(t("Help in other ways")) {
-                ForEach(live.tasks) { job("tasks", $0) }
+                ForEach(live.tasks) { JobRow(live: live, kind: "tasks", j: $0, share: 0) }
                 if runs { Button(t("Add a task"), systemImage: "plus") { text = ""; adding = true } }
             }
             .alert(t("Add a task"), isPresented: $adding) {
@@ -231,34 +224,51 @@ struct JobRows: View {
                     Spacer(minLength: 0)
                 }.contentShape(.rect)
             }.buttonStyle(.plain)
-            if !mine { Button(t(going > 0 ? "I’m going too" : "I’m going")) { if model.joined { taking = n } else { model.asking = .join } }.buttonStyle(.bordered) }
+            if !mine, n.going != nil { Button(t(going > 0 ? "I’m going too" : "I’m going")) { if model.joined { taking = n } else { model.asking = .join } }.buttonStyle(.bordered) }
         }
     }
     private func measure() async {
         let areas = live.areas, cells = live.cells
         shares = await Task.detached { Dictionary(areas.compactMap { a in a.polygon.map { (a.id, Int((Geo.coverage($0) { cells[$0] != nil } * 100).rounded())) } }, uniquingKeysWith: { a, _ in a }) }.value
     }
-    private func job(_ kind: String, _ j: Job) -> some View {
+}
+
+/// One thing to do, with its steps: take it, search, done, give back.
+struct JobRow: View {
+    @Environment(Model.self) private var model
+    let live: Live, kind: String, j: Job, share: Int
+    var goTo: ([[Double]]) -> Void = { _ in }
+    var start: (() -> Void)?
+    @State private var partly = false
+    @State private var marking = false
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { if let p = j.polygon { goTo(p) } } label: {
                 HStack(spacing: 12) {
-                    if kind == "areas" { Gauge(value: Double(shares[j.id] ?? 0), in: 0...100) { EmptyView() }.gaugeStyle(.accessoryCircularCapacity).tint(Color(.heat)).scaleEffect(0.55).frame(width: 34, height: 34).accessibilityHidden(true) }
+                    if kind == "areas" { Gauge(value: Double(share), in: 0...100) { EmptyView() }.gaugeStyle(.accessoryCircularCapacity).tint(Color(.heat)).scaleEffect(0.55).frame(width: 34, height: 34).accessibilityHidden(true) }
                     else { Image(systemName: j.status == "done" ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(.secondary).frame(width: 34) }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(j.name ?? j.text ?? "").font(.headline)
                         let state = j.status == "done" ? t("Done") : j.status == "taken" ? (j.mine ? t("You took it") : j.who.map { who($0) } ?? t("Taken")) : ""
-                        let line = [kind == "areas" ? t("{n}% covered", ["n": shares[j.id] ?? 0]) : "", state].filter { !$0.isEmpty }.joined(separator: " · ")
+                        let mid = j.polygon.flatMap { p in p.isEmpty ? nil : (lat: p.map { $0[0] }.reduce(0, +) / Double(p.count), lng: p.map { $0[1] }.reduce(0, +) / Double(p.count)) }
+                        let away = mid.flatMap { m in model.position.map { t("{km} away", ["km": km(Geo.distance($0.lat, $0.lng, m.lat, m.lng))]) } } ?? ""
+                        let line = [kind == "areas" ? t("{n}% covered", ["n": share]) : "", state, away].filter { !$0.isEmpty }.joined(separator: " · ")
                         if !line.isEmpty { Text(line).font(.footnote).foregroundStyle(.secondary) }
                     }
                     Spacer(minLength: 0)
                 }.contentShape(.rect)
             }.buttonStyle(.plain)
             if live.info.status == "active" {
-                if j.status == "open" { Button(t("I’ll take it")) { if model.joined { set(kind, j, "taken") } else { model.asking = .join } }.buttonStyle(.bordered) }
+                if j.status == "open" { Button(t("I’ll take it")) { if model.joined { set("taken") } else { model.asking = .join } }.buttonStyle(.bordered) }
                 else if j.mine || live.staff {
                     HStack {
-                        if j.status == "taken" { Button(t("Done")) { set(kind, j, "done"); if kind == "areas", (shares[j.id] ?? 0) < 60 { partly = j } }.buttonStyle(.borderedProminent) }
-                        Button(t("Give back")) { set(kind, j, "open") }.buttonStyle(.bordered)
+                        let first = j.mine && j.status == "taken" && model.walk == nil && live.can.ground ? start : nil // one step stands out: the next one
+                        if let first { Button(t("Search"), action: first).buttonStyle(.borderedProminent) }
+                        if j.status == "taken" {
+                            let done = Button(t("Done")) { set("done"); if kind == "areas", share < 60 { partly = true } }
+                            if first == nil { done.buttonStyle(.borderedProminent) } else { done.buttonStyle(.bordered) }
+                        }
+                        Button(t("Give back")) { set("open") }.buttonStyle(.bordered)
                     }
                 }
             }
@@ -266,8 +276,41 @@ struct JobRows: View {
         .padding(.vertical, 4)
         .swipeActions { if live.staff, j.status != "taken" { Button(t("Delete"), systemImage: "trash", role: .destructive) { Task { await model.act("DELETE", "\(kind)/\(j.id)") } } } }
         .contextMenu { if live.staff, j.status != "taken" { Button(t("Delete"), systemImage: "trash", role: .destructive) { Task { await model.act("DELETE", "\(kind)/\(j.id)") } } } }
+        .confirmationDialog(t("Was the rest searched too?"), isPresented: $partly, titleVisibility: .visible) {
+            Button(t("Yes, mark it")) { marking = true }
+            Button(t("Cancel"), role: .cancel) {}
+        } message: { Text(t("Phones recorded only {n}% of this area. If others searched it without the app, mark it as searched.", ["n": share])) }
+        .sheet(isPresented: $marking) { GroundForm(polygon: j.polygon ?? []) {}.environment(model) }
     }
-    private func set(_ kind: String, _ j: Job, _ status: String) { Task { await model.change(kind, j.id, status) } }
+    private func set(_ status: String) { Task { await model.change(kind, j.id, status) } }
+}
+
+/// An area tapped on the map: what it is, how it stands, and the step that comes next.
+struct AreaCard: View {
+    @Environment(Model.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let id: String, goTo: ([[Double]]) -> Void, start: () -> Void
+    @State private var share = 0
+    var body: some View {
+        let j = model.live?.areas.first { $0.id == id }
+        Page(title: j?.name ?? t("Search an area")) {
+            if let live = model.live, let j {
+                List {
+                    Section { JobRow(live: live, kind: "areas", j: j, share: share, goTo: { p in dismiss(); goTo(p) }, start: { dismiss(); start() }) } footer: { Text(says(j)) }
+                }
+                .task(id: live.cellsVersion / 20) {
+                    let cells = live.cells, p = j.polygon ?? []
+                    share = await Task.detached { Int((Geo.coverage(p) { cells[$0] != nil } * 100).rounded()) }.value
+                }
+            } else { ContentUnavailableView(t("It is already gone"), systemImage: "skew") }
+        }
+    }
+    private func says(_ j: Job) -> String {
+        j.status == "done" ? t("This part has been searched.")
+            : j.mine ? t("Walk through it. The app draws where you have been.")
+            : j.status == "taken" ? t("Somebody took it already. Choose another part, so that more ground is covered.")
+            : t("The team marked this part to be searched. Take it, so that others go elsewhere.")
+    }
 }
 
 /// Everybody around the search: who asks to join, who is out there, who offered something, and who runs it.

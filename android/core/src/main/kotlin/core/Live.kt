@@ -71,7 +71,7 @@ import kotlinx.serialization.json.JsonElement
 }
 /** What the team needs at a place. The server looks for people; several may go. */
 @Serializable data class Need(val id: String, val kind: String = "", val text: String, val count: Int = 1, val lat: Double, val lng: Double, val status: String, val changed_t: Double, val mine: Mine? = null,
-    /** How many said yes so far. */ val going: Int = 0,
+    /** How many said yes so far. Missing on an older server, where nobody can volunteer. */ val going: Int? = null,
     /** Everybody who was asked. Only the team gets them. */ val people: List<Person> = emptyList()) {
     /** My own request. `others`: so many are going already. */
     @Serializable data class Mine(val id: String, val status: String, val checking: Boolean = false, val others: Int = 0)
