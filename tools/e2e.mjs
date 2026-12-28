@@ -120,7 +120,8 @@ try {
     for (const dx of [30, 60, 90]) await at(dx); // far too fast for somebody on foot
     await phone.waitForTimeout(700);
     assert.ok(await off() < 15, `${await off()} px`);
-    assert.ok(await phone.locator('#main .warn').isVisible(), 'says that this ground does not count');
+    assert.ok(await phone.locator('#main .fast').isVisible(), 'says that this ground does not count');
+    await shot(phone, 'phone-5b-too-fast');
     await phone.evaluate(() => import(`${document.baseURI}js/map.js`).then(({ map }) => map.getSource('path').serialize().data.features.length)).then((n) => assert.ok(n > 0, 'the route is drawn'));
     const box = await phone.locator('#map').boundingBox(), x = box.x + box.width / 2, y = box.y + 200;
     await phone.mouse.move(x, y); await phone.mouse.down(); await phone.mouse.move(x - 90, y + 60, { steps: 5 }); await phone.mouse.up();

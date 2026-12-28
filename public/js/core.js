@@ -94,6 +94,7 @@ export const when = (at) => {
   return `${d.toLocaleDateString(lang, { month: 'short', day: 'numeric' })} ${time}`;
 };
 export const km = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toLocaleString(lang, { maximumFractionDigits: 1 })} km`);
+export const maxKmh = (m) => Math.round(MODES[m].maxSpeed * 3.6);
 export const modeLabel = (m) => t(MODES[m].label);
 export const MODE_ICON = { foot: 'footprints', dog: 'dog', bike: 'bike', car: 'car' };
 

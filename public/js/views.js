@@ -1,7 +1,7 @@
 // What we show: the side sheet (header, main action, tabs, views) and the chat.
-import { cellMeters, polygonCoverage, GRID, MODES } from '../geo.js';
+import { cellMeters, polygonCoverage, GRID } from '../geo.js';
 import { lang, t } from './i18n.js';
-import { PINS, PIN_STATUS, S, HELP, ago, face, helpIcon, kindOf, html, icon, isAdmin, isStaff, km, matches, modeLabel, ultra, when, who } from './core.js';
+import { PINS, PIN_STATUS, S, HELP, ago, face, helpIcon, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, ultra, when, who } from './core.js';
 import { isMine, track, waiting } from './track.js';
 import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
@@ -73,8 +73,9 @@ function tracking() {
   if (track.error) note = html`<p class="warn">${track.error}</p>`;
   else if (!acc) note = html`<p class="hint">${t('Looking for GPS signal…')}</p>`;
   else if (acc > 40) note = html`<p class="warn">${t('Weak GPS (±{acc} m), this doesn’t count as searched', { acc })}</p>`;
-  else if (track.fast) note = html`<p class="warn">${t('Faster than {n} km/h: your route is recorded, but the ground does not count as searched.', { n: Math.round(MODES[j.mode].maxSpeed * 3.6) })}</p>`;
+  else if (track.fast) note = html`<p class="warn fast" role="status"><b>${t('Too fast: {n} km/h', { n: track.fast })}</b>${t('Above {n} km/h the ground does not count as searched.', { n: maxKmh(j.mode) })}</p>`;
   else if (!S.online) note = html`<p class="hint">${t('No signal · {n} points waiting on your phone', { n: waiting() })}</p>`;
+  else note = html`<p class="hint">${t('It counts as searched up to {n} km/h.', { n: maxKmh(j.mode) })}</p>`;
   if (track.gap) note = html`<button class="warn" data-act="gap-ok">${t('Tracking was off for {n} minutes, because the screen was off or the page was closed. Keep this page open, or use pocket mode.', { n: track.gap })}</button>`;
   const { notice, notice_t: at } = S.data.case;
   return html`${notice && at > j.started && !S.heard ? html`<button class="warn" data-act="notice-ok">${notice}</button>` : ''}<div class="nums"><div><b>${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}</b><small>${t('time')}</small></div><div><b>${km(j.meters)}</b><small>${t('searched')}</small></div>${btn('stop', t('Finish'), { cls: 'stop' })}</div>

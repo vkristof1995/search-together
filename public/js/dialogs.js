@@ -1,7 +1,7 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
 import { MODES } from '../geo.js';
 import { lang, setLang, t } from './i18n.js';
-import { $, MODE_ICON, PINS, ROOT, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, km, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
+import { $, MODE_ICON, PINS, ROOT, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, km, maxKmh, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { distance } from '../geo.js';
 import { inbox as box, inboxView } from './inbox.js';
 import { bubbles, contactCard, caseTitle, manage as tools, needCard, offerCard, pinCard } from './views.js';
@@ -278,7 +278,8 @@ export const caseForm = (c, pos, once = onceKey()) => dialog(c ? t('Edit details
 
 // ---- searching, reporting ----
 export const startSearch = () => dialog(t('Ready to search?'), html`
-  <div class="pick four">${Object.entries(MODES).map(([id, m], i) => html`<label><input type="radio" name="mode" value="${id}" ${i ? '' : html`checked`}><span>${icon(MODE_ICON[id])}<b>${t(m.label)}</b></span></label>`)}</div>
+  <div class="pick four">${Object.entries(MODES).map(([id, m], i) => html`<label><input type="radio" name="mode" value="${id}" ${i ? '' : html`checked`}><span>${icon(MODE_ICON[id])}<b>${t(m.label)}</b><small>${t('up to {n} km/h', { n: maxKmh(id) })}</small></span></label>`)}</div>
+  <p class="hint">${t('If you go faster, only your route is recorded. The ground does not count as searched, because nobody sees enough at that speed.')}</p>
   ${field('people', t('How many of you are there?'), { value: 1, type: 'number', req: true, hint: t('One phone is enough for a group.') })}
   <ul class="plain">
     <li>${icon('smartphone')}<span><b>${t('Keep this page open.')}</b> ${t('Phones stop GPS when the screen is locked. Use pocket mode while you walk.')}</span></li>

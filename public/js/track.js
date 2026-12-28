@@ -11,7 +11,7 @@ const FLUSH_MS = 8000;
 export const track = {
   on: null, // the running job: { sid, caseId, mode, started, queue, meters, done }
   pos: null, error: '', gap: 0, awake: false,
-  path: [], fast: false, // where I went, fast or slow, in pieces, because nobody knows the way over a gap; fast: just now too fast to search
+  path: [], fast: 0, // where I went, fast or slow, in pieces, because nobody knows the way over a gap; fast: km/h, when that is too fast to search
   change: () => {}, // something was updated
   cells: () => {}, // squares covered just now, even offline
   dropped: () => {}, // the server rejected it for good
@@ -59,7 +59,8 @@ async function wake() {
 // Only for the picture on this screen, so it is kept apart from the points that still have to be uploaded.
 const PATH = 'path';
 function route(from, p) {
-  if (from && p.t > from.t) track.fast = distance(from, p) / ((p.t - from.t) / 1000) > MODES[track.on.mode].maxSpeed && Math.max(from.acc, p.acc) <= MAX_ACC;
+  const speed = from && p.t > from.t && Math.max(from.acc, p.acc) <= MAX_ACC ? distance(from, p) / ((p.t - from.t) / 1000) : 0;
+  track.fast = speed > MODES[track.on.mode].maxSpeed ? Math.ceil(speed * 3.6) : 0;
   if (p.acc > 100) return;
   const piece = track.path.at(-1), end = piece?.at(-1), point = [+p.lat.toFixed(5), +p.lng.toFixed(5), p.t];
   if (end && p.t - end[2] <= MAX_GAP_S * 1000) piece.push(point); else track.path.push([point]);
@@ -119,7 +120,7 @@ export async function flush(ask) {
 }
 
 function run() {
-  last = null; track.fast = false;
+  last = null; track.fast = 0;
   try { const old = JSON.parse(sessionStorage.getItem(PATH)); track.path = old?.once === track.on.once ? old.path : []; } catch { track.path = []; }
   watch = navigator.geolocation.watchPosition(keep, (e) => { track.error = gpsError(e); track.change(); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30_000 });
   wake();
@@ -128,7 +129,7 @@ function run() {
 function halt() {
   navigator.geolocation.clearWatch(watch);
   lock?.release().catch(() => {});
-  lock = null; track.on = null; track.pos = null; track.awake = false; track.path = []; track.fast = false;
+  lock = null; track.on = null; track.pos = null; track.awake = false; track.path = []; track.fast = 0;
   sessionStorage.removeItem(PATH);
 }
 
