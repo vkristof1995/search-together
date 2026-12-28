@@ -48,6 +48,8 @@ struct Search: View {
     @State private var place: CLLocationCoordinate2D?
     /// The outline is where something is needed, and this is who is asked first.
     @State private var needing: Sending?
+    @State private var clearing = false // the outline is ground that wrongly counts as searched
+    @State private var sure = false
     @State private var walkedBefore = false // the outline is ground searched without the app, not a new task
     @State private var noticing = false
     @State private var text = ""
@@ -284,9 +286,9 @@ struct Search: View {
 
     private var outline: [[Double]] { draft?.polygon ?? [] }
     /// A rectangle is there at once, in the middle of the map.
-    private func mark(_ before: Bool, _ kind: Outline.Kind = .box, at: CLLocationCoordinate2D? = nil, need: Sending? = nil) {
+    private func mark(_ before: Bool, _ kind: Outline.Kind = .box, at: CLLocationCoordinate2D? = nil, need: Sending? = nil, clear: Bool = false) {
         guard let c = at ?? sight.at() else { return }
-        walkedBefore = before; needing = need; draft = Outline(kind, lat: c.latitude, lng: c.longitude, size: (sight.across() ?? 600) * 0.5)
+        walkedBefore = before; needing = need; clearing = clear; draft = Outline(kind, lat: c.latitude, lng: c.longitude, size: (sight.across() ?? 600) * 0.5)
         if at != nil { focus = .init(at: outline.map { .init(latitude: $0[0], longitude: $0[1]) }) } // marked near the edge, half of it would be out of sight
     }
     /// Room for the chat as a third column.
@@ -360,7 +362,7 @@ struct Search: View {
     private func drawing(_ o: Outline) -> some View {
         let most = walkedBefore ? Outline.largest : Outline.widest
         return VStack(spacing: 12) {
-            Picker(t("Shape"), selection: Binding { o.kind } set: { if let same = o.becoming($0) { draft = same } else { mark(walkedBefore, $0, need: needing) } }) {
+            Picker(t("Shape"), selection: Binding { o.kind } set: { if let same = o.becoming($0) { draft = same } else { mark(walkedBefore, $0, need: needing, clear: clearing) } }) {
                 Text(t("Rectangle")).tag(Outline.Kind.box); Text(t("Circle")).tag(Outline.Kind.circle); Text(t("Draw")).tag(Outline.Kind.free)
             }.pickerStyle(.segmented)
             Text(o.kind == .box ? "\(km(o.width)) × \(km(o.height))" : o.kind == .circle ? t("Radius {km}", ["km": km(o.radius)])
@@ -376,9 +378,13 @@ struct Search: View {
                         let p = o.polygon, k = Double(p.count)
                         order = Sending(who: n.who, at: .init(latitude: p.map { $0[0] }.reduce(0, +) / k, longitude: p.map { $0[1] }.reduce(0, +) / k), area: nil, polygon: p, km2: o.km2, kind: n.kind, text: n.text, count: n.count)
                         (draft, needing) = (nil, nil)
-                    } else if walkedBefore { sheet = .ground } else { sheet = .what } }.buttonStyle(.borderedProminent).disabled(!o.fits(most))
+                    } else if clearing { sure = true } else if walkedBefore { sheet = .ground } else { sheet = .what } }.buttonStyle(.borderedProminent).disabled(!o.fits(most))
             }.buttonStyle(.bordered).buttonBorderShape(.capsule)
         }
+        .alert(t("Remove the searched ground here?"), isPresented: $sure) {
+            Button(t("Delete"), role: .destructive) { Task { if await model.act("POST", "clear", ["polygon": o.polygon]) { draft = nil; if !wide { stop = half ? .middle : .small }; model.toast = t("Removed from the map") } } }
+            Button(t("Cancel"), role: .cancel) {}
+        } message: { Text(t("Everything walked in this area until now stops counting, and this can’t be undone. What somebody walks here from now on counts again. Ground marked by hand stays; delete it in the list.")) }
     }
 
     private func targeting(_ a: Aiming, _ live: Live) -> some View {
@@ -406,7 +412,7 @@ struct Search: View {
             if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
             pin = p
         }
-        case .jobs: JobRows(live: live, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { mark($0) }, report: { p in
+        case .jobs: JobRows(live: live, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { mark($0) }, clear: { mark(false, clear: true) }, report: { p in
             if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
             pin = p
         }, need: { need = Shown(id: $0) }, zone: { zone = Shown(id: $0) })

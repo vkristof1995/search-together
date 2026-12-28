@@ -3,6 +3,7 @@ package app
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -189,6 +190,11 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
             if (asking) Confirm(t("Delete"), g.note, t("Delete"), true, { asking = false }) { model.launch { act("DELETE", "grounds/${g.id}") } }
         }
     }
+    if (live.staff && active) {
+        item { Heading(t("Wrongly shown as searched")) }
+        item { Go(t("Choose a walk"), Icons.Default.Timeline) { desk.walker = null; desk.open("walks") } }
+        item { Go(t("Mark an area"), Icons.Default.HighlightAlt, t("For example when somebody only drove through.")) { desk.draw(false, clear = true) } }
+    }
 }
 /** Something the team needs at a place. Whoever can may take it on, asked or not. */
 @Composable private fun Wanted(live: Live, n: Need, desk: Desk) {
@@ -274,17 +280,38 @@ fun LazyListScope.people(live: Live, desk: Desk) {
                 }
             },
             leadingContent = { Icon(if (s.live) Icons.AutoMirrored.Filled.DirectionsWalk else Icons.Default.WifiOff, null, Modifier.size(22.dp), androidx.compose.ui.res.colorResource(if (s.live) R.color.live else R.color.gone)) },
-            trailingContent = { Row { Call(s.phone); s.user_id?.let { RoleMenu(live, it, member?.role, member?.account == 1) } } })
+            trailingContent = { Row { Call(s.phone); s.user_id?.let { RoleMenu(live, it, member?.role, member?.account == 1, desk) } } })
     }
     item { Heading(t("Team")) }
     few(desk, "team", team, 5, { it.user_id }) { m ->
-        Item({ Text(who(m.name)) }, supportingContent = { Text(t(roleNames[m.role] ?: "Volunteer")) }, leadingContent = { Face(m.avatar, 40.dp) }, trailingContent = { Row { Call(m.phone); RoleMenu(live, m.user_id, m.role, m.account == 1) } })
+        Item({ Text(who(m.name)) }, supportingContent = { Text(t(roleNames[m.role] ?: "Volunteer")) }, leadingContent = { Face(m.avatar, 40.dp) }, trailingContent = { Row { Call(m.phone); RoleMenu(live, m.user_id, m.role, m.account == 1, desk) } })
     }
     item { Go(t("Invite"), Icons.Default.PersonAdd) { desk.open("invite") } }
 }
 
+@Serializable private data class Walked(val id: String, val user_id: String? = null, val name: String? = null, val mode: String? = null, val started: Double, val meters: Double, val track: Boolean = false, val counts: Boolean)
+/** What somebody walked, or everybody: the team decides what counts as searched. */
+@Composable fun Walks(live: Live, user: String?, close: () -> Unit) {
+    val model = LocalModel.current; var all by remember { mutableStateOf<List<Walked>?>(null) }; val id = live.info.id
+    suspend fun load() { model.attempt { all = model.read<List<Walked>>("/api/cases/$id/walks").filter { user == null || it.user_id == user } } }
+    LaunchedEffect(id, user) { load() }
+    Page(t("Walks"), close) { padding ->
+        val list = all
+        if (list == null) Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator() }
+        else LazyColumn(contentPadding = padding) {
+            item { Hint(t(if (list.isEmpty()) "Nobody has walked here yet." else "A walk that does not count disappears from the searched ground. Its route is kept, so you can take this back."), Modifier.padding(16.dp)) }
+            items(list, { it.id }) { w ->
+                Item({ Text(if (w.track) t("Recorded track") else who(w.name.orEmpty())) },
+                    supportingContent = { Text(listOf(time(w.started), Mode.entries.firstOrNull { it.name == w.mode }?.let { t(it.label) }.orEmpty(), km(w.meters), if (w.counts) "" else t("does not count")).filter { it.isNotEmpty() }.joinToString(" · ")) },
+                    trailingContent = { val act: () -> Unit = { model.launch { if (act("PATCH", "walks/${w.id}") { put("counts", !w.counts) }) load() } }
+                        if (w.counts) FilledTonalButton(act) { Text(t("Don’t count")) } else OutlinedButton(act) { Text(t("Count again")) } })
+            }
+        }
+    }
+}
+
 /** Gives somebody who is already here another role in this search. Moderators also make moderators; admins and relatives belong to the admins. */
-@Composable private fun RoleMenu(live: Live, id: String, current: String?, account: Boolean) {
+@Composable private fun RoleMenu(live: Live, id: String, current: String?, account: Boolean, desk: Desk) {
     val model = LocalModel.current; val admin = live.role == "admin"; val team = current == "admin" || current == "moderator"
     var open by remember { mutableStateOf(false) }; var banning by remember { mutableStateOf(false) }
     if (!admin && (current == "admin" || current == "family")) return
@@ -298,6 +325,7 @@ fun LazyListScope.people(live: Live, desk: Desk) {
             if (!account) Hint(t("They can only join the team once they have registered."), Modifier.padding(horizontal = 12.dp).widthIn(max = 240.dp))
             if (current != "trusted" && !team) line("Approve as volunteer", "trusted")
             if (current != null) line(if (current == "blocked") "Lift the ban" else "Make regular volunteer", null)
+            if (live.info.status == "active") DropdownMenuItem({ Text(t("Walks")) }, { open = false; desk.walker = id; desk.open("walks") })
             if (current != "blocked") line("Ban from this search", "blocked")
         }
     }

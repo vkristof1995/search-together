@@ -82,7 +82,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Mark an area", KeyEvent.KEYCODE_I 
     val close = { page = null }; val answered = { model.asking = null }
     Box(Modifier.fillMaxSize()) {
         // A screen reader must not wander into what a page covers.
-        Box(if (page == null && model.asking in listOf(null, Model.Ask.TERMS)) Modifier else Modifier.clearAndSetSemantics {}) { if (model.caseId == null) Home { page = it } else Search() }
+        Box(if (page == null && model.asking in listOf(null, Model.Ask.TERMS)) Modifier else Modifier.clearAndSetSemantics {}) { if (model.caseId == null) Home { page = it } else key(model.caseId) { Search() } }
         when (page) { "profile" -> Profile(close); "center" -> Center(close); "improve" -> Improve(close); "new" -> CaseForm(null, close) }
         when (model.asking) {
             Model.Ask.JOIN -> Join(answered)

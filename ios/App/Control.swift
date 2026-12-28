@@ -168,6 +168,8 @@ struct JobRows: View {
     let live: Live
     var goTo: ([[Double]]) -> Void = { _ in }
     var draw: ((Bool) -> Void)?
+    var clear: (() -> Void)?
+    @State private var choosing = false
     var report: (Pin) -> Void = { _ in }, need: (String) -> Void = { _ in }, zone: (String) -> Void = { _ in }
     @State private var taking: Need?
     @State private var shares: [String: Int] = [:]
@@ -236,6 +238,12 @@ struct JobRows: View {
                     }.swipeActions { Button(t("Delete"), systemImage: "trash", role: .destructive) { Task { await model.act("DELETE", "grounds/\(g.id)") } } }
                 }
             }
+        }
+        if live.staff, live.info.status == "active", let clear {
+            Section {
+                Button(t("Choose a walk"), systemImage: "point.topleft.down.to.point.bottomright.curvepath") { choosing = true }.sheet(isPresented: $choosing) { Walks(user: nil).environment(model) }
+                Button(t("Mark an area"), systemImage: "eraser", action: clear)
+            } header: { Text(t("Wrongly shown as searched")) } footer: { Text(t("For example when somebody only drove through.")) }
         }
     }
     private var wantedNow: [Need] {
@@ -444,10 +452,43 @@ struct PeopleRows: View {
     private func role(_ id: String, _ role: String?) { Task { await model.act("POST", "roles", ["user_id": id, "role": role as (any Sendable)? ?? NSNull()]) } }
 }
 
+/// What somebody walked, or everybody: the team decides what counts as searched.
+struct Walks: View {
+    @Environment(Model.self) private var model
+    let user: String?
+    @State private var all: [Walked]?
+    private struct Walked: Decodable, Identifiable { let id: String, user_id, name, mode: String?, started, meters: Double, track: Bool?, counts: Bool }
+    var body: some View {
+        Page(title: t("Walks")) {
+            List {
+                if let all {
+                    if all.isEmpty { Text(t("Nobody has walked here yet.")).foregroundStyle(.secondary) }
+                    else { Section { Few(all, 50) { w in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(w.track == true ? t("Recorded track") : who(w.name))
+                                Text([when(w.started), Mode(rawValue: w.mode ?? "").flatMap { modeNames[$0] }.map { t($0) } ?? "", km(w.meters), w.counts ? "" : t("does not count")].filter { !$0.isEmpty }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
+                            }.opacity(w.counts ? 1 : 0.6)
+                            Spacer()
+                            Button(w.counts ? t("Don’t count") : t("Count again")) { Task { if await model.act("PATCH", "walks/\(w.id)", ["counts": !w.counts]) { await load() } } }.buttonStyle(.bordered).buttonBorderShape(.capsule).fixedSize()
+                        }
+                    } } footer: { Text(t("A walk that does not count disappears from the searched ground. Its route is kept, so you can take this back.")) } }
+                } else { ProgressView().frame(maxWidth: .infinity) }
+            }.refreshable { await load() }
+        }.task { await load() }
+    }
+    private func load() async {
+        guard let id = model.caseId else { return }
+        await model.attempt { let list: [Walked] = try await model.read("/api/cases/\(id)/walks"); all = list.filter { user == nil || $0.user_id == user } }
+    }
+}
+
 /// Gives somebody who is already here another role in this search. Moderators also make moderators; admins and relatives belong to the admins.
 struct RoleMenu: View {
     let live: Live, id: String, current: String?, account: Bool, set: (String, String?) -> Void
     @State private var banning = false
+    @State private var walks = false
+    @Environment(Model.self) private var model
     var body: some View {
         let admin = live.role == "admin", team = current == "admin" || current == "moderator"
         if admin || !(current == "admin" || current == "family") {
@@ -459,9 +500,11 @@ struct RoleMenu: View {
                 if admin, current != "family" { Button(t("Mark as close relative"), systemImage: "heart") { set(id, "family") } }
                 if current != "trusted", !team { Button(t("Approve as volunteer"), systemImage: "checkmark") { set(id, "trusted") } }
                 if current != nil { Button(current == "blocked" ? t("Lift the ban") : t("Make regular volunteer"), systemImage: "person") { set(id, nil) } }
+                if live.info.status == "active" { Button(t("Walks"), systemImage: "point.topleft.down.to.point.bottomright.curvepath") { walks = true } }
                 if current != "blocked" { Button(t("Ban from this search"), systemImage: "nosign", role: .destructive) { banning = true } }
             } label: { Image(systemName: "ellipsis.circle").font(.title3) }
                 .accessibilityLabel(t("Change role"))
+                .sheet(isPresented: $walks) { Walks(user: id).environment(model) }
                 .confirmationDialog(t("Ban from this search"), isPresented: $banning, titleVisibility: .visible) { Button(t("Ban from this search"), role: .destructive) { set(id, "blocked") } } message: {
                     let name = live.team.first { $0.id == id }?.name ?? live.searchers.first { $0.user_id == id }?.name
                     Text([name.map { who($0) }, current == "trusted" ? t("A ban also ends the invitation link of the approved volunteers. Make a new one for the others.") : nil].compactMap { $0 }.joined(separator: "\n"))

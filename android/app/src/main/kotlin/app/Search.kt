@@ -84,6 +84,10 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     /** Only whether there is one: the outline itself changes with every move of the finger. */
     val drawing by derivedStateOf { this.draft != null }
     var walked by walked
+    /** The outline is ground that wrongly counts as searched. */
+    var clearing by mutableStateOf(false)
+    /** Whose walks are listed; null: everybody's. */
+    var walker by mutableStateOf<String?>(null)
     var query by mutableStateOf("")
     /** The long lists that are shown whole. */
     var whole by mutableStateOf(emptySet<String>())
@@ -128,7 +132,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
             else -> list(Tab.DETAILS)
         }
     }
-    fun draw(before: Boolean, at: LatLng? = null, need: Sending? = null) { if (!model.joined) { model.asking = Model.Ask.JOIN; return }; walked = before; needing = need; shape(Outline.Kind.BOX, at); sheet(true); if (at != null) draft?.let { look(it.polygon) } }
+    fun draw(before: Boolean, at: LatLng? = null, need: Sending? = null, clear: Boolean = false) { if (!model.joined) { model.asking = Model.Ask.JOIN; return }; walked = before; clearing = clear; needing = need; shape(Outline.Kind.BOX, at); sheet(true); if (at != null) draft?.let { look(it.polygon) } }
     /** What can be seen of the map. A new outline is there at once, in its middle. */
     val sight = Aim()
     fun shape(kind: Outline.Kind, at: LatLng? = null) { (at ?: sight.at())?.let { draft = Outline.start(kind, it.latitude, it.longitude, (sight.across() ?: 600.0) * 0.5) } }
@@ -266,6 +270,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
         "thanks" -> Together(live.info.name, close)
         "layers" -> LayerForm(live, desk, close)
         "find" -> Find(live, desk, close)
+        "walks" -> Walks(live, desk.walker, close)
         "invite" -> Invite(live, close)
         "manage" -> Manage(live, { desk.open(it) }, close)
         "edit" -> CaseForm(live.info, close)
@@ -451,6 +456,10 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun Drawing(desk: Desk, modifier: Modifier) {
     val o = desk.draft ?: return; val most = if (desk.walked) Outline.LARGEST else Outline.WIDEST
+    val model = LocalModel.current; var sure by remember { mutableStateOf(false) }
+    if (sure) Confirm(t("Remove the searched ground here?"), t("Everything walked in this area until now stops counting, and this can’t be undone. What somebody walks here from now on counts again. Ground marked by hand stays; delete it in the list."), t("Delete"), true, { sure = false }) {
+        model.launch { if (act("POST", "clear") { outline(o.polygon) }) { desk.draft = null; toast = t("Removed from the map") } }
+    }
     ElevatedCard(modifier.widthIn(max = 520.dp), RoundedCornerShape(28.dp)) {
         Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -465,7 +474,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
                 if (o.kind == Outline.Kind.FREE) TextButton({ desk.draft = o.undone() }, enabled = o.corners.isNotEmpty()) { Text(t("Undo")) }
                 Spacer(Modifier.weight(1f))
                 val n = desk.needing
-                if (n == null) Button({ desk.page = if (desk.walked) "ground" else "what" }, enabled = o.fits(most)) { Text(t(if (desk.walked) "Save" else "Next")) }
+                if (n == null) Button({ if (desk.clearing) sure = true else desk.page = if (desk.walked) "ground" else "what" }, enabled = o.fits(most)) { Text(t(if (desk.walked) "Save" else "Next")) }
                 else Button({ val p = o.polygon; desk.order = n.copy(at = LatLng(p.map { it[0] }.average(), p.map { it[1] }.average()), polygon = p, km2 = o.km2); desk.draft = null; desk.needing = null }, enabled = o.fits(most)) { Text(t("Next")) }
             }
         }

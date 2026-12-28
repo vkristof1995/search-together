@@ -8,7 +8,7 @@ import SwiftUI
 
     var body: some Scene {
         WindowGroup {
-            Group { if model.caseId == nil { Home() } else { Search() } }
+            Group { if model.caseId == nil { Home() } else { Search().id(model.caseId) } } // nothing that was open belongs to the next search
                 .environment(\.locale, Texts.locale)
                 .onOpenURL { model.opened($0) }
                 .onAppear { Telemetry.start(); Push.opened = { [model] in model.opened($0) } }
