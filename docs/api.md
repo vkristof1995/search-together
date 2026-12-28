@@ -60,7 +60,7 @@ The terms themselves are the pages `/terms` and `/privacy`.
 | `GET /api/cases/:id/searchers` | People on the ground |
 | `GET /api/cases/:id/weather` | |
 | `GET /api/cases/:id/thanks` | What everybody did together, once somebody was found alive: `{ mine: { meters, ms, walks, reports }, total: { helpers, meters, ms, km2, reports }, people: [{ name, avatar, meters, mine }] }`. Only for those who helped and the team, who have `thanks: true` in `case`; 404 for everybody else. `people` leaves out anonymous helpers, and is empty for those who may not see who searches |
-| `POST /api/cases/:id/status` | `{ status: found|closed|active, outcome?, backup? }`. The team closes, admins reopen. `outcome`: `alive` with `found`, `dead` with `closed`. Only the team can read it, in `settings.outcome` |
+| `POST /api/cases/:id/status` | `{ status, outcome?, backup? }`, status: `found`, `closed` or `active`. The team closes, admins reopen. `outcome`: `alive` with `found`, `dead` with `closed`. Only the team can read it, in `settings.outcome` |
 | `POST /api/cases/:id/join` | Ask to be approved, in a protected search |
 | `GET /api/cases/:id/stream` | Live updates, see below |
 
