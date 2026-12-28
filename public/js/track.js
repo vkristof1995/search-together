@@ -1,7 +1,7 @@
 // GPS tracking from the browser. It only works in the foreground with the screen on, so we keep the screen
 // awake and tell the user about gaps. No signal needed: every search is a "job" on the phone that uploads
 // later, even if it was finished in the meantime.
-import { distance, searchedCells } from '/geo.js';
+import { distance, searchedCells } from '../geo.js';
 import { S, api, onceKey } from './core.js';
 import { t } from './i18n.js';
 

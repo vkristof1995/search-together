@@ -1,6 +1,10 @@
 // Shared basics: state, server calls, safe HTML, formatting.
 import { lang, t } from './i18n.js';
-import { MODES } from '/geo.js';
+import { MODES } from '../geo.js';
+
+// Where the site lives, ending with a slash. It can be a path of its own, such as https://example.org/search/.
+export const ROOT = new URL('..', import.meta.url).href;
+export const route = () => `/${location.href.split(/[?#]/)[0].slice(ROOT.length)}`;
 
 export const S = {
   me: null, config: {}, solo: false, // solo: opened from the link of one search, so the others stay out of the way
@@ -21,7 +25,7 @@ const esc = (v) => {
 export const html = (parts, ...vals) => new Safe(parts.reduce((a, p, i) => a + esc(vals[i - 1]) + p));
 // Plain text with **bold** parts.
 export const rich = (text) => html`${text.split('**').map((p, i) => (i % 2 ? html`<b>${p}</b>` : p))}`;
-export const icon = (name) => html`<svg class="i" aria-hidden="true"><use href="/icons.svg#${name}"/></svg>`;
+export const icon = (name) => html`<svg class="i" aria-hidden="true"><use href="icons.svg#${name}"/></svg>`;
 
 const translated = (params) => params && Object.fromEntries(Object.entries(params).map(([k, v]) => [k, t(String(v))]));
 // On a very weak signal a request can hang for minutes. After a while it counts as having no signal, and is tried again later.
@@ -29,7 +33,7 @@ export async function api(method, url, body) {
   const wait = method === 'GET' || !/photos|archives|status|tracks/.test(url) ? 20_000 : 120_000, ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), wait);
   let r, data;
   try {
-    r = await fetch(url, { method, signal: ctl.signal, body: body instanceof Blob ? body : body && JSON.stringify(body) });
+    r = await fetch(ROOT + url.slice(1), { method, signal: ctl.signal, body: body instanceof Blob ? body : body && JSON.stringify(body) });
     data = await r.json().catch((e) => { if (r.ok) throw e; return {}; });
   } catch {
     throw Object.assign(new Error(t('Can’t reach the server')), { offline: true });
@@ -118,6 +122,6 @@ export const initials = (name) => (!name || /^Anonymous \d/.test(name) ? '' : na
 export const face = (p, cls = '') => {
   const pic = p.photo ?? p.avatar;
   let inner = initials(p.name) || icon('user-round');
-  if (pic) inner = html`<img src="/photos/${pic}" alt="" loading="lazy">`;
+  if (pic) inner = html`<img src="photos/${pic}" alt="" loading="lazy">`;
   return html`<span class="face ${cls}">${inner}</span>`;
 };

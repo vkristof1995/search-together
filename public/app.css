@@ -1,6 +1,6 @@
-@import url(/colors.css);
-@font-face { font-family: Inter; src: url(/vendor/fonts/inter-latin-wght-normal.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
-@font-face { font-family: Inter; src: url(/vendor/fonts/inter-latin-ext-wght-normal.woff2) format('woff2'); font-weight: 100 900; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
+@import url(colors.css);
+@font-face { font-family: Inter; src: url(vendor/fonts/inter-latin-wght-normal.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: Inter; src: url(vendor/fonts/inter-latin-ext-wght-normal.woff2) format('woff2'); font-weight: 100 900; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
 
 /* Quiet glass over a calm map. Blue is the only action color; orange always means "searched here". */
 :root {

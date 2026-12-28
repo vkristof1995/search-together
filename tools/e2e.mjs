@@ -2,6 +2,7 @@
 // and on a desktop, and saves screenshots to shots/<lang>/. Usage: npm run e2e [-- --lang en]
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, devices } from 'playwright-core';
@@ -396,6 +397,37 @@ try {
     await act(shared, 'home').click();
     await shared.locator('#view [data-act="open-case"]').first().waitFor();
     await shared.context().close();
+  });
+  await step('the whole site under a path of its own, also without signal', async () => {
+    const proxy = http.createServer((q, a) => { // like a real one: takes the path off, and knows nothing outside it
+      if (!q.url.startsWith('/find/')) { a.writeHead(404).end(); return; }
+      const up = http.request({ port: inner.server.address().port, method: q.method, path: q.url.slice(5), headers: q.headers }, (r) => { a.writeHead(r.statusCode, r.headers); r.pipe(a); });
+      up.on('error', () => a.destroy()); q.pipe(up);
+    });
+    await new Promise((ok) => proxy.listen(0, '127.0.0.1', ok));
+    const site = `http://127.0.0.1:${proxy.address().port}/find`, dir = mkdtempSync(path.join(os.tmpdir(), 'search-together-')), inner = await createApp({ dataDir: dir, adminKey: 'e2e', lang, httpsUrl: site });
+    await new Promise((ok) => inner.server.listen(0, '127.0.0.1', ok));
+    const { admin: boss, ids: [first] } = await seed(`http://127.0.0.1:${inner.server.address().port}`, 'e2e', lang);
+    const ctx = await browser.newContext({ locale: lang }), page = await ctx.newPage(), missing = [];
+    page.on('response', (r) => { if (r.status() === 404) missing.push(r.url()); });
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${site}/`);
+    await page.locator(`#view [data-act="open-case"][data-id="${first}"] img`).click();
+    await page.waitForURL(`${site}/s/${first}`);
+    await page.locator('#view .photo img').waitFor();
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload(); // lets the service worker store the search
+    await page.locator('#view .photo img').waitFor();
+    await ctx.setOffline(true); await page.reload();
+    await page.locator('#head h1', { hasText: /./ }).waitFor();
+    await ctx.setOffline(false);
+    const { code } = await boss.call('POST', '/api/operators');
+    await page.goto(`${site}/join/${code}`);
+    await page.locator('dialog[open] form button.btn.big').waitFor();
+    await page.goto(`${site}/poster/${first}`);
+    await page.locator('.mid img').waitFor();
+    assert.deepEqual(missing, [], 'nothing is asked for outside the path');
+    await ctx.close(); proxy.closeAllConnections(); proxy.close(); await inner.close(); rmSync(dir, { recursive: true, force: true });
   });
   await step('no sideways scrolling, even with large text on a small phone', async () => {
     const small = await open({ ...devices['iPhone SE'], viewport: { width: 320, height: 568 } }, `/s/${ids[0]}`, people[0].cookie);

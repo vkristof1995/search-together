@@ -1,8 +1,8 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
-import { MODES } from '/geo.js';
+import { MODES } from '../geo.js';
 import { lang, setLang, t } from './i18n.js';
-import { $, MODE_ICON, PINS, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, km, rich, shrink, toast, uploadPhoto, when, who } from './core.js';
-import { distance } from '/geo.js';
+import { $, MODE_ICON, PINS, ROOT, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, km, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
+import { distance } from '../geo.js';
 import { caseTitle, manage as tools, offerCard, pinCard } from './views.js';
 import { satellite } from './map.js';
 import { drawCard } from './card.js';
@@ -39,7 +39,7 @@ export function dialog(title, body, submit) {
 const field = (name, label, { value = '', type = 'text', max = 200, hint, req, ph = '', rows, ac = 'off' } = {}) => html`<label class="f"><span>${label}${req ? '' : html` <i>${t('optional')}</i>`}</span>
   ${rows ? html`<textarea name="${name}" rows="${rows}" maxlength="${max}" placeholder="${ph}">${value}</textarea>` : html`<input name="${name}" type="${type}" value="${value}" maxlength="${max}" placeholder="${ph}" autocomplete="${ac}">`}
   ${hint ? html`<small>${hint}</small>` : ''}</label>`;
-const photoField = (label, photo) => html`<label class="photo-f">${photo ? html`<img src="/photos/${photo}" alt="">` : icon('camera')}<span>${label}</span><input type="file" name="photo" accept="image/*" hidden></label>`;
+const photoField = (label, photo) => html`<label class="photo-f">${photo ? html`<img src="photos/${photo}" alt="">` : icon('camera')}<span>${label}</span><input type="file" name="photo" accept="image/*" hidden></label>`;
 const submitBtn = (label, cls = 'solid') => html`<button class="btn big ${cls}">${label}</button>`;
 const check = (name, label, hint, on) => html`<label class="check"><input type="checkbox" name="${name}" ${on ? html`checked` : ''}><span><b>${label}</b>${hint ? html`<small>${hint}</small>` : ''}</span></label>`;
 const fileOf = (d) => (d.photo?.size ? d.photo : null);
@@ -54,7 +54,7 @@ export const confirmBox = (title, text, label, cls = 'solid') => dialog(title, h
 
 // ---- terms ----
 // Nothing personal is sent before this is ticked; the server refuses it too.
-const termsCheck = () => html`<label class="check terms"><input type="checkbox" name="terms"><span>${t('I am at least 16, I accept the [terms of use], and I have read the [privacy notice].').split(/\[|\]/).map((p, i) => (i % 2 ? html`<a href="${i === 1 ? '/terms' : '/privacy'}" target="_blank">${p}</a>` : p))}</span></label>`;
+const termsCheck = () => html`<label class="check terms"><input type="checkbox" name="terms"><span>${t('I am at least 16, I accept the [terms of use], and I have read the [privacy notice].').split(/\[|\]/).map((p, i) => (i % 2 ? html`<a href="${i === 1 ? 'terms' : 'privacy'}" target="_blank">${p}</a>` : p))}</span></label>`;
 const agreed = async (d) => {
   if (!d.terms) throw new Error(t('Accept the terms first'));
   S.config.terms ??= (await api('GET', '/api/config')).terms;
@@ -123,7 +123,7 @@ export async function profile() {
       <div class="group">${row('change-email', me.email)}${row('change-password', t('Change password'))}${row('devices', t('Signed-in devices'))}${row('device-link', t('Use on another device'))}${row('logout', t('Sign out'), 'log-out')}</div>`
     : html`<div class="notice"><b>${t('You are helping without an account')}</b><p>${t('Register to keep your profile when you change phones, and to start or coordinate searches.')}</p><button type="button" class="btn go" data-act="register">${t('Register')}</button></div>`}
     <div class="group">${row('notifications', t('Notifications'))}${me.admin ? row('operators', t('Operators')) : ''}</div>
-    <div class="links">${link('lang', t('Language: English'))}${me.admin ? '' : link('admin-key', t('Operator key'))}${me.email ? '' : link('logout', t('Leave'))}<a class="lnk" href="/api/me/data" download>${t('Download my data')}</a>${link('delete-me', t('Delete my profile'))}<a class="lnk" href="/terms" target="_blank">${t('Terms of use')}</a><a class="lnk" href="/privacy" target="_blank">${t('Privacy notice')}</a></div>`, saveMe);
+    <div class="links">${link('lang', t('Language: English'))}${me.admin ? '' : link('admin-key', t('Operator key'))}${me.email ? '' : link('logout', t('Leave'))}<a class="lnk" href="api/me/data" download>${t('Download my data')}</a>${link('delete-me', t('Delete my profile'))}<a class="lnk" href="terms" target="_blank">${t('Terms of use')}</a><a class="lnk" href="privacy" target="_blank">${t('Privacy notice')}</a></div>`, saveMe);
 }
 // ---- notifications ----
 const TOPICS = {
@@ -258,7 +258,7 @@ export const urgent = (type) => dialog(type === 'sos' ? t('Are you in trouble?')
   ${field('text', t('What happened?'), { max: 1500, rows: 2 })}
   ${submitBtn(type === 'sos' ? t('Ask searchers for help') : t('Report that I found them'), type === 'sos' ? 'solid' : 'green')}`, (d) => ({ body: { type, text: d.text, ...(type === 'found' ? { tell: !!d.tell } : {}) }, file: null }));
 export const pin = (p) => dialog(PINS[p.type].long, pinCard(p));
-export const photo = (f) => dialog(t('Photo'), html`<img class="full" src="/photos/${f}" alt="${t('Large photo')}">`);
+export const photo = (f) => dialog(t('Photo'), html`<img class="full" src="photos/${f}" alt="${t('Large photo')}">`);
 
 const layer = (id, label) => check(id, label, null, S.layers[id]);
 export const layers = (change) => {
@@ -314,7 +314,7 @@ export async function share(link, copyText) {
   const done = dialog(t('Share'), html`<img class="share-img" src="${src}" alt="${t('Picture for sharing')}">
     ${canFile ? html`<button type="button" class="btn big solid" id="share-native">${t('Share picture and link')}</button>` : ''}
     <div class="duo"><a class="btn" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(link)}">Facebook</a><button type="button" class="btn" data-act="copy" data-id="${text}\n${link}">${t('Copy text')}</button></div>
-    <div class="duo"><a class="btn" href="${src}" download="search.jpg">${t('Save picture')}</a><a class="btn" href="/poster/${S.caseId}" target="_blank">${t('Poster')}</a></div>
+    <div class="duo"><a class="btn" href="${src}" download="search.jpg">${t('Save picture')}</a><a class="btn" href="poster/${S.caseId}" target="_blank">${t('Poster')}</a></div>
     <details class="group"><summary>${t('QR code')}${icon('chevron-down')}</summary><img class="qr" alt="${t('QR code')}" src="${q.createDataURL(6, 0)}"></details>`);
   const native = $('#share-native', el);
   if (native) native.onclick = () => navigator.share({ files: [file], title, text: `${text}\n${link}` }).catch(() => {});
@@ -441,7 +441,7 @@ export function invite() {
     <div id="inv-more"></div>`);
   const form = $('form', el), role = () => form.elements.role.value, more = $('#inv-more', el);
   // A link is only made when its role is chosen, and then used for every way of sending.
-  const url = () => (links[role()] ??= role() === 'volunteer' ? Promise.resolve(`${location.origin}/s/${c.id}`) : api('POST', `/api/cases/${c.id}/invites`, { role: role() }).then((r) => `${location.origin}/join/${r.code}`));
+  const url = () => (links[role()] ??= role() === 'volunteer' ? Promise.resolve(`${ROOT}s/${c.id}`) : api('POST', `/api/cases/${c.id}/invites`, { role: role() }).then((r) => `${ROOT}join/${r.code}`));
   const fail = (e) => { $('.err', el).textContent = e.message; };
   const show = async () => {
     const r = role();
@@ -485,10 +485,10 @@ export async function logBox() {
 export const switchLang = () => setLang(lang === 'hu' ? 'en' : 'hu');
 // GPS only works on https pages. In the local network, a certificate installed on the phone makes that possible.
 export function insecure() {
-  const { httpsUrl, lanPort } = S.config, lan = lanPort && `https://${location.hostname}:${lanPort}`, here = location.pathname === '/phone' ? '/' : location.pathname, apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+  const { httpsUrl, lanPort } = S.config, lan = lanPort && `https://${location.hostname}:${lanPort}`, here = route() === '/phone' ? '/' : route(), apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
   const steps = apple
-    ? [html`<a class="lnk" href="/phone.mobileconfig">${t('Download the profile')}</a> (${t('in Safari')})`, t('Settings → Profile Downloaded → Install'), t('Settings → General → About → Certificate Trust Settings: switch on “Search Together test”')]
-    : [html`<a class="lnk" href="/phone.crt" download>${t('Download the certificate')}</a>`, t('Settings → Security → Encryption & credentials → Install a certificate → CA certificate'), t('Choose the downloaded file, phone.crt')];
+    ? [html`<a class="lnk" href="phone.mobileconfig">${t('Download the profile')}</a> (${t('in Safari')})`, t('Settings → Profile Downloaded → Install'), t('Settings → General → About → Certificate Trust Settings: switch on “Search Together test”')]
+    : [html`<a class="lnk" href="phone.crt" download>${t('Download the certificate')}</a>`, t('Settings → Security → Encryption & credentials → Install a certificate → CA certificate'), t('Choose the downloaded file, phone.crt')];
   return dialog(t('GPS needs a secure address'), html`<p>${t('Phones only share your location with https addresses.')} ${lan || httpsUrl ? '' : t('This server has no https address set up yet.')}</p>
     ${lan ? html`<h2>${t('In this network')}</h2><ol class="steps">${steps.map((s) => html`<li>${s}</li>`)}<li><a class="btn solid" href="${lan}${here}">${t('Open securely')}</a></li></ol><p class="hint">${t('Needed only once per phone, for testing. It is only valid for this address; you can remove it any time in the settings.')}</p>` : ''}
     ${httpsUrl ? html`${lan ? html`<h2>${t('With Tailscale')}</h2>` : ''}<a class="btn big ${lan ? '' : 'solid'}" href="${httpsUrl}${here}">${t('Open securely')}</a>` : ''}`);

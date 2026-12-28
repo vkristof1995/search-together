@@ -11,7 +11,7 @@ import { openDb } from './db.mjs';
 import { LEVELS, FLAGS, PRESETS, access, caseView, levelOf, settingsOf } from './privacy.mjs';
 import { createNotifier } from './notify.mjs';
 import { isPushService } from './push.mjs';
-import { sharePage } from './share.mjs';
+import { baseOf, sharePage, withBase } from './share.mjs';
 import { translator } from './text.mjs';
 import { fetchWeather } from './weather.mjs';
 import { GRID, MODES, REPASS_S, distance, polygonKm2, searchedCells } from '../public/geo.js';
@@ -24,7 +24,7 @@ const MIME = {
 };
 const TILES = 'https://tiles.openfreemap.org https://server.arcgisonline.com';
 const CSP = `default-src 'self'; img-src 'self' data: blob: ${TILES}; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob: ${TILES}; worker-src 'self' blob:; `
-  + "frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+  + "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 export const PIN_TYPES = ['sighting', 'clue', 'danger', 'camera', 'building', 'meeting', 'other', 'sos', 'found'];
 const SAFETY = ['danger', 'meeting', 'sos']; // shown at once, without waiting for the team
@@ -89,6 +89,9 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const streams = new Set(); // { res, caseId, userId, token }
   const rooms = new Map(); // case id → the streams watching it, and what they were told last
   const tr = translator(lang);
+  // The site may live under a path of its own, such as https://example.org/search. The proxy in front takes the path off.
+  const site = httpsUrl ? { host: new URL(httpsUrl).host, url: httpsUrl.replace(/\/+$/, '') } : null;
+  const siteOf = (req, res) => (site?.host === req.headers.host ? site.url : `${res.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`);
   if (mail && !httpsUrl) throw new Error('Set HTTPS_URL too: links in e-mails need the address of the site');
 
   // ---- permissions ----
@@ -1389,6 +1392,15 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     createReadStream(full).on('error', () => res.destroy()).pipe(res);
   }
 
+  // Every address in a page is relative to its <base>, so only that has to be right.
+  async function sendPage(req, res, name) {
+    const file = path.join(PUBLIC, name), base = baseOf(siteOf(req, res));
+    if (base === '/') { await sendFile(req, res, file, 'no-cache'); return; }
+    res.setHeader('Content-Type', MIME['.html']);
+    res.setHeader('Cache-Control', 'no-cache');
+    await finish(req, res, Buffer.from(withBase(await readFile(file, 'utf8'), base)));
+  }
+
   const server = http.createServer(async (req, res) => {
     // Only a local HTTPS proxy is trusted to tell who the visitor is.
     const local = /^(::1|::ffff:127\.|127\.)/.test(req.socket.remoteAddress ?? '');
@@ -1416,15 +1428,15 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       if (photo) await sendFile(req, res, path.join(photoDir, photo[1]), 'private, max-age=604800, immutable');
       else if (/^\/s\/[\w-]+$/.test(url.pathname) && db.get('SELECT 1 FROM cases WHERE id=? AND deleted_t IS NULL', url.pathname.slice(3))) {
         // Link previews (Facebook, Messenger, Viber…) are built from the tags in the page itself.
-        const c = getCase(url.pathname.slice(3)), origin = `${res.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`;
+        const c = getCase(url.pathname.slice(3));
         const can = canSee(c, null, null);
         res.setHeader('Content-Type', MIME['.html']);
         res.setHeader('Cache-Control', 'no-cache');
-        res.end(await sharePage(path.join(PUBLIC, 'index.html'), { ...caseView(c, can, false), card: can.details ? c.card : null }, origin, lang));
-      } else if (/^\/paper\/[\w-]+\/[\w-]+$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'paper.html'), 'no-cache');
-      else if (/^\/(terms|privacy)$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'legal.html'), 'no-cache');
-      else if (/^\/poster\/[\w-]+$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'poster.html'), 'no-cache');
-      else if (/^\/(phone|(s|join)\/[\w-]+)?$/.test(url.pathname)) await sendFile(req, res, path.join(PUBLIC, 'index.html'), 'no-cache');
+        res.end(await sharePage(path.join(PUBLIC, 'index.html'), { ...caseView(c, can, false), card: can.details ? c.card : null }, siteOf(req, res), lang));
+      } else if (/^\/paper\/[\w-]+\/[\w-]+$/.test(url.pathname)) await sendPage(req, res, 'paper.html');
+      else if (/^\/(terms|privacy)$/.test(url.pathname)) await sendPage(req, res, 'legal.html');
+      else if (/^\/poster\/[\w-]+$/.test(url.pathname)) await sendPage(req, res, 'poster.html');
+      else if (/^\/(phone|(s|join)\/[\w-]+)?$/.test(url.pathname)) await sendPage(req, res, 'index.html');
       else {
         const full = path.join(PUBLIC, decodeURIComponent(url.pathname));
         need(full.startsWith(PUBLIC + path.sep), 'Page not found', 404);

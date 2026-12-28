@@ -1,12 +1,12 @@
 import { t } from './i18n.js';
-import { $, PINS, S, api, html, icon, isStaff, km, matches, toast, uploadPhoto, ultra, who, wide } from './core.js';
+import { $, PINS, ROOT, S, api, html, icon, isStaff, km, matches, route, toast, uploadPhoto, ultra, who, wide } from './core.js';
 import * as V from './views.js';
 import * as D from './dialogs.js';
 import * as M from './map.js';
 import { flush, gpsProblem, locate, resume, start, stop, track, waiting } from './track.js';
 import { drawCard } from './card.js';
 import { duty, followDuty, myOffer } from './duty.js';
-import { inPolygon } from '/geo.js';
+import { inPolygon } from '../geo.js';
 import { flushOutbox, outbox, send } from './outbox.js';
 
 // ---- rendering ----
@@ -141,7 +141,7 @@ async function openCase(id, push = true) {
   S.cells.clear();
   drawAlert(); // the bar of the previous search must not stay
   // Whoever came from the list can go back to it, also after a reload. From a shared link there is nothing to go back to.
-  if (S.solo) { if (id) history.replaceState(null, '', `/s/${id}`); } else if (push) history.pushState({ list: true }, '', id ? `/s/${id}` : '/');
+  if (S.solo) { if (id) history.replaceState(null, '', `${ROOT}s/${id}`); } else if (push) history.pushState({ list: true }, '', id ? `${ROOT}s/${id}` : ROOT);
   if (!id) { drawMap(); draw(); fitHome(); await loadOverview(); return; }
   connect(); // first, so that nothing is missed between loading and listening
   try { await loadCase(); } catch (e) { if (S.caseId !== id) return; toast(e.message, true); if (e.code === 404) await openCase(null); return; }
@@ -157,7 +157,7 @@ const setOnline = (v) => { if (S.online !== v) { S.online = v; draw(); if (v) { 
 function connect() {
   es?.close();
   if (!S.caseId) return;
-  const src = new EventSource(`/api/cases/${S.caseId}/stream`);
+  const src = new EventSource(`${ROOT}api/cases/${S.caseId}/stream`);
   es = src; lastPing = Date.now();
   const on = (name, fn) => src.addEventListener(name, (e) => {
     const data = JSON.parse(e.data), run = () => { if (es === src && S.data) fn(data); };
@@ -257,7 +257,7 @@ const needMe = async (why) => { if (S.me) return needTerms(); const ok = await D
 const needAccount = async (why) => { if (S.me?.email || S.me?.admin) return needTerms(); const ok = await D.account('register', why); if (ok) afterMe(); return ok; };
 // Signing in as somebody else would orphan a track that is still on this phone.
 const busy = () => { if (!track.on && !waiting()) return false; toast(t('Finish your search and wait until it is uploaded.'), true); return true; };
-const leave = async () => { await caches.delete('data-1').catch(() => {}); location.href = S.solo && S.caseId ? `/s/${S.caseId}` : '/'; };
+const leave = async () => { await caches.delete('data-1').catch(() => {}); location.href = S.solo && S.caseId ? `${ROOT}s/${S.caseId}` : ROOT; };
 const afterMe = () => { put('#composer', ''); if (S.caseId) reconnect(); draw(); loadOverview(); };
 const here = async () => { if (track.pos) return track.pos; if (gpsProblem() === 'insecure') { D.insecure(); return null; } return locate(); };
 const sendPin = async (body, file) => toast(await send(`/api/cases/${S.caseId}/pins`, body, file) ? t('Sent, thank you') : t('No signal. Saved, and it will be sent automatically.'));
@@ -293,9 +293,9 @@ const ACT = {
   operators: D.operators,
   async notifications() { if (await D.notifications(locate)) toast(t('Saved')); },
   async follow() { if (await needMe(t('Choose how the team sees you.')) && await D.follow()) toast(t('Saved')); },
-  async 'invite-operator'() { const { code } = await api('POST', '/api/operators'); D.showLink(t('Invite an operator'), t('Send it only to the person you mean. Works once, for 24 hours. They will need an account.'), `${location.origin}/join/${code}`); },
+  async 'invite-operator'() { const { code } = await api('POST', '/api/operators'); D.showLink(t('Invite an operator'), t('Send it only to the person you mean. Works once, for 24 hours. They will need an account.'), `${ROOT}join/${code}`); },
   async 'drop-operator'(id) { if (await D.confirmBox(t('Remove this operator?'), t('They keep their account and their role in single searches.'), t('Remove'), 'red')) await api('DELETE', `/api/operators/${id}`); await D.operators(); },
-  async 'device-link'() { const { code } = await api('POST', '/api/me/link'); D.showLink(t('Use on another device'), t('Scan it with the other phone, or open the link there. Works once, for 15 minutes. Don’t give it to anyone: they could act in your name.'), `${location.origin}/join/${code}`); },
+  async 'device-link'() { const { code } = await api('POST', '/api/me/link'); D.showLink(t('Use on another device'), t('Scan it with the other phone, or open the link there. Works once, for 15 minutes. Don’t give it to anyone: they could act in your name.'), `${ROOT}join/${code}`); },
   async copy(id) { try { await navigator.clipboard.writeText(id); } catch { $('.copy').select(); document.execCommand('copy'); } toast(t('Link copied')); },
   tab: (id) => showTab(id),
   layers: () => D.layers((name, on) => {
@@ -405,7 +405,7 @@ const ACT = {
   approve: () => api('POST', `${url()}/listed`, { listed: true }), unlist: () => api('POST', `${url()}/listed`, { listed: false }),
   invite: D.invite,
   async uninvite(id) { await api('DELETE', `${url()}/invites/${id}`); await D.team(); },
-  share: () => D.share(`${location.origin}/s/${S.caseId}`),
+  share: () => D.share(`${ROOT}s/${S.caseId}`),
   channel: (id) => { S.channel = id; draw(); $('#messages').scrollTop = 1e9; },
   'msg-goto': (id, d) => { S.open = false; draw(); M.goTo(+d.lat, +d.lng); },
   async 'msg-here'() { const p = await here(); if (p) await say({ lat: p.lat, lng: p.lng }); },
@@ -489,10 +489,10 @@ outbox.change = () => draw();
 outbox.failed = (msg) => toast(t('A saved report could not be sent: {error}', { error: msg }), true);
 
 // ---- startup ----
-const route = () => /^\/s\/([\w-]+)/.exec(location.pathname)?.[1] ?? null;
-addEventListener('popstate', () => openCase(route(), false));
+const linked = () => /^\/s\/([\w-]+)/.exec(route())?.[1] ?? null;
+addEventListener('popstate', () => openCase(linked(), false));
 async function acceptLink(code) {
-  history.replaceState(null, '', '/');
+  history.replaceState(null, '', ROOT);
   const l = await api('GET', `/api/links/${code}`);
   if (l.kind === 'reset') {
     if (!await D.newPassword((d) => api('POST', `/api/links/${code}`, { password: d.password }))) return null;
@@ -515,19 +515,19 @@ async function acceptLink(code) {
 }
 async function refreshMe() { const me = await api('GET', '/api/me'); S.me = me.id ? me : null; }
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch((e) => console.error('Offline mode unavailable:', e));
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register(`${ROOT}sw.js`).catch((e) => console.error('Offline mode unavailable:', e));
   const [me, config] = await Promise.all([api('GET', '/api/me').catch(() => ({})), api('GET', '/api/config').catch(() => ({}))]);
   S.me = me.id ? me : null; S.config = config;
-  let id = route();
+  let id = linked();
   S.solo = !!id && !history.state?.list;
   await loadOverview();
   await resume();
   flushOutbox().catch((e) => console.error(e));
-  const invite = /^\/join\/([\w-]+)/.exec(location.pathname)?.[1];
+  const invite = /^\/join\/([\w-]+)/.exec(route())?.[1];
   if (invite) { draw(); fitHome(); try { id = await acceptLink(invite); S.solo = !!id; await loadOverview(); } catch (e) { fail(e); } }
-  await openCase(id ?? track.on?.caseId ?? null, location.pathname !== '/phone' && id !== route());
+  await openCase(id ?? track.on?.caseId ?? null, route() !== '/phone' && id !== linked());
   drawAlert();
   if (S.me && !S.me.terms && S.online) D.terms();
-  if (location.pathname === '/phone' && gpsProblem()) D.insecure();
+  if (route() === '/phone' && gpsProblem()) D.insecure();
 }
 boot().catch(fail);

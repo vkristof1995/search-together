@@ -1,9 +1,11 @@
 // The page must open without signal: the network always comes first, the saved copy is only a fallback.
+// Where the site lives, ending with a slash. Everything here is relative to it.
+const ROOT = self.registration.scope, HOME = new URL(ROOT).pathname;
 const SHELL = 'shell-1', DATA = 'data-1', TILES = 'tiles-1', MAX_TILES = 1500;
-const FILES = ['/', '/app.css', '/colors.css', '/geo.js', '/icons.svg', '/icon.svg', '/manifest.webmanifest',
-  ...['i18n', 'hu', 'colors', 'core', 'style', 'card', 'map', 'track', 'outbox', 'duty', 'views', 'dialogs', 'main'].map((f) => `/js/${f}.js`),
-  '/vendor/maplibre/maplibre-gl.mjs', '/vendor/maplibre/maplibre-gl-shared.mjs', '/vendor/maplibre/maplibre-gl-worker.mjs', '/vendor/maplibre/maplibre-gl.css', '/vendor/qrcode.js',
-  '/vendor/fonts/inter-latin-wght-normal.woff2', '/vendor/fonts/inter-latin-ext-wght-normal.woff2'];
+const FILES = ['', 'app.css', 'colors.css', 'geo.js', 'icons.svg', 'icon.svg', 'manifest.webmanifest',
+  ...['i18n', 'hu', 'colors', 'core', 'style', 'card', 'map', 'track', 'outbox', 'duty', 'views', 'dialogs', 'main'].map((f) => `js/${f}.js`),
+  'vendor/maplibre/maplibre-gl.mjs', 'vendor/maplibre/maplibre-gl-shared.mjs', 'vendor/maplibre/maplibre-gl-worker.mjs', 'vendor/maplibre/maplibre-gl.css', 'vendor/qrcode.js',
+  'vendor/fonts/inter-latin-wght-normal.woff2', 'vendor/fonts/inter-latin-ext-wght-normal.woff2'].map((f) => ROOT + f);
 const TILE = /^https:\/\/(tiles\.openfreemap\.org\/.+\.(pbf|png)|server\.arcgisonline\.com\/)/;
 
 self.addEventListener('install', (e) => {
@@ -56,12 +58,12 @@ async function tile(req) {
 // Notifications. Something newer about the same thing takes the place of the older one, and makes a sound again.
 self.addEventListener('push', (e) => {
   const m = e.data?.json() ?? {};
-  e.waitUntil(self.registration.showNotification(m.title ?? '', { body: m.body, tag: m.tag, renotify: !!m.tag, icon: '/icon-180.png', badge: '/icon-180.png', data: { url: m.url ?? '/' }, ...(m.urgent ? { vibrate: [300, 100, 300, 100, 300] } : {}) }));
+  e.waitUntil(self.registration.showNotification(m.title ?? '', { body: m.body, tag: m.tag, renotify: !!m.tag, icon: `${ROOT}icon-180.png`, badge: `${ROOT}icon-180.png`, data: { url: m.url ?? '/' }, ...(m.urgent ? { vibrate: [300, 100, 300, 100, 300] } : {}) }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = new URL(e.notification.data.url, location.origin);
-  if (url.origin !== location.origin) return;
+  const url = new URL(e.notification.data.url.replace(/^\/+/, ''), ROOT);
+  if (!url.href.startsWith(ROOT)) return;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((all) => {
     const open = all.find((c) => new URL(c.url).pathname === url.pathname);
     return open ? open.focus() : self.clients.openWindow(url.href);
@@ -73,8 +75,9 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   if (TILE.test(req.url)) { e.respondWith(tile(req)); return; }
   if (req.url === 'https://tiles.openfreemap.org/planet') { e.respondWith(fresh(req, DATA)); return; }
-  if (url.origin !== location.origin || url.pathname.endsWith('/stream') || url.pathname.endsWith('/gpx')) return;
-  if (req.mode === 'navigate') { if (!/^\/(poster|paper|phone|terms|privacy)/.test(url.pathname)) e.respondWith(fresh(req, SHELL, '/')); return; }
-  if (url.pathname.startsWith('/api/')) { if (/^\/api\/(me|config|overview|cases\/[\w-]+(\/(cells|searchers|weather))?)$/.test(url.pathname)) e.respondWith(fresh(req, DATA)); return; }
-  e.respondWith(url.pathname.startsWith('/photos/') ? photo(req) : fresh(req, SHELL));
+  if (!req.url.startsWith(ROOT) || url.pathname.endsWith('/stream') || url.pathname.endsWith('/gpx')) return;
+  const path = url.pathname.slice(HOME.length - 1);
+  if (req.mode === 'navigate') { if (!/^\/(poster|paper|phone|terms|privacy)/.test(path)) e.respondWith(fresh(req, SHELL, ROOT)); return; }
+  if (path.startsWith('/api/')) { if (/^\/api\/(me|config|overview|cases\/[\w-]+(\/(cells|searchers|weather))?)$/.test(path)) e.respondWith(fresh(req, DATA)); return; }
+  e.respondWith(path.startsWith('/photos/') ? photo(req) : fresh(req, SHELL));
 });

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { createDecipheriv, createECDH, createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -892,6 +893,16 @@ test('a closed search does not stay forever', async (t) => {
   assert.equal(w.app.db.get('SELECT 1 AS n FROM cases'), undefined);
 });
 
+test('the site can live under a path of its own', async (t) => {
+  const w = await world(t, { httpsUrl: 'https://example.org/search/' }), port = w.app.server.address().port;
+  const page = (path, host) => new Promise((ok, no) => http.get({ port, path, headers: { host, 'x-forwarded-proto': 'https' } }, async (r) => ok(Buffer.concat(await r.toArray()).toString())).on('error', no));
+  for (const at of ['/', '/join/x', `/s/${w.cid}`, '/terms', `/poster/${w.cid}`]) {
+    assert.match(await page(at, 'example.org'), /<base href="\/search\/">/, at);
+    assert.match(await page(at, 'localhost:8470'), /<base href="\/">/, at); // on the computer itself there is no proxy
+  }
+  assert.match(await page(`/s/${w.cid}`, 'example.org'), new RegExp(`og:url" content="https://example.org/search/s/${w.cid}"`));
+  assert.match(await page(`/s/${w.cid}`, 'other.example'), new RegExp(`og:url" content="https://other.example/s/${w.cid}"`));
+});
 test('the big lists arrive unpacked for a client that does not accept gzip', async (t) => {
   const w = await world(t, { privacy: 'open' }), { id: sid } = await w.start(w.anna);
   await w.anna.walk(sid, HOME, 60);

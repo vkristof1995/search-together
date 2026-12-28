@@ -1,12 +1,12 @@
-import { AttributionControl, LngLatBounds, Map as GlMap, Marker, setWorkerUrl } from '/vendor/maplibre/maplibre-gl.mjs';
-import { GRID, cellCenter, polygonCells, toCell } from '/geo.js';
+import { AttributionControl, LngLatBounds, Map as GlMap, Marker, setWorkerUrl } from '../vendor/maplibre/maplibre-gl.mjs';
+import { GRID, cellCenter, polygonCells, toCell } from '../geo.js';
 import { t } from './i18n.js';
 import COLORS from './colors.js';
 import { mapStyle } from './style.js';
 import { isMine } from './track.js';
-import { $, PINS, S, face, helpIcon, html, icon, isStaff, matches, wide, who } from './core.js';
+import { $, PINS, ROOT, S, face, helpIcon, html, icon, isStaff, matches, wide, who } from './core.js';
 
-setWorkerUrl('/vendor/maplibre/maplibre-gl-worker.mjs');
+setWorkerUrl(`${ROOT}vendor/maplibre/maplibre-gl-worker.mjs`);
 const night = matchMedia('(prefers-color-scheme: dark)');
 export let satellite = localStorage.getItem('satellite') === '1';
 const style = () => mapStyle(night.matches, satellite);
