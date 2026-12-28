@@ -206,7 +206,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
             if (beside > 0.dp) Filters(live, desk, Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)).padding(top = 12.dp, end = 72.dp, bottom = 12.dp))
             Tools(live, desk, roomy, airy, Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End)).padding(12.dp))
             if (wide && fold == null) Row(Modifier.align(Alignment.TopStart).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(12.dp), Arrangement.spacedBy(8.dp)) {
-                if (!model.paneled && free) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), leave)
+                if (!model.paneled && free) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), onClick = leave)
                 Round(if (model.paneled) Icons.AutoMirrored.Filled.MenuOpen else Icons.Default.Menu, t(if (model.paneled) "Hide" else "Details")) { model.paneled = !model.paneled }
             }
             val low = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp).padding(end = if (beside > 0.dp) beside + 60.dp else 0.dp)
