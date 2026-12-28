@@ -5,6 +5,7 @@ import { PINS, PIN_STATUS, S, HELP, ago, face, helpIcon, kindOf, html, icon, isA
 import { isMine, track, waiting } from './track.js';
 import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
+import { bell } from './inbox.js';
 import { distance } from '/geo.js';
 
 const btn = (act, label, { ic, cls = '', id = '' } = {}) => html`<button class="btn ${cls}" data-act="${act}" data-id="${id}">${ic && icon(ic)}<span>${label}</span></button>`;
@@ -16,7 +17,7 @@ export const caseTitle = (c) => (c.age === null ? c.name : `${c.name}, ${c.age}`
 const searching = (n) => (n ? html`<i class="on"></i>${t('{n} searching now', { n })}` : t('nobody is searching right now'));
 
 export const controls = () => html`
-  ${circle('profile', 'user-round', t('Profile'))}
+  ${circle('profile', 'user-round', t('Profile'))}${bell()}
   <div class="pill"><button data-act="layers" aria-label="${t('Map layers')}">${icon('layers')}</button>
   <button data-act="locate" aria-label="${t('Where am I?')}">${icon('navigation')}</button></div>`;
 
@@ -41,7 +42,7 @@ function onDuty() {
   else if (full) company = n.count > 1 ? t('Enough people are going already. You can go too, if you like.') : t('Somebody is going already. You can go too, if you like.');
   else if (n.count > 1) company = t('{count} people needed, {n} going so far', { count: n.count, n: others });
   const top = html`<div class="spread"><small>${!going ? t('The team needs you') : checking ? t('Are you still on it?') : t('On your way')}${at ? ` · ${km(distance(at, n))}` : ''}</small><button class="lnk" data-act="order-map">${t('On map')}</button></div>${kind ? html`<b class="kind">${icon(kind.icon)}${kind.label}</b>` : ''}<p class="big">${n.text}</p>${company ? html`<p class="hint">${company}</p>` : ''}`;
-  const links = html`<div class="links">${!track.on && S.data.can.ground ? html`<button class="lnk" data-act="start">${t('Search')}</button>` : ''}${track.on ? '' : html`<button class="lnk" data-act="report">${t('Report')}</button>`}<button class="lnk" data-act="order-back" data-id="${id}">${t('I can’t go after all')}</button></div>`;
+  const links = html`<div class="links">${!track.on && S.data.can.ground ? html`<button class="lnk" data-act="start">${t('Search')}</button>` : ''}${track.on ? '' : html`<button class="lnk" data-act="report">${t('Report')}</button>`}${S.data.can.direct ? html`<button class="lnk" data-act="talk" data-id="${S.me.id}">${t('Message the team')}</button>` : ''}<button class="lnk" data-act="order-back" data-id="${id}">${t('I can’t go after all')}</button></div>`;
   if (!going) return html`<div class="notice">${top}<div class="duo">${full ? btn('order-also', t('I’m going too'), { cls: 'go', id }) : btn('order-go', t('I’m going'), { cls: 'go', id })}${btn('order-no', t('I can’t'), { id })}</div>${o ? '' : html`<p class="hint">${t('If you go, the team sees where you are until you are done.')}</p>`}</div>`;
   if (checking) return html`<div class="notice">${top}<div class="duo">${btn('order-go', t('Still on it'), { cls: 'go', id })}${btn('order-done', t('Done'), { id })}</div>${links}</div>`;
   return html`<div class="notice">${top}<div class="duo"><a class="btn go" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${n.lat},${n.lng}">${t('Directions')}</a>${btn('order-done', t('Done'), { id })}</div>${links}</div>`;
@@ -73,8 +74,8 @@ function tracking() {
 }
 
 export const unread = () => {
-  const seen = Number(localStorage.getItem(`seen:${S.caseId}`) ?? 0);
-  return (S.data?.messages ?? []).filter((m) => m.t > seen && !m.mine).length;
+  const read = S.data?.read ?? {};
+  return (S.data?.messages ?? []).filter((m) => m.t > (read[m.staff ? 'staff' : 'chat'] ?? 0) && !m.mine).length;
 };
 const requests = () => (isStaff() ? S.data.team.filter((m) => m.role === 'pending') : []);
 const newOffers = () => (isStaff() ? S.data.offers.filter((o) => o.status === 'open').length : 0);
@@ -231,9 +232,13 @@ const ORDER = { open: 0, taken: 1, done: 2 };
 const needList = () => [...S.data.needs].sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.changed_t - a.changed_t).map((n) => html`<div class="row ${n.status === 'done' ? 'done' : ''}"><button data-act="need-open" data-id="${n.id}"><span class="ic job ${jobTone[n.status]}">${icon(needIcon(n))}</span><span class="t two"><b>${n.text}</b><small>${needText(n)}</small></span></button></div>`);
 const SAID = { sent: t('waiting for an answer'), accepted: t('on the way'), declined: t('can’t go'), missed: t('no answer'), done: t('done') };
 export const needCard = (n) => html`<p class="hint">${kindOf(n.kind)?.label ?? t('Anybody')} · ${needText(n)}</p>
-  ${n.people.length ? html`<div class="group">${n.people.map((p) => html`<div class="row"><div class="cell">${face(p)}<span class="t"><b>${who(p.name)}</b><small>${SAID[p.status]}${p.status === 'sent' ? '' : ` · ${ago(p.changed_t)}`}</small></span></div>${p.phone || p.offer ? html`<a class="mini tint" href="tel:${tel(S.data.offers.find((o) => o.id === p.offer)?.phone ?? p.phone)}" aria-label="${t('Call')}">${icon('phone')}</a>` : ''}</div>`)}</div>` : ''}
+  ${n.people.length ? html`<div class="group">${n.people.map((p) => html`<div class="row"><button type="button" data-act="contact" data-id="${p.id}">${face(p)}<span class="t"><b>${who(p.name)}</b><small>${SAID[p.status]}${p.status === 'sent' ? '' : ` · ${ago(p.changed_t)}`}</small></span>${icon('chevron-right')}</button>${p.phone || p.offer ? html`<a class="mini tint" href="tel:${tel(S.data.offers.find((o) => o.id === p.offer)?.phone ?? p.phone)}" aria-label="${t('Call')}">${icon('phone')}</a>` : ''}</div>`)}</div>` : ''}
   ${n.status !== 'done' && active() ? html`<div class="duo">${n.status === 'taken' && n.people.filter((p) => p.status === 'accepted').length === 1 ? btnIn('need-next', t('Ask somebody else'), n.id) : ''}${btnIn('need-done', t('Done'), n.id)}</div>` : ''}
   <div class="duo">${btnIn('need-goto', t('On map'), n.id)}${btnIn('need-off', n.status === 'done' ? t('Delete') : t('Call off'), n.id)}</div>`;
+// How to reach somebody who was asked: by phone, or here.
+export const contactCard = (p) => { const o = S.data.offers.find((x) => x.id === p.offer), phone = o?.phone ?? p.phone; return html`${o ? html`<p>${o.text}</p>` : ''}${phone ? callText(phone, 'go') : ''}${writeTo(p)}`; };
+const callText = (phone, cls) => html`<div class="duo"><a class="btn ${cls}" href="tel:${tel(phone)}">${icon('phone')}${t('Call')}</a><a class="btn" href="sms:${tel(phone)}">${icon('message-circle')}${t('Text message')}</a></div>`;
+const writeTo = (p) => (p.with && active() ? html`<button type="button" class="btn big" data-act="talk" data-id="${p.with}" data-name="${p.name ?? ''}">${icon('mail')}${t('Message in the app')}</button>` : '');
 const btnIn = (act, label, id) => html`<button type="button" class="btn" data-act="${act}" data-id="${id}">${label}</button>`;
 export const needRows = () => html`${needList()}`;
 function offers() {
@@ -248,7 +253,7 @@ function offers() {
 const tel = (p) => p.replace(/[^+\d]/g, '');
 export const offerCard = (o) => html`<p class="big">${o.text}</p><p class="hint">${o.phone} · ${t('{km} away', { km: km(distance({ lat: S.data.case.seen_lat, lng: S.data.case.seen_lng }, o)) })} · ${when(o.t)}</p>
   ${o.ready ? html`<p>${jobText(o)}</p><div class="duo">${jobOf(o) !== 'free' ? html`<button type="button" class="btn" data-act="need-open" data-id="${o.order.need_id}">${t('Show the request')}</button>` : active() ? html`<button type="button" class="btn" data-act="offer-send" data-id="${o.id}">${icon('navigation')}${t('Send somewhere')}</button>` : ''}</div>` : ''}
-  <div class="duo"><a class="btn ${o.ready ? '' : 'go'}" href="tel:${tel(o.phone)}">${icon('phone')}${t('Call')}</a><a class="btn" href="sms:${tel(o.phone)}">${icon('message-circle')}${t('Text message')}</a></div>
+  ${callText(o.phone, o.ready ? '' : 'go')}${o.mine ? '' : writeTo(o)}
   <div class="duo"><button type="button" class="btn" data-act="offer-goto" data-id="${o.id}">${t('On map')}</button><button type="button" class="btn" data-act="offer-status" data-id="${o.id}" data-v="${o.status === 'open' ? 'contacted' : 'open'}">${o.status === 'open' ? t('Mark as contacted') : t('Not contacted yet')}</button></div>`;
 
 function people() {
@@ -278,6 +283,9 @@ export function messages() {
   if (!S.me) return html`<div class="empty">${icon('message-circle')}<b>${t('Agree on who goes where')}</b><p>${t('Join with your name or anonymously to use the chat.')}</p>${btn('profile', t('Join'), { cls: 'go' })}</div>`;
   const list = S.data.messages.filter((m) => m.staff === (S.channel === 'staff'));
   if (!list.length) return empty('message-circle', S.channel === 'staff' ? t('Only the team can see this') : t('No messages yet'), S.channel === 'staff' ? t('Discuss sensitive details here.') : t('Say where you are heading, or ask a question.'));
+  return bubbles(list, 'del-msg');
+}
+export function bubbles(list, del) {
   let prev = null;
   return list.map((m) => {
     const same = prev?.author === m.author && m.t - prev.t < 10 * 60_000, gap = !prev || m.t - prev.t > 30 * 60_000;
@@ -285,8 +293,8 @@ export function messages() {
     return html`${gap ? html`<time>${when(m.t)}</time>` : ''}<div class="msg ${m.mine ? 'mine' : ''} ${same ? 'same' : ''}">${same || m.mine ? '' : face({ name: m.author, avatar: m.avatar }, 'sm')}
       <div>${same || m.mine ? '' : html`<small>${who(m.author)}${m.role ? ` · ${m.role === 'admin' ? 'admin' : t('moderator')}` : ''}</small>`}
       <div class="bub">${m.photo ? html`<button class="photo" data-act="photo" data-id="${m.photo}"><img src="/photos/${m.photo}" alt="${t('Photo')}" loading="lazy"></button>` : ''}${m.text ? html`<p>${linkify(m.text)}</p>` : ''}
-      ${m.lat !== null ? html`<button class="lnk" data-act="msg-goto" data-lat="${m.lat}" data-lng="${m.lng}">${icon('map-pin')}${t('I am here')}</button>` : ''}
-      ${m.mine || isStaff() ? html`<button class="del" data-act="del-msg" data-id="${m.id}" aria-label="${t('Delete message')}">${icon('trash-2')}</button>` : ''}</div></div></div>`;
+      ${m.lat ? html`<button class="lnk" data-act="msg-goto" data-lat="${m.lat}" data-lng="${m.lng}">${icon('map-pin')}${t('I am here')}</button>` : ''}
+      ${m.mine || isStaff() ? html`<button type="button" class="del" data-act="${del}" data-id="${m.id}" aria-label="${t('Delete message')}">${icon('trash-2')}</button>` : ''}</div></div></div>`;
   });
 }
 const linkify = (text) => text.split(/(https?:\/\/[^\s<>"]+)/g).map((p, i) => (i % 2 ? html`<a href="${p}" target="_blank" rel="noopener noreferrer">${p}</a>` : p));

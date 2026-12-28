@@ -8,6 +8,7 @@ import { drawCard } from './card.js';
 import { duty, followDuty, myJob } from './duty.js';
 import { inPolygon } from '/geo.js';
 import { flushOutbox, outbox, send } from './outbox.js';
+import { inbox, loadInbox } from './inbox.js';
 
 // ---- rendering ----
 const put = (sel, content) => {
@@ -65,8 +66,8 @@ function drawChat() {
   if (!$('#composer').firstChild) put('#composer', V.composer());
   if (box.last !== before && atEnd) requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
   if (!document.hidden) {
-    const seen = Math.max(0, ...S.data.messages.map((m) => m.t));
-    if (seen && V.unread()) { localStorage.setItem(`seen:${S.caseId}`, seen); put('#tabs', V.tabs()); }
+    const what = S.channel === 'staff' ? 'staff' : 'chat', seen = Math.max(0, ...S.data.messages.filter((m) => m.staff === (what === 'staff')).map((m) => m.t));
+    if (S.me && seen > (S.data.read[what] ?? 0)) { S.data.read[what] = seen; put('#tabs', V.tabs()); api('POST', `/api/cases/${S.caseId}/read`, { with: what, t: seen }).catch(() => {}); }
   }
 }
 const drawMap = () => { M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
@@ -127,7 +128,7 @@ async function loadCase() {
   try {
     const [data, cells, searchers] = await Promise.all([api('GET', url), api('GET', `${url}/cells`), api('GET', `${url}/searchers`)]);
     if (S.caseId !== id) return;
-    S.data = Object.assign(data, { searchers, needs: data.needs ?? [] }); // a copy saved by an older version has none
+    S.data = Object.assign(data, { searchers, needs: data.needs ?? [], direct: data.direct ?? [], read: data.read ?? {} }); // a copy saved by an older version has none
     named(data.case);
     S.cells.clear(); M.addCells(cells);
     drawMap(); draw(); drawAlert(); ensureCard();
@@ -194,13 +195,33 @@ function connect() {
   on('offers', (d) => { S.data.offers = d; drawHelpers(); draw(); });
   on('offer-at', ({ id, lat, lng, t: at }) => { const o = S.data.offers.find((x) => x.id === id); if (o) { Object.assign(o, { lat, lng, at_t: at }); drawHelpers(); draw(); } });
   on('message', (m) => { if (!S.data.messages.some((x) => x.id === m.id)) S.data.messages.push(m); draw(); });
+  on('direct', (m) => { if (!S.data.direct.some((x) => x.id === m.id)) S.data.direct.push(m); S.data.can.direct = true; readTalk(); freshInbox(0); draw(); });
+  on('undirect', ({ id }) => { S.data.direct = S.data.direct.filter((m) => m.id !== id); D.drawTalk(); freshInbox(0); });
+  on('read', ({ with: what, t: at }) => { S.data.read[what] = Math.max(at, S.data.read[what] ?? 0); freshInbox(0); draw(); });
+  on('notice', () => freshInbox(3000));
   on('unmessage', ({ id }) => { S.data.messages = S.data.messages.filter((m) => m.id !== id); draw(); });
   on('alert', () => navigator.vibrate?.([300, 100, 300, 100, 300]));
   on('reload', () => reconnect());
 }
-const reconnect = () => { if (!S.caseId) return; connect(); reload(); };
+// Many people hear of the same thing in the same moment, so not everybody asks for it at once.
+let inboxTimer = null;
+function freshInbox(within) {
+  clearTimeout(inboxTimer);
+  inboxTimer = setTimeout(async () => {
+    const before = new Set(inbox.notices.map((n) => n.id));
+    await loadInbox();
+    if (D.inboxOpen()) { for (const n of inbox.notices) if (!n.read && !before.has(n.id)) inbox.fresh.add(n.id); D.drawInbox(); readNotices(); }
+    draw();
+  }, Math.random() * within);
+}
+const readNotices = () => { const n = inbox.notices; if (inbox.tab === 'notices' && inbox.unread.notices) api('POST', '/api/me/notices/read', { until: Math.max(...n.map((x) => x.t)) }).catch(() => {}); };
+function readTalk() {
+  const at = D.drawTalk(), id = D.talkWith;
+  if (at && !document.hidden && at > (S.data.read[id] ?? 0)) { S.data.read[id] = at; api('POST', `${url()}/read`, { with: id, t: at }).then(() => freshInbox(0)).catch(() => {}); }
+}
+const reconnect = () => { if (!S.caseId) return; connect(); reload(); freshInbox(1000); };
 setInterval(() => { if (S.caseId && Date.now() - lastPing > 40_000) { setOnline(false); reconnect(); } }, 10_000);
-setInterval(() => { if (document.hidden) return; if (S.caseId) draw(); else loadOverview(); }, 30_000);
+setInterval(() => { if (document.hidden) return; if (S.caseId) draw(); else { loadOverview(); freshInbox(0); } }, 30_000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastPing > 20_000) reconnect(); });
 addEventListener('offline', () => setOnline(false));
 
@@ -329,6 +350,37 @@ const ACT = {
     S.open = true; draw();
     if (pos) await sendTo(null, pos);
   },
+  async inbox() {
+    await loadInbox();
+    inbox.fresh = new Set(inbox.notices.filter((n) => !n.read).map((n) => n.id));
+    if (inbox.unread.messages && !inbox.unread.notices) inbox.tab = 'messages'; else if (inbox.unread.notices) inbox.tab = 'notices';
+    D.inbox(); readNotices();
+  },
+  'inbox-tab'(id) { inbox.tab = id; D.drawInbox(); readNotices(); },
+  'inbox-settings': () => (S.caseId ? ACT.follow() : ACT.notifications()),
+  'inbox-chat'(id) { D.closeDialog(); S.channel = id; if (ultra.matches) draw(); else showTab('chat'); },
+  async 'notice-open'(id) {
+    const n = inbox.notices.find((x) => x.id === id);
+    D.closeDialog();
+    if (n.case !== S.caseId) await openCase(n.case);
+    if (!S.data) return;
+    if (n.pin) showPin(n.pin); else { S.open = true; draw(); }
+  },
+  async 'notice-say'(id, { v }) {
+    const n = inbox.notices.find((x) => x.id === id);
+    try { await api('PATCH', `/api/cases/${n.case}/orders/${n.order}`, { status: v }); toast(t('Thank you!')); } catch (e) { fail(e); }
+    freshInbox(0);
+  },
+  // d.case: from the list, which can be about another search.
+  async talk(id, d) {
+    if (d.case && d.case !== S.caseId) await openCase(d.case);
+    if (!S.data) return;
+    const m = S.data.direct.find((x) => x.with === id), mine = id === S.me.id;
+    D.talk(id, mine ? t('The team') : who(m?.name ?? (d.name || null)), async (text) => { if (!await send(`${url()}/direct`, { text, ...(mine ? {} : { with: id }) })) toast(t('No signal. Saved, and it will be sent automatically.')); });
+    readTalk();
+  },
+  async 'del-direct'(id) { await api('DELETE', `${url()}/direct/${id}`); },
+  contact(id) { const p = S.data.needs.flatMap((n) => n.people ?? []).find((x) => x.id === id); if (p) D.contact(p); },
   'need-open'(id) { D.closeDialog(); showNeed(id); },
   'need-goto'(id) { const n = S.data.needs.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); M.goTo(n.lat, n.lng, 14); },
   async 'need-next'(id) { D.closeDialog(); await api('POST', `${url()}/needs/${id}/next`); },

@@ -3,7 +3,8 @@ import { MODES } from '/geo.js';
 import { lang, setLang, t } from './i18n.js';
 import { $, MODE_ICON, PINS, S, ago, api, face, HELP, html, icon, isAdmin, isStaff, km, rich, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { distance } from '/geo.js';
-import { caseTitle, manage as tools, needCard, offerCard, pinCard } from './views.js';
+import { inbox as box, inboxView } from './inbox.js';
+import { bubbles, contactCard, caseTitle, manage as tools, needCard, offerCard, pinCard } from './views.js';
 import { satellite } from './map.js';
 import { drawCard } from './card.js';
 
@@ -16,7 +17,8 @@ el.addEventListener('cancel', (e) => { if (e.target !== el) return; e.preventDef
 el.addEventListener('mousedown', (e) => { if (e.target === el) closeDialog(); });
 addEventListener('popstate', () => closeDialog());
 
-// submit(data, form): if it throws, the dialog stays open and shows what went wrong.
+// submit(data, form): if it throws, the dialog stays open and shows what went wrong. STAY: it worked, but there is more to do here.
+export const STAY = Symbol('stay');
 export function dialog(title, body, submit) {
   if (current) closeDialog();
   el.onclick = null;
@@ -30,7 +32,7 @@ export function dialog(title, body, submit) {
     if (b?.name) data[b.name] = b.value;
     $('.err', el).textContent = '';
     if (b) b.disabled = true;
-    try { closeDialog((await submit(data, form)) ?? true); } catch (err) { if (el.open) { $('.err', el).textContent = err.message; $('.err', el).scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } } finally { if (b) b.disabled = false; }
+    try { const r = await submit(data, form); if (r !== STAY) closeDialog(r ?? true); } catch (err) { if (el.open) { $('.err', el).textContent = err.message; $('.err', el).scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } } finally { if (b) b.disabled = false; }
   };
   el.showModal();
   return new Promise((ok) => { current = ok; });
@@ -182,6 +184,40 @@ export async function notifications(where) {
     if (!why && !!d.on !== on) await (d.on ? subscribe() : unsubscribe());
   });
 }
+// ---- notifications and conversations ----
+export function inbox() {
+  const done = dialog(t('Notifications'), html`<div class="seg">${[['notices', t('Notifications')], ['messages', t('Messages')]].map(([id, l]) => html`<button type="button" data-act="inbox-tab" data-id="${id}">${l}</button>`)}</div><div id="inbox"></div>
+    <button type="button" class="lnk" data-act="inbox-settings">${icon('settings')}${t('What do you want to hear about?')}</button>`);
+  drawInbox();
+  return done;
+}
+export const inboxOpen = () => !!$('#inbox', el);
+export function drawInbox() {
+  const place = $('#inbox', el);
+  if (!place) return;
+  place.innerHTML = inboxView();
+  for (const b of el.querySelectorAll('[data-act="inbox-tab"]')) b.setAttribute('aria-pressed', String(b.dataset.id === box.tab));
+}
+export let talkWith = null; // whose conversation was opened last
+export function talk(id, name, submit) {
+  const done = dialog(name, html`<div id="talk"></div><div class="say"><textarea name="text" rows="1" maxlength="2000" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="send"></textarea><button class="mini send" aria-label="${t('Send')}">${icon('arrow-up')}</button></div>`, async (d, form) => {
+    if (d.text.trim()) { await submit(d.text.trim()); form.elements.text.value = ''; }
+    return STAY;
+  });
+  talkWith = id;
+  $('.say textarea', el).onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit($('.say .send', el)); } };
+  drawTalk();
+  return done;
+}
+export function drawTalk() {
+  const place = $('#talk', el);
+  if (!place) return null;
+  const list = S.data.direct.filter((m) => m.with === talkWith);
+  place.innerHTML = list.length ? bubbles(list, 'del-direct').join('') : html`<p class="hint pad">${isStaff() ? t('Only this person and the team see what you write here.') : t('Only the team sees what you write here.')}</p>`;
+  place.scrollTop = 1e9;
+  return list.at(-1)?.t ?? null;
+}
+export const contact = (p) => dialog(who(p.name), contactCard(p));
 export const newPassword = (submit, old) => dialog(old ? t('Change password') : t('New password'), html`${old ? field('old', t('Current password'), { type: 'password', req: true, ac: 'current-password' }) : ''}
   ${field('password', t('New password'), { type: 'password', req: true, ac: 'new-password', hint: t('At least 10 characters. A few random words are easy to remember.') })}
   <p class="hint">${t('All your other devices will be signed out.')}</p>${submitBtn(t('Save'))}`, submit);

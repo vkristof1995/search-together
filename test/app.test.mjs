@@ -637,6 +637,80 @@ test('the team can ask somebody else, settle it or call it off; and hears when n
   assert.deepEqual([await w.state(other), await w.mine(a)], [undefined, null]);
 });
 
+test('the team and one helper can write to each other in private, and nobody else sees it', async (t) => {
+  const w = await dispatchWorld(t), a = await w.offer('a', HOME), b = await w.offer('b', east(500)), mod = await w.person('Mod'), out = await w.person('Out');
+  await w.invite(mod, 'moderator'); await w.sub(mod, 'mod');
+  const see = async (c) => (await c.ok('GET', w.url)).direct.map((m) => m.text), send = (c, body) => c.call('POST', `${w.url}/direct`, body);
+  const id = (await w.anna.ok('GET', w.url)).offers.find((o) => o.name === 'a').with;
+  assert.equal((await a.ok('GET', w.url)).offers[0].with, undefined);
+  await w.news();
+  const live = await a.stream(w.cid), other = await b.stream(w.cid);
+  await w.anna.ok('POST', `${w.url}/direct`, { with: id, text: 'Are you near the mill?' });
+  const got = await live.next('direct');
+  assert.deepEqual([got.text, got.with, got.team, got.mine, got.author], ['Are you near the mill?', id, true, false, 'Anna']);
+  assert.deepEqual(await w.news(), ['a: The team – Anna: Are you near the mill?']);
+  assert.equal(w.sent.length, 0);
+  w.clock.t += 1000;
+  assert.equal((await send(a, { text: 'Yes', once: 'abcdefghijkl' })).status, 200);
+  assert.equal((await send(a, { text: 'Yes', once: 'abcdefghijkl' })).status, 200, 'sent again after a lost answer');
+  assert.deepEqual(await w.news(), ['anna: a to the team: Yes', 'mod: a to the team: Yes']);
+  assert.deepEqual([await see(a), await see(mod), await see(b), await see(out)], [['Are you near the mill?', 'Yes'], ['Are you near the mill?', 'Yes'], [], []]);
+  assert.ok(!other.events.some((e) => e.event === 'direct'));
+  assert.equal((await send(out, { text: 'x' })).status, 403, 'a stranger has the chat');
+  assert.equal((await out.ok('GET', w.url)).can.direct, false);
+  assert.equal((await send(w.anna, { with: out.me.id ?? 'x', text: 'x' })).status, 404);
+  // A helper cannot write in the name of others or read along.
+  await send(b, { with: id, text: 'from b' });
+  assert.deepEqual(await see(a), ['Are you near the mill?', 'Yes']);
+  // Read times follow the person and never go back.
+  const unread = async (c) => (await c.ok('GET', '/api/me/notices')).unread.messages;
+  assert.deepEqual([await unread(mod), await unread(a)], [3 - 1, 0]);
+  await mod.ok('POST', `${w.url}/read`, { with: id, t: w.clock.t }); await mod.ok('POST', `${w.url}/read`, { with: id, t: 5 });
+  assert.deepEqual([await unread(mod), (await mod.ok('GET', w.url)).read[id]], [1, w.clock.t]);
+  assert.equal((await b.call('POST', `${w.url}/read`, { with: id, t: 5 })).status, 400);
+  const [talk] = (await mod.ok('GET', '/api/me/notices')).talks.filter((x) => x.name === 'a');
+  assert.deepEqual([talk.text, talk.team, talk.unread, talk.case], ['Yes', false, 0, w.cid]);
+  const mine = (await a.ok('GET', w.url)).direct;
+  assert.equal((await a.call('DELETE', `${w.url}/direct/${mine[0].id}`)).status, 403);
+  assert.equal((await b.call('DELETE', `${w.url}/direct/${mine[1].id}`)).status, 404);
+  await a.ok('DELETE', `${w.url}/direct/${mine[1].id}`);
+  assert.deepEqual(await see(mod), ['Are you near the mill?', 'from b']);
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'found' });
+  assert.deepEqual([await see(a), await see(w.anna)], [[], []], 'gone with the end of the search');
+});
+
+test('the notification centre keeps what somebody was told, also without a device, as long as they may see it', async (t) => {
+  const w = await dispatchWorld(t), a = await w.offer('a', HOME, { text: 'Kocsival jövök' }), plain = await w.person('plain');
+  await plain.ok('POST', `${w.url}/messages`, { text: 'hi' });
+  const list = async (c, lang = 'en') => (await c.ok('GET', `/api/me/notices?lang=${lang}`)).notices, texts = async (c, lang) => (await list(c, lang)).map((n) => n.text);
+  await w.anna.ok('PATCH', w.url, { notice: 'Meet at 14:00' });
+  w.clock.t += 1000;
+  await w.anna.ok('PATCH', w.url, { notice: 'Meet at 15:00' });
+  assert.deepEqual(await texts(plain), ['Meet at 15:00', 'Meet at 14:00'], 'no push device needed');
+  w.clock.t += 1000;
+  const id = await w.need({ kind: 'Transport' });
+  assert.equal((await texts(a, 'hu'))[0], 'Erre van szükség: Fuvar. Old mill. Tudsz menni?');
+  const first = (await list(a))[0];
+  assert.deepEqual([first.order, first.status, first.read, first.case, first.title], [(await w.mine(a)).id, 'sent', false, w.cid, 'Kiss Béla']);
+  await w.say(a, 'accepted');
+  assert.equal((await list(a))[0].status, 'accepted');
+  const live = await a.stream(w.cid);
+  await a.ok('POST', '/api/me/notices/read', { until: w.clock.t });
+  await live.next('notice');
+  assert.equal((await a.ok('GET', '/api/me/notices')).unread.notices, 0);
+  await w.anna.ok('DELETE', `${w.url}/needs/${id}`);
+  assert.ok((await list(a)).every((n) => !n.order || n.status === 'gone'));
+  // Gone with what it was about, and with the right to see it.
+  const pin = await a.ok('POST', `${w.url}/pins`, { type: 'sighting', text: 'x', ...HOME });
+  assert.ok((await list(w.anna)).some((n) => n.pin));
+  await a.ok('DELETE', `${w.url}/pins/${pin.id ?? (await a.ok('GET', w.url)).pins[0].id}`);
+  assert.ok(!(await list(w.anna)).some((n) => n.pin));
+  await w.anna.ok('POST', `${w.url}/status`, { status: 'found' });
+  assert.deepEqual((await list(plain)).map((n) => [n.topic, n.title]), [['end', '']], 'the name is hidden again');
+  w.clock.t += 31 * 86400_000;
+  assert.deepEqual(await list(w.anna), []);
+});
+
 test('a request can be answered from the notification itself', async (t) => {
   const w = await dispatchWorld(t), a = await w.offer('a', HOME, { text: 'Kocsival jövök' });
   w.sent.length = 0;

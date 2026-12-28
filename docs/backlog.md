@@ -4,8 +4,8 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
-1. **Private messages** between the team and one helper, in the app and with a notification that can be answered in place. SMS and call stay beside it. *Apps built, waiting for the server.*
-2. **Notification centre** behind the bell, in a search and on the home page: announcements, requests that can be answered, everything important; a second tab with all messages. *Apps built, waiting for the server.*
+1. **Private messages** between the team and one helper, in the app and with a notification that can be answered in place. SMS and call stay beside it. *Server and web done, apps to be tried against it.*
+2. **Notification centre** behind the bell, in a search and on the home page: announcements, requests that can be answered, everything important; a second tab with all messages. *Server and web done, apps to be tried against it.*
 3. **Guide**: a very short introduction for searchers at first use, and a hands-on one for the team that opens each function. Both can be opened again. The team's one is also the description of what a moderator does. *In both apps; the web comes later.*
 
 ## Next
