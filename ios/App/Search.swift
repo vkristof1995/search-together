@@ -381,8 +381,8 @@ struct Search: View {
             // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
             let asked = model.walk == nil ? live.job?.mine?.status : nil
             if let walk = model.walk { recording(walk) }
-            else if live.info.status == "active", asked == nil, live.can.ground, !live.staff, live.duty == nil {
-                // The two ways to help are equally big. Whoever leads the search, or is available already, needs only the first.
+            else if live.info.status == "active", asked == nil, live.can.ground, live.duty == nil {
+                // The two ways to help are equally big. Whoever is available already needs only the first.
                 HStack {
                     big(t("Search"), "figure.walk", .accentColor) { if model.joined { sheet = .start } else { model.asking = .join } }
                     big(t("I can help"), "hands.sparkles", Color(.green)) { if model.joined { sheet = .offer } else { model.asking = .join } }
@@ -392,6 +392,10 @@ struct Search: View {
                 Button { if !model.joined { model.asking = .join } else if live.can.ground { sheet = .start } else { ask() } } label: {
                     Text(live.role == "pending" ? t("Waiting for approval") : live.can.ground ? t("Start searching") : t("Ask to join")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(live.role == "pending")
+            }
+            if live.staff, live.info.status == "active", asked == nil, model.walk == nil {
+                Button { aiming = Aiming(who: nil) } label: { Label(t("I need help somewhere"), systemImage: "person.badge.plus").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
             }
             // Somebody in trouble, or beside the missing person, must not have to answer a request first.
             if live.info.status == "active" {

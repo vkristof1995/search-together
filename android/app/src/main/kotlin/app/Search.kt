@@ -429,8 +429,8 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
         val asked = if (walk == null) live.job?.mine?.status else null
         if (walk != null) Recording(walk)
-        else if (active && asked == null && (live.can.ground || !model.joined) && live.role != "pending" && !live.staff && live.duty == null) {
-            // The two ways to help are equally big. Whoever leads the search, or is available already, needs only the first.
+        else if (active && asked == null && (live.can.ground || !model.joined) && live.role != "pending" && live.duty == null) {
+            // The two ways to help are equally big. Whoever is available already needs only the first.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val big = Modifier.weight(1f).heightIn(min = 60.dp); val edge = PaddingValues(horizontal = 12.dp)
                 @Composable fun label(icon: ImageVector, text: String) { Icon(icon, null); Spacer(Modifier.width(8.dp)); Text(t(text), maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = MaterialTheme.typography.titleMedium.fontSize), style = MaterialTheme.typography.titleMedium) }
@@ -441,6 +441,9 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         else if (active && asked == null) {
             val ground = live.can.ground || !model.joined; val pending = live.role == "pending"
             Big(t(if (pending) "Waiting for approval" else if (ground) "Start searching" else "Ask to join"), !pending) { if (ground) open("start") else model.launch { askToJoin() } }
+        }
+        if (live.staff && active && asked == null && walk == null) FilledTonalButton({ desk.sheet(true); desk.aiming = Aiming(null) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+            Icon(Icons.Default.PersonAdd, null); Spacer(Modifier.width(8.dp)); Text(t("I need help somewhere"), style = MaterialTheme.typography.titleMedium)
         }
         // Somebody in trouble, or beside the missing person, must not have to answer a request first.
         if (active) Row(Modifier.fillMaxWidth()) {

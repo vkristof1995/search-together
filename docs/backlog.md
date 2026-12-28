@@ -42,6 +42,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- The team has "I can help" and "I need help somewhere" on the main panel too (both apps; the web is asked for)
 - Everything that was loaded once is there without signal in both apps, with the time of the copy: profile, list, searches with chat and reports, notices, weather, photos, and on Android the map 5 km around. Apple's map has no way to save an area, so there only what was looked at may be left. *On the web notices and the map at first opening are still to come.*
 - Searched ground is drawn whichever grid the server uses
 - **The team closes, and four more decisions**: "I found them" is only a signal; admins and moderators close the search, after one more question, and a moderator never without a backup. Moderators may make and remove moderators, only admins touch admins and relatives. Closed without a reason has its own words, without "found". In a protected search strangers see neither the announcement nor links and notes, only public phone numbers. The map says that searched only means somebody walked there.
