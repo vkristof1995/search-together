@@ -4,6 +4,9 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.math.abs
 import kotlin.test.*
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 
@@ -128,6 +131,33 @@ class CoreTest {
         assertEquals(0, dir.list()!!.size)
     }
 
+    /** With a real connection: a picture that crawls holds up neither the find it belongs to, nor a call for help. */
+    @Test fun aSlowPictureHoldsUpNobody() = runBlocking {
+        val seen = java.util.concurrent.ConcurrentHashMap<String, Long>(); val begin = System.currentTimeMillis()
+        val web = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = java.util.concurrent.Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
+            createContext("/") { x ->
+                if (x.requestURI.path == "/api/photos") Thread.sleep(60_000)
+                x.requestBody.readBytes(); seen[x.requestURI.path] = System.currentTimeMillis() - begin
+                x.sendResponseHeaders(200, 2); x.responseBody.use { it.write("{}".toByteArray()) }
+            }
+            start()
+        }
+        try {
+            val server = HttpServer("http://127.0.0.1:${web.address.port}", "Android", okhttp3.CookieJar.NO_COOKIES); val box = Outbox(folder(), calls = true, patience = 1500)
+            box.add("/found", buildJsonObject { put("type", "found") }, byteArrayOf(1))
+            coroutineScope {
+                launch { box.flush(server) }
+                delay(300)
+                box.add("/sos", buildJsonObject { put("type", "sos") })
+                box.flush(server)
+                assertTrue(seen["/sos"]!! < 1300, "the call went at ${seen["/sos"]} ms")
+            }
+            assertTrue(seen["/found"]!! in 1400..5000, "the find went at ${seen["/found"]} ms")
+            assertEquals(0, box.all())
+        } finally { web.stop(0) }
+    }
+
     @Test fun nothingIsSentInTheNameOfTheNextPerson() = runBlocking {
         val dir = folder(); val server = Fake(); val box = Outbox(dir)
         box.add("/anna", buildJsonObject { put("text", "a") }, user = "anna")
@@ -137,6 +167,7 @@ class CoreTest {
         assertEquals(0, box.count("bob")); assertEquals(1, box.count("anna"))
         server.fail = ApiError(401, "Join first") // signed out from another device: kept until they are back
         assertEquals(emptyList(), box.flush(server, "anna"))
+        assertTrue(box.signedOut); assertTrue(box.asleep(null)); assertFalse(box.asleep("anna"))
         server.fail = null
         assertEquals(emptyList(), box.flush(server, "anna"))
         assertEquals(listOf("/bob", "/anna"), server.calls)

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +40,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -60,7 +62,7 @@ import org.maplibre.android.geometry.LatLng
 enum class Tab(val title: String) { DETAILS("Details"), REPORTS("Reports"), JOBS("Tasks"), PEOPLE("Helpers") }
 
 /** What is open on the search screen. The same for every layout, so nothing is lost when a phone is unfolded. */
-class Desk(page: MutableState<String?>, private val model: Model) {
+class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walked: MutableState<Boolean>, private val model: Model) {
     var page by page
     var tab by mutableStateOf(Tab.DETAILS)
     /** The report shown in place of the lists. */
@@ -70,8 +72,8 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     var chat by mutableStateOf(false)
     var focus by mutableStateOf<Focus?>(null)
     /** Corners of an outline being drawn: a new area, or with `walked` ground that was searched without the app. */
-    var draft by mutableStateOf<List<LatLng>?>(null)
-    var walked by mutableStateOf(false)
+    var draft by draft
+    var walked by walked
     var query by mutableStateOf("")
     /** The offer of help that is open, the person the crosshair is for, and who should go where. */
     var help by mutableStateOf<String?>(null)
@@ -97,7 +99,10 @@ class Desk(page: MutableState<String?>, private val model: Model) {
 @Composable fun Search() {
     val model = LocalModel.current; val live = model.live
     val page = rememberSaveable(model.caseId) { mutableStateOf<String?>(null) } // a form that is open belongs to the search it was opened in
-    val desk = remember(model.caseId) { Desk(page, model) }
+    // An outline takes many taps, so it is kept like the form that follows it.
+    val corners = rememberSaveable(model.caseId, stateSaver = Saver<List<LatLng>?, DoubleArray>({ l -> l?.flatMap { listOf(it.latitude, it.longitude) }?.toDoubleArray() }, { a -> a.toList().chunked(2) { LatLng(it[0], it[1]) } })) { mutableStateOf<List<LatLng>?>(null) }
+    val walked = rememberSaveable(model.caseId) { mutableStateOf(false) }
+    val desk = remember(model.caseId) { Desk(page, corners, walked, model) }
     val free = model.walk == null
     val leave = { if (free) model.leave() }
     BackHandler(free, leave)
@@ -107,12 +112,15 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     LaunchedEffect(model.alerts) { if (model.alerts > 0) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
     val walk = model.walk
     // Restarted without signal: the walk goes on and can be finished.
-    if (live == null && walk != null && page.value in listOf("sos", "found")) return Report(null, page.value) { page.value = null }
-    if (live == null && walk != null) return Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp).widthIn(max = 560.dp), Arrangement.spacedBy(16.dp)) {
+    // The form moves over when the search has loaded, with everything that was typed into it.
+    val urgent = remember { movableContentOf { l: Live?, kind: String? -> Report(l, kind) { page.value = null } } }
+    if (live == null && page.value in listOf("sos", "found")) return urgent(null, page.value)
+    // Without signal somebody can be in trouble, or stand beside the missing person, even if their way isn't recorded.
+    if (live == null && (walk != null || !model.online)) return Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp).widthIn(max = 560.dp), Arrangement.spacedBy(16.dp)) {
+        if (walk == null) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), Modifier, leave)
         if (model.unheard) Unheard()
-        model.gpsProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Recording(walk)
-        if (!model.online) Hint(t("No signal, your phone is recording"))
+        if (walk != null) { model.gpsProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }; Recording(walk) }
+        if (!model.online) Hint(t(if (walk != null) "No signal, your phone is recording" else "Can’t reach the server"))
         Row(Modifier.fillMaxWidth()) {
             val c = MaterialTheme.colorScheme
             Action(Icons.Default.Favorite, t("I found them"), c.tertiaryContainer, c.onTertiaryContainer) { page.value = "found" }
@@ -121,14 +129,15 @@ class Desk(page: MutableState<String?>, private val model: Model) {
         Emergency()
     }
     if (live == null) return Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.Center) {
-        if (model.online) CircularProgressIndicator() else Text(t("Can’t reach the server"))
+        CircularProgressIndicator()
         Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), Modifier.align(Alignment.TopStart).padding(12.dp), leave)
     }
 
     val shares by produceState(emptyMap<String, Int>(), live.areas, live.cells.size / 20) {
         value = withContext(Dispatchers.Default) { live.areas.associate { a -> a.id to Math.round(Geo.coverage(a.polygon.orEmpty()) { it in live.cells } * 100).toInt() } }
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // A screen reader must not wander into what a page covers.
+    BoxWithConstraints(Modifier.fillMaxSize().then(if (desk.page == null) Modifier else Modifier.clearAndSetSemantics {})) {
         val fold = fold()?.takeIf { it.state == FoldingFeature.State.HALF_OPENED }; val density = LocalDensity.current
         val total = maxWidth; val wide = total >= 600.dp; val roomy = maxWidth >= 1000.dp
         // The same map moves between the layouts, so it keeps its place when the phone is folded or turned.
@@ -187,7 +196,7 @@ class Desk(page: MutableState<String?>, private val model: Model) {
     when (desk.page) {
         "start" -> Start(close)
         "report" -> Report(live, null, close)
-        "sos", "found" -> Report(live, desk.page, close)
+        "sos", "found" -> urgent(live, desk.page)
         "chat" -> Page(t("Chat"), close) { ChatView(live, Modifier.padding(it)) { at -> desk.page = null; desk.look(at) } }
         "offer" -> Offer(live, close)
         "layers" -> LayerForm(live, desk, close)
@@ -239,6 +248,8 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     LaunchedEffect(desk) { desk.sheet = { away -> scope.launch { if (away) { list.scrollToItem(0); state.bottomSheetState.partialExpand() } else state.bottomSheetState.expand() } } }
     BackHandler(state.bottomSheetState.currentValue == SheetValue.Expanded) { desk.sheet(true) }
     val drawing = desk.draft != null || desk.aiming != null; val bar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var alarm by remember { mutableIntStateOf(0) }
+    Box(Modifier.fillMaxSize()) {
     BottomSheetScaffold(
         scaffoldState = state, sheetPeekHeight = if (drawing) 0.dp else with(density) { peek.toDp() } + 96.dp + bar, sheetSwipeEnabled = !drawing,
         sheetContent = {
@@ -251,7 +262,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
         Box(Modifier.fillMaxSize()) {
             map(Modifier.fillMaxSize(), if (drawing) 0 else peek + with(density) { 128.dp.roundToPx() })
             Column(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp), Arrangement.spacedBy(12.dp)) {
-                Alarm(live, desk, Modifier)
+                if (alarm > 0) Spacer(Modifier.height(with(density) { alarm.toDp() }))
                 Row {
                     if (leave != null) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), onClick = leave)
                     Spacer(Modifier.weight(1f))
@@ -261,6 +272,9 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
             Drawing(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
             Targeting(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
         }
+    }
+        // Above the sheet too: opened, it covers nearly the whole screen of a small phone.
+        Box(Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 12.dp).onSizeChanged { alarm = it.height }) { Alarm(live, desk, Modifier.padding(top = 12.dp)) }
     }
 }
 
@@ -369,8 +383,8 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Face(live.info.photo, 52.dp)
             Column {
-                Text(live.info.name, style = MaterialTheme.typography.titleLarge)
-                Text(if (active) t("{n} searching now", "n" to live.stats.live) else t("Closed"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(live.info.name.ifEmpty { t("Closed search") }, style = MaterialTheme.typography.titleLarge) // the name is not public any more
+                Text(if (active) t("{n} searching now", "n" to live.stats.live) else t(if (live.info.status == "found") "Found" else "Closed"), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (model.unheard) Unheard()
@@ -410,16 +424,25 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
     Column(Modifier.padding(12.dp), Arrangement.spacedBy(12.dp)) {
         val model = LocalModel.current
         Text(t(if (model.stuck) "This could not be delivered, so nobody knows about it. Call 112!" else "This has not been sent yet, so nobody knows about it. Call 112!"), style = MaterialTheme.typography.titleMedium)
+        var asking by remember { mutableStateOf(false) }
         Emergency()
-        if (model.stuck) TextButton({ model.dismiss() }, Modifier.align(Alignment.End)) { Text(t("Hide")) }
+        Row(Modifier.align(Alignment.End)) {
+            if (model.stuck) TextButton({ if (model.asleep == null) model.dismiss() else asking = true }) { Text(t("Hide")) }
+            model.asleep?.let { TextButton({ model.asking = it }) { Text(t("Sign in")) } }
+        }
+        if (asking) Confirm(t("Delete it?"), t("It has not been sent. It would still go if you signed in."), t("Delete"), true, { asking = false }) { model.dismiss() }
     }
 }
 @Composable fun Left() = Card {
-    val model = LocalModel.current
+    val model = LocalModel.current; var asking by remember { mutableStateOf(false) }
     Column(Modifier.padding(12.dp)) {
         Text(t("Something here was not sent, because its sender is signed out. Sign in and it goes."))
-        TextButton({ model.asking = Model.Ask.SIGN_IN }, Modifier.align(Alignment.End)) { Text(t("Sign in")) }
+        Row(Modifier.align(Alignment.End)) {
+            TextButton({ asking = true }) { Text(t("Delete")) } // a guest can't sign in again
+            TextButton({ model.asking = Model.Ask.SIGN_IN }) { Text(t("Sign in")) }
+        }
     }
+    if (asking) Confirm(t("Delete it?"), t("It has not been sent. It would still go if its sender signed in."), t("Delete"), true, { asking = false }) { model.forget() }
 }
 @Composable private fun RowScope.Action(icon: ImageVector, label: String, back: Color, front: Color, onClick: () -> Unit) =
     Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onClick).padding(vertical = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {

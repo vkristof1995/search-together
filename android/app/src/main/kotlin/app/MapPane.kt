@@ -184,7 +184,8 @@ private class Held(val id: String, val at: LatLng)
         fun set(id: String, list: List<Feature>) = s.getSourceAs<GeoJsonSource>(id)?.setGeoJson(FeatureCollection.fromFeatures(list))
         fun point(lat: Double, lng: Double) = Feature.fromGeometry(Point.fromLngLat(lng, lat))
         fun polygon(p: List<List<Double>>) = Feature.fromGeometry(Polygon.fromLngLats(listOf((p + p.take(1)).filter { it.size == 2 }.map { Point.fromLngLat(it[1], it[0]) })))
-        set("grounds", l.grounds.filter { it.status == "verified" && (it.t ?: since) >= since }.map { polygon(it.polygon) })
+        // Nobody can confirm what they can't see. What is not confirmed yet has no colour inside.
+        set("grounds", l.grounds.filter { (it.t ?: since) >= since }.map { polygon(it.polygon).apply { addStringProperty("status", it.status) } })
         set("areas", if (!showJobs || !layers.jobs) emptyList() else l.areas.mapNotNull { a -> a.polygon?.let(::polygon)?.apply { addStringProperty("name", a.name.orEmpty()); addStringProperty("status", a.status) } })
         val helpers = showJobs && layers.offers && l.staff
         set("offers", if (!helpers) emptyList() else l.offers.map { o -> held?.takeIf { it.id == o.id }.let { h -> point(h?.at?.latitude ?: o.lat, h?.at?.longitude ?: o.lng) }
@@ -225,7 +226,7 @@ private fun layers(s: Style, context: Context) {
     for (id in listOf("grounds", "areas", "rings", "people", "draft", "corners", "ways", "goals", "offers", "pins", "seen", "me")) s.addSource(GeoJsonSource(id))
     fun below(l: Layer) = if (s.getLayer("overlay-anchor") != null) s.addLayerBelow(l, "overlay-anchor") else s.addLayer(l)
     // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
-    below(FillLayer("ground-fill", "grounds").withProperties(fillColor(shade(R.color.ground)), fillOpacity(0.32f)))
+    below(FillLayer("ground-fill", "grounds").withProperties(fillColor(shade(R.color.ground)), fillOpacity(0.32f)).withFilter(eq(get("status"), literal("verified"))))
     below(LineLayer("ground-line", "grounds").withProperties(lineColor(shade(R.color.ground)), lineWidth(2f), lineDasharray(arrayOf(2f, 2f))))
     below(LineLayer("area-line", "areas").withProperties(
         lineColor(switchCase(eq(get("status"), literal("done")), color(shade(R.color.live)), eq(get("status"), literal("taken")), color(shade(R.color.go)), color(shade(R.color.ink)))), lineWidth(2.5f)))

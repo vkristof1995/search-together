@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import core.Summary
 import kotlinx.coroutines.launch
@@ -76,12 +77,14 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
     var page by rememberSaveable { mutableStateOf<String?>(null) }
     val close = { page = null }; val answered = { model.asking = null }
     Box(Modifier.fillMaxSize()) {
-        if (model.caseId == null) Home { page = it } else Search()
+        // A screen reader must not wander into what a page covers.
+        Box(if (page == null && model.asking in listOf(null, Model.Ask.TERMS)) Modifier else Modifier.clearAndSetSemantics {}) { if (model.caseId == null) Home { page = it } else Search() }
         when (page) { "profile" -> Profile(close); "new" -> CaseForm(null, close) }
         when (model.asking) {
             Model.Ask.JOIN -> Join(answered)
             Model.Ask.TERMS -> Terms(answered)
             Model.Ask.REGISTER -> Account(true, answered, answered, t("Create an account first, then the invitation is used by itself."))
+            Model.Ask.START -> Account(true, answered, { answered(); page = "new" }, t("Whoever starts a search is responsible for it, so it needs an account."), police = true)
             Model.Ask.SIGN_IN -> Account(false, answered, answered)
             Model.Ask.RESET -> Secret("reset", answered)
             null -> {}
@@ -100,7 +103,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
     Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {
         LargeTopAppBar({ Text(t("Search Together")) }, actions = { IconButton({ open("profile") }) { Icon(Icons.Outlined.AccountCircle, t("Profile")) } }, scrollBehavior = scroll)
     }, floatingActionButton = {
-        ExtendedFloatingActionButton({ Text(t("Someone is missing")) }, { Icon(Icons.Default.Add, t("Someone is missing")) }, { if (model.me?.email != null || model.me?.admin == true) open("new") else model.asking = Model.Ask.REGISTER })
+        ExtendedFloatingActionButton({ Text(t("Someone is missing")) }, { Icon(Icons.Default.Add, t("Someone is missing")) }, { if (model.me?.email != null || model.me?.admin == true) open("new") else model.asking = Model.Ask.START })
     }) { padding ->
         PullToRefreshBox(busy, { scope.launch { busy = true; model.refresh(); busy = false } }, Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             LazyVerticalGrid(GridCells.Adaptive(360.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = padding.calculateBottomPadding() + 96.dp),

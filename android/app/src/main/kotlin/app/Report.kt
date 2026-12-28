@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -46,9 +47,10 @@ import core.Live
 import core.Message
 import java.io.File
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.put
 import org.maplibre.android.geometry.LatLng
 
@@ -58,12 +60,15 @@ import org.maplibre.android.geometry.LatLng
 @Composable fun Place(live: Live?, start: LatLng, change: (LatLng) -> Unit) {
     val me = LocalModel.current.position
     val from = remember { start }
+    // It stands in a form that scrolls. A finger that only wants to go on must not move the place, by kilometres and without a word.
+    var moving by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { change(from) }
     Box(Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(16.dp)), Alignment.Center) {
-        MapPane(live, me, Modifier.fillMaxSize(), start = from, onCenter = change)
+        MapPane(live, me, Modifier.fillMaxSize(), start = from, onCenter = { if (moving) change(it) })
         Icon(Icons.Default.LocationOn, null, Modifier.size(44.dp).offset(y = (-20).dp), tint = MaterialTheme.colorScheme.error)
+        if (!moving) Box(Modifier.fillMaxSize().clickable(role = Role.Button) { moving = true }.padding(12.dp), Alignment.BottomCenter) { FilledTonalButton({ moving = true }) { Text(t("Change the place")) } }
     }
-    Hint(t("Drag the map to the exact place."))
+    if (moving) Hint(t("Drag the map to the exact place."))
 }
 @Composable private fun here(live: Live) = LocalModel.current.position?.let { LatLng(it.lat, it.lng) } ?: LatLng(live.info.seen_lat, live.info.seen_lng)
 
@@ -116,10 +121,19 @@ private val kinds = listOf(
     fun apart(a: LatLng?, b: LatLng?) = a != null && b != null && Geo.distance(a.latitude, a.longitude, b.latitude, b.longitude) > 5
     fun moved() = apart(at, mine ?: seen) // by hand
     val ask = rememberLauncherForActivityResult(RequestPermission()) { tries++ }
-    LaunchedEffect(tries) { if (urgent && mine == null && context.checkSelfPermission(FINE) == PackageManager.PERMISSION_GRANTED) { looking = true; withTimeoutOrNull(15_000) { places(context).collect { if (!moved() && (mine == null || apart(it, mine))) { at = null; mine = it } } }; looking = false }
+    LaunchedEffect(tries) {
+        if (!urgent) return@LaunchedEffect
         // An old or a rough place is better than none, but whoever goes there must know.
-        val last = model.position ?: lastPlace(context)
-        if (urgent && mine == null && at.let { it == null || !apart(it, seen) } && last != null) { rough = t("Position: {time}, ±{acc} m", "time" to time(last.t.toDouble()), "acc" to last.acc.toInt()); at = null; mine = LatLng(last.lat, last.lng) }
+        fun guess() {
+            val last = model.position ?: lastPlace(context)
+            if (mine == null && at.let { it == null || !apart(it, seen) } && last != null) { rough = t("Position: {time}, ±{acc} m", "time" to time(last.t.toDouble()), "acc" to last.acc.toInt()); at = null; mine = LatLng(last.lat, last.lng) }
+        }
+        if (context.checkSelfPermission(FINE) != PackageManager.PERMISSION_GRANTED) { guess(); return@LaunchedEffect }
+        if (mine != null && rough == null) return@LaunchedEffect
+        // The first fix can take minutes, so it goes on looking behind the guess. A good place is followed for a moment, then the map stays still.
+        looking = true; var settling = true
+        launch { delay(15_000); settling = false; looking = false; guess() }
+        places(context).takeWhile { settling || mine == null || rough != null }.collect { if (!moved() && (mine == null || rough != null || apart(it, mine))) { at = null; mine = it; rough = null } }
     }
 
     Page(t(when (type) { "sos" -> "Are you in trouble?"; "found" -> "I found them"; else -> "What are you reporting?" }), close) { padding ->

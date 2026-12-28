@@ -44,7 +44,7 @@ private class Cookies(context: Context, private val base: HttpUrl) : CookieJar {
 
 /** Lives as long as the process: a walk goes on when no screen is open. All state is changed on the main thread. */
 class Model(private val app: Application) {
-    enum class Ask { JOIN, TERMS, REGISTER, SIGN_IN, RESET }
+    enum class Ask { JOIN, TERMS, REGISTER, START, SIGN_IN, RESET }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val server = HttpServer(BuildConfig.SERVER, "SearchTogether (Android ${Build.VERSION.RELEASE}; ${Build.MODEL.filter { it.code in 32..126 }})", Cookies(app, BuildConfig.SERVER.toHttpUrl()))
@@ -93,6 +93,8 @@ class Model(private val app: Application) {
     var unheard by mutableStateOf(false); private set
     /** It will not go out by itself any more. */
     var stuck by mutableStateOf(false); private set
+    /** Who has to sign in, or join, so that it goes: JOIN when anybody will do. */
+    var asleep by mutableStateOf<Ask?>(null); private set
     /** Something of somebody who is not signed in here now. */
     var left by mutableStateOf(false); private set
     var gpsProblem by mutableStateOf<String?>(null)
@@ -297,14 +299,18 @@ class Model(private val app: Application) {
 
     /** Connects first and loads after the first ping. Events wait in the stream meanwhile, so nothing is missed. */
     private suspend fun follow(id: String) {
+        var tries = 0
         while (true) {
             var ready = false
             try {
                 server.events(id).collect { (name, data) ->
-                    if (!ready) { live = load(id); online = true; ready = true; followDuty() }
+                    if (!ready) { live = load(id); online = true; ready = true; tries = 0; followDuty() }
                     if (name == "reload") throw IOException("reload")
                     if (name == "alert") alerts++
+                    val sent = live?.duty?.job
                     live = live?.apply(name, data)
+                    // Whoever is on the way has to hear that they can turn round.
+                    if (name == "offers" && (sent == Help.Job.ASKED || sent == Help.Job.MOVING) && live?.duty.let { it != null && it.order == null }) toast = t("The team called it off. You are not needed there any more.")
                     if (name == "offers" || name == "case") followDuty()
                 }
             } catch (e: CancellationException) { throw e }
@@ -312,7 +318,8 @@ class Model(private val app: Application) {
             catch (e: ApiError) { if (e.code == 404) { if (walk?.caseId == id) { withContext(Dispatchers.IO) { walks.finish() }; stopped() }; say(e); leave(); return }; if (e.code == null) online = false }
             catch (e: IOException) { if (e.message != "reload") online = false }
             if (live == null) try { live = load(id) } catch (_: ApiError) {} // the stream may be blocked where the rest works
-            delay(Random.nextLong(2000, 6000))
+            // After an outage thousands of phones come back at once, so each waits a little longer every time, and none at the same moment.
+            delay(Random.nextLong(2000, minOf(30_000L, 6000L shl minOf(tries++, 3))))
         }
     }
 
@@ -356,9 +363,10 @@ class Model(private val app: Application) {
     }
     suspend fun finish() {
         attempt { withContext(Dispatchers.IO) { walks.finish() } }
+        val n = meters.toInt()
         stopped()
         sync()
-        toast = if (waiting > 0) t("Thank you! Your track is on your phone and uploads once there is signal.") else t("Thank you to everyone who helped.")
+        toast = if (waiting > 0) t("Thank you! Your track is on your phone and uploads once there is signal.") else t("Thank you! You searched {n} meters.", "n" to n)
     }
     private fun stopped() { walk = null; recorder = null; gpsProblem = null; runGps() }
 
@@ -439,15 +447,23 @@ class Model(private val app: Application) {
     private suspend fun call(): Boolean {
         val refused = withContext(Dispatchers.IO) { urgent.flush(server, who) }
         for (e in refused) toast = t("A saved report could not be sent: {error}", "error" to t(e))
+        noticed()
         return listen() == 0 && refused.isEmpty()
+    }
+    /** Signed out from another device. What waits here stays, and the screen says who has to sign in. */
+    private suspend fun noticed() {
+        if (!urgent.signedOut && !outbox.signedOut) return
+        try { me = get("/api/me"); remember(); urgent.signedOut = false; outbox.signedOut = false } catch (_: ApiError) {}
     }
     /** Looks what is still on the phone. Returns how many calls are still on their way. */
     private suspend fun listen(): Int {
         val (all, going) = withContext(Dispatchers.IO) { urgent.all() to urgent.count(who) }
         unheard = all > 0; stuck = all > 0 && going == 0
+        asleep = if (withContext(Dispatchers.IO) { urgent.asleep(who) }) Ask.SIGN_IN else if (going > 0 && online && !known) Ask.JOIN else null
         return going
     }
     fun dismiss() = launch { withContext(Dispatchers.IO) { urgent.dismiss(who) }; listen() }
+    fun forget() = launch { withContext(Dispatchers.IO) { walks.forget(who); outbox.forget(who) }; left = false }
     private suspend fun sync() {
         if (System.currentTimeMillis() - lastUpload >= walks.every - 2000) {
             lastUpload = System.currentTimeMillis()
@@ -460,6 +476,7 @@ class Model(private val app: Application) {
             }
         }
         for (e in withContext(Dispatchers.IO) { outbox.flush(server, who) }) toast = t("A saved report could not be sent: {error}", "error" to t(e))
+        noticed()
         val (w, u) = withContext(Dispatchers.IO) { walks.waiting(who) to outbox.count(who) }
         waiting = w; unsent = u
         left = withContext(Dispatchers.IO) { walks.left(who) || outbox.left(who) }

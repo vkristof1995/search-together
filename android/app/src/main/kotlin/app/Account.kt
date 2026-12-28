@@ -45,7 +45,9 @@ import kotlinx.serialization.json.put
             Field(phone, { phone = it }, t("Phone number"), KeyboardType.Phone, hint = t("Only the team of this search can see it, to reach you in an emergency."), icon = Icons.Outlined.Phone)
             Toggle(t("I accept the terms and the privacy notice"), accepted) { accepted = it }
             TermsLinks()
-            Big(t("Join"), accepted && (anonymous || name.isNotBlank()), busy = busy) { scope.launch { busy = true; if (model.join(name, anonymous, phone)) close(); busy = false } }
+            val ready = accepted && (anonymous || name.isNotBlank())
+            if (!ready) Hint(t("Write your name or choose anonymous, and accept the terms."))
+            Big(t("Join"), ready, busy = busy) { scope.launch { busy = true; if (model.join(name, anonymous, phone)) close(); busy = false } }
             TextButton({ signIn = true }, Modifier.fillMaxWidth()) { Text(t("I already have an account")) }
         }
     }
@@ -58,7 +60,7 @@ import kotlinx.serialization.json.put
         dismissButton = { TextButton(close) { Text(t("Cancel")) } })
 }
 
-@Composable fun Account(new: Boolean, close: () -> Unit, done: () -> Unit, note: String? = null) {
+@Composable fun Account(new: Boolean, close: () -> Unit, done: () -> Unit, note: String? = null, police: Boolean = false) {
     var register by rememberSaveable { mutableStateOf(new) }; var accepted by rememberSaveable { mutableStateOf(false) }
     val model = LocalModel.current; val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf(model.me?.takeIf { !it.anon }?.name.orEmpty()) }
@@ -66,6 +68,7 @@ import kotlinx.serialization.json.put
     var busy by remember { mutableStateOf(false) }
     Page(t(if (register) "Register" else "Sign in"), close, hero = true) { padding ->
         Form(padding) {
+            if (police) { Emergency(); Hint(t("Don’t wait. This site supports the police search, it doesn’t replace it.")) }
             Hero(t(if (register) "Create an account" else "Welcome back"), if (!register) t("Sign in to go on where you left off.") else note ?: t("With an account you can start a search and use all your devices."))
             if (register) Field(name, { name = it }, t("Your name"), icon = Icons.Outlined.Person)
             Field(email, { email = it }, t("E-mail"), KeyboardType.Email, icon = Icons.Outlined.Email)

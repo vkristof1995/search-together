@@ -35,6 +35,10 @@ fun LazyListScope.details(live: Live, desk: Desk) {
     if (!c.notice.isNullOrEmpty()) item { Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)) {
         Row(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp)) { Icon(Icons.Default.Campaign, null); Text(c.notice!!, style = MaterialTheme.typography.titleMedium) }
     } }
+    if (c.status != "active") item { Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.tertiaryContainer)) {
+        Column(Modifier.padding(16.dp)) { Text(t(if (c.status == "found") "Found" else "This search is closed."), style = MaterialTheme.typography.titleMedium); Text(t("Thank you to everyone who helped.")) }
+    } }
+    if (c.vague && c.status == "active") item { Item({ Text(t("Some details are protected")) }, supportingContent = { Text(t("For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.", "name" to c.name)) }, leadingContent = { Icon(Icons.Default.Lock, null) }) }
     if (c.listed == false) item { Item({ Text(t("Only reachable by link")) }, supportingContent = { Text(t("It appears on the public list once the site operator approves it. You can share the link in the meantime.")) }, leadingContent = { Icon(Icons.Default.Link, null) }) }
     item { Box(Modifier.fillMaxWidth().padding(8.dp), Alignment.Center) { Face(c.photo, 144.dp) } }
     val facts = listOf("Last seen" to listOf(time(c.seen_at), c.seen_place).filter { it.isNotEmpty() }.joinToString("\n"), "Clothing" to c.clothing, "Health" to c.health, "Description" to c.description, "Police case number" to c.police_ref)
@@ -62,8 +66,8 @@ fun LazyListScope.details(live: Live, desk: Desk) {
     }
     item {
         val model = LocalModel.current; val go = starter(); val save = saver("application/gpx+xml")
-        Go(t("Share"), Icons.Default.Share) { go(shared(t("Help find {name}", "name" to c.name) + " " + model.server.url("/s/${c.id}"))) }
-        Go(t("Poster"), Icons.Default.Print) { go(web(model.server.url("/poster/${c.id}"))) }
+        if (c.name.isNotEmpty()) Go(t("Share"), Icons.Default.Share) { go(shared(t("Help find {name}", "name" to c.name) + " " + model.server.url("/s/${c.id}"))) }
+        if (c.name.isNotEmpty()) Go(t("Poster"), Icons.Default.Print) { go(web(model.server.url("/poster/${c.id}"))) }
         if (live.staff) Go(t("GPX for rescue teams"), Icons.Default.Download) { save("/api/cases/${c.id}/gpx", "search.gpx") }
     }
     if (!live.staff && (live.can.reports || live.pins.any { it.mine })) reports(live, desk, true)
@@ -107,7 +111,7 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
                     if (p.status != "verified" && p.type != "sos") Button({ set("verified") }, Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t("Confirm")) }
                     if (p.status != "rejected") OutlinedButton({ set("rejected") }, Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.Close, null); Spacer(Modifier.width(8.dp)); Text(t("Rule out")) }
                 }
-                if (p.status != "done") FilledTonalButton({ set("done") }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(t(if (p.type == "sos") "Resolved" else "Settled")) }
+                if (p.status != "done" && p.status != "rejected") FilledTonalButton({ set("done") }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(t(if (p.type == "sos") "Resolved" else "Settled")) }
             } else if (p.mine && p.type == "sos" && p.status != "done") Big(t("Resolved")) { set("done") }
             Photo(p.photo, 420.dp)
         }
@@ -230,7 +234,7 @@ fun LazyListScope.people(live: Live, desk: Desk) {
             if (current != "blocked") line("Ban from this search", "blocked")
         }
     }
-    if (banning) Confirm(t("Ban from this search"), null, t("Ban from this search"), true, { banning = false }) { model.role(id, "blocked") }
+    if (banning) Confirm(t("Ban from this search"), listOfNotNull((live.team.firstOrNull { it.user_id == id }?.name ?: live.searchers.firstOrNull { it.user_id == id }?.name)?.let(::who), if (current == "trusted") t("A ban also ends the invitation link of the approved volunteers. Make a new one for the others.") else null).joinToString("\n").ifEmpty { null }, t("Ban from this search"), true, { banning = false }) { model.role(id, "blocked") }
 }
 
 @Serializable private data class Pending(val id: String, val role: String, val name: String, val expires: Double)

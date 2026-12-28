@@ -4,17 +4,23 @@ import java.io.IOException
 import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.CookieJar
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 
 val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -32,15 +38,26 @@ inline fun <reified T> decode(text: String): T = try { json.decodeFromString<T>(
 /** `userAgent` must contain the word Android: the list of signed-in devices is made from it. */
 class HttpServer(val base: String, private val userAgent: String, cookies: CookieJar) : Server {
     val client = OkHttpClient.Builder().cookieJar(cookies).callTimeout(20, TimeUnit.SECONDS)
+        .dispatcher(Dispatcher().apply { maxRequestsPerHost = maxRequests }) // everything goes to one host, and nothing urgent may wait for the rest
         .addInterceptor { it.proceed(it.request().newBuilder().header("User-Agent", userAgent).build()) }.build()
     private val photos = client.newBuilder().callTimeout(120, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
     private val live = client.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build() // a ping comes every 15 seconds
 
     fun url(path: String) = base.trimEnd('/') + path
 
+    /** Unlike a blocking call, this one ends when whoever asked stops waiting: a slow photo is given up in time. */
+    private suspend fun OkHttpClient.answer(request: Request): Pair<Int, String> = suspendCancellableCoroutine { k ->
+        val call = newCall(request)
+        k.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = k.resumeWithException(e)
+            override fun onResponse(call: Call, response: Response) = k.resumeWith(runCatching { response.use { it.code to it.body.string() } })
+        })
+    }
+
     override suspend fun send(method: String, path: String, body: ByteArray?): String = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(url(path)).method(method, if (method == "GET") null else (body ?: ByteArray(0)).toRequestBody()).build()
-        val (code, text) = try { (if (path == "/api/photos") photos else client).newCall(request).execute().use { it.code to it.body.string() } }
+        val (code, text) = try { (if (path == "/api/photos") photos else client).answer(request) }
             catch (_: IOException) { throw ApiError(null, "Can’t reach the server") }
         if (code in 200..299) return@withContext text
         val o = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()

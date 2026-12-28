@@ -163,11 +163,13 @@ private fun away(live: Live, o: Help) = Geo.distance(live.info.seen_lat, live.in
 @Composable fun OrderForm(live: Live, desk: Desk) {
     val (o, at) = desk.order ?: return; val model = LocalModel.current
     val area = remember(o, at) { live.areas.firstOrNull { a -> a.status == "open" && a.polygon?.let { p -> p.all { it.size == 2 } && Geo.inside(at.latitude, at.longitude, p) } == true } }
-    var text by rememberSaveable(o.id) { mutableStateOf(area?.name.orEmpty()) }
+    var text by rememberSaveable(o.id) { mutableStateOf(area?.name.orEmpty()) }; var whole by rememberSaveable(o.id) { mutableStateOf(area != null) }
     FormPage(t("Send {name}", "name" to who(o.name)), t("Send request"), { desk.order = null }, text.isNotBlank(), {
-        model.act("POST", "orders") { put("offer", o.id); put("text", text); put("lat", at.latitude); put("lng", at.longitude); if (area != null) put("area", area.id) }.also { if (it) model.toast = t("Asked. You will see the answer here.") }
+        model.act("POST", "orders") { put("offer", o.id); put("text", text); put("lat", at.latitude); put("lng", at.longitude); if (area != null && whole) put("area", area.id) }.also { if (it) model.toast = t("Asked. You will see the answer here.") }
     }) {
         Hint(o.text + " · " + t("{km} away", "km" to km(Geo.distance(o.lat, o.lng, at.latitude, at.longitude))))
-        Field(text, { text = it }, t("What should they do there?"), lines = 2, hint = t("They get a notification, and accept it or not."))
+        // Another text is another errand: "look into the well" doesn't finish the area.
+        Field(text, { text = it; whole = area != null && it.trim() == area.name }, t("What should they do there?"), lines = 2, hint = t("They get a notification, and accept it or not."))
+        if (area != null) Toggle(t("Search the whole area “{name}”", "name" to area.name.orEmpty()), whole, t("When they are done, the area counts as done.")) { whole = it }
     }
 }
