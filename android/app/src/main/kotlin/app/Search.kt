@@ -115,6 +115,10 @@ class Desk(page: MutableState<String?>, draft: MutableState<List<LatLng>?>, walk
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(model.alerts) { if (model.alerts > 0) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
     val walk = model.walk
+    // Whoever sets off sees where they are, wherever that is. After that the map is theirs.
+    var seen by rememberSaveable { mutableStateOf<String?>(null) }
+    val off = walk?.takeIf { live != null && it.caseId == model.caseId && model.position != null }?.once
+    LaunchedEffect(off, desk) { if (off != null && off != seen) { seen = off; desk.follow++ } }
     // Restarted without signal: the walk goes on and can be finished.
     // The form moves over when the search has loaded, with everything that was typed into it.
     val urgent = remember { movableContentOf { l: Live?, kind: String? -> Report(l, kind) { page.value = null } } }
