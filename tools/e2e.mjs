@@ -548,6 +548,7 @@ try {
     await desk.waitForFunction(() => document.querySelector('dialog .err')?.textContent);
     assert.equal((await state()).case.status, 'active', 'not before the family has been told');
     await act(desk, 'close').click();
+    await act(desk, 'manage').click();
     await act(desk, 'close-case').click();
     await desk.locator('dialog [value=alive]').click();
     await desk.locator('dialog .btn.red').click(); // it asks once more

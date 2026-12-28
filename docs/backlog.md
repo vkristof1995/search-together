@@ -10,7 +10,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
-- **Found alive, or not.** Whoever reports "I found them" can say alive, not alive, or not sure; only the team learns it, and no notification ever tells it.
+- **Found alive, or not: the apps.** *Server and web are done; the same screens are missing in iOS and Android.* Whoever reports "I found them" can say alive, not alive, or not sure; only the team learns it, and no notification ever tells it.
   - *Alive*: everybody who helped gets a notification, and the app shows a thank-you with numbers: how far they walked, how far everybody walked together, hours, helpers, area, and who walked how much. Anonymous helpers stay anonymous.
   - *Not alive*: the team is asked first whether the family has been told in person. Everybody else only learns, in the same neutral words as for "closed without a reason", that the search has ended. No numbers, no celebration, not in the public counter. Only the team sees the outcome.
 - **Standing still must not add distance.** GPS wanders, so ten minutes on one spot add 150 to 450 m to "searched N m", and now to the thank-you numbers too. Distance should only count once somebody has really moved away, by the same rule on the server, the web and both apps (`test/vectors`). Found by László.
@@ -46,7 +46,8 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 - During a walk the map goes along with you, and returns by itself 15 seconds after you looked elsewhere (apps; the web is asked for)
 - Your whole route is drawn during a walk. Above the speed limit of the way you search the app says that the ground does not count as searched (apps)
 - 22 map scenarios and the map fixes they led to, by László Szelenczey (pull request 2); the ones iOS needed are there too
-- The team has "I can help" and "I need help somewhere" on the main panel too (both apps; the web is asked for)
+- The team has "I can help" and "I need help somewhere" on the main panel too (both apps and the web)
+- Server and web: found alive, or not. The team says how a search ended. *Alive*: everybody who helped is thanked and sees the common numbers. *Not alive*: only the team knows, and is asked first whether the family has been told in person; everybody else gets what they get when no reason is given.
 - Everything that was loaded once is there without signal in both apps, with the time of the copy: profile, list, searches with chat and reports, notices, weather, photos, and on Android the map 5 km around. Apple's map has no way to save an area, so there only what was looked at may be left. *On the web notices and the map at first opening are still to come.*
 - Searched ground is drawn whichever grid the server uses
 - **The team closes, and four more decisions**: "I found them" is only a signal; admins and moderators close the search, after one more question, and a moderator never without a backup. Moderators may make and remove moderators, only admins touch admins and relatives. Closed without a reason has its own words, without "found". In a protected search strangers see neither the announcement nor links and notes, only public phone numbers. The map says that searched only means somebody walked there.
