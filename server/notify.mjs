@@ -18,6 +18,7 @@ export const TOPICS = {
   team: { usual: ['staff'], offered: ['staff'] },
 };
 const NEAR = 3000; // meters: a danger or a new area further away does not concern somebody on foot
+const FAR = 50_000; // nobody is asked to go further than this unless they said they would
 const OUT = 30 * 60_000; // whoever sent a position since then is out there
 const groupOf = (role) => (role === 'admin' || role === 'moderator' ? 'staff' : role === 'family' ? 'family' : 'volunteer');
 
@@ -42,12 +43,35 @@ export function createNotifier({ db, pusher, now, canSee, roleOf, log = console.
     const worker = async () => { while (list.length) await one(list.shift()); };
     return Promise.all(Array.from({ length: Math.min(20, list.length) }, worker));
   };
-  const message = (c, { topic, text, params = {}, urgent = false, tag = topic }) => (tr) => {
+  const message = (c, { topic, text, params = {}, urgent = false, tag = topic, order, choices }) => (tr) => {
     const p = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, v?.tr ? tr(v.tr) : v])), body = tr(text, p);
-    return { title: c.name, body: body.length > 300 ? `${body.slice(0, 299)}…` : body, url: `/s/${c.id}`, case: c.id, tag: `${c.id}-${tag}`, topic, urgent };
+    return { title: c.name, body: body.length > 300 ? `${body.slice(0, 299)}…` : body, url: `/s/${c.id}`, case: c.id, tag: `${c.id}-${tag}`, topic, urgent,
+      ...(order ? { order, choices: Object.entries(choices).map(([status, label]) => ({ status, label: tr(label) })) } : {}) };
   };
 
+  const placeOf = (cid, u) => db.get('SELECT lat, lng FROM sessions WHERE case_id=? AND user_id=? AND lat IS NOT NULL AND last_t>? ORDER BY last_t DESC LIMIT 1', cid, u, now() - 86400_000) ?? db.get('SELECT lat, lng FROM offers WHERE case_id=? AND user_id=?', cid, u);
+
   return {
+    hears: (userId) => !!pusher && !!db.get('SELECT 1 FROM pushes WHERE user_id=?', userId),
+    // Who could be asked to go to this place although they did not volunteer for it: people with notifications on who took part in this
+    // search, or want to know when somebody goes missing around here. Not those who switched off what concerns them, no relatives, not the team.
+    reach(c, at) {
+      if (!pusher) return [];
+      const rows = db.all(`SELECT DISTINCT u.id, f.topics, n.lat, n.lng, n.km, ${INVOLVED} AS involved FROM pushes p JOIN users u ON u.id=p.user_id LEFT JOIN follows f ON f.user_id=u.id AND f.case_id=:c LEFT JOIN nearby n ON n.user_id=u.id`, { c: c.id });
+      return rows.flatMap((r) => {
+        const local = !!r.km && !!c.listed && !c.demo && distance(r, at) < r.km * 1000 + 3000;
+        if (r.topics !== null ? !r.topics.split(',').includes('mine') : !r.involved && !local) return [];
+        const user = db.get('SELECT * FROM users WHERE id=?', r.id), role = roleOf(user, c.id), can = canSee(c, user, role);
+        if (role === 'blocked' || groupOf(role) !== 'volunteer' || !can.details || !can.place || !can.ground) return [];
+        const seen = placeOf(c.id, r.id) ?? (r.km ? r : null), away = seen ? distance(seen, at) : Infinity;
+        return seen && !local && away > FAR ? [] : [{ user: r.id, away }];
+      });
+    },
+    // A question to one person about their request. order, choices: it can be answered from the notification itself.
+    ask(c, userId, m) {
+      const topics = db.get('SELECT topics FROM follows WHERE case_id=? AND user_id=?', c.id, userId)?.topics ?? 'mine';
+      return pusher && topics.split(',').includes('mine') ? deliver([userId], message(c, { topic: 'mine', urgent: true, ...m })) : Promise.resolve();
+    },
     // c: the search as it was when it happened. near: only for volunteers who are out there, close to this place (true: anywhere).
     // but: who caused it. to: only this person. unless: whoever has this topic was told already.
     tell(c, m) {

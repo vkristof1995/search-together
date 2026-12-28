@@ -5,7 +5,7 @@ import * as D from './dialogs.js';
 import * as M from './map.js';
 import { flush, gpsProblem, locate, resume, start, stop, track, waiting } from './track.js';
 import { drawCard } from './card.js';
-import { duty, followDuty, myOffer } from './duty.js';
+import { duty, followDuty, myJob } from './duty.js';
 import { inPolygon } from '/geo.js';
 import { flushOutbox, outbox, send } from './outbox.js';
 
@@ -89,12 +89,14 @@ function findOffers(query) {
   const hits = S.data.offers.filter((o) => query && matches(o, query));
   if (hits.length && wide.matches) M.fit([[S.data.case.seen_lat, S.data.case.seen_lng], ...hits.map((o) => [o.lat, o.lng])], 14);
 }
-const showOffer = (id) => D.offer(S.data.offers.find((o) => o.id === id));
+const showNeed = (id) => { const n = S.data?.needs.find((x) => x.id === id); if (n && isStaff() && !placing) D.need(n); };
+const showOffer = (id, guest) => (guest ? showNeed(id) : D.offer(S.data.offers.find((o) => o.id === id)));
 const sendTo = async (id, pos) => {
-  const sent = await D.orderForm(S.data.offers.find((o) => o.id === id), pos, S.data.areas.find((a) => a.status === 'open' && inPolygon(pos.lat, pos.lng, a.polygon)));
-  if (sent) toast(t('Asked. You will see the answer here.'));
+  const sent = await D.needForm(pos, S.data.areas.find((a) => a.status === 'open' && inPolygon(pos.lat, pos.lng, a.polygon)), S.data.offers.find((o) => o.id === id));
+  if (sent) toast(t('We are looking for somebody. You can follow it here.'));
 };
 const drawHelpers = () => M.drawOffers(showOffer, sendTo);
+M.onNeed(showNeed);
 
 // ---- data ----
 let es = null, lastPing = 0;
@@ -125,7 +127,8 @@ async function loadCase() {
   try {
     const [data, cells, searchers] = await Promise.all([api('GET', url), api('GET', `${url}/cells`), api('GET', `${url}/searchers`)]);
     if (S.caseId !== id) return;
-    S.data = Object.assign(data, { searchers }); named(data.case);
+    S.data = Object.assign(data, { searchers, needs: data.needs ?? [] }); // a copy saved by an older version has none
+    named(data.case);
     S.cells.clear(); M.addCells(cells);
     drawMap(); draw(); drawAlert(); ensureCard();
   } finally {
@@ -186,6 +189,8 @@ function connect() {
   on('grounds', (d) => { S.data.grounds = d; M.drawGrounds(); draw(); });
   on('pins', (d) => { S.data.pins = d; M.drawPins(showPin); draw(); drawAlert(); });
   on('areas', (d) => { S.data.areas = d; M.drawAreas(showArea); draw(); });
+  on('needs', (d) => { S.data.needs = d; drawHelpers(); draw(); });
+  on('order-at', ({ id, lat, lng, t: at }) => { const p = S.data.needs.flatMap((n) => n.people ?? []).find((x) => x.id === id); if (p) { Object.assign(p, { lat, lng, at_t: at }); drawHelpers(); draw(); } });
   on('offers', (d) => { S.data.offers = d; drawHelpers(); draw(); });
   on('offer-at', ({ id, lat, lng, t: at }) => { const o = S.data.offers.find((x) => x.id === id); if (o) { Object.assign(o, { lat, lng, at_t: at }); drawHelpers(); draw(); } });
   on('message', (m) => { if (!S.data.messages.some((x) => x.id === m.id)) S.data.messages.push(m); draw(); });
@@ -312,12 +317,23 @@ const ACT = {
     if (!await needMe(t('You can help with your name or anonymously.'))) return;
     const old = S.data.offers.find((o) => o.mine), r = await D.offerForm(old);
     if (!r?.text) return;
-    const pos = await place(t('Show roughly where you are or can help.'), old ?? await (gpsProblem() ? null : locate().catch(() => null)));
+    const pos = await place(t('Show roughly where you are or can help.'), (old && { lat: old.base_lat ?? old.lat, lng: old.base_lng ?? old.lng }) ?? await (gpsProblem() ? null : locate().catch(() => null)));
     if (!pos) return;
     toast(await send(`${url()}/offers`, { ...r, ...pos }) ? r.ready ? t('Thank you! You will be asked when you are needed.') : t('Thank you! The team will contact you.') : t('No signal. Saved, and it will be sent automatically.'));
     if (r.ready && await D.deaf()) await D.follow();
   },
   'offer-open': (id) => showOffer(id),
+  async 'need-new'() {
+    S.open = false; draw();
+    const pos = await place(t('Drag the map to where help is needed.'));
+    S.open = true; draw();
+    if (pos) await sendTo(null, pos);
+  },
+  'need-open'(id) { D.closeDialog(); showNeed(id); },
+  'need-goto'(id) { const n = S.data.needs.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); M.goTo(n.lat, n.lng, 14); },
+  async 'need-next'(id) { D.closeDialog(); await api('POST', `${url()}/needs/${id}/next`); },
+  async 'need-done'(id) { D.closeDialog(); await api('PATCH', `${url()}/needs/${id}`, { status: 'done' }); },
+  async 'need-off'(id) { D.closeDialog(); await api('DELETE', `${url()}/needs/${id}`); },
   async 'offer-send'(id) {
     const o = S.data.offers.find((x) => x.id === id);
     D.closeDialog(); S.view = 'people'; S.crew = 'offers'; draw(); drawMap();
@@ -325,11 +341,11 @@ const ACT = {
     if (pos) await sendTo(id, pos);
   },
   async 'order-go'(id) { await answer(id, 'accepted'); },
+  async 'order-also'(id) { await answer(id, 'also'); },
   async 'order-no'(id) { await answer(id, 'declined'); },
   async 'order-done'(id) { await answer(id, 'done'); toast(t('Thank you!')); },
   async 'order-back'(id) { if (await D.confirmBox(t('I can’t go after all'), t('The team is told, and can send somebody else.'), t('I can’t'))) await answer(id, 'declined'); },
-  'order-map'() { const g = myOffer().order; S.open = false; draw(); M.goTo(g.lat, g.lng); },
-  async 'order-off'(id) { D.closeDialog(); await api('DELETE', `${url()}/orders/${id}`); },
+  'order-map'() { const g = myJob(); S.open = false; draw(); M.goTo(g.lat, g.lng); },
   async 'available-off'() { await api('POST', `${url()}/available`, { on: false }); toast(t('The team no longer sees where you are.')); },
   'offer-goto'(id) { const o = S.data.offers.find((x) => x.id === id); D.closeDialog(); S.view = 'people'; S.crew = 'offers'; S.open = false; draw(); drawMap(); M.goTo(o.lat, o.lng, 14); },
   'offer-status': async (id, d) => { await api('PATCH', `${url()}/offers/${id}`, { status: d.v }); D.closeDialog(); },

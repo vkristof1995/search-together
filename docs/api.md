@@ -81,7 +81,7 @@ What counts as searched is in `public/geo.js`. Clients repeat it to colour the s
 | `POST /api/cases/:id/…` | |
 |---|---|
 | `pins` | `{ type, lat, lng, text?, photo?, staff?, tell?, once, late }`; type: `sighting clue danger camera building meeting other sos found` |
-| `offers` | `{ text, phone, lat, lng, ready?, late }`; one per person, a new one replaces it. `ready`: the team may send them, see below |
+| `offers` | `{ text, phone, lat, lng, ready?, late }`; one per person, a new one replaces it. `ready`: may be asked to go somewhere, see below |
 | `messages` | `{ text?, photo?, lat?, lng?, staff?, once, late }` |
 | `grounds` | `{ polygon, people, note, late }` |
 
@@ -89,27 +89,44 @@ What counts as searched is in `public/geo.js`. Clients repeat it to colour the s
 
 `found` goes to the organisers only, unless `tell: true`. Do not notify other volunteers in any other way: nobody should learn bad news from an alert.
 
-## Sending helpers
+## Finding somebody for what the team needs
 
-Like a courier service, but everybody is a volunteer: whoever is available gets a request, and accepts it or not. Nobody has to take part in this to search.
+Like a courier service, but everybody is a volunteer. The team only says what is needed and where (a *need*); the server looks for somebody (`server/dispatch.mjs`). Nobody has to take part in this to search.
 
-An offer carries `ready`, `at_t` (when their phone last told where they are, or `null`) and `order`: `null` or `{ id, text, lat, lng, area_id, status, t, changed_t }`. `status`: `sent` → `accepted` → `done`, or `declined`. There is one order for each person; a new one replaces it. The team sees all offers, everybody else only their own.
+1. The 20 nearest people who are available and fit get a request (an *order*) together, and 20 more every 3 minutes until as many accepted as the team needs (`count`; more are asked at once when more than two are needed). A no is replaced by the next person at once. There are 10 minutes to answer.
+2. When no such person is left, the last ones get 3 minutes, then others with notifications on are asked too: people who took part in this search, or asked to hear of people missing nearby.
+3. **Several people may go.** When enough have accepted, the need is `taken` and nobody new is asked, but the others keep their request: `mine.others` says how many are going, and on a `taken` need they accept with `also`. A missed request can still be accepted while the need is `open`.
+4. Whoever accepted is asked later whether they are still on it (`checking`): after 45 minutes and 2 minutes for each kilometre, then every hour, but not while they are recording a walk. No answer in 10 minutes: the team is told, and if nobody else is going, somebody is looked for. The need is done when everybody who went is done.
+
+`needs` in the answer of `GET /api/cases/:id` and in the event of the same name: `{ id, kind, text, count, lat, lng, area_id, status, t, changed_t, mine }`. `status`: `open` → `taken` → `done`. `kind`: `''` for anybody, or a `label` in `public/help.js`. `mine`: my own request, `null` or `{ id, status, t, until, checking, others }` with `status` `sent` or `accepted`; `until` is `null` when I am late but may still accept. Volunteers get only the needs they were asked about; there can be several, show the accepted one first, otherwise the newest. **They may have no offer at all, so take the request from here, not from `offers`.** The team also gets `people`: everybody who was asked, `{ id, status, t, changed_t, until, checking, name, avatar, phone, offer, lat, lng, at_t }`, with `status` `sent`, `accepted`, `declined`, `missed` or `done`, and `offer` the id of their offer if they are available.
+
+An offer carries `ready`, `km` (how far from `base_lat`, `base_lng` they go, `null`: anywhere), `at_t` (when their phone last told where they are, or `null`; `lat`, `lng` is that place) and `order`: their last request with the fields of its need, or `null`.
 
 | | |
 |---|---|
+| `POST /api/cases/:id/offers` | With `ready: true`: `lat`, `lng` is where I can help, and `km` how far from there: 5, 10, 25, 50, 100, or left out for anywhere |
 | `POST /api/cases/:id/available` `{ on }` | I am available, or not any more. Off also takes back what I had accepted |
-| `POST /api/cases/:id/here` `{ lat, lng }` | Where I am, while I am available. Answers `{ every }`: wait that many milliseconds. Only the last place is stored, so send the newest one and never a queue. 410: stop, I am not available any more. Not needed during a walk, its points do the same |
-| `PATCH …/orders/:id` `{ status }` | My answer: `accepted`, `declined` (also after accepting) or `done`. 404: called off in the meantime |
-| `POST …/orders` `{ offer, text, lat, lng, area? }` | Team: ask somebody. With `area` the text may be empty, and accepting takes the area |
-| `DELETE …/orders/:id` | Team: call it off |
+| `POST /api/cases/:id/here` `{ lat, lng }` | Where I am, while I am available **or have accepted a request**. Answers `{ every }`: wait that many milliseconds. While I only wait, that is five minutes, and the place is rounded to about a kilometre: **ask the phone for a rough place only, and round it before sending** (two decimals). After accepting, send the exact place at once and then every 15 seconds. Only the last place is stored, so send the newest one and never a queue. 410: stop. Not needed during a walk, its points do the same |
+| `PATCH …/orders/:id` `{ status }` | My answer: `accepted` (also as the yes when `checking`), `declined` (also after accepting) or `done`. 404: called off. 410: settled. 409: enough others are going already; ask whether they want to go too, and then send `also`. Send `also` at once when the need was shown as `taken` |
+| `POST …/needs` `{ kind?, text, count?, lat, lng, area?, offer? }` | Team: what is needed here, and how many people (1 to 50, usually 1). With `area` the text may be empty, and accepting takes the area. `offer`: ask this person first |
+| `PATCH …/needs/:id` `{ status: "done" }` | Team: settled |
+| `POST …/needs/:id/next` | Team: do not wait for whoever is on the way, ask somebody else |
+| `DELETE …/needs/:id` | Team: call it off |
 
-The person must see plainly that the team can see them, and be able to turn it off in one tap. The request arrives as an urgent notification of the topic `mine`.
+`POST …/orders` and `DELETE …/orders/:id` of the first version still work: a need with `offer`, and calling it off.
+
+The person must see plainly that the team can see them, and be able to turn it off in one tap. Say it before they accept, if they are not available already.
 
 ## Notifications
 
 `GET /api/cases/:id/follow` → `{ topics: [{ id, on }] }`, `POST` with `{ topics: [ids] }` chooses. Only the topics somebody may choose are listed; hide the ones the client does not know. The topics and the usual choice for each role are in `server/notify.mjs`.
 
 A notification carries `url` (`/s/:id`): open that search when it is tapped. Android uses two channels, `urgent` and `news`; the app creates them.
+
+A request can be answered from the notification, without opening the app: `PATCH /api/cases/:case/orders/:order` with the chosen status. If that fails, open the search. The notification names its buttons with `category`: `accepted-declined` ("I’m going", "I can’t") or, for "Are you still on it?", `accepted-done` ("Still on it", "Done"). Whoever accepts there although somebody else was faster gets 409 and a new notification that asks whether to go too, with `also-declined` ("I’m going too", "I can’t"): on 409 do nothing else.
+
+- iOS: `aps.category`, with `case` and `order` beside `url`. The app registers the three categories. None of the buttons needs to open the app.
+- Android: only a notification made by the app can have buttons. An app that can do it says `actions: true` in `POST /api/me/push`, and then gets such a request as data only: `{ url, title, body, tag, case, order, category }`. Everything else still arrives as before.
 
 Photos: `POST /api/photos` with the raw JPEG as body → `{ photo }`, shown at `/photos/:photo`. **Before uploading, shrink to 1600 px, re-encode, and remove the metadata**, which can contain the place.
 
@@ -119,10 +136,11 @@ Photos: `POST /api/photos` with the raw JPEG as body → `{ photo }`, shown at `
 
 | Event | |
 |---|---|
-| `case settings pins resources areas grounds tasks offers team stats` | The new value of that key, complete |
+| `case settings pins resources areas grounds tasks offers needs team stats` | The new value of that key, complete |
 | `searchers` | Complete list |
 | `moved` | `{ t, set, gone, origin, at }`: `set` are complete rows, `gone` is a list of `n`. `at` is flat, four numbers for each person: `n, dLat, dLng, meters`; position = (`origin` + d) / 100000 |
 | `offer-at` | `{ id, lat, lng, t }`: where somebody available is now. Team only |
+| `order-at` | The same for somebody on the way who is not available otherwise; `id` is that of the order in `needs[].people`. Team only |
 | `cells` | `{ t, c }`: `c` is flat, three numbers for each square: `dx, dy, passes`, where dx and dy are the difference from the previous square, starting at 0 |
 | `message`, `unmessage` | One message; `{ id }` of a deleted one |
 | `alert` | `{ id, type }` of an SOS or found report: vibrate |

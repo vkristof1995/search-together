@@ -216,9 +216,25 @@ try {
     await shot(desk, 'desktop-4-board');
     await act(phone, 'order-done').click();
     await desk.waitForFunction(() => document.querySelectorAll('.pin.offer.moving').length === 1);
+    // Usually the team only says what it needs and where. Whoever is nearest gets it.
+    await act(desk, 'need-new').click();
+    await desk.waitForTimeout(400);
+    await act(desk, 'place-ok').click();
+    await desk.locator('dialog [name=text]').fill('Vigyetek teát a pihenőhöz');
+    await shot(desk, 'desktop-4-need');
+    await submit(desk);
+    await phone.locator('#main .notice', { hasText: 'Vigyetek teát' }).waitFor();
+    assert.ok((await state()).needs.find((n) => n.text.startsWith('Vigyetek')).people.length > 0);
+    await desk.locator('[data-act="need-open"]', { hasText: 'Vigyetek teát' }).waitFor();
+    await shot(desk, 'desktop-4-looking');
+    await desk.locator('[data-act="need-open"]', { hasText: 'Vigyetek teát' }).click();
+    await shot(desk, 'desktop-4-need-open');
+    await act(desk, 'close').click();
+    await act(phone, 'order-no').click();
+    await phone.locator('.row.duty').waitFor();
     await act(phone, 'available-off').click();
     await phone.locator('.row.duty').waitFor({ state: 'detached' });
-    assert.deepEqual([(await mine()).id, (await mine()).ready, (await mine()).order], [id, false, null]);
+    assert.deepEqual([(await mine()).id, (await mine()).ready, (await mine()).order.status], [id, false, 'declined']);
   });
   const draw = async (page, pts) => { for (const [x, y] of pts) { await page.mouse.click(x, y); await page.waitForTimeout(400); } await act(page, 'place-ok').click(); };
   await step('areas, and ground searched without the app', async () => {

@@ -45,7 +45,7 @@ map.on('style.load', () => {
   const way = dark ? '#5eb0ff' : COLORS.go[0];
   map.addLayer({ id: 'order-asked', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'sent']], paint: { 'line-color': way, 'line-width': 3, 'line-dasharray': [1.5, 1.5] } });
   map.addLayer({ id: 'order-way', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'accepted']], paint: { 'line-color': way, 'line-width': 4 } });
-  map.addLayer({ id: 'order-goal', type: 'circle', source: 'orders', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 8, 'circle-color': '#ffffff', 'circle-stroke-color': way, 'circle-stroke-width': 5 } });
+  map.addLayer({ id: 'order-goal', type: 'circle', source: 'orders', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 8, 'circle-color': '#ffffff', 'circle-stroke-color': ['match', ['get', 'status'], 'accepted', way, COLORS.asked[dark ? 1 : 0]], 'circle-stroke-width': 5 } });
   map.addLayer({ id: 'crowd', type: 'circle', source: 'crowd', paint: { 'circle-radius': 6, 'circle-color': ['case', ['get', 'live'], COLORS.go[0], COLORS.gone[0]], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
   heat.draw();
 });
@@ -150,21 +150,26 @@ export function drawAreas(onPick) {
 }
 map.on('click', 'area-fill', (e) => areaPick(e.features[0].properties.id));
 
-// The team moves whoever is available like a piece on a board: dragged to a place, or onto an area.
+// The team sees everybody who can be sent, and may drag one of them to a place.
 const crewView = () => isStaff() && S.view === 'people' && S.crew === 'offers';
-export const underway = (o) => ['sent', 'accepted'].includes(o.order?.status);
 const helpers = new Map();
 let held = null; // the one being dragged stays in the hand during live updates
 export function drawOffers(onPick, onSend) {
-  const list = crewView() || (isStaff() && S.layers.offers) ? S.data.offers.filter((o) => !S.query || matches(o, S.query)) : [], ids = new Set(list.map((o) => o.id));
+  const shown = crewView() || (isStaff() && S.layers.offers), needs = (S.data?.needs ?? []).filter((n) => n.status !== 'done');
+  // Somebody may be on the way without having offered anything.
+  const guests = shown && !S.query ? needs.flatMap((n) => n.people.filter((p) => p.status === 'accepted' && !p.offer && p.lat !== null).map((p) => ({ id: p.id, name: p.name, text: '', lat: p.lat, lng: p.lng, guest: n, order: { status: 'accepted' } }))) : [];
+  const list = shown ? [...S.data.offers.filter((o) => !S.query || matches(o, S.query)), ...guests] : [], ids = new Map(list.map((o) => [o.id, o]));
   for (const [id, m] of helpers) if (!ids.has(id) && held !== id) { m.remove(); helpers.delete(id); }
+  const spots = new Map();
   for (const o of list) {
+    const spot = `${o.lat} ${o.lng}`, nth = spots.get(spot) ?? 0;
+    spots.set(spot, nth + 1);
     if (held === o.id) continue;
-    const content = String(html`<div class="pin offer ${o.ready ? o.order?.status === 'accepted' ? 'moving' : o.order?.status === 'sent' ? 'asked' : 'free' : o.status}">${icon(helpIcon(o))}</div>`);
+    const content = String(html`<div class="pin offer ${o.ready || o.guest ? o.order?.status === 'accepted' ? 'moving' : o.order?.status === 'sent' ? 'asked' : 'free' : o.status}">${icon(o.guest ? 'user-round' : helpIcon(o))}</div>`);
     let m = helpers.get(o.id);
     if (!m) {
       let dropped = 0;
-      m = mark(o.lat, o.lng, '', { title: who(o.name), pick: () => { if (Date.now() - dropped > 300) onPick(o.id); } });
+      m = mark(o.lat, o.lng, '', { title: who(o.name), pick: () => { if (Date.now() - dropped > 300) onPick(o.guest?.id ?? o.id, !!o.guest); } });
       m.on('dragstart', () => { held = o.id; });
       m.on('dragend', async () => {
         const { lat, lng } = m.getLngLat();
@@ -174,16 +179,19 @@ export function drawOffers(onPick, onSend) {
       helpers.set(o.id, m);
     }
     m.getElement().style.zIndex = o.ready ? 9 : 5;
-    m.setLngLat([o.lng, o.lat]).setDraggable(o.ready && S.data.case.status === 'active');
+    m.setOffset([(nth % 5) * 30, Math.floor(nth / 5) * 30]).setLngLat([o.lng, o.lat]).setDraggable(!!o.ready && S.data.case.status === 'active');
     if (m.content !== content) { m.content = content; m.getElement().innerHTML = content; }
   }
-  // Whoever was sent sees where to, on every tab.
-  const sent = (S.data?.offers ?? []).filter((o) => underway(o) && (o.mine || ids.has(o.id)));
-  setShape('orders', sent.flatMap((o) => {
-    const goal = [o.order.lng, o.order.lat], as = (type, coordinates) => ({ type: 'Feature', properties: { status: o.order.status }, geometry: { type, coordinates } });
-    return [...(ids.has(o.id) ? [as('LineString', [[o.lng, o.lat], goal])] : []), as('Point', goal)];
+  // Where help is needed, and who is asked or on the way. Whoever was asked sees where to, on every tab.
+  const as = (type, coordinates, properties) => ({ type: 'Feature', properties, geometry: { type, coordinates } });
+  setShape('orders', needs.filter((n) => shown || n.mine).flatMap((n) => {
+    const goal = [n.lng, n.lat], busy = shown ? n.people.filter((p) => ['sent', 'accepted'].includes(p.status)).map((p) => [p, ids.get(p.offer ?? p.id)]).filter(([, at]) => at) : [];
+    return [...busy.map(([p, at]) => as('LineString', [[at.lng, at.lat], goal], { status: p.status })), as('Point', goal, { id: n.id, status: n.status === 'taken' ? 'accepted' : 'sent' })];
   }));
 }
+let needPick = () => {};
+export const onNeed = (fn) => { needPick = fn; };
+map.on('click', 'order-goal', (e) => needPick(e.features[0].properties.id));
 
 // Up to this many people get a marker of their own; a bigger crowd is drawn by the map itself, which stays smooth with thousands.
 const CROWD = 150;

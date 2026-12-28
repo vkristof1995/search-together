@@ -1,4 +1,5 @@
 // Shared basics: state, server calls, safe HTML, formatting.
+import { KINDS, fold, mentions, wordsOf } from '/help.js';
 import { lang, t } from './i18n.js';
 import { MODES } from '/geo.js';
 
@@ -94,20 +95,11 @@ export const PINS = {
   found: { label: t('I found them'), long: t('Found?'), icon: 'heart', tone: 'green' },
 };
 // Offers of help are free text. These are only examples to tap when writing one, and shortcuts when searching among them.
-// `words`: beginnings of words that also count as this kind of help.
-export const HELP = [
-  { label: t('Dog'), icon: 'dog' }, { label: t('Drone'), icon: 'drone' }, { label: t('Search by boat'), icon: 'sailboat', words: t('boat, ship, kayak, canoe') },
-  { label: t('Plane, helicopter'), icon: 'plane', words: t('plane, airplane, aircraft, helicopter, glider, paraglid') }, { label: t('Off-road vehicle'), icon: 'truck', words: t('off-road, 4x4, quad, tractor') },
-  { label: t('Transport'), icon: 'car', words: t('transport, ride, lift, minibus, drive') }, { label: t('Accommodation'), icon: 'bed', words: t('accommodation, room, sleep, stay') },
-  { label: t('Camera footage'), icon: 'cctv', words: t('camera, footage, cctv, dashcam, recording') }, { label: t('First aid'), icon: 'heart-pulse' },
-  { label: t('Food'), icon: 'soup', words: t('food, meal, tea, sandwich') }, { label: t('Posters'), icon: 'printer', words: t('poster, print, leaflet') }, { label: t('Phone calls'), icon: 'phone' },
-  { label: t('On foot'), icon: 'footprints', words: t('on foot, walk, hike') },
-].map((h) => ({ ...h, words: (h.words ?? h.label).split(/,\s*/) }));
-// Ignores accents and case, so "dron" finds "Drónnal".
-const fold = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+export const HELP = KINDS.map((k) => ({ ...k, id: k.label, label: t(k.label), words: wordsOf(k, t) }));
+export const kindOf = (id) => HELP.find((h) => h.id === id);
 export const matches = (o, query) => {
-  const text = fold(`${o.text} ${who(o.name)}`), kind = HELP.find((h) => h.label === query);
-  return kind ? kind.words.some((w) => ` ${text.replace(/[^\p{L}\p{N}-]+/gu, ' ')}`.includes(` ${fold(w)}`)) : fold(query).split(/[\s,]+/).every((w) => text.includes(w));
+  const text = `${o.text} ${who(o.name)}`, kind = HELP.find((h) => h.label === query);
+  return kind ? mentions(text, kind.words) : fold(query).split(/[\s,]+/).every((w) => fold(text).includes(w));
 };
 export const helpIcon = (o) => { const kinds = HELP.filter((h) => matches(o, h.label)), q = fold(S.query); return (kinds.find((h) => q && (h.label === S.query || h.words.some((w) => fold(w).startsWith(q) || q.startsWith(fold(w))))) ?? kinds[0])?.icon ?? 'heart-handshake'; };
 export const PIN_STATUS = { open: t('To be checked'), verified: t('Confirmed'), rejected: t('Ruled out'), done: t('Settled') };
