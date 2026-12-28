@@ -174,11 +174,14 @@ private class Held(val id: String, val at: LatLng)
         if (focus == null || focus === shown) return@LaunchedEffect
         shown = focus
         val edge = with(density) { 56.dp.roundToPx() }
-        if (focus.at.size > 1) m.animateCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(focus.at).build(), edge))
+        // Into the part that the sheet leaves free, which also stays the middle for everything that follows.
+        if (focus.at.size > 1) m.getCameraForLatLngBounds(LatLngBounds.Builder().includes(focus.at).build(), intArrayOf(edge, edge, edge, edge + bottom))?.let {
+            m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(it).zoom(min(it.zoom, 17.0)).padding(0.0, 0.0, 0.0, bottom.toDouble()).build()))
+        }
         else focus.at.firstOrNull()?.let { m.animateCamera(CameraUpdateFactory.newLatLngZoom(it, max(16.0, m.cameraPosition.zoom))) }
     }
     var jumped by remember { mutableIntStateOf(follow) }
-    LaunchedEffect(follow) {
+    LaunchedEffect(map, follow) {
         val m = map ?: return@LaunchedEffect
         if (follow != jumped && me != null) m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(me.lat, me.lng), max(16.0, m.cameraPosition.zoom)))
         jumped = follow
