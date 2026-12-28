@@ -1,0 +1,13 @@
+# END: closing, backup, deleting, restoring
+
+| ID | When | Then | Where |
+|---|---|---|---|
+| END-01 | An admin closes the search as found | A backup is saved in the same step; volunteers read that it is over, with thanks; no name or photo is shown any more | both |
+| END-02 | Somebody is still walking when it is closed | Their walk ends, and the app says why | both |
+| END-03 | After closing | GPS tracks and offers are gone from the server; covered ground stays for the team | both |
+| END-04 | The backup is opened | A readable report, raw data, tracks, photos; the checksums match | web |
+| END-05 | Deleting without a saved and checked backup | Not possible | both |
+| END-06 | Deleting with a cut-off backup file | Refused | web |
+| END-07 | A deleted search | Gone for everybody at once; the site operator can restore it for 30 days | both |
+| END-08 | A closed search is reopened | Volunteers can go on; the ground covered so far is there | both |
+| END-09 | The person is found, and the "found so far" number | Grows by one; sample searches do not count | both |
