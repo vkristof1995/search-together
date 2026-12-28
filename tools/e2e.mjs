@@ -112,6 +112,25 @@ try {
     const { id } = (await state()).pins.find((p) => p.text === 'e2e');
     await admin.call('DELETE', `${caseUrl}/pins/${id}`);
   });
+  await step('the map goes along during a walk, but not while somebody looks around; a fast stretch is on the route', async () => {
+    const at = async (dx) => { const p = { latitude: home.lat, longitude: home.lng + dx / 75_000 }; await phone.context().setGeolocation({ ...p, accuracy: 6 }); await phone.waitForTimeout(1300); return p; };
+    // How far from the middle of the free part of the map I am, in pixels.
+    const off = () => phone.evaluate(() => { const d = document.querySelector('.me-dot').getBoundingClientRect(), top = 80, bottom = Math.min(document.querySelector('#side').offsetHeight, innerHeight * 0.58) + 60; return Math.hypot(d.x + d.width / 2 - (50 + innerWidth - 70) / 2, d.y + d.height / 2 - (top + innerHeight - bottom) / 2); });
+    await phone.waitForTimeout(16_000);
+    for (const dx of [30, 60, 90]) await at(dx); // far too fast for somebody on foot
+    await phone.waitForTimeout(700);
+    assert.ok(await off() < 15, `${await off()} px`);
+    assert.ok(await phone.locator('#main .warn').isVisible(), 'says that this ground does not count');
+    await phone.evaluate(() => import(`${document.baseURI}js/map.js`).then(({ map }) => map.getSource('path').serialize().data.features.length)).then((n) => assert.ok(n > 0, 'the route is drawn'));
+    const box = await phone.locator('#map').boundingBox(), x = box.x + box.width / 2, y = box.y + 200;
+    await phone.mouse.move(x, y); await phone.mouse.down(); await phone.mouse.move(x - 90, y + 60, { steps: 5 }); await phone.mouse.up();
+    await at(100);
+    assert.ok(await off() > 40, 'left alone while looking around');
+    await phone.waitForTimeout(15_500);
+    await at(102); await phone.waitForTimeout(9000);
+    assert.ok(await off() < 15, 'and comes back');
+    await phone.context().setGeolocation({ latitude: home.lat, longitude: home.lng, accuracy: 6 });
+  });
   await step('no signal: keeps recording, survives reload, syncs later with original times', async () => {
     const before = (await state()).pins.length;
     await phone.evaluate(() => navigator.serviceWorker.ready);

@@ -1,7 +1,7 @@
 // GPS tracking from the browser. It only works in the foreground with the screen on, so we keep the screen
 // awake and tell the user about gaps. No signal needed: every search is a "job" on the phone that uploads
 // later, even if it was finished in the meantime.
-import { distance, searchedCells } from '../geo.js';
+import { MAX_ACC, MAX_GAP_S, MODES, distance, searchedCells } from '../geo.js';
 import { S, api, onceKey } from './core.js';
 import { t } from './i18n.js';
 
@@ -11,6 +11,7 @@ const FLUSH_MS = 8000;
 export const track = {
   on: null, // the running job: { sid, caseId, mode, started, queue, meters, done }
   pos: null, error: '', gap: 0, awake: false,
+  path: [], fast: false, // where I went, fast or slow, in pieces, because nobody knows the way over a gap; fast: just now too fast to search
   change: () => {}, // something was updated
   cells: () => {}, // squares covered just now, even offline
   dropped: () => {}, // the server rejected it for good
@@ -55,6 +56,16 @@ async function wake() {
   track.change();
 }
 
+// Only for the picture on this screen, so it is kept apart from the points that still have to be uploaded.
+const PATH = 'path';
+function route(from, p) {
+  if (from && p.t > from.t) track.fast = distance(from, p) / ((p.t - from.t) / 1000) > MODES[track.on.mode].maxSpeed && Math.max(from.acc, p.acc) <= MAX_ACC;
+  if (p.acc > 100) return;
+  const piece = track.path.at(-1), end = piece?.at(-1), point = [+p.lat.toFixed(5), +p.lng.toFixed(5), p.t];
+  if (end && p.t - end[2] <= MAX_GAP_S * 1000) piece.push(point); else track.path.push([point]);
+  try { sessionStorage.setItem(PATH, JSON.stringify({ once: track.on.once, path: track.path })); } catch { /* full: the line is gone after a reload */ }
+}
+
 function keep({ coords: c, timestamp }) {
   if (!track.on) return;
   const p = { lat: c.latitude, lng: c.longitude, acc: Math.round(c.accuracy), t: Math.round(timestamp) };
@@ -63,6 +74,7 @@ function keep({ coords: c, timestamp }) {
   if (!last || p.t - last.t >= 5000 || distance(last, p) >= 8) {
     const cells = searchedCells(last, p, track.on.mode);
     if (cells.length) { track.on.meters += distance(last, p); track.cells(cells, p.t); }
+    route(last, p);
     last = p;
     track.on.queue.push(p);
     save();
@@ -107,7 +119,8 @@ export async function flush(ask) {
 }
 
 function run() {
-  last = null;
+  last = null; track.fast = false;
+  try { const old = JSON.parse(sessionStorage.getItem(PATH)); track.path = old?.once === track.on.once ? old.path : []; } catch { track.path = []; }
   watch = navigator.geolocation.watchPosition(keep, (e) => { track.error = gpsError(e); track.change(); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30_000 });
   wake();
   navigator.getBattery?.().then((b) => { battery = Math.round(b.level * 100); b.onlevelchange = () => { battery = Math.round(b.level * 100); }; });
@@ -115,7 +128,8 @@ function run() {
 function halt() {
   navigator.geolocation.clearWatch(watch);
   lock?.release().catch(() => {});
-  lock = null; track.on = null; track.pos = null; track.awake = false;
+  lock = null; track.on = null; track.pos = null; track.awake = false; track.path = []; track.fast = false;
+  sessionStorage.removeItem(PATH);
 }
 
 export async function start(caseId, name, mode, people) {

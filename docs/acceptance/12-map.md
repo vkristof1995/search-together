@@ -3,7 +3,7 @@
 | ID | When | Then | Where |
 |---|---|---|---|
 | MAP-01 | A search is opened | The last-seen place is in the part of the map that nothing covers | both |
-| MAP-02 | Somebody starts searching, three kilometres from the last-seen place | The map goes to where they are; after that it only moves when they move it | both |
+| MAP-02 | Somebody starts searching, three kilometres from the last-seen place | The map goes to where they are, and goes along with them in the middle of the free part; the zoom stays as they set it | both |
 | MAP-03 | Somebody is searching | They see themselves once, as their own dot, never also as another person | both |
 | MAP-04 | Three sides of a square are walked | The strip lies on the way that was walked, as wide as the mode allows: about 8 m to each side on foot, 15 m with a dog, 6 m by bike or car | both |
 | MAP-05 | The map is zoomed in and out, or the phone is turned | Strips, outlines, markers and circles stay in their places, and stay sharp | both |
@@ -24,3 +24,7 @@
 | MAP-20 | There is no signal, a kilometre and a half from the last-seen place | The map is still there, with their own dot | web |
 | MAP-21 | Location is switched off during a walk | Says so, with a way to the settings; the dot does not pretend to be up to date | app |
 | MAP-22 | Distance circles are on | 1, 3 and 5 km around the last-seen place | both |
+| MAP-23 | During a walk the map is dragged, or something is opened on it | It is left alone for 15 seconds, then it goes along again by itself | both |
+| MAP-24 | During a walk an area is drawn or a place is chosen | The map does not go along until that is finished | both |
+| MAP-25 | Somebody searches faster than their mode allows (by car above 50 km/h) | Their route is on the map as a thin blue line, nothing is coloured in, and the app says why | both |
+| MAP-26 | Tracking was off for more than two minutes during a walk | The line of the route has a gap there | both |

@@ -20,7 +20,7 @@ export const setSatellite = (on) => { satellite = on; localStorage.setItem('sate
 night.addEventListener('change', () => map.setStyle(style(), { diff: false }));
 
 // ---- our own layers, added again whenever the base style changes ----
-const shapes = { rings: [], grounds: [], areas: [], draft: [], crowd: [], orders: [] };
+const shapes = { rings: [], grounds: [], areas: [], draft: [], crowd: [], orders: [], path: [] };
 const collection = (features) => ({ type: 'FeatureCollection', features });
 let ready = false;
 map.on('style.load', () => {
@@ -43,6 +43,7 @@ map.on('style.load', () => {
   });
   // Who is on the way where; dashed until they have accepted.
   const way = dark ? '#5eb0ff' : COLORS.go[0];
+  map.addLayer({ id: 'path', type: 'line', source: 'path', paint: { 'line-color': way, 'line-width': 3 }, layout: { 'line-join': 'round', 'line-cap': 'round' } });
   map.addLayer({ id: 'order-asked', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'sent']], paint: { 'line-color': way, 'line-width': 3, 'line-dasharray': [1.5, 1.5] } });
   map.addLayer({ id: 'order-way', type: 'line', source: 'orders', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'status'], 'accepted']], paint: { 'line-color': way, 'line-width': 4 } });
   map.addLayer({ id: 'order-goal', type: 'circle', source: 'orders', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 8, 'circle-color': '#ffffff', 'circle-stroke-color': ['match', ['get', 'status'], 'accepted', way, COLORS.asked[dark ? 1 : 0]], 'circle-stroke-width': 5 } });
@@ -226,13 +227,26 @@ const pad = () => {
   if (wide.matches) return { top: 70, bottom: 70, left: $('#side').offsetWidth + 60, right: ($('#rail').offsetWidth || 0) + 90 };
   return { top: 80, bottom: Math.min($('#side').offsetHeight, innerHeight * 0.58) + 60, left: 50, right: 70 };
 };
-export const fit = (pts, maxZoom = 15) => {
+// During a walk the map goes along, but whoever looks around or opens something on it is left alone for a while.
+const LOOK = 15_000;
+let rest = 0;
+const look = (ms = LOOK) => { rest = Date.now() + ms; };
+export const fit = (pts, maxZoom = 15, pause = LOOK) => {
   if (!pts.length) return;
+  look(pause);
   const b = new LngLatBounds();
   for (const [lat, lng] of pts) b.extend([lng, lat]);
   map.fitBounds(b, { padding: pad(), maxZoom, duration: 700 });
 };
-export const goTo = (lat, lng, zoom = 16) => fit([[lat, lng]], Math.max(zoom, Math.min(map.getZoom(), 18)));
+map.on('move', (e) => { if (e.originalEvent) look(); });
+for (const k of ['mousedown', 'touchstart']) map.on(k, () => look());
+export function follow({ lat, lng }) {
+  if (Date.now() < rest || map.isMoving()) return;
+  const p = pad(), { clientWidth: w, clientHeight: h } = map.getContainer(), at = map.project([lng, lat]), to = [(p.left + w - p.right) / 2, (p.top + h - p.bottom) / 2];
+  if (Math.hypot(at.x - to[0], at.y - to[1]) > 3) map.easeTo({ center: [lng, lat], offset: [to[0] - w / 2, to[1] - h / 2], duration: 500 });
+}
+export const drawPath = (pieces) => setShape('path', pieces.filter((p) => p.length > 1).map((p) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: p.map(([lat, lng]) => [lng, lat]) } })));
+export const goTo = (lat, lng, zoom = 16, pause = LOOK) => fit([[lat, lng]], Math.max(zoom, Math.min(map.getZoom(), 18)), pause);
 // under: the point of the screen that it comes to lie under.
 export const jumpTo = (lat, lng, zoom, under) => {
   const r = map.getContainer().getBoundingClientRect();

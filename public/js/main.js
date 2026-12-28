@@ -601,11 +601,15 @@ M.map.on('dragstart', () => { if (!placing && S.open && !wide.matches && S.data)
 for (const q of [wide, ultra]) q.addEventListener('change', draw);
 
 // ---- feedback from tracking ----
-let centered = false;
+let centered = false, drawn = 0;
 track.change = () => {
   drawMain(); layoutSheet();
   if (track.on) M.showMe(track.pos);
-  if (track.pos && !centered && track.on?.caseId === S.caseId) { centered = true; M.drawPeople(showPerson); M.goTo(track.pos.lat, track.pos.lng); }
+  const walk = track.on?.caseId === S.caseId, points = walk ? track.path.reduce((n, p) => n + p.length, 0) : 0;
+  if (points !== drawn) { drawn = points; M.drawPath(walk ? track.path : []); }
+  if (track.pos && walk) {
+    if (!centered) { centered = true; M.drawPeople(showPerson); M.goTo(track.pos.lat, track.pos.lng, 16, 2000); } else if (!placing && !document.hidden) M.follow(track.pos);
+  }
 };
 duty.moved = () => M.showMe(duty.pos);
 track.cells = (cells, at) => { if (track.on?.caseId === S.caseId) M.addCells(cells.filter(([x, y]) => !S.cells.has(x * GRID + y)).map(([x, y]) => [x, y, 1, at])); };

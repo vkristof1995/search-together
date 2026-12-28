@@ -44,8 +44,8 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 ## Done
 
 - Found alive or not: only the team learns it, closing asks first whether the family knows, and after good news everybody who helped sees what they did together
-- During a walk the map goes along with you, and returns by itself 15 seconds after you looked elsewhere (apps; the web is asked for)
-- Your whole route is drawn during a walk. Above the speed limit of the way you search the app says that the ground does not count as searched (apps)
+- During a walk the map goes along with you, and returns by itself 15 seconds after you looked elsewhere (both apps and the web)
+- Your whole route is drawn during a walk. Above the speed limit of the way you search the app says that the ground does not count as searched (both apps and the web)
 - 22 map scenarios and the map fixes they led to, by László Szelenczey (pull request 2); the ones iOS needed are there too
 - The team has "I can help" and "I need help somewhere" on the main panel too (both apps and the web)
 - Server and web: found alive, or not. The team says how a search ended. *Alive*: everybody who helped is thanked and sees the common numbers. *Not alive*: only the team knows, and is asked first whether the family has been told in person; everybody else gets what they get when no reason is given.
