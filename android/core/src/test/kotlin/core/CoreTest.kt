@@ -307,6 +307,26 @@ class CoreTest {
         assertEquals(47.5 to -19.04, roughly(47.49812) to roughly(-19.0449))
     }
 
+    @Test fun everythingCanBeFoundAndFiltered() {
+        val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0}}"""
+        var l = Live.load(whole, "[]", "[]")
+        fun one(id: String, type: String, status: String, text: String) = """{"id":"$id","type":"$type","status":"$status","t":1,"lat":47,"lng":19,"text":"$text"}"""
+        l = l.apply("pins", "[${one("a", "sighting", "open", "Kék dzseki")},${one("b", "camera", "verified", "")},${one("s", "sos", "open", "")}]")
+        l = l.apply("needs", """[{"id":"n","kind":"Drone","text":"","status":"open","count":1,"lat":47,"lng":19,"changed_t":1,"mine":null}]""")
+        val say = { x: String -> mapOf("Drone" to "Drón", "Camera" to "Kamera")[x] ?: x }
+        assertTrue(l.find("dzseki", say = say).map { it.key } == listOf("pins a") && l.find("dron", say = say).map { it.key } == listOf("needs n") && l.find("kamera", say = say).map { it.title } == listOf("Kamera"))
+        assertTrue(l.find("", "pins", "pins:open", say).map { it.id } == listOf("a", "s") && l.find("", "needs", say = say).size == 1)
+        val (a, b, sos) = l.pins.map { it.found }
+        assertTrue(Layers().shows(a) && !Layers().less)
+        val less = Layers(own = mapOf("pins.sighting" to false))
+        assertTrue(!less.shows(a) && less.shows(b) && less.less)
+        val off = mapOf("pins" to "off"); val no = mapOf("pins" to false)
+        assertTrue(!Layers(own = mapOf("pins:verified" to false)).shows(b) && !Layers(off).shows(b) && Layers(off, mapOf("pins" to true)).shows(b))
+        assertTrue(Layers(mapOf("pins" to "must"), no + ("pins.camera" to false)).shows(b))
+        assertTrue(Layers(own = no, only = setOf("pins a")).shows(a) && !Layers(only = setOf("pins a")).shows(b))
+        assertTrue(Layers(own = no, only = emptySet()).shows(sos)) // nothing hides a call for help
+    }
+
     @Test fun zonesWarnWhoeverWalksIn() {
         val whole = """{"case":{"id":"c","name":"A","seen_at":1,"seen_lat":47.5,"seen_lng":19.05,"status":"active"},"can":{"details":true,"place":true,"health":true,"people":true,"ground":true,"reports":true,"chat":true},"role":null,"mine":[],"pins":[],"resources":[],"areas":[],"tasks":[],"grounds":[],"messages":[],"stats":{"live":0,"helpers":0,"cells":0,"meters":0}}"""
         val l = Live.load(whole, "[]", "[]")

@@ -199,7 +199,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
             Tools(live, desk, roomy, Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End)).padding(12.dp))
             Drawing(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
             Targeting(desk, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp))
-            Alarm(live, desk, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(start = 12.dp, end = 72.dp, top = 12.dp))
+            Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(start = 12.dp, end = 72.dp, top = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) { Alarm(live, desk, Modifier); OnlyThese() }
         }
         @Composable fun pane(modifier: Modifier) = Pane(live, desk, shares, if (free) leave else null, !(desk.chat && live.chats && roomy), modifier)
         LaunchedEffect(wide || fold != null) { if (wide || fold != null) desk.sheet = {} }
@@ -265,6 +265,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
         "offer" -> Offer(live, close)
         "thanks" -> Together(live.info.name, close)
         "layers" -> LayerForm(live, desk, close)
+        "find" -> Find(live, desk, close)
         "invite" -> Invite(live, close)
         "manage" -> Manage(live, { desk.open(it) }, close)
         "edit" -> CaseForm(live.info, close)
@@ -295,6 +296,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     when (code) {
         KeyEvent.KEYCODE_K -> desk.satellite = !desk.satellite
         KeyEvent.KEYCODE_L -> desk.follow++
+        KeyEvent.KEYCODE_F -> desk.open("find")
         KeyEvent.KEYCODE_J -> if (!live.chats) return false else if (roomy) desk.chat = !desk.chat else desk.open("chat")
         KeyEvent.KEYCODE_D -> if (staff && live.info.status == "active") desk.draw(false) else return false
         KeyEvent.KEYCODE_I -> if (staff) desk.open("invite") else return false
@@ -306,7 +308,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
 
 @Composable private fun Map(desk: Desk, modifier: Modifier, bottom: Int) {
     val model = LocalModel.current; val live = model.live ?: return
-    MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.drawing || model.walk != null || live.staff, bottom, model.layers, desk.focus, { desk.draft }, desk.drawing,
+    MapPane(live, model.position, modifier, picture(live.info.photo), desk.satellite, desk.follow, isWide() || desk.tab == Tab.JOBS || desk.drawing || model.walk != null || live.staff || model.only != null, bottom, model.layers, desk.focus, { desk.draft }, desk.drawing,
         onTap = { desk.draft = desk.draft?.plus(it.latitude, it.longitude) }, onGrab = { id, to -> desk.draft = desk.draft?.moved(id, to.latitude, to.longitude) }, sight = desk.sight, onPin = { desk.pin = it; desk.sheet(false) },
         aim = desk.aim.takeIf { desk.aiming != null }, onHelp = { desk.help = it }, onNeed = if (live.staff) ({ desk.need = it }) else null, path = if (model.walk?.caseId == live.info.id) model.path else emptyList(), tracks = model.walk?.caseId == live.info.id && !desk.drawing && desk.aiming == null, onArea = if (desk.drawing || desk.aiming != null) null else ({ desk.area = it }), onZone = if (desk.drawing || desk.aiming != null) null else ({ desk.zone = it }), onHold = if (desk.drawing || desk.aiming != null || live.info.status != "active") null else ({ desk.here = it }), held = desk.here, onDrop = { id, at -> live.offers.firstOrNull { it.id == id }?.let { desk.order = Sending(it, at) } })
 }
@@ -341,7 +343,7 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
                 if (alarm > 0) Spacer(Modifier.height(with(density) { alarm.toDp() }))
                 Row {
                     if (leave != null) Round(Icons.AutoMirrored.Filled.ArrowBack, t("Back"), onClick = leave)
-                    Spacer(Modifier.weight(1f))
+                    Box(Modifier.weight(1f).padding(horizontal = 8.dp), Alignment.TopCenter) { OnlyThese() }
                     Tools(live, desk, false)
                 }
             }
@@ -423,7 +425,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
             else if (live.role == "admin") line("Reopen", Icons.Default.Refresh) { model.launch { act("POST", "status") { put("status", "active") } } }
         }
     }
-    Round(Icons.Default.Layers, t("Map layers")) { desk.open("layers") }
+    Round(if (model.layers.less) Icons.Default.FilterList else Icons.Default.Layers, t("Map layers")) { desk.open("layers") }
     SmallFloatingActionButton({ desk.open("center") }, Modifier.size(48.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) { Bell() }
     if (roomy && live.chats) Round(Icons.AutoMirrored.Filled.Chat, t("Chat")) { desk.chat = !desk.chat }
     if (model.position != null) Round(Icons.Default.MyLocation, t("On map")) { desk.follow++ }
@@ -499,6 +501,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
         if (live.settings?.outcome == "dead") Hint(t("Not found alive. Only the team sees this."))
         val walk = model.walk
         DutyCard(live, desk)
+        if (model.joined && (live.staff || live.pins.size + live.needs.size + live.areas.size + live.tasks.size > 8)) Finder { open("find") }
         if (live.staff && active && walk == null) Waiting(live, desk)
         // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
         val asked = if (walk == null) live.job?.mine?.status else null

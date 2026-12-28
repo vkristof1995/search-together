@@ -1,0 +1,65 @@
+package core
+
+/** What the map shows. The same names tell things apart on the map, in its filter and in the search. */
+data class Layers(private val team: Map<String, String> = emptyMap(), private val own: Map<String, Boolean> = emptyMap(), /** Only these, for instance what was just found. The ground stays. */ val only: Set<String>? = null) {
+    /** What the team forces comes first, then what this person chose, then what the team suggests. */
+    operator fun get(key: String): Boolean {
+        val layer = key.takeWhile { it != '.' && it != ':' }
+        return team[layer] == "must" || (own[key] ?: (key != layer || team[key] != "off"))
+    }
+    fun shows(x: Found) = x.calls || (only?.contains(x.key) ?: (this[x.sort] && x.tags.all { this[it] }))
+    /** Somebody chose to see less than there is. */
+    val less get() = only != null || all.any { (key) -> !this[key] || parts[key].orEmpty().any { !this[it.first] } }
+
+    companion object {
+        val all = listOf("heat" to "Searched ground", "people" to "Searchers", "pins" to "Reports", "jobs" to "Tasks", "zones" to "Zones", "needs" to "Requests and who goes where", "offers" to "Offers of help")
+        /** What can be told apart within a layer. With a dot: what it is; with a colon: how it stands. Something of a newer kind is always shown. */
+        val parts = mapOf(
+            "heat" to listOf("heat.app" to "Walked with the app", "heat.told" to "Searched without the app"),
+            "people" to listOf("people:live" to "Connected", "people:lost" to "No signal"),
+            "pins" to listOf("pins.sighting" to "Sighting", "pins.clue" to "Clue, object", "pins.camera" to "Camera", "pins.building" to "Checked building", "pins.danger" to "Danger", "pins.meeting" to "Meeting point", "pins.found" to "Found?", "pins.sos" to "Needs help", "pins.other" to "Other",
+                "pins:open" to "To be checked", "pins:verified" to "Confirmed", "pins:done" to "Settled"),
+            "jobs" to listOf("jobs:free" to "Free to take", "jobs:taken" to "Taken", "jobs:mine" to "You took it", "jobs:done" to "Done"),
+            "zones" to listOf("zones.danger" to "Danger", "zones.closed" to "No entry", "zones.likely" to "Probably here", "zones.base" to "Meeting point"),
+            "needs" to listOf("Dog", "Drone", "Search by boat", "Plane, helicopter", "Off-road vehicle", "Transport", "Accommodation", "Camera footage", "First aid", "Food", "Posters", "Phone calls", "On foot").map { "needs.$it" to it } +
+                listOf("needs." to "Other", "needs:open" to "Nobody has taken it yet", "needs:taken" to "Taken", "needs:ways" to "Who goes where"),
+            "offers" to listOf("offers:free" to "available", "offers:asked" to "Was asked", "offers:moving" to "On the way", "offers:call" to "Can only be called"),
+        )
+        private val names = parts.values.flatten().toMap() + ("pins:rejected" to "Ruled out")
+        fun name(tag: String) = names[tag]
+    }
+}
+
+/** Anything of a search that can be found: the layer it belongs to, and what tells it apart there. */
+data class Found(val sort: String, val id: String, val tags: List<String>, val title: String = "", val text: String = "", val more: String = "", val lat: Double? = null, val lng: Double? = null) {
+    val key get() = "$sort $id"
+    /** Somebody calls for help. No filter hides it. */
+    val calls get() = "pins.sos" in tags && ("pins:open" in tags || "pins:verified" in tags)
+}
+val Pin.found get() = Found("pins", id, listOf("pins.$type", "pins:$status"))
+val Searcher.found get() = Found("people", id, listOf(if (live) "people:live" else "people:lost"))
+val Job.found get() = Found("jobs", id, listOf(if (status == "done") "jobs:done" else if (mine) "jobs:mine" else "jobs:$status"))
+val Zone.found get() = Found("zones", id, listOf("zones.$kind"))
+val Need.found get() = Found("needs", id, listOf("needs.$kind", "needs:$status"))
+val Help.found get() = Found("offers", id, listOf(when (job) { Help.Job.FREE -> "offers:free"; Help.Job.ASKED -> "offers:asked"; Help.Job.MOVING -> "offers:moving"; null -> "offers:call" }))
+
+/** Everything with these words, in the order of [Layers.all], then the people of the search. `say` translates, so that the words of the screen are found too. */
+fun Live.find(words: String, sort: String? = null, tag: String? = null, say: (String) -> String): List<Found> {
+    val all = mutableListOf<Found>()
+    fun add(x: Found, title: String?, text: String?, more: String? = null, lat: Double? = null, lng: Double? = null) {
+        if (sort != null && sort != x.sort || tag != null && tag !in x.tags) return
+        val tags = x.tags.mapNotNull(Layers::name).map(say)
+        val first = title.orEmpty().ifEmpty { if (x.sort == "people") "" else tags.firstOrNull().orEmpty() }
+        val y = x.copy(title = first, text = (listOf(text.orEmpty()) + tags).filter { it.isNotEmpty() && it != first }.joinToString(" · "), more = more.orEmpty(), lat = lat, lng = lng)
+        if (says(words, y.title, y.text, y.more)) all += y
+    }
+    fun middle(p: List<List<Double>>?) = p.orEmpty().filter { it.size == 2 }.takeIf { it.isNotEmpty() }?.let { q -> q.map { it[0] }.average() to q.map { it[1] }.average() }
+    for (s in searchers.sortedBy { !it.live }) add(s.found, s.name, null, s.phone, s.lat, s.lng)
+    for (p in pins.sortedByDescending { it.t }) add(p.found, p.text, p.author, p.phone, p.lat, p.lng)
+    for (j in areas + tasks) middle(j.polygon).let { at -> add(j.found, j.name ?: j.text, if (j.name == null) j.who else listOfNotNull(j.text, j.who).joinToString(" · "), null, at?.first, at?.second) }
+    for (z in zones) middle(z.polygon).let { at -> add(z.found, z.name, z.note, null, at?.first, at?.second) }
+    for (n in needs) add(n.found, n.text, null, n.people.joinToString(" ") { it.name }, n.lat, n.lng)
+    for (o in helpers) add(o.found, o.name, o.text, o.phone, o.lat, o.lng)
+    for (m in team) add(Found("team", m.user_id, emptyList()), m.name, null, m.phone)
+    return all
+}

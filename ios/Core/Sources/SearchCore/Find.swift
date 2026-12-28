@@ -1,0 +1,75 @@
+import Foundation
+
+/// What the map shows. The same names tell things apart on the map, in its filter and in the search.
+public struct Layers: Equatable, Sendable {
+    public static let all = [("heat", "Searched ground"), ("people", "Searchers"), ("pins", "Reports"), ("jobs", "Tasks"), ("zones", "Zones"), ("needs", "Requests and who goes where"), ("offers", "Offers of help")]
+    /// What can be told apart within a layer. With a dot: what it is; with a colon: how it stands. Something of a newer kind is always shown.
+    public static let parts: [String: [(key: String, name: String)]] = [
+        "heat": [("heat.app", "Walked with the app"), ("heat.told", "Searched without the app")],
+        "people": [("people:live", "Connected"), ("people:lost", "No signal")],
+        "pins": [("pins.sighting", "Sighting"), ("pins.clue", "Clue, object"), ("pins.camera", "Camera"), ("pins.building", "Checked building"), ("pins.danger", "Danger"), ("pins.meeting", "Meeting point"), ("pins.found", "Found?"), ("pins.sos", "Needs help"), ("pins.other", "Other"),
+                 ("pins:open", "To be checked"), ("pins:verified", "Confirmed"), ("pins:done", "Settled")],
+        "jobs": [("jobs:free", "Free to take"), ("jobs:taken", "Taken"), ("jobs:mine", "You took it"), ("jobs:done", "Done")],
+        "zones": [("zones.danger", "Danger"), ("zones.closed", "No entry"), ("zones.likely", "Probably here"), ("zones.base", "Meeting point")],
+        "needs": ["Dog", "Drone", "Search by boat", "Plane, helicopter", "Off-road vehicle", "Transport", "Accommodation", "Camera footage", "First aid", "Food", "Posters", "Phone calls", "On foot"].map { ("needs.\($0)", $0) }
+            + [("needs.", "Other"), ("needs:open", "Nobody has taken it yet"), ("needs:taken", "Taken"), ("needs:ways", "Who goes where")],
+        "offers": [("offers:free", "available"), ("offers:asked", "Was asked"), ("offers:moving", "On the way"), ("offers:call", "Can only be called")],
+    ]
+    private static let names = Dictionary(parts.values.joined().map { ($0.key, $0.name) } + [("pins:rejected", "Ruled out")], uniquingKeysWith: { a, _ in a })
+    public static func name(_ tag: String) -> String? { names[tag] }
+
+    private var team: [String: String], own: [String: Bool]
+    /// Only these, for instance what was just found. The ground stays.
+    public var only: Set<String>?
+    public init(team: [String: String] = [:], own: [String: Bool] = [:], only: Set<String>? = nil) { (self.team, self.own, self.only) = (team, own, only) }
+    /// What the team forces comes first, then what this person chose, then what the team suggests.
+    public subscript(_ key: String) -> Bool {
+        let layer = String(key.prefix { $0 != "." && $0 != ":" })
+        return team[layer] == "must" || (own[key] ?? (key != layer || team[key] != "off"))
+    }
+    public func shows(_ x: Found) -> Bool { x.calls || (only.map { $0.contains(x.key) } ?? (self[x.sort] && x.tags.allSatisfy { self[$0] })) }
+    /// Somebody chose to see less than there is.
+    public var less: Bool { only != nil || Self.all.contains { !self[$0.0] || (Self.parts[$0.0] ?? []).contains { !self[$0.key] } } }
+}
+
+/// Anything of a search that can be found: the layer it belongs to, and what tells it apart there.
+public struct Found: Identifiable, Equatable, Sendable {
+    public let sort, id: String, tags: [String]
+    public var title = "", text = "", more = "", lat: Double?, lng: Double?
+    public var key: String { "\(sort) \(id)" }
+    /// Somebody calls for help. No filter hides it.
+    public var calls: Bool { tags.contains("pins.sos") && (tags.contains("pins:open") || tags.contains("pins:verified")) }
+    init(_ sort: String, _ id: String, _ tags: [String]) { (self.sort, self.id, self.tags) = (sort, id, tags) }
+}
+extension Pin { public var found: Found { Found("pins", id, ["pins.\(type)", "pins:\(status)"]) } }
+extension Searcher { public var found: Found { Found("people", id, [live ? "people:live" : "people:lost"]) } }
+extension Job { public var found: Found { Found("jobs", id, [status == "done" ? "jobs:done" : mine ? "jobs:mine" : "jobs:\(status)"]) } }
+extension Zone { public var found: Found { Found("zones", id, ["zones.\(kind)"]) } }
+extension Need { public var found: Found { Found("needs", id, ["needs.\(kind)", "needs:\(status)"]) } }
+extension Help { public var found: Found { Found("offers", id, [job == .free ? "offers:free" : job == .asked ? "offers:asked" : job == .moving ? "offers:moving" : "offers:call"]) } }
+
+extension Live {
+    /// Everything with these words, in the order of `Layers.all`, then the people of the search. `say` translates, so that the words of the screen are found too.
+    public func find(_ words: String, sort: String? = nil, tag: String? = nil, say: (String) -> String) -> [Found] {
+        var all: [Found] = []
+        func add(_ x: Found, _ title: String?, _ text: String?, more: String? = nil, _ lat: Double? = nil, _ lng: Double? = nil) {
+            guard sort == nil || sort == x.sort, tag == nil || x.tags.contains(tag!) else { return }
+            var x = x
+            let tags = x.tags.compactMap(Layers.name).map(say), title = title ?? "", first = title.isEmpty && x.sort != "people" ? tags.first ?? "" : title
+            (x.title, x.text, x.more, x.lat, x.lng) = (first, ([text ?? ""] + tags).filter { !$0.isEmpty && $0 != first }.joined(separator: " · "), more ?? "", lat, lng)
+            if says(words, x.title, x.text, x.more) { all.append(x) }
+        }
+        func middle(_ p: [[Double]]?) -> (Double?, Double?) {
+            let p = (p ?? []).filter { $0.count == 2 }
+            return p.isEmpty ? (nil, nil) : (p.map { $0[0] }.reduce(0, +) / Double(p.count), p.map { $0[1] }.reduce(0, +) / Double(p.count))
+        }
+        for s in searchers.sorted(by: { $0.live && !$1.live }) { add(s.found, s.name, nil, more: s.phone, s.lat, s.lng) }
+        for p in pins.sorted(by: { $0.t > $1.t }) { add(p.found, p.text, p.author, more: p.phone, p.lat, p.lng) }
+        for j in areas + tasks { let at = middle(j.polygon); add(j.found, j.name ?? j.text, j.name == nil ? j.who : [j.text, j.who].compactMap { $0 }.joined(separator: " · "), at.0, at.1) }
+        for z in zones { let at = middle(z.polygon); add(z.found, z.name, z.note, at.0, at.1) }
+        for n in needs { add(n.found, n.text, nil, more: (n.people ?? []).map(\.name).joined(separator: " "), n.lat, n.lng) }
+        for o in helpers { add(o.found, o.name, o.text, more: o.phone, o.lat, o.lng) }
+        for m in team { add(Found("team", m.user_id, []), m.name, nil, more: m.phone) }
+        return all
+    }
+}

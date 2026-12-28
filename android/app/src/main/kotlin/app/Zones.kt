@@ -84,34 +84,6 @@ suspend fun Model.zoneFrom(p: Pin, lat: Double, lng: Double, other: String) {
     toast = t("It is on the map now. Tap it to change it.")
 }
 
-/** What the map shows. */
-data class Layers(val heat: Boolean = true, val people: Boolean = true, val pins: Boolean = true, val jobs: Boolean = true, val zones: Boolean = true, val needs: Boolean = true, val offers: Boolean = true) {
-    operator fun get(key: String) = when (key) { "heat" -> heat; "people" -> people; "pins" -> pins; "jobs" -> jobs; "zones" -> zones; "needs" -> needs; else -> offers }
-    companion object {
-        val all = listOf("heat" to "Searched ground", "people" to "Searchers", "pins" to "Reports", "jobs" to "Tasks", "zones" to "Zones", "needs" to "Requests and who goes where", "offers" to "Offers of help")
-        /** What the team forces comes first, then what this person chose, then what the team suggests. */
-        fun of(team: Map<String, String>, own: Map<String, Boolean>): Layers {
-            fun on(key: String) = team[key] == "must" || (own[key] ?: (team[key] != "off"))
-            return Layers(on("heat"), on("people"), on("pins"), on("jobs"), on("zones"), on("needs"), on("offers"))
-        }
-    }
-}
-/** As the markers look on the map. */
-private val layerIcons = mapOf("heat" to Icons.Default.Timeline, "people" to Icons.AutoMirrored.Filled.DirectionsWalk, "pins" to Icons.Default.Flag, "jobs" to Icons.Default.Checklist, "zones" to Icons.Default.Hexagon, "needs" to Icons.Default.LocationOn, "offers" to Icons.Default.Person)
-@Composable fun LayerForm(live: Live, desk: Desk, close: () -> Unit) {
-    val model = LocalModel.current; val team = live.info.layers.orEmpty()
-    Page(t("Map layers"), close) { padding ->
-        Form(padding) {
-            Toggle(t("Satellite"), desk.satellite) { desk.satellite = it }
-            HorizontalDivider()
-            for ((key, name) in Layers.all) if (live.staff || key != "offers" && team[key] != "team")
-                Toggle(t(name), model.layers[key], if (team[key] == "must") t("The team always shows it.") else if (team[key] == "team") t("Only the team sees it") else null, layerIcons[key]) { if (team[key] == "must") model.toast = t("The team always shows it.") else model.show(key, it) }
-            HorizontalDivider()
-            Toggle(t("Group markers that are close together"), model.grouped, t("One circle shows how many there are, instead of small dots.")) { model.grouped = it }
-            Hint(t("Searched only means that somebody walked there. The missing person can still be there."))
-        }
-    }
-}
 /** One of a few, in a menu. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun Choice(name: String, all: List<Pair<String, String>>, value: String, change: (String) -> Unit) {

@@ -6,9 +6,9 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
-- **Drawing an area stutters when there are hundreds of markers**: dragging the slider of a circle or rectangle, its corners, or the whole area. It has to follow the finger. Both apps, then the web.
-- **Find and filter everything**: one search on the first page of a case, above all for the team: people, offers, requests, tasks, reports, zones, by name or word. The map can be filtered in detail, by every type there is (kind of report, kind of request, kind of help, state), not only by whole layers. The more people, the more it is needed. Both apps, then the web.
-- **Far away tiny dots, close by the marker with its icon** (like the chargers on the map of a car). Grouping with numbers only for those who switch it on, everybody for themselves, off at first. Both apps, then the web.
+- **Drawing an area stutters when there are hundreds of markers**: dragging the slider of a circle or rectangle, its corners, or the whole area. It has to follow the finger. *Done in both apps, the web is left.*
+- **Find and filter everything**: one search on the first page of a case, above all for the team: people, offers, requests, tasks, reports, zones, by name or word. The map can be filtered in detail, by every type there is (kind of report, kind of request, kind of help, state), not only by whole layers. The more people, the more it is needed. *Done in both apps (`find` and `Layers` in the core of each), the web is left.*
+- **Far away tiny dots, close by the marker with its icon** (like the chargers on the map of a car). Grouping with numbers only for those who switch it on, everybody for themselves, off at first. *Done in both apps, the web is left.*
 - **Markers on the map told apart by icons, not only by colour** (done in both apps, the web is left): what kind of report it is, what is needed, whether a helper is free, asked or on the way, who is searching. The same icons in the lists, so that they are learned by themselves.
 - **Very many people, on the web and the server**: the same search field, short lists and groups on the map as in the apps; one request should not ask everybody at once, and the same person not for several requests at a time.
 1. **Guide**: a very short introduction for searchers at first use, and a hands-on one for the team that opens each function. Both can be opened again. The team's one is also the description of what a moderator does. *In both apps; the web comes later.*

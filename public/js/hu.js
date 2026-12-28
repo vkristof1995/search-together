@@ -1139,5 +1139,21 @@ export default {
   "Nobody matches": "Nincs ilyen ember",
   "Find by name or place": "Keresés név vagy hely szerint",
   "Group markers that are close together": "Közeli jelölők összevonása",
-  "One circle shows how many there are, instead of small dots.": "Apró pöttyök helyett egy kör mutatja, hányan vannak ott."
+  "One circle shows how many there are, instead of small dots.": "Apró pöttyök helyett egy kör mutatja, hányan vannak ott.",
+  "Find": "Keresés",
+  "Requests": "Kérések",
+  "Members": "Tagok",
+  "Nothing like this.": "Nincs ilyen.",
+  "Name, word, phone number": "Név, szó, telefonszám",
+  "Only these on the map ({n})": "Csak ezek a térképen ({n})",
+  "Only {n} on the map": "Csak {n} látszik a térképen",
+  "Only {name} on the map": "Csak {name} látszik a térképen",
+  "Show everything": "Minden mutatása",
+  "Find a person, request, report…": "Ember, kérés, jelentés keresése…",
+  "Walked with the app": "Appal bejárva",
+  "Connected": "Kapcsolatban",
+  "Was asked": "Megkérve",
+  "On the way": "Úton van",
+  "Can only be called": "Csak hívható",
+  "Who goes where": "Ki hova megy"
 };

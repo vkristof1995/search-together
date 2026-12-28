@@ -401,30 +401,27 @@ struct Together: View {
 }
 
 /// What the map shows. What the team forces comes first, then what this person chose, then what the team suggests.
-struct Layers: Equatable {
-    static let all = [("heat", "Searched ground"), ("people", "Searchers"), ("pins", "Reports"), ("jobs", "Tasks"), ("zones", "Zones"), ("needs", "Requests and who goes where"), ("offers", "Offers of help")]
+extension Layers {
     /// As the markers look on the map.
-    static let icons = ["heat": "shoeprints.fill", "people": "figure.walk", "pins": "flag", "jobs": "checklist", "zones": "hexagon", "needs": "mappin.and.ellipse", "offers": "person"]
-    private var on: [String: Bool] = [:]
-    init(team: [String: String] = [:], own: [String: Bool] = [:]) {
-        for (key, _) in Self.all { on[key] = team[key] == "must" || (own[key] ?? (team[key] != "off")) }
-    }
-    subscript(_ key: String) -> Bool { on[key] ?? true }
-    var heat: Bool { self["heat"] }; var people: Bool { self["people"] }; var pins: Bool { self["pins"] }; var jobs: Bool { self["jobs"] }
-    var zones: Bool { self["zones"] }; var needs: Bool { self["needs"] }; var offers: Bool { self["offers"] }
+    static let icons = ["heat": "shoeprints.fill", "people": "figure.walk", "pins": "flag", "jobs": "checklist", "zones": "hexagon", "needs": "mappin.and.ellipse", "offers": "person", "team": "person.2"]
+    var heat: Bool { self["heat"] && self["heat.app"] }
 }
 struct LayerForm: View {
     @Environment(Model.self) private var model
     var body: some View {
         let team = model.live?.info.layers ?? [:], staff = model.live?.staff == true
+        let count = Dictionary((model.live?.find("") { $0 } ?? []).flatMap(\.tags).map { ($0, 1) }, uniquingKeysWith: +)
         Page(title: t("Map layers")) {
             Form {
                 Section {
+                    if model.layers.less { Button(t("Show everything"), systemImage: "arrow.counterclockwise") { model.showAll() } }
                     ForEach(Layers.all.filter { staff || $0.0 != "offers" && team[$0.0] != "team" }, id: \.0) { key, name in
-                        Toggle(isOn: Binding { model.layers[key] } set: { model.show(key, $0) }) {
-                            Label(t(name), systemImage: Layers.icons[key] ?? "map")
-                            if team[key] == "must" { Text(t("The team always shows it.")) } else if team[key] == "team" { Text(t("Only the team sees it")) }
-                        }.disabled(team[key] == "must")
+                        // Only what there is now, or what was switched off.
+                        let parts = team[key] == "must" ? [] : (Layers.parts[key] ?? []).filter { key == "heat" || $0.key == "needs:ways" && staff || count[$0.key] != nil || !model.layers[$0.key] }
+                        if parts.isEmpty { layer(key, name, team[key]) }
+                        else { DisclosureGroup { ForEach(parts, id: \.key) { p in
+                            Toggle(isOn: Binding { model.layers[p.key] } set: { model.show(p.key, $0) }) { HStack { Text(t(p.name)); Spacer(); if let n = count[p.key] { Text("\(n)").monospacedDigit().foregroundStyle(.secondary) } } }.disabled(!model.layers[key])
+                        } } label: { layer(key, name, team[key]) } }
                     }
                 } footer: { Text(t("Searched only means that somebody walked there. The missing person can still be there.")) }
                 Section {
@@ -435,6 +432,12 @@ struct LayerForm: View {
                 }
             }
         }.halfSheet()
+    }
+    private func layer(_ key: String, _ name: String, _ team: String?) -> some View {
+        Toggle(isOn: Binding { model.layers[key] } set: { model.show(key, $0) }) {
+            Label(t(name), systemImage: Layers.icons[key] ?? "map")
+            if team == "must" { Text(t("The team always shows it.")) } else if team == "team" { Text(t("Only the team sees it")) }
+        }.disabled(team == "must")
     }
 }
 

@@ -194,9 +194,9 @@ struct MapView: UIViewRepresentable {
             let p = m.convert(g.location(in: m), toCoordinateFrom: m)
             var hit = false
             defer { if !hit, ProcessInfo.processInfo.isiOSAppOnMac { v.onHold?(p) } }
-            defer { if !hit, v.layers.zones, let z = v.live?.zones.last(where: { p.latitude.isFinite && $0.has(p.latitude, p.longitude) }), let open = v.onZone { hit = true; look(for: MapView.pause, m); open(z.id) } }
-            guard let open = v.onArea, v.showJobs, v.layers.jobs else { return }
-            if let a = v.live?.areas.last(where: { a in a.polygon.map { p.latitude.isFinite && $0.allSatisfy { $0.count == 2 } && Geo.inside(p.latitude, p.longitude, $0) } == true }) { hit = true; look(for: MapView.pause, m); open(a.id) }
+            defer { if !hit, let z = v.live?.zones.last(where: { v.layers.shows($0.found) && p.latitude.isFinite && $0.has(p.latitude, p.longitude) }), let open = v.onZone { hit = true; look(for: MapView.pause, m); open(z.id) } }
+            guard let open = v.onArea, v.showJobs else { return }
+            if let a = v.live?.areas.last(where: { a in v.layers.shows(a.found) && a.polygon.map { p.latitude.isFinite && $0.allSatisfy { $0.count == 2 } && Geo.inside(p.latitude, p.longitude, $0) } == true }) { hit = true; look(for: MapView.pause, m); open(a.id) }
         }
         @objc func heldDown(_ g: UIGestureRecognizer) {
             guard isDrawing != true, held == nil, let m = g.view as? MKMapView, let open = view?.onHold, g.state == (g is UILongPressGestureRecognizer ? .began : .ended) else { return }
@@ -327,21 +327,19 @@ struct MapView: UIViewRepresentable {
             func corners(_ p: [[Double]]) -> [CLLocationCoordinate2D] { p.filter { $0.count == 2 }.map { at($0[0], $0[1]) } }
 
             // Searched without the app: the same colour, but flat and dashed, because it is somebody's word.
-            for (i, g) in l.grounds.enumerated() { // nobody can confirm what they can’t see; until then it has no colour inside
+            for (i, g) in l.grounds.enumerated() where on["heat"] && on["heat.told"] { // nobody can confirm what they can’t see; until then it has no colour inside
                 outline("ground \(i) \(g.status)", corners(g.polygon), rank: 1, fill: g.status == "verified" ? UIColor(resource: .ground).withAlphaComponent(0.32) : nil, line: UIColor(resource: .ground), width: 2, dashed: true)
             }
-            if on.zones {
-                for z in l.zones where z.polygon.count > 2 {
-                    let look = ZoneLook.of(z.kind), p = corners(z.polygon)
-                    outline("zone \(z.id) \(z.kind)", p, rank: 2, fill: look.color.withAlphaComponent(z.warns ? 0.18 : 0.1), line: look.color, width: 2, dashed: true)
-                    let kind = t(look.label)
-                    // On the lower edge, so that it doesn't hide a report in the middle.
-                    if v.center == nil { spot("zone \(z.id)", .area, at(p.map(\.latitude).min() ?? 0, p.map(\.longitude).reduce(0, +) / Double(p.count)), label: z.name == kind ? kind : "\(kind)\n\(z.name)") }
-                }
+            for z in l.zones where z.polygon.count > 2 && on.shows(z.found) {
+                let look = ZoneLook.of(z.kind), p = corners(z.polygon)
+                outline("zone \(z.id) \(z.kind)", p, rank: 2, fill: look.color.withAlphaComponent(z.warns ? 0.18 : 0.1), line: look.color, width: 2, dashed: true)
+                let kind = t(look.label)
+                // On the lower edge, so that it doesn't hide a report in the middle.
+                if v.center == nil { spot("zone \(z.id)", .area, at(p.map(\.latitude).min() ?? 0, p.map(\.longitude).reduce(0, +) / Double(p.count)), label: z.name == kind ? kind : "\(kind)\n\(z.name)") }
             }
-            if v.showJobs && on.jobs {
+            if v.showJobs {
                 for (i, a) in l.areas.enumerated() {
-                    guard let p = a.polygon.map(corners), p.count > 2 else { continue }
+                    guard on.shows(a.found), let p = a.polygon.map(corners), p.count > 2 else { continue }
                     let color = a.status == "done" ? UIColor(resource: .live) : a.status == "taken" ? UIColor(resource: .go) : UIColor(resource: .ink)
                     outline("area \(i) \(a.status) \(a.mine)", p, rank: 2, fill: color.withAlphaComponent(a.mine ? 0.16 : 0.07), line: color.withAlphaComponent(a.mine ? 1 : 0.6), width: a.mine ? 3 : 1.5)
                     let state = a.status == "done" ? t("Done") : a.mine ? t("You took it") : a.status == "taken" ? t("Taken") : t("Free to take")
@@ -357,7 +355,7 @@ struct MapView: UIViewRepresentable {
                     routes.append(w)
                 }
             }
-            let helpers = v.showJobs && on.offers && l.staff
+            let helpers = v.showJobs && l.staff
             // With many people the lines to everybody who was only asked would cover the whole map.
             let asked = l.needs.reduce(0) { $0 + ($1.status == "done" ? 0 : ($1.people ?? []).count { $0.status == "sent" }) } <= 12
             if v.center == nil {
@@ -371,12 +369,13 @@ struct MapView: UIViewRepresentable {
                 for o in l.offers where helpers {
                     let p = apart(o.lat, o.lng)
                     places[o.id] = p
+                    guard on.shows(o.found) else { continue }
                     spot("offer \(o.id)", .offer, p, o.job.map { UIColor($0.color) } ?? UIColor(resource: .teal), name: who(o.name), movable: o.job != nil && l.info.status == "active", icon: o.icon)
                 }
-                for n in l.needs where v.showJobs && n.status != "done" && (on.needs || !l.staff && n.mine?.status == "accepted") { // every searcher may take one on
+                for n in l.needs where v.showJobs && n.status != "done" && (on.shows(n.found) || !l.staff && n.mine?.status == "accepted") { // every searcher may take one on
                     if let p = n.polygon { let c = UIColor(resource: n.status == "taken" ? .go : .asked); outline("need \(n.id) \(n.status)", corners(p), rank: 3, fill: c.withAlphaComponent(0.12), line: c, width: 2) }
                     spot("goal \(n.id)", .goal, at(n.lat, n.lng), UIColor(resource: n.status == "taken" ? .go : .asked), name: n.text, need: v.onNeed == nil ? nil : n.id, icon: SearchTogether.Kind.icon(n.kind))
-                    guard l.staff else { continue }
+                    guard l.staff, on["needs:ways"] else { continue }
                     for p in n.people ?? [] where p.status == "sent" || p.status == "accepted" {
                         let going = p.status == "accepted"
                         guard going || asked else { continue }
@@ -391,8 +390,8 @@ struct MapView: UIViewRepresentable {
                 }
             }
             if let h = v.held { points.append(Spot("held", .corner, h, Look(color: .systemRed, name: t("On map"), icon: "mappin"))) }
-            for s in l.searchers where on.people && !(v.me != nil && l.mine.contains(s.id)) { spot("person \(s.id)", .person, at(s.lat, s.lng), s.live ? UIColor(resource: .live) : UIColor(resource: .gone), name: t("Searchers"), icon: s.live ? "figure.walk" : "wifi.slash") }
-            for p in l.pins where on.pins && p.hidden != true && p.status != "rejected" {
+            for s in l.searchers where on.shows(s.found) && !(v.me != nil && l.mine.contains(s.id)) { spot("person \(s.id)", .person, at(s.lat, s.lng), s.live ? UIColor(resource: .live) : UIColor(resource: .gone), name: t("Searchers"), icon: s.live ? "figure.walk" : "wifi.slash") }
+            for p in l.pins where on.shows(p.found) && p.hidden != true && p.status != "rejected" {
                 if let lat = p.lat, let lng = p.lng { spot(p.id, .pin, at(lat, lng), p.type == "sos" && ["open", "verified"].contains(p.status) ? UIColor(resource: .red) : UIColor(resource: .violet), name: t(PinLook.names[p.type] ?? "Other"), icon: PinLook.icons[p.type] ?? "info") }
             }
             if v.center == nil { spot("seen", .seen, at(l.info.seen_lat, l.info.seen_lng), label: l.info.vague == true ? t("Somewhere around here") : t("Last seen here")) }

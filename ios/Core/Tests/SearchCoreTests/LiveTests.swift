@@ -161,3 +161,21 @@ private final class Refusing: Server, @unchecked Sendable {
     #expect(l.free(near: 47, 19).map(\.id) == ["near", "far"] && l.free(near: 47, 19, "dron far").map(\.id) == ["far"])
     #expect(l.helpers.last?.id == "shy")
 }
+
+@Test func everythingCanBeFoundAndFiltered() throws {
+    var l = try live()
+    let one = { (id: String, type: String, status: String, text: String) in #"{"id":"\#(id)","type":"\#(type)","status":"\#(status)","t":1,"lat":47,"lng":19,"text":"\#(text)"}"# }
+    try l.apply("pins", Data("[\(one("a", "sighting", "open", "Kék dzseki")),\(one("b", "camera", "verified", "")),\(one("s", "sos", "open", ""))]".utf8))
+    try l.apply("needs", Data(#"[{"id":"n","kind":"Drone","text":"","status":"open","count":1,"lat":47,"lng":19,"changed_t":1,"mine":null}]"#.utf8))
+    let say = { (x: String) in ["Drone": "Drón", "Camera": "Kamera"][x] ?? x }
+    #expect(l.find("dzseki", say: say).map(\.key) == ["pins a"] && l.find("dron", say: say).map(\.key) == ["needs n"] && l.find("kamera", say: say).map(\.title) == ["Kamera"])
+    #expect(l.find("", sort: "pins", tag: "pins:open", say: say).map(\.id) == ["a", "s"] && l.find("", sort: "needs", say: say).count == 1)
+    let a = l.pins[0].found, b = l.pins[1].found, sos = l.pins[2].found
+    #expect(Layers().shows(a) && !Layers().less)
+    let less = Layers(own: ["pins.sighting": false])
+    #expect(!less.shows(a) && less.shows(b) && less.less)
+    #expect(!Layers(own: ["pins:verified": false]).shows(b) && !Layers(team: ["pins": "off"]).shows(b) && Layers(team: ["pins": "off"], own: ["pins": true]).shows(b))
+    #expect(Layers(team: ["pins": "must"], own: ["pins": false, "pins.camera": false]).shows(b))
+    #expect(Layers(own: ["pins": false], only: ["pins a"]).shows(a) && !Layers(only: ["pins a"]).shows(b))
+    #expect(Layers(own: ["pins": false], only: []).shows(sos)) // nothing hides a call for help
+}

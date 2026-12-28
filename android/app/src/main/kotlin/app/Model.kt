@@ -80,8 +80,11 @@ class Model(private val app: Application) {
     private val saved = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
     /** What this person chose to see, search by search. The rest is up to the team, then to the app. */
     private var chosen by mutableStateOf(saved.getString("chosenLayers", null)?.let { runCatching { json.decodeFromString<Map<String, Map<String, Boolean>>>(it) }.getOrNull() }.orEmpty())
-    val layers get() = Layers.of(live?.info?.layers.orEmpty(), chosen[caseId].orEmpty())
-    fun show(layer: String, on: Boolean) { val id = caseId ?: return; chosen = chosen + (id to chosen[id].orEmpty() + (layer to on)); saved.edit().putString("chosenLayers", json.encodeToString(chosen)).apply() }
+    val layers get() = Layers(live?.info?.layers.orEmpty(), chosen[caseId].orEmpty(), only)
+    /** Only these are on the map, until this person wants the rest back. */
+    var only by mutableStateOf<Set<String>?>(null)
+    fun showAll() { val id = caseId ?: return; only = null; chosen = chosen + (id to Layers.all.associate { it.first to true }); saved.edit().putString("chosenLayers", json.encodeToString(chosen)).apply() }
+    fun show(layer: String, on: Boolean) { val id = caseId ?: return; only = null; chosen = chosen + (id to chosen[id].orEmpty() + (layer to on)); saved.edit().putString("chosenLayers", json.encodeToString(chosen)).apply() }
     /** The zones this phone stands in, so that each warns once when it is entered. */
     private var within = emptySet<String>()
     private fun warn(p: Fix) {
@@ -351,7 +354,7 @@ class Model(private val app: Application) {
 
     fun open(id: String) {
         stream?.cancel()
-        if (caseId != id) { live = null; savedAt = null; heard = null }
+        if (caseId != id) { only = null; live = null; savedAt = null; heard = null }
         caseId = id
         stream = scope.launch {
             if (live == null) withContext(Dispatchers.IO) { shelf.search(id)?.let { (l, at) -> recolor(l) to at } }?.let { (l, at) -> live = l; savedAt = at; heard = at }

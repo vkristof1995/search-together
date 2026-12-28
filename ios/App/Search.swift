@@ -53,7 +53,7 @@ struct Search: View {
     @State private var text = ""
     @State private var halfOpen = false
 
-    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, manage, what, edit, privacy, contact, close, layers, ground, center, guide, thanks; var id: Self { self } }
+    enum Sheet: String, Identifiable { case start, report, sos, found, chat, offer, invite, manage, what, edit, privacy, contact, close, layers, ground, center, guide, thanks, find; var id: Self { self } }
 
     var body: some View {
         pages(page, !narrow)
@@ -112,7 +112,7 @@ struct Search: View {
             show(z.polygon.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }); zone = Shown(id: z.id)
         case "walk":
             guard let s = live.searchers.first(where: { $0.id == x.id }) else { return list(.people) }
-            at(s.lat, s.lng); stop = .low
+            at(s.lat, s.lng)
         case "team_chat": sheet = .center
         case "chat": sheet = live.chats ? .chat : .center
         case "task", "ground": list(.jobs)
@@ -207,6 +207,10 @@ struct Search: View {
                 case .contact: ContactForm()
                 case .close: CloseForm()
                 case .layers: LayerForm()
+                case .find: Find { x in
+                    model.only = Set(x.map(\.key)); pin = nil
+                    show(x.compactMap { p in p.lat.flatMap { lat in p.lng.map { .init(latitude: lat, longitude: $0) } } })
+                }
                 case .ground: GroundForm(polygon: outline) { draft = nil }
                 }
             }.environment(model).above { if s != .sos, s != .found { over { sheet = nil } } }
@@ -289,7 +293,7 @@ struct Search: View {
     private var roomy: Bool { size.width >= 1000 }
 
     private func map(_ live: Live) -> some View {
-        MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, grouped: model.grouped, follow: follow, tracks: model.walk?.caseId == live.info.id && !sketch.on && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || sketch.on || live.staff, layers: model.layers,
+        MapView(live: live, me: model.position, path: model.walk?.caseId == live.info.id ? model.recorder?.path ?? [] : [], photo: photo, satellite: satellite, grouped: model.grouped, follow: follow, tracks: model.walk?.caseId == live.info.id && !sketch.on && aiming == nil, showJobs: wide || (stop != .low && section == .jobs) || model.walk != nil || sketch.on || live.staff || model.only != nil, layers: model.layers,
                 covered: wide ? UIEdgeInsets(top: 0, left: side + 10, bottom: 0, right: 0) : UIEdgeInsets(top: 0, left: 0, bottom: stop == .small && !busy ? small : stop == .low || busy || !half ? low : size.height / 2, right: 0),
                 focus: focus, sketch: sketch, onGrab: { draft?.move($0, lat: $1.latitude, lng: $1.longitude) }, sight: sight, onTap: sketch.kind != .free ? nil : { draft?.add(lat: $0.latitude, lng: $0.longitude) }, onPin: { id in pin = live.pins.first { $0.id == id } },
                 aim: aiming == nil ? nil : aim, onHelp: { id in help = live.offers.first { $0.id == id } }, onNeed: !live.staff ? nil : { need = Shown(id: $0) }, onArea: busy ? nil : { area = Shown(id: $0) }, onZone: busy ? nil : { zone = Shown(id: $0) }, onHold: busy || live.info.status != "active" ? nil : { here = Place(at: $0) }, held: here?.at, onDrop: { id, at in if let o = live.offers.first(where: { $0.id == id }) { send(o, at, live) } })
@@ -304,7 +308,7 @@ struct Search: View {
                 if wide, let aiming { targeting(aiming, live).padding(18).glass(32).frame(maxWidth: 560).padding(.trailing, 10).padding(.leading, side + 20).padding(.bottom, 10) }
             }
             .overlay(alignment: .leading) { if wide { sidePanel(live) } }
-            .overlay(alignment: .top) { alarm(live).padding(.horizontal, 10).padding(.leading, wide ? side + 10 : 0).padding(.top, 6) }
+            .overlay(alignment: .top) { VStack(spacing: 8) { alarm(live); OnlyThese() }.padding(.horizontal, 10).padding(.leading, wide ? side + 10 : 0).padding(.top, 6) }
             .task(id: "\(live.info.id) \(live.info.card ?? "")") { await model.drawCard() }
     }
 
@@ -313,7 +317,7 @@ struct Search: View {
             ToolbarItem(placement: .topBarLeading) { Button(t("Back"), systemImage: "chevron.backward") { model.leave() } }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Menu(t("Map layers"), systemImage: "square.3.layers.3d") {
+            Menu(t("Map layers"), systemImage: model.layers.less ? "line.3.horizontal.decrease.circle.fill" : "square.3.layers.3d") {
                 Button(satellite ? t("Map") : t("Satellite"), systemImage: satellite ? "map" : "globe.europe.africa") { satellite.toggle() }.keyboardShortcut("k")
                 Button(t("Map layers"), systemImage: "square.3.layers.3d") { sheet = .layers }
             }
@@ -469,6 +473,7 @@ struct Search: View {
             if live.settings?.outcome == "dead" { Label(t("Not found alive. Only the team sees this."), systemImage: "lock").font(.subheadline).foregroundStyle(.secondary) }
             gpsWarning
             DutyCard(live: live, goTo: { show([$0]) }, search: { sheet = .start })
+            if model.joined, live.staff || live.pins.count + live.needs.count + live.areas.count + live.tasks.count > 8 { finder }
             if live.staff, live.info.status == "active", model.walk == nil { waiting(live) }
             // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
             let asked = model.walk == nil ? live.job?.mine?.status : nil
@@ -496,6 +501,13 @@ struct Search: View {
             }
             if !model.online { offline }
             else if model.waiting + model.unsent > 0, model.walk == nil { Text(t("Waiting to be sent: {n}", ["n": model.waiting + model.unsent])).font(.footnote).foregroundStyle(.secondary) }
+    }
+    /// Looks like a field, and opens the search over everything.
+    private var finder: some View {
+        Button { sheet = .find } label: {
+            HStack(spacing: 10) { Image(systemName: "magnifyingglass").accessibilityHidden(true); Text(t("Find a person, request, report…")).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0) }
+                .foregroundStyle(.secondary).padding(.horizontal, 16).frame(minHeight: 46).background(.quaternary, in: .capsule).contentShape(.capsule)
+        }.buttonStyle(.plain).keyboardShortcut("f")
     }
     private func quietly(_ text: String, _ icon: String, _ go: @escaping () -> Void) -> some View {
         Button(action: go) { Label(t(text), systemImage: icon).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
