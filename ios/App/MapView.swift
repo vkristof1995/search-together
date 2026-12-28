@@ -126,7 +126,7 @@ struct MapView: UIViewRepresentable {
 
     /// Something at one point. The kinds are listed from the bottom to the top.
     enum Kind: Int { case ring, area, goal, person, offer, pin, seen, corner, me }
-    struct Look: Equatable { var color: UIColor?, label: String?, name: String?, movable = false, need: String?, icon: String? }
+    struct Look: Equatable { var color: UIColor?, label: String?, name: String?, movable = false, need: String?, icon: String?, crowd: String? }
     final class Spot: NSObject, MKAnnotation {
         @objc dynamic var coordinate: CLLocationCoordinate2D
         let id: String, kind: Kind
@@ -203,6 +203,7 @@ struct MapView: UIViewRepresentable {
         }
         func mapView(_ m: MKMapView, didSelect a: any MKAnnotation) {
             m.deselectAnnotation(a, animated: false)
+            if let c = a as? MKClusterAnnotation { if isDrawing != true { m.showAnnotations(c.memberAnnotations, animated: true) }; return }
             look(for: MapView.pause, m)
             if let s = a as? Spot, s.kind == .pin { view?.onPin?(s.id) }
         }
@@ -212,10 +213,10 @@ struct MapView: UIViewRepresentable {
             let p = g.location(in: m), at = m.convert(CGPoint(x: p.x, y: p.y - 34), toCoordinateFrom: m)
             switch g.state {
             case .began, .changed:
-                if g.state == .began { held = s.id; v.lifted = true }
+                if g.state == .began { held = s.id; v.lifted = true; v.clusteringIdentifier = nil }
                 s.coordinate = at
             case .ended, .cancelled:
-                (held, v.lifted) = (nil, false)
+                (held, v.lifted, v.clusteringIdentifier) = (nil, false, s.look.crowd)
                 draw(m, dark: dark == true) // they are still where they were, until they get there themselves
                 if g.state == .ended { view?.onDrop?(String(s.id.dropFirst(6)), at) }
             default: break
@@ -247,6 +248,7 @@ struct MapView: UIViewRepresentable {
         }
 
         func mapView(_ m: MKMapView, viewFor a: any MKAnnotation) -> MKAnnotationView? {
+            if let c = a as? MKClusterAnnotation { let v = m.dequeueReusableAnnotationView(withIdentifier: "crowd") as? CrowdView ?? CrowdView(annotation: a, reuseIdentifier: "crowd"); v.annotation = a; v.show(c); return v }
             guard let s = a as? Spot else { return nil }
             let v = m.dequeueReusableAnnotationView(withIdentifier: "spot") as? SpotView ?? SpotView(annotation: a, reuseIdentifier: "spot")
             v.annotation = a
@@ -315,7 +317,7 @@ struct MapView: UIViewRepresentable {
                     let color = a.status == "done" ? UIColor(resource: .live) : a.status == "taken" ? UIColor(resource: .go) : UIColor(resource: .ink)
                     outline("area \(i) \(a.status) \(a.mine)", p, rank: 2, fill: color.withAlphaComponent(a.mine ? 0.16 : 0.07), line: color.withAlphaComponent(a.mine ? 1 : 0.6), width: a.mine ? 3 : 1.5)
                     let state = a.status == "done" ? t("Done") : a.mine ? t("You took it") : a.status == "taken" ? t("Taken") : t("Free to take")
-                    do { let name = [a.name ?? "", state].filter { !$0.isEmpty }.joined(separator: "\n"); spot("area \(i)", .area, at(p.map(\.latitude).reduce(0, +) / Double(p.count), p.map(\.longitude).reduce(0, +) / Double(p.count)), label: name) }
+                    if a.status != "done" || l.areas.count <= 15 { let name = [a.name ?? "", state].filter { !$0.isEmpty }.joined(separator: "\n"); spot("area \(i)", .area, at(p.map(\.latitude).reduce(0, +) / Double(p.count), p.map(\.longitude).reduce(0, +) / Double(p.count)), label: name) }
                 }
             }
             // In short pieces, so that only the last one is drawn again when it grows.
@@ -328,6 +330,8 @@ struct MapView: UIViewRepresentable {
                 }
             }
             let helpers = v.showJobs && on.offers && l.staff
+            // With many people the lines to everybody who was only asked would cover the whole map.
+            let asked = l.needs.reduce(0) { $0 + ($1.status == "done" ? 0 : ($1.people ?? []).count { $0.status == "sent" }) } <= 12
             if v.center == nil {
                 // Whoever only waits is known to about a kilometre, so several may seem to stand in one spot. They are laid out beside each other.
                 var taken: [String: Int] = [:], places: [String: CLLocationCoordinate2D] = [:]
@@ -347,6 +351,7 @@ struct MapView: UIViewRepresentable {
                     guard l.staff else { continue }
                     for p in n.people ?? [] where p.status == "sent" || p.status == "accepted" {
                         let going = p.status == "accepted"
+                        guard going || asked else { continue }
                         var from = p.offer.flatMap { places[$0] }
                         if from == nil, going, let q = l.place(p) { from = apart(q.lat, q.lng); spot("guest \(p.id)", .offer, from!, UIColor(resource: .blue), name: who(p.name), need: n.id) }
                         guard let from else { continue }
@@ -369,6 +374,8 @@ struct MapView: UIViewRepresentable {
             }
             if v.center == nil { spot("seen", .seen, at(l.info.seen_lat, l.info.seen_lng), label: l.info.vague == true ? t("Somewhere around here") : t("Last seen here")) }
             if let me = v.me { spot("me", .me, at(me.lat, me.lng), UIColor(resource: .go), name: t("My position")) }
+            // Many of a kind are drawn as one with their number until the map is close enough. A call for help never disappears in a crowd.
+            for (kind, all) in Dictionary(grouping: points.filter { [.offer, .person, .pin, .goal].contains($0.kind) && $0.look.color != UIColor(resource: .red) }, by: \.kind) where all.count > 30 { for s in all { s.look.crowd = "\(kind)" } }
             place(points, m)
 
             // What has not changed stays, so that nothing flickers.
@@ -412,6 +419,27 @@ struct MapView: UIViewRepresentable {
 }
 
 /// A dot, a photo or a short text on the map.
+private final class CrowdView: MKAnnotationView {
+    private let count = UILabel()
+    override init(annotation: (any MKAnnotation)?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        addSubview(count)
+        count.textAlignment = .center; count.textColor = .white; count.font = .systemFont(ofSize: 14, weight: .bold); count.adjustsFontSizeToFitWidth = true
+        count.layer.borderColor = UIColor.white.cgColor; count.layer.borderWidth = 2.5; count.clipsToBounds = true
+        displayPriority = .required; collisionMode = .circle
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    func show(_ c: MKClusterAnnotation) {
+        let n = c.memberAnnotations.count, size: CGFloat = n < 10 ? 32 : n < 100 ? 38 : 46, one = c.memberAnnotations.first as? MapView.Spot
+        bounds = CGRect(x: 0, y: 0, width: max(size, 44), height: max(size, 44))
+        count.frame = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
+        count.layer.cornerRadius = size / 2
+        count.backgroundColor = one?.look.color ?? .systemGray
+        count.text = "\(n)"
+        accessibilityLabel = [one?.kind == .offer ? t("Who offered help") : one?.kind == .goal ? t("What is needed") : one?.look.name, "\(n)"].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
 private final class SpotView: MKAnnotationView {
     private let dot = UIView(), face = UIImageView(), label = Tag()
     override init(annotation: (any MKAnnotation)?, reuseIdentifier: String?) {
@@ -431,6 +459,7 @@ private final class SpotView: MKAnnotationView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func show(_ s: MapView.Spot, _ photo: UIImage?) {
+        clusteringIdentifier = s.look.crowd; collisionMode = s.look.crowd == nil ? .none : .circle
         let size: CGFloat = switch s.kind { case .me: 22; case .pin, .goal: 20; case .offer: s.look.movable ? 26 : 18; case .person: 18; case .corner: s.look.icon == nil ? 22 : 32; case .seen: 52; case .ring, .area: 0 }
         bounds = CGRect(x: 0, y: 0, width: max(size, 44), height: max(size, 44)) // big enough for a finger
         let middle = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)

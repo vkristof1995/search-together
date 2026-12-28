@@ -225,6 +225,10 @@ public struct Live: Sendable {
     public var duty: Help? { info.status == "active" ? offers.first { $0.mine && $0.ready == true } : nil }
     /// Runs this search: admin or moderator.
     public var staff: Bool { role == "admin" || role == "moderator" }
+    /// Who can be sent to this place, the nearest first. `words`: a name, or what they offer.
+    public func free(near lat: Double, _ lng: Double, _ words: String = "") -> [Help] {
+        offers.filter { $0.job == .free && says(words, $0.name, $0.text) }.map { ($0, Geo.distance(lat, lng, $0.lat, $0.lng)) }.sorted { $0.1 < $1.1 }.map(\.0)
+    }
     /// Who offered help: free to be sent first, then who may only be called, who is busy, and who was called already.
     public var helpers: [Help] {
         func rank(_ o: Help) -> Int { o.job == .free ? 0 : o.job != nil ? 2 : o.status == "contacted" ? 3 : 1 }
@@ -348,4 +352,11 @@ public struct Live: Sendable {
         for c in list { if cells[c] == nil { cells[c] = 1 }; walked[c] = nowMs() }
         if !list.isEmpty { cellsVersion += 1 }
     }
+}
+
+/// Whether every word is in one of the texts. Accents and capitals don't matter: "dron" also finds "Drón".
+public func says(_ words: String, _ texts: String...) -> Bool {
+    func plain(_ s: String) -> String { s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil) }
+    let all = plain(texts.joined(separator: " "))
+    return plain(words).split(separator: " ").allSatisfy { all.contains($0) }
 }

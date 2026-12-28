@@ -3,6 +3,7 @@ package app
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -14,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import core.*
@@ -84,19 +86,26 @@ fun LazyListScope.details(live: Live, desk: Desk) {
     }
 }
 
+/** A long list shows its beginning first, so that what comes after it stays within reach. */
+fun <T> LazyListScope.few(desk: Desk, name: String, all: List<T>, first: Int, id: (T) -> String, row: @Composable LazyItemScope.(T) -> Unit) {
+    val short = name !in desk.whole && all.size > first + 2
+    items(if (short) all.take(first) else all, { name + id(it) }) { row(it) }
+    if (short) item("whole $name") { TextButton({ desk.whole += name }, Modifier.padding(horizontal = 4.dp).heightIn(min = 48.dp)) { Text(t("Show all {n}", "n" to all.size)) } }
+}
+
 /** What waits for a decision comes first. */
 fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
     if (title) item { Heading(t("Reports")) }
     if (live.pins.isEmpty()) item { Text(t("No reports yet"), Modifier.padding(16.dp)) }
-    val (waiting, rest) = live.pins.partition { it.status == "open" }
+    val (open, rest) = live.pins.partition { it.status == "open" }; val waiting = open.sortedByDescending { it.type == "sos" || it.type == "found" }
     if (live.staff && waiting.isNotEmpty()) item { Heading(t("To be checked") + " · " + waiting.size) }
     @Composable fun row(p: Pin) = Item({ Text(p.text?.ifEmpty { null } ?: t(pinNames[p.type] ?: "Other"), maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.show(p); desk.sheet(false) },
         supportingContent = { Text(time(p.t) + (pinStates[p.status]?.let { " · " + t(it) } ?: "")) },
         leadingContent = { Icon(pinIcons[p.type] ?: Icons.Default.Info, t(pinNames[p.type] ?: "Other"), tint = if (p.type == "sos" && p.status in listOf("open", "verified")) MaterialTheme.colorScheme.error else LocalContentColor.current) },
         trailingContent = { if (p.photo != null) Icon(Icons.Default.Image, t("Photo")) })
-    items(waiting, { "pin" + it.id }) { row(it) }
+    few(desk, "waiting", waiting, 10, { it.id }) { row(it) }
     if (live.staff && waiting.isNotEmpty() && rest.isNotEmpty()) item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
-    items(rest, { "pin" + it.id }) { row(it) }
+    few(desk, "checked", rest, 10, { it.id }) { row(it) }
 }
 
 /** One report with everything that can be decided about it. The decision comes before the picture. */
@@ -142,23 +151,36 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
             Item({ Text(t("{who} needs help", "who" to (p.author?.let(::who) ?: t("A searcher"))), color = red, style = MaterialTheme.typography.titleMedium) }, Modifier.clickable { desk.show(p); desk.sheet(false) },
                 supportingContent = { Text(listOf(p.text.orEmpty(), time(p.t)).filter { it.isNotEmpty() }.joinToString(" · ")) }, leadingContent = { Icon(pinIcons["sos"] ?: Icons.Default.Info, null, tint = red) })
         }
-        items(needs, { "wanted" + it.id }) { Wanted(live, it, desk) }
+        few(desk, "wanted", needs, 8, { it.id }) { Wanted(live, it, desk) }
     }
     if (live.areas.isEmpty() && live.tasks.isEmpty() && !runs && calls.isEmpty() && needs.isEmpty()) item { Item({ Text(t("No tasks")) }, supportingContent = { Text(t("When the team posts one, you can take it on here.")) }) }
-    items(live.areas, { "area" + it.id }) { JobRow(live, "areas", it, shares[it.id] ?: 0, desk) }
-    items(live.tasks, { "task" + it.id }) { JobRow(live, "tasks", it, null, desk) }
+    // Mine, then what nobody has taken yet.
+    val (areas, searched) = live.areas.sortedBy { if (it.mine) 0 else if (it.status == "open") 1 else 2 }.partition { it.status != "done" }
+    val (tasks, ready) = live.tasks.sortedBy { if (it.mine) 0 else if (it.status == "open") 1 else 2 }.partition { it.status != "done" }
+    few(desk, "areas", areas, 8, { it.id }) { JobRow(live, "areas", it, shares[it.id] ?: 0, desk) }
+    few(desk, "tasks", tasks, 8, { it.id }) { JobRow(live, "tasks", it, null, desk) }
     if (runs) item("new") { Hint(t("To add one, hold your finger on the map where it is."), Modifier.padding(16.dp, 12.dp)) }
+    val met = if (live.staff) live.needs.filter { it.status == "done" } else emptyList(); val done = searched.size + ready.size + met.size
+    if (done > 0) {
+        val open = "done" in desk.whole
+        item("done") { Item({ Text(t("Done") + " · " + done) }, Modifier.clickable(role = Role.Button) { if (open) desk.whole -= "done" else desk.whole += "done" }, trailingContent = { Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null) }) }
+        if (open) {
+            few(desk, "met", met, 8, { it.id }) { NeedRow(live, it, desk) }
+            few(desk, "searched", searched, 8, { it.id }) { JobRow(live, "areas", it, shares[it.id] ?: 0, desk) }
+            few(desk, "ready", ready, 8, { it.id }) { JobRow(live, "tasks", it, null, desk) }
+        }
+    }
     if (live.zones.isNotEmpty()) {
         item { Heading(t("Marked on the map")) }
-        items(live.zones, { "zone" + it.id }) { z -> val look = lookOf(z.kind)
+        few(desk, "zones", live.zones, 8, { it.id }) { z -> val look = lookOf(z.kind)
             Item({ Text(z.name) }, Modifier.clickable { desk.look(z.polygon); desk.zone = z.id }, supportingContent = { Text(t(look.label)) }, leadingContent = { Icon(look.icon, null, tint = androidx.compose.ui.res.colorResource(look.color)) })
         }
     }
-    val shown = if (live.staff) live.grounds else emptyList()
+    val shown = if (live.staff) live.grounds.sortedByDescending { it.status == "open" } else emptyList()
     if (shown.isNotEmpty() || (live.can.ground && active)) {
         item { Heading(t("Searched without the app")) }
         if (active) item { Go(t("Mark it on the map"), Icons.Default.Draw) { desk.draw(true) } }
-        items(shown, { "ground" + it.id }) { g ->
+        few(desk, "grounds", shown, 5, { it.id }) { g ->
             val model = LocalModel.current; var asking by remember { mutableStateOf(false) }
             Item({ Text(g.note.orEmpty()) }, Modifier.clickable { desk.look(g.polygon) }, supportingContent = { Text(t("{n} people", "n" to g.people) + " · " + time(g.t ?: 0.0)) }, trailingContent = {
                 Row { if (g.status == "open") FilledTonalButton({ model.launch { act("PATCH", "grounds/${g.id}") } }) { Text(t("Confirm")) }; IconButton({ asking = true }) { Icon(Icons.Default.Delete, t("Delete")) } }
@@ -227,10 +249,12 @@ private fun Model.role(id: String, role: String?) = launch { act("POST", "roles"
 
 /** Everybody around the search: who asks to join, who is out there, who offered something, and who runs it. */
 fun LazyListScope.people(live: Live, desk: Desk) {
-    val (asking, team) = live.team.partition { it.role == "pending" }
+    val (asking, team) = live.team.filter { says(desk.query, who(it.name)) }.partition { it.role == "pending" }
+    val out = live.searchers.filter { desk.query.isBlank() || says(desk.query, it.name.orEmpty()) }.sortedWith(compareByDescending<Searcher> { it.live }.thenByDescending { it.t })
+    if (live.team.size + live.offers.size + live.searchers.size > 8) item("query") { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Field(desk.query, { desk.query = it }, t("Name, or what they offer")) } }
     if (asking.isNotEmpty()) {
-        item { Heading(t("Asking to join")) }
-        items(asking, { "ask" + it.user_id }) { m ->
+        item { Heading(t("Asking to join") + " · " + asking.size) }
+        few(desk, "asking", asking, 3, { it.user_id }) { m ->
             val model = LocalModel.current
             Item({ Text(who(m.name)) }, supportingContent = m.phone?.let { { Text(it) } }, leadingContent = { Face(m.avatar, 40.dp) },
                 trailingContent = { Row { Button({ model.role(m.user_id, "trusted") }) { Text(t("Let in")) }; IconButton({ model.role(m.user_id, null) }) { Icon(Icons.Default.Close, t("Refuse")) } } })
@@ -239,7 +263,7 @@ fun LazyListScope.people(live: Live, desk: Desk) {
     resources(live, desk)
     item { Heading(t("On the ground") + " · " + live.stats.live) }
     if (live.searchers.isEmpty()) item { Text(t("Nobody is searching right now"), Modifier.padding(16.dp)) }
-    items(live.searchers.sortedWith(compareByDescending<Searcher> { it.live }.thenByDescending { it.t }).take(100), { "out" + it.id }) { s ->
+    few(desk, "out", out, 5, { it.id }) { s ->
         val member = live.team.firstOrNull { it.user_id == s.user_id }; val battery = s.battery
         Item({ Text(s.name?.let(::who) ?: t("Volunteer")) }, Modifier.clickable { desk.look(LatLng(s.lat, s.lng)) },
             supportingContent = {
@@ -252,7 +276,7 @@ fun LazyListScope.people(live: Live, desk: Desk) {
             trailingContent = { Row { Call(s.phone); s.user_id?.let { RoleMenu(live, it, member?.role, member?.account == 1) } } })
     }
     item { Heading(t("Team")) }
-    items(team, { "team" + it.user_id }) { m ->
+    few(desk, "team", team, 5, { it.user_id }) { m ->
         Item({ Text(who(m.name)) }, supportingContent = { Text(t(roleNames[m.role] ?: "Volunteer")) }, leadingContent = { Face(m.avatar, 40.dp) }, trailingContent = { Row { Call(m.phone); RoleMenu(live, m.user_id, m.role, m.account == 1) } })
     }
     item { Go(t("Invite"), Icons.Default.PersonAdd) { desk.open("invite") } }

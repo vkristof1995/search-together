@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.clickable
@@ -23,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -152,6 +154,10 @@ fun doing(n: Need, live: Live): String {
 
 // for the team
 
+/** One thing the team needs, in a list. */
+@Composable fun NeedRow(live: Live, n: Need, desk: Desk) = Item({ Text(n.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.need = n.id }, supportingContent = { Text(doing(n, live)) },
+    leadingContent = { Icon(iconOf(n.kind), null, tint = colorResource(when (n.status) { "open" -> R.color.asked; "taken" -> R.color.blue; else -> R.color.green })) })
+
 /** What the team needs and how that stands, then everybody who offered help, those who can be sent first. */
 fun LazyListScope.resources(live: Live, desk: Desk) {
     val ready = live.offers.any { it.job != null }
@@ -164,24 +170,16 @@ fun LazyListScope.resources(live: Live, desk: Desk) {
                 }
         }
     }
-    if (live.needs.isNotEmpty()) {
-        item { Heading(t("What is needed")) }
-        items(live.needs.sortedWith(compareBy<Need> { when (it.status) { "open" -> 0; "taken" -> 1; else -> 2 } }.thenByDescending { it.changed_t }), { "need" + it.id }) { n ->
-            Item({ Text(n.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.need = n.id }, supportingContent = { Text(doing(n, live)) },
-                leadingContent = { Icon(iconOf(n.kind), null, tint = colorResource(when (n.status) { "open" -> R.color.asked; "taken" -> R.color.blue; else -> R.color.green })) })
-        }
-    }
     item { Heading(t("Who offered help") + " · " + live.offers.size) }
     if (ready) item { Hint(t("Drag somebody on the map to where they are needed, or onto an area."), Modifier.padding(horizontal = 16.dp)) }
-    item("query") { if (live.offers.isEmpty()) Text(t("Offers appear here as people volunteer."), Modifier.padding(16.dp)) else Box(Modifier.padding(horizontal = 16.dp)) { Field(desk.query, { desk.query = it }, t("What do you need?")) } }
-    items(live.offers.filter { desk.query.trim().fold() in it.text.fold() }.sortedWith(compareBy<Help> { if (it.job != null) 0 else if (it.status == "contacted") 2 else 1 }.thenBy { away(live, it) }), { "offer" + it.id }) { o ->
+    val offers = live.offers.filter { says(desk.query, who(it.name), it.text) }.sortedWith(compareBy<Help> { when { it.job == Help.Job.FREE -> 0; it.job != null -> 1; it.status == "contacted" -> 3; else -> 2 } }.thenBy { away(live, it) })
+    if (offers.isEmpty()) item("nobody") { Text(t(if (live.offers.isEmpty()) "Offers appear here as people volunteer." else "Nobody matches"), Modifier.padding(16.dp)) }
+    few(desk, "offers", offers, 8, { it.id }) { o ->
         Item({ Text(o.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { desk.help = o.id },
             supportingContent = { Text(who(o.name) + " · " + if (o.job != null) doing(o) else km(away(live, o)) + if (o.status == "contacted") " · " + t("contacted") else "") },
             leadingContent = { Icon(Icons.Default.Circle, null, Modifier.size(14.dp), shade(o.job)) }, trailingContent = { Call(o.phone, o.with) })
     }
 }
-/** Without accents: "dron" also finds "drón". */
-private fun String.fold() = Normalizer.normalize(this, Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").lowercase()
 private fun away(live: Live, o: Help) = Geo.distance(live.info.seen_lat, live.info.seen_lng, o.lat, o.lng)
 
 /** Somebody who offered help, with everything the team can do about it. */
@@ -230,8 +228,11 @@ private val said = mapOf("sent" to "waiting for an answer", "accepted" to "on th
                 }
             }
             Spacer(Modifier.height(8.dp))
-            for (p in n.people) Item({ Text(who(p.name)) }, supportingContent = { Text(t(said[p.status].orEmpty()) + if (p.status == "sent") "" else " · " + time(p.changed_t)) },
+            // Who said no comes last.
+            var all by remember { mutableStateOf(false) }; val people = n.people.sortedWith(compareBy<Need.Person> { listOf("accepted", "sent", "done").indexOf(it.status).let { i -> if (i < 0) 9 else i } }.thenByDescending { it.changed_t }); val short = !all && people.size > 8
+            for (p in if (short) people.take(6) else people) Item({ Text(who(p.name)) }, supportingContent = { Text(t(said[p.status].orEmpty()) + if (p.status == "sent") "" else " · " + time(p.changed_t)) },
                 leadingContent = { Face(p.avatar, 40.dp) }, trailingContent = { Call(live.offers.firstOrNull { it.id == p.offer }?.phone ?: p.phone, p.with) })
+            if (short) TextButton({ all = true }, Modifier.padding(horizontal = 4.dp)) { Text(t("Show all {n}", "n" to people.size)) }
             Go(t("On map"), Icons.Default.Map) { close(); desk.look(LatLng(n.lat, n.lng)) }
             Go(t(if (n.status == "done") "Delete" else "Call off"), if (n.status == "done") Icons.Default.Delete else Icons.Default.Cancel, danger = true) { act("DELETE", "") }
         }
@@ -289,16 +290,24 @@ data class Sending(val who: Help?, val at: LatLng, val polygon: List<List<Double
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun HereMenu(live: Live, desk: Desk) {
     val at = desk.here ?: return; val model = LocalModel.current; val go = starter(); var choosing by remember { mutableStateOf(false) }
-    val free = if (live.staff) live.helpers.filter { it.job == Help.Job.FREE } else emptyList()
+    var words by remember { mutableStateOf("") }
     fun pick(what: () -> Unit) { desk.here = null; what() }
     ModalBottomSheet({ desk.here = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            Text(t(if (choosing) "Send somebody here" else "What do you want to do here?"), Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp), style = MaterialTheme.typography.titleLarge)
-            if (choosing) for (o in free) Go(who(o.name), Icons.Default.Person, o.text) { pick { desk.order = Sending(o, at) } }
-            else {
+        // The nearest first, and with many people by name or by what they offer.
+        if (choosing) {
+            val free = live.free(at.latitude, at.longitude, words)
+            LazyColumn(Modifier.fillMaxHeight(0.88f)) {
+                item("title") { Text(t("Send somebody here"), Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp), style = MaterialTheme.typography.titleLarge) }
+                item("words") { Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Field(words, { words = it }, t("Name, or what they offer"), icon = Icons.Default.Search) } }
+                if (free.isEmpty()) item("nobody") { Text(t("Nobody matches"), Modifier.padding(16.dp)) }
+                items(free, { it.id }) { o -> Item({ Text(who(o.name)) }, Modifier.clickable(role = Role.Button) { pick { desk.order = Sending(o, at) } }, supportingContent = { Text(o.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }, trailingContent = { Text(km(Geo.distance(at.latitude, at.longitude, o.lat, o.lng))) }) }
+            }
+        } else Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Text(t("What do you want to do here?"), Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp), style = MaterialTheme.typography.titleLarge)
+            run {
                 if (live.staff) {
                     Go(t("New task here"), Icons.Default.PersonPinCircle) { pick { desk.order = Sending(null, at) } }
-                    if (free.isNotEmpty()) Go(t("Send somebody here"), Icons.AutoMirrored.Filled.DirectionsWalk) { choosing = true }
+                    if (live.offers.any { it.job == Help.Job.FREE }) Go(t("Send somebody here"), Icons.AutoMirrored.Filled.DirectionsWalk) { choosing = true }
                     Go(t("Mark an area"), Icons.Default.Draw) { pick { desk.draw(false, at) } }
                 }
                 Go(t("Report something here"), Icons.Default.AddLocationAlt) { pick { desk.open("report"); desk.place = at } }

@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import core.Summary
+import core.says
 import kotlinx.coroutines.launch
 
 val LocalModel = staticCompositionLocalOf<Model> { error("no model") }
@@ -101,6 +102,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Mark an area", KeyEvent.KEYCODE_I 
 @Composable private fun Home(open: (String) -> Unit) {
     val model = LocalModel.current; val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    var words by remember { mutableStateOf("") }; var all by remember { mutableStateOf(false) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val whole: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {
@@ -118,11 +120,13 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Mark an area", KeyEvent.KEYCODE_I 
                 items(model.way.keys.sorted(), { "way$it" }, { GridItemSpan(maxLineSpan) }) { OnTheWay(it) }
                 items((model.ready - model.way.keys).sorted(), { "duty$it" }, { GridItemSpan(maxLineSpan) }) { id -> Available(id, model.list.firstOrNull { it.id == id }?.let { t("You are available in the search for {name}", "name" to it.name) } ?: t("You are available")) }
                 model.found?.let { n -> item(span = whole) { Panel { Item({ Text(t("People found so far: {n}", "n" to n), style = MaterialTheme.typography.titleMedium) }, leadingContent = { Icon(Icons.Default.Favorite, null, tint = androidx.compose.ui.res.colorResource(R.color.green)) }) } } }
-                items(model.list.filter { it.status == "active" }, { it.id }) { c -> Panel { Entry(c) } }
+                if (model.list.size > 10) item("words", span = whole) { Field(words, { words = it }, t("Find by name or place"), icon = Icons.Default.Search) }
+                items(model.list.filter { it.status == "active" && says(words, it.name, it.seen_place) }, { it.id }) { c -> Panel { Entry(c) } }
                 if (Telemetry.offered && !Telemetry.asked) item(span = whole) { AskToImprove { open("improve") } }
-                val closed = model.list.filter { it.status != "active" && it.deleted_t == null }
+                val closed = model.list.filter { it.status != "active" && it.deleted_t == null && says(words, it.name) }; val short = !all && closed.size > 7
                 if (closed.isNotEmpty()) item(span = whole) { Heading(t("Closed")) }
-                items(closed, { it.id }) { c -> Panel { Item({ Text(c.name) }, Modifier.clickable { model.open(c.id) }, leadingContent = { Face(c.photo, 40.dp) }, trailingContent = { Text(t(if (c.status == "found") "Found" else "Closed")) }) } }
+                if (short) item("all", span = whole) { TextButton({ all = true }) { Text(t("Show all {n}", "n" to closed.size)) } }
+                items(if (short) closed.take(5) else closed, { it.id }) { c -> Panel { Item({ Text(c.name) }, Modifier.clickable { model.open(c.id) }, leadingContent = { Face(c.photo, 40.dp) }, trailingContent = { Text(t(if (c.status == "found") "Found" else "Closed")) }) } }
                 val gone = model.list.filter { it.deleted_t != null }
                 if (gone.isNotEmpty()) item(span = whole) { Heading(t("Deleted, can be restored")) }
                 items(gone, { it.id }) { c -> Panel { Item({ Text(c.name) }, trailingContent = { OutlinedButton({ model.launch { attempt { server.send("POST", "/api/cases/${c.id}/restore") }; refresh() } }) { Text(t("Restore")) } }) } }

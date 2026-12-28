@@ -353,6 +353,10 @@ class CoreTest {
         assertEquals(listOf(6, 1), r.path.map { it.size })
     }
 
+    @Test fun peopleAreFoundWithoutAccents() {
+        assertTrue(says("", "Kovács Éva") && says("eva kov", "Kovács Éva", "Drón") && says("DRON", "Kovács Éva", "Drón") && !says("dron kutya", "Kovács Éva", "Drón"))
+    }
+
     @Test fun aDriveIsOnlyOnTheRoute() {
         val r = Recorder(Mode.car)
         for (i in 0..4) Fix(47.5 + i * 0.0003, 19.0, 5.0, i * 5000L).let { p -> r.keep(p, r.look(p)!!) }

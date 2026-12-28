@@ -153,3 +153,11 @@ private final class Refusing: Server, @unchecked Sendable {
     let c = Outline.around(47.5, 19, radius: 100)
     #expect(c.allSatisfy { abs(Geo.distance(47.5, 19, $0[0], $0[1]) - 100) < 1 })
 }
+
+@Test func whoIsNearestIsOfferedFirst() throws {
+    let one = { (id: String, lat: Double, ready: Bool) in #"{"id":"\#(id)","text":"Drón","phone":"1","status":"open","name":"Éva \#(id)","lat":\#(lat),"lng":19,"t":1,"mine":false,"ready":\#(ready),"order":null}"# }
+    var l = try live()
+    try l.apply("offers", Data("[\(one("far", 47.9, true)),\(one("shy", 47.0, false)),\(one("near", 47.1, true))]".utf8))
+    #expect(l.free(near: 47, 19).map(\.id) == ["near", "far"] && l.free(near: 47, 19, "dron far").map(\.id) == ["far"])
+    #expect(l.helpers.last?.id == "shy")
+}

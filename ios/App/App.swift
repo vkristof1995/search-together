@@ -140,6 +140,7 @@ struct Home: View {
     @State private var profile = false
     @State private var center = false
     @State private var width = 0.0
+    @State private var words = ""
 
     var body: some View {
         NavigationStack {
@@ -167,7 +168,8 @@ struct Home: View {
                 }
                 if let n = model.found { Label { Text(t("People found so far: {n}", ["n": n])) } icon: { Image(systemName: "heart.fill").foregroundStyle(.green) }.font(.headline) }
                 Section {
-                    ForEach(model.list.filter { $0.status == "active" }) { c in
+                    if model.list.count > 10 { TextField(t("Find by name or place"), text: $words, prompt: Text(t("Find by name or place"))).autocorrectionDisabled() }
+                    ForEach(model.list.filter { $0.status == "active" && says(words, $0.name, $0.seen_place) }) { c in
                         Button { model.open(c.id) } label: {
                             HStack(spacing: 14) {
                                 Face(photo: c.photo, size: 72)
@@ -188,8 +190,8 @@ struct Home: View {
                     }
                     Button(t("Someone is missing"), systemImage: "plus") { if model.me?.email != nil || model.me?.admin == true { model.starting = true } else { model.asking = .start } }
                 }
-                let closed = model.list.filter { $0.status != "active" && $0.deleted_t == nil }
-                if !closed.isEmpty { Section(t("Closed")) { ForEach(closed) { c in Button { model.open(c.id) } label: { HStack { Text(c.name); Spacer(); Text(c.status == "found" ? t("Found") : t("Closed")).foregroundStyle(.secondary) }.contentShape(.rect) }.buttonStyle(.plain) } } }
+                let closed = model.list.filter { $0.status != "active" && $0.deleted_t == nil && says(words, $0.name) }
+                if !closed.isEmpty { Section(t("Closed")) { Few(closed, 5) { c in Button { model.open(c.id) } label: { HStack { Text(c.name); Spacer(); Text(c.status == "found" ? t("Found") : t("Closed")).foregroundStyle(.secondary) }.contentShape(.rect) }.buttonStyle(.plain) } } }
                 let gone = model.list.filter { $0.deleted_t != nil }
                 if !gone.isEmpty { Section(t("Deleted, can be restored")) { ForEach(gone) { c in HStack { Text(c.name); Spacer(); Button(t("Restore")) { Task { await model.attempt { try await model.server.post("/api/cases/\(c.id)/restore") }; await model.refresh() } }.buttonStyle(.bordered) } } } }
                 Section { AskToImprove() }

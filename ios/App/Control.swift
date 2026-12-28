@@ -41,14 +41,27 @@ struct PinLook {
     static let states = ["open": "To be checked", "verified": "Confirmed", "rejected": "Ruled out", "done": "Settled"]
 }
 
+/// A long list shows its beginning first, so that what comes after it stays within reach.
+struct Few<T: Identifiable, Row: View>: View {
+    let all: [T], first: Int
+    @ViewBuilder let row: (T) -> Row
+    @State private var open = false
+    init(_ all: [T], _ first: Int, @ViewBuilder row: @escaping (T) -> Row) { (self.all, self.first, self.row) = (all, first, row) }
+    var body: some View {
+        let short = !open && all.count > first + 2
+        ForEach(short ? Array(all.prefix(first)) : all) { row($0) }
+        if short { Button(t("Show all {n}", ["n": all.count])) { open = true } }
+    }
+}
+
 /// Reports for the organisers: what waits for a decision comes first.
 struct ReportRows: View {
     let live: Live, show: (Pin) -> Void
     var body: some View {
-        let waiting = live.pins.filter { $0.status == "open" }, rest = live.pins.filter { $0.status != "open" }
+        let open = live.pins.filter { $0.status == "open" }, first = { (p: Pin) in p.type == "sos" || p.type == "found" }, waiting = open.filter(first) + open.filter { !first($0) }, rest = live.pins.filter { $0.status != "open" }
         if live.pins.isEmpty { ContentUnavailableView(t("No reports yet"), systemImage: "flag") }
-        if !waiting.isEmpty { Section("\(t("To be checked")) · \(waiting.count)") { ForEach(waiting) { row($0) } } }
-        if !rest.isEmpty { Section { ForEach(rest) { row($0) } } }
+        if !waiting.isEmpty { Section("\(t("To be checked")) · \(waiting.count)") { Few(waiting, 10) { row($0) } } }
+        if !rest.isEmpty { Section { Few(rest, 10) { row($0) } } }
     }
     private func row(_ p: Pin) -> some View {
         Button { show(p) } label: {
@@ -149,6 +162,8 @@ struct ReportDetail: View {
 }
 
 struct JobRows: View {
+    /// Mine, then what nobody has taken yet.
+    private func ahead(_ jobs: [Job]) -> [Job] { let left = jobs.filter { $0.status != "done" }; return left.filter(\.mine) + left.filter { !$0.mine && $0.status == "open" } + left.filter { !$0.mine && $0.status != "open" } }
     @Environment(Model.self) private var model
     let live: Live
     var goTo: ([[Double]]) -> Void = { _ in }
@@ -175,9 +190,9 @@ struct JobRows: View {
                         }.contentShape(.rect)
                     }.buttonStyle(.plain)
                 }
-                ForEach(needs) { wanted($0) }
-                ForEach(live.areas) { JobRow(live: live, kind: "areas", j: $0, share: shares[$0.id] ?? 0, goTo: goTo) }
-                ForEach(live.tasks) { JobRow(live: live, kind: "tasks", j: $0, share: 0) }
+                Few(needs, 8) { wanted($0) }
+                Few(ahead(live.areas), 8) { JobRow(live: live, kind: "areas", j: $0, share: shares[$0.id] ?? 0, goTo: goTo) }
+                Few(ahead(live.tasks), 8) { JobRow(live: live, kind: "tasks", j: $0, share: 0) }
             } footer: { if runs { Text(t("To add one, hold your finger on the map where it is.")) } }
             .task(id: "\(live.cellsVersion / 20) \(live.areas.map(\.id))") { await measure() }
             .confirmationDialog(taking?.text ?? "", isPresented: Binding { taking != nil } set: { if !$0 { taking = nil } }, titleVisibility: .visible, presenting: taking) { n in
@@ -186,19 +201,29 @@ struct JobRows: View {
             } message: { _ in Text(t("If you go, the team sees where you are until you are done.")) }
         }
         if live.areas.isEmpty && live.tasks.isEmpty && !runs && calls.isEmpty && needs.isEmpty { ContentUnavailableView(t("No tasks"), systemImage: "checklist", description: Text(t("When the team posts one, you can take it on here."))) }
+        let areas = live.areas.filter { $0.status == "done" }, tasks = live.tasks.filter { $0.status == "done" }, met = live.staff ? live.needs.filter { $0.status == "done" } : []
+        if areas.count + tasks.count + met.count > 0 {
+            Section {
+                DisclosureGroup("\(t("Done")) · \(areas.count + tasks.count + met.count)") {
+                    Few(met, 8) { n in Button { need(n.id) } label: { NeedRow(need: n, live: live) }.buttonStyle(.plain) }
+                    Few(areas, 8) { JobRow(live: live, kind: "areas", j: $0, share: shares[$0.id] ?? 0, goTo: goTo) }
+                    Few(tasks, 8) { JobRow(live: live, kind: "tasks", j: $0, share: 0) }
+                }
+            }
+        }
         if !live.zones.isEmpty {
             Section(t("Marked on the map")) {
-                ForEach(live.zones) { z in
+                Few(live.zones, 8) { z in
                     let look = ZoneLook.of(z.kind)
                     Button { goTo(z.polygon); zone(z.id) } label: { Entry(z.name, look.icon, Color(look.color), hint: t(look.label)) }.buttonStyle(.plain)
                 }
             }
         }
-        let shown = live.staff ? live.grounds : []
+        let shown = live.staff ? live.grounds.filter { $0.status == "open" } + live.grounds.filter { $0.status != "open" } : []
         if !shown.isEmpty || (draw != nil && live.can.ground && live.info.status == "active") {
             Section(t("Searched without the app")) {
                 if let draw, live.info.status == "active" { Button(t("Mark it on the map"), systemImage: "skew") { if model.joined { draw(true) } else { model.asking = .join } } }
-                ForEach(shown) { g in
+                Few(shown, 5) { g in
                     HStack {
                         Button { goTo(g.polygon) } label: {
                             VStack(alignment: .leading, spacing: 2) {
@@ -328,18 +353,20 @@ struct AreaCard: View {
 /// Everybody around the search: who asks to join, who is out there, who offered something, and who runs it.
 struct PeopleRows: View {
     @Environment(Model.self) private var model
-    let live: Live, goTo: (CLLocationCoordinate2D) -> Void, invite: () -> Void, help: (Help) -> Void, need: (String) -> Void
+    let live: Live, goTo: (CLLocationCoordinate2D) -> Void, invite: () -> Void, help: (Help) -> Void
     @State private var query = ""
     var body: some View {
-        let asking = live.team.filter { $0.role == "pending" }, team = live.team.filter { $0.role != "pending" }
+        let found = live.team.filter { says(query, $0.name) }, asking = found.filter { $0.role == "pending" }, team = found.filter { $0.role != "pending" }
+        let out = live.searchers.filter { query.isEmpty || says(query, $0.name ?? "") }.sorted { ($0.live ? 1 : 0, $0.t) > ($1.live ? 1 : 0, $1.t) }
+        if live.staff, live.team.count + live.offers.count + live.searchers.count > 8 { Section { TextField(t("Name, or what they offer"), text: $query, prompt: Text(t("Name, or what they offer"))).autocorrectionDisabled() } }
         if !asking.isEmpty {
-            Section(t("Asking to join")) {
-                ForEach(asking) { m in
+            Section("\(t("Asking to join")) · \(asking.count)") {
+                Few(asking, 3) { m in
                     HStack {
                         Face(photo: m.avatar, size: 36)
                         VStack(alignment: .leading) { Text(who(m.name)); if let p = m.phone, !p.isEmpty { Text(p).font(.footnote).foregroundStyle(.secondary) } }
                         Spacer()
-                        Button(t("Let in")) { role(m.id, "trusted") }.buttonStyle(.borderedProminent)
+                        Button(t("Let in")) { role(m.id, "trusted") }.lineLimit(1).fixedSize().buttonStyle(.borderedProminent)
                         Button(t("Refuse"), systemImage: "xmark") { role(m.id, nil) }.labelStyle(.iconOnly).buttonStyle(.bordered)
                     }
                 }
@@ -348,7 +375,7 @@ struct PeopleRows: View {
         if live.staff { resources }
         Section("\(t("On the ground")) · \(live.stats.live)") {
             if live.searchers.isEmpty { Text(t("Nobody is searching right now")).foregroundStyle(.secondary) }
-            ForEach(live.searchers.sorted { ($0.live ? 1 : 0, $0.t) > ($1.live ? 1 : 0, $1.t) }.prefix(100)) { s in
+            Few(out, 5) { s in
                 HStack(spacing: 12) {
                     Button { goTo(.init(latitude: s.lat, longitude: s.lng)) } label: {
                         HStack(spacing: 12) {
@@ -370,7 +397,7 @@ struct PeopleRows: View {
         }
         if live.staff {
             Section(t("Team")) {
-                ForEach(team) { m in
+                Few(team, 5) { m in
                     HStack(spacing: 12) {
                         Face(photo: m.avatar, size: 36)
                         VStack(alignment: .leading) { Text(who(m.name)); Text(t(roleNames[m.role ?? ""] ?? "Volunteer")).font(.footnote).foregroundStyle(.secondary) }
@@ -390,13 +417,10 @@ struct PeopleRows: View {
                 Board(live: live)
             }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)).listRowSeparator(.hidden)
         }
-        if !live.needs.isEmpty {
-            Section(t("What is needed")) { ForEach(needs) { n in Button { need(n.id) } label: { NeedRow(need: n, live: live) }.buttonStyle(.plain) } }
-        }
         Section {
             if live.offers.isEmpty { Text(t("Offers appear here as people volunteer.")).foregroundStyle(.secondary) }
-            else { TextField(t("What do you need?"), text: $query, prompt: Text(t("What do you need?"))) }
-            ForEach(offers) { o in
+            else if offers.isEmpty { Text(t("Nobody matches")).foregroundStyle(.secondary) }
+            Few(offers, 8) { o in
                 HStack(spacing: 12) {
                     Button { help(o) } label: {
                         HStack(spacing: 12) {
@@ -412,14 +436,10 @@ struct PeopleRows: View {
             }
         } header: { Text("\(t("Who offered help")) · \(live.offers.count)") } footer: { if ready { Text(t("Drag somebody on the map to where they are needed, or onto an area.")) } }
     }
-    private var needs: [Need] {
-        func rank(_ n: Need) -> Int { n.status == "open" ? 0 : n.status == "taken" ? 1 : 2 }
-        return live.needs.sorted { (rank($0), -$0.changed_t) < (rank($1), -$1.changed_t) }
-    }
     private func away(_ o: Help) -> Double { Geo.distance(live.info.seen_lat, live.info.seen_lng, o.lat, o.lng) }
-    private func rank(_ o: Help) -> Int { o.job != nil ? 0 : o.status == "contacted" ? 2 : 1 }
+    private func rank(_ o: Help) -> Int { o.job == .free ? 0 : o.job != nil ? 1 : o.status == "contacted" ? 3 : 2 }
     private var offers: [Help] {
-        live.offers.filter { query.isEmpty || $0.text.localizedStandardContains(query) }.sorted { a, b in (rank(a), away(a)) < (rank(b), away(b)) }
+        live.offers.filter { says(query, $0.name, $0.text) }.sorted { a, b in (rank(a), away(a)) < (rank(b), away(b)) }
     }
     private func role(_ id: String, _ role: String?) { Task { await model.act("POST", "roles", ["user_id": id, "role": role as (any Sendable)? ?? NSNull()]) } }
 }

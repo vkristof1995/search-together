@@ -405,7 +405,7 @@ struct Search: View {
             if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
             pin = p
         }, need: { need = Shown(id: $0) }, zone: { zone = Shown(id: $0) })
-        case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite }, help: { help = $0 }, need: { need = Shown(id: $0) })
+        case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite }, help: { help = $0 })
         }
     }
     private func loadPhoto(_ name: String?) async {
@@ -443,7 +443,7 @@ struct Search: View {
                         Face(photo: live.info.photo, size: 52)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(live.info.name.isEmpty ? t("Closed search") : live.info.name).font(.title3.bold()).lineLimit(tiny ? 1 : 2).minimumScaleFactor(tiny ? 0.7 : 1) // the name may not be public any more
-                            Text(live.info.status == "active" ? t("{n} searching now", ["n": live.stats.live]) : live.info.status == "found" ? t("Found") : t("Closed")).font(.subheadline).foregroundStyle(.secondary)
+                            Text(live.info.status == "active" ? t("{n} searching now", ["n": live.stats.live]) : live.info.status == "found" ? t("Found") : t("Closed")).font(.subheadline).lineLimit(tiny ? 1 : nil).minimumScaleFactor(tiny ? 0.7 : 1).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
                         if !wide, !tiny { Image(systemName: stop == .low && half ? "chevron.up" : "chevron.down").foregroundStyle(.tertiary).accessibilityHidden(true) }
@@ -502,7 +502,7 @@ struct Search: View {
     /// The first screen of the team: only what somebody has to decide.
     @ViewBuilder private func waiting(_ live: Live) -> some View {
         let pins = live.pins.filter { $0.status == "open" }, asking = live.team.filter { $0.role == "pending" }, needs = live.needs.filter { $0.status == "open" }
-        let free = live.helpers.filter { $0.job == .free || $0.job == nil && $0.status != "contacted" }
+        let free = live.free(near: live.info.seen_lat, live.info.seen_lng) + live.helpers.filter { $0.job == nil && $0.status != "contacted" }
         if pins.isEmpty, asking.isEmpty, needs.isEmpty, free.isEmpty { Label(t("Nothing is waiting for you right now."), systemImage: "checkmark.circle").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
         else {
             VStack(spacing: 8) {

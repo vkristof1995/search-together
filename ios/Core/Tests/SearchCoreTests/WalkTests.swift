@@ -91,6 +91,10 @@ private func fix(_ i: Int) -> Fix { Fix(lat: 47.5 + Double(i) * 1e-4, lng: 19, a
     #expect(r.path.map(\.count) == [6, 1])
 }
 
+@Test func peopleAreFoundWithoutAccents() {
+    #expect(says("", "Kovács Éva") && says("eva kov", "Kovács Éva", "Drón") && says("DRON", "Kovács Éva", "Drón") && !says("dron kutya", "Kovács Éva", "Drón"))
+}
+
 @Test func aDriveIsOnlyOnTheRoute() {
     var r = Recorder(mode: .car)
     for i in 0..<5 { #expect(r.take(Fix(lat: 47.5 + Double(i) * 0.0003, lng: 19, acc: 5, t: Double(i) * 5000))?.isEmpty == true) }

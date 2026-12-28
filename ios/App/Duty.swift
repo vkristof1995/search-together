@@ -174,7 +174,8 @@ struct NeedCard: View {
                         }
                     }
                     if let people = n.people, !people.isEmpty {
-                        Section { ForEach(people) { p in
+                        let order = ["accepted", "sent", "done"] // who said no comes last
+                        Section { Few(people.sorted { (order.firstIndex(of: $0.status) ?? 9, -$0.changed_t) < (order.firstIndex(of: $1.status) ?? 9, -$1.changed_t) }, 6) { p in
                             HStack(spacing: 12) {
                                 Face(photo: p.avatar, size: 36)
                                 VStack(alignment: .leading, spacing: 2) {
@@ -370,6 +371,27 @@ struct ZoneCard: View {
 }
 
 /// Everything that can be done at a place of the map. Everybody sees only what they may do.
+/// Who should go to this place: the nearest first, and with many people by name or by what they offer.
+struct Whom: View {
+    @Environment(Model.self) private var model
+    let at: CLLocationCoordinate2D, pick: (Help) -> Void
+    @State private var words = ""
+    var body: some View {
+        let free = model.live?.free(near: at.latitude, at.longitude, words) ?? []
+        List(free) { o in
+            Button { pick(o) } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) { Text(who(o.name)); Text(o.text).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+                    Spacer()
+                    Text(km(Geo.distance(at.latitude, at.longitude, o.lat, o.lng))).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                }.contentShape(.rect)
+            }.buttonStyle(.plain)
+        }
+        .overlay { if free.isEmpty { ContentUnavailableView(t("Nobody matches"), systemImage: "person.slash") } }
+        .searchable(text: $words, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(t("Name, or what they offer")))
+        .navigationTitle(t("Send somebody here"))
+    }
+}
 struct HereMenu: View {
     @Environment(Model.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -380,9 +402,8 @@ struct HereMenu: View {
                 List {
                     if live.staff {
                         row("New task here", "person.wave.2") { send(nil) }
-                        let free = live.helpers.filter { $0.job == .free }
-                        if !free.isEmpty {
-                            Menu { ForEach(free) { o in Button { dismiss(); send(o) } label: { Text(who(o.name)); Text(o.text) } } } label: { Label(t("Send somebody here"), systemImage: "figure.walk.motion").frame(maxWidth: .infinity, alignment: .leading) }
+                        if live.offers.contains(where: { $0.job == .free }) {
+                            NavigationLink { Whom(at: at) { dismiss(); send($0) } } label: { Label(t("Send somebody here"), systemImage: "figure.walk.motion").frame(maxWidth: .infinity, alignment: .leading) }
                         }
                         row("Mark an area", "skew") { mark(false) }
                     }

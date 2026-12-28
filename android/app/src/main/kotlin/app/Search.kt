@@ -83,6 +83,8 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
     var draft by draft
     var walked by walked
     var query by mutableStateOf("")
+    /** The long lists that are shown whole. */
+    var whole by mutableStateOf(emptySet<String>())
     /** The offer of help and the need that are open, what the crosshair is for, and what is needed where. */
     var help by mutableStateOf<String?>(null)
     var need by mutableStateOf<String?>(null)
@@ -529,7 +531,7 @@ private fun LazyListScope.rows(live: Live, desk: Desk, shares: Map<String, Int>)
 /** The first screen of the team: only what somebody has to decide. */
 @Composable private fun Waiting(live: Live, desk: Desk) {
     val pins = live.pins.count { it.status == "open" }; val asking = live.team.count { it.role == "pending" }; val needs = live.needs.count { it.status == "open" }
-    val free = live.helpers.filter { it.job == Help.Job.FREE || it.job == null && it.status != "contacted" }
+    val free = live.free(live.info.seen_lat, live.info.seen_lng) + live.helpers.filter { it.job == null && it.status != "contacted" }
     if (pins + asking + needs + free.size == 0) return Hint(t("Nothing is waiting for you right now."))
     @Composable fun line(icon: ImageVector, tint: Color, text: String, n: Int, to: Tab) {
         if (n > 0) Surface({ desk.pin = null; desk.tab = to; desk.sheet(false) }, Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {

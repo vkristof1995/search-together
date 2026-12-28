@@ -6,7 +6,8 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## In progress
 
-- **Everything must also work with very many people** (hundreds of helpers, requests, reports). Choosing somebody from a menu, rows of chips and long lists that are fine with three become unusable. Go through every screen of both apps and the web: search field, the nearest and available ones first, groups that fold, a limit with "show all".
+- **Markers on the map told apart by icons, not only by colour**, in both apps and on the web: what kind of report it is, what is needed, whether a helper is free, asked or on the way, who is searching. The same icons in the lists, so that they are learned by themselves.
+- **Very many people, on the web and the server**: the same search field, short lists and groups on the map as in the apps; one request should not ask everybody at once, and the same person not for several requests at a time.
 1. **Guide**: a very short introduction for searchers at first use, and a hands-on one for the team that opens each function. Both can be opened again. The team's one is also the description of what a moderator does. *In both apps; the web comes later.*
 
 ## Next
@@ -43,6 +44,7 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Done
 
+- **Very many people, in both apps**: somebody is chosen from a list with search, the nearest first; long lists show their beginning, free people and open tasks come first, finished ones are folded; many markers become one with a number; no lines to everybody who was only asked. Tried with 450 people.
 - Everything has been simplified, in both apps and on the web: one form and one list for everything there is to do, three kinds of report, three presets with an "Advanced" page, a short coordination menu, one thing that stands out on the first screen, no distance circles, no car as a way of searching, the common chat off until the team turns it on.
 - Zones in both apps: danger, no entry, probably here, meeting point. The phone warns whoever walks into the first two. A report becomes a zone with one tap.
 - The team decides which map layers people see, and everybody can change what is not fixed (both apps and the web).

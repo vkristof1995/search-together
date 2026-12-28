@@ -149,6 +149,8 @@ data class Live(
     /** Runs this search: admin or moderator. */
     val staff get() = role == "admin" || role == "moderator"
     /** Who offered help: free to be sent first, then who may only be called, who is busy, and who was called already. */
+    /** Who can be sent to this place, the nearest first. `words`: a name, or what they offer. */
+    fun free(lat: Double, lng: Double, words: String = "") = offers.filter { it.job == Help.Job.FREE && says(words, it.name, it.text) }.sortedBy { Geo.distance(lat, lng, it.lat, it.lng) }
     val helpers get() = offers.sortedWith(compareBy<Help> { when { it.job == Help.Job.FREE -> 0; it.job != null -> 2; it.status == "contacted" -> 3; else -> 1 } }.thenByDescending { it.t })
 
     @Serializable private data class Whole(
@@ -217,3 +219,11 @@ data class Live(
         private fun ours(x: Int, y: Int, split: Int) = if (split == 1) listOf(Cell(x, y)) else (0 until split).flatMap { a -> (0 until split).map { b -> Cell(x * split + a, y * split + b) } }
     }
 }
+
+/** Whether every word is in one of the texts. Accents and capitals don't matter: "dron" also finds "Drón". */
+fun says(words: String, vararg texts: String): Boolean {
+    fun plain(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(marks, "").lowercase()
+    val all = plain(texts.joinToString(" "))
+    return plain(words).split(' ').all { it in all }
+}
+private val marks = Regex("\\p{M}")
