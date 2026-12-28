@@ -394,7 +394,7 @@ struct Search: View {
             if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
             pin = p
         }, need: { need = Shown(id: $0) }, zone: { zone = Shown(id: $0) })
-        case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite }, help: { help = $0 }, need: { need = Shown(id: $0) }, call: { aiming = Aiming(who: nil) })
+        case .people: PeopleRows(live: live, goTo: { show([$0]) }, invite: { sheet = .invite }, help: { help = $0 }, need: { need = Shown(id: $0) })
         }
     }
     private func loadPhoto(_ name: String?) async {

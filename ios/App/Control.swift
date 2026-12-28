@@ -328,7 +328,7 @@ struct AreaCard: View {
 /// Everybody around the search: who asks to join, who is out there, who offered something, and who runs it.
 struct PeopleRows: View {
     @Environment(Model.self) private var model
-    let live: Live, goTo: (CLLocationCoordinate2D) -> Void, invite: () -> Void, help: (Help) -> Void, need: (String) -> Void, call: () -> Void
+    let live: Live, goTo: (CLLocationCoordinate2D) -> Void, invite: () -> Void, help: (Help) -> Void, need: (String) -> Void
     @State private var query = ""
     var body: some View {
         let asking = live.team.filter { $0.role == "pending" }, team = live.team.filter { $0.role != "pending" }
@@ -384,11 +384,10 @@ struct PeopleRows: View {
         }
     }
     @ViewBuilder private var resources: some View {
-        let ready = live.offers.contains { $0.job != nil }, active = live.info.status == "active"
-        if active || ready || !live.needs.isEmpty {
+        let ready = live.offers.contains { $0.job != nil }
+        if ready || !live.needs.isEmpty {
             Section {
-                if active { Button(action: call) { Text(t("New task")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
-                if ready || !live.needs.isEmpty { Board(live: live) }
+                Board(live: live)
             }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)).listRowSeparator(.hidden)
         }
         if !live.needs.isEmpty {

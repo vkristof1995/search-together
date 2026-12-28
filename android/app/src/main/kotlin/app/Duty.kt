@@ -154,8 +154,7 @@ fun doing(n: Need, live: Live): String {
 
 /** What the team needs and how that stands, then everybody who offered help, those who can be sent first. */
 fun LazyListScope.resources(live: Live, desk: Desk) {
-    val ready = live.offers.any { it.job != null }; val active = live.info.status == "active"
-    if (active) item("call") { Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Big(t("New task")) { desk.sheet(true); desk.aiming = Aiming(null) } } }
+    val ready = live.offers.any { it.job != null }
     if (ready || live.needs.isNotEmpty()) item("board") {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
             for ((job, n, name) in listOf(Triple(Help.Job.ASKED, live.needs.count { it.status == "open" }, "looking for somebody"), Triple(Help.Job.MOVING, live.needs.count { it.status == "taken" }, "on the way"), Triple(Help.Job.FREE, live.offers.count { it.job == Help.Job.FREE }, "available")))
