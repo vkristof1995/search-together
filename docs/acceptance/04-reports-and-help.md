@@ -20,3 +20,5 @@
 | REP-16 | The same button is tapped twice quickly | One report, not two | both |
 | REP-17 | A picture that is not a photo (a renamed PDF), or a very large one | Refused, or made smaller, in plain words; the rest of the form stays | both |
 | REP-18 | A report is written and the form is closed by accident, or the phone is turned | The text is not lost by turning the phone | both |
+| REP-19 | The form with the small map is scrolled with a finger that starts on the map | The place does not move; moving it takes a tap of its own | app |
+| REP-20 | The team settles a report that it never confirmed, or had ruled out | Volunteers still don't see it | both |

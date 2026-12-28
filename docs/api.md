@@ -15,7 +15,7 @@ What a client of the server needs to know. The web page, the iOS app and the And
 | 403 | Not allowed, or waiting for approval | Show the message |
 | 404 | Gone, or never existed | Leave the search |
 | 409 | Conflict, for example the search is closed | Show the message |
-| 410 | This walk was ended, for example on another phone | Stop recording |
+| 410 | This walk was ended: the search was closed, the person was banned, or went on with another phone. The message says which. Points from before another phone took over are still accepted | Stop recording |
 | **428** | The current terms are not accepted | Show the terms, then try again |
 | 429, 5xx, no answer | Temporary | Keep it and try again later |
 

@@ -13,3 +13,5 @@
 | PRIV-09 | The settings are changed from open to protected while strangers watch | The place disappears from their screens at once | both |
 | PRIV-10 | A report for the team only | No volunteer sees it, not even that it exists | both |
 | PRIV-11 | The rounded place of a protected search, with everything else a stranger can get (preview, poster, notifications) | None of it narrows the place down further | both |
+| PRIV-12 | An approved volunteer is banned, and opens the invitation link of the group again under a new name | The link no longer works; the team is told to make a new one for the others | both |
+| PRIV-13 | One coordinator protects the search; another one, whose settings form was open, saves something else | The search stays protected | both |

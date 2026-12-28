@@ -11,3 +11,5 @@
 | END-07 | A deleted search | Gone for everybody at once; the site operator can restore it for 30 days | both |
 | END-08 | A closed search is reopened | Volunteers can go on; the ground covered so far is there | both |
 | END-09 | The person is found, and the "found so far" number | Grows by one; sample searches do not count | both |
+| END-10 | An admin closes the search while somebody calls for help | Not possible until the call is settled | both |
+| END-11 | An admin closes the search while people are out | The form says how many, before anything is pressed | both |

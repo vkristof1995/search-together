@@ -16,3 +16,7 @@
 | OFF-12 | The search is deleted while somebody walks without signal | As OFF-11 | both |
 | OFF-13 | The server restarts while people are searching | Everybody reconnects by themselves; no walk is lost | both |
 | OFF-14 | The person signs out while something is still waiting to be sent | Warned, or it is still sent; never silently lost, never sent in somebody else's name | both |
+| OFF-15 | A call for help waits on the phone, and its sender was signed out from another device | Says that nobody has got it, and offers to sign in; putting it away asks first | both |
+| OFF-16 | An hour is walked without signal, and meanwhile the same person starts on a tablet | The hour still counts once the phone has signal | both |
+| OFF-17 | A photo of a find crawls on a weak signal, and help is needed | The call for help goes at once, not after the photo | both |
+| OFF-18 | The app is started without signal by somebody who is not recording a walk | 112, "I found them" and "Help" are there; what is typed stays when the signal returns | app |
