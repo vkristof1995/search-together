@@ -13,3 +13,6 @@
 | END-09 | The person is found, and the "found so far" number | Grows by one; sample searches do not count | both |
 | END-10 | An admin closes the search while somebody calls for help | Not possible until the call is settled | both |
 | END-11 | An admin closes the search while people are out | The form says how many, before anything is pressed | both |
+| END-12 | A volunteer reports "I found them" | Only the team is told; the search goes on until an admin or a moderator closes it | both |
+| END-13 | A moderator closes the search | It is over, and a backup is always saved; the backup, reopening and deleting are only there for admins | both |
+| END-14 | A volunteer or a close relative looks for a way to close the search | There is none | both |

@@ -451,10 +451,11 @@ export function trackForm() {
 }
 export const closeForm = () => dialog(t('Close the search'), html`<p>${t('GPS tracking stops for everyone, and the tracks are deleted from the live site. Only the anonymous coverage map remains.')}</p>
   ${S.data.searchers.length ? html`<p class="warn">${t('Still out there: {n}. Tell them first that it is over.', { n: S.data.searchers.reduce((n, s) => n + s.people, 0) })}</p>` : ''}
-  ${check('backup', t('Save everything first'), t('Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.'), true)}
+  ${isAdmin() ? check('backup', t('Save everything first'), t('Reports, photos, chat, tracks and the log in one file, as evidence. You can download it in the next step.'), true)
+    : html`<p>${t('Everything is saved first. Only an admin can open the saved file or reopen the search.')}</p>`}
   <button class="btn big green" name="status" value="found">${icon('heart')}<span>${t('Found')}</span></button><button class="btn big" name="status" value="closed">${t('Close without a reason')}</button>
   <p class="hint">${t('Everyone sees “Found” or “Closed”. If the news is bad, choose the second one, and tell the family first.')}</p>`,
-async (d) => { await api('POST', `/api/cases/${S.caseId}/status`, { status: d.status, backup: !!d.backup }); return { backup: !!d.backup }; });
+async (d) => { await api('POST', `/api/cases/${S.caseId}/status`, { status: d.status, backup: !isAdmin() || !!d.backup }); return { backup: !!d.backup }; });
 
 // Backups of a closed search. Deleting is only offered once the saved file has been checked.
 export async function backups(list) {

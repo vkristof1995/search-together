@@ -230,7 +230,6 @@ test('ordinary volunteers cannot edit, moderators can, only admins manage the te
   await mod.ok('POST', `${w.url}/resources`, fb);
   await mod.ok('POST', `${w.url}/resources`, { kind: 'phone', title: 'Detective', value: '+36 30 123 4567', staff: true });
   assert.equal((await mod.call('POST', `${w.url}/invites`, { role: 'moderator' })).status, 403);
-  assert.equal((await mod.call('POST', `${w.url}/status`, { status: 'found' })).status, 403);
 
   const seen = async (c) => (await c.ok('GET', w.url)).resources.map((r) => r.title);
   assert.deepEqual(await seen(vol), ['Facebook group']);
@@ -239,6 +238,33 @@ test('ordinary volunteers cannot edit, moderators can, only admins manage the te
   assert.equal((await mod.call('POST', `${w.url}/roles`, { user_id: w.anna.me.id, role: null })).status, 403);
   assert.equal((await mod.call('POST', `${w.url}/roles`, { user_id: vol.me.id, role: 'admin' })).status, 403);
   assert.equal((await w.anna.call('POST', `${w.url}/roles`, { user_id: w.anna.me.id, role: null })).status, 400, 'the last admin cannot leave');
+});
+
+test('a moderator can close the search, always with a backup, but only an admin can open it again or see the backup', async (t) => {
+  const w = await world(t), url = `${w.url}/status`, people = {};
+  for (const role of ['moderator', 'trusted', 'family']) {
+    people[role] = await w.person(role);
+    await people[role].ok('POST', `${w.url}/sessions`, { mode: 'foot' });
+    await w.anna.ok('POST', `${w.url}/roles`, { user_id: people[role].me.id, role });
+  }
+  const mod = people.moderator, s = await w.start(w.anna), status = async () => (await w.anna.ok('GET', w.url)).case.status;
+  await w.anna.walk(s.id, HOME, 60);
+  for (const c of [people.trusted, people.family, await w.person('Vili')]) assert.equal((await c.call('POST', url, { status: 'found' })).status, 403);
+  await people.trusted.ok('POST', `${w.url}/pins`, { type: 'found', text: '', ...HOME });
+  assert.equal(await status(), 'active', 'finding somebody only tells the team');
+
+  await mod.ok('POST', url, { status: 'found', backup: false });
+  assert.equal(await status(), 'found');
+  const saved = await w.anna.ok('GET', `${w.url}/archives`);
+  assert.equal(saved.length, 1, 'the tracks are not lost');
+  assert.equal((await mod.call('GET', `${w.url}/archives`)).status, 403);
+  assert.equal((await mod.call('GET', `${w.url}/archives/${saved[0].id}`)).status, 403);
+
+  await mod.ok('POST', url, { status: 'found' });
+  assert.equal((await w.anna.ok('GET', `${w.url}/archives`)).length, 1, 'pressed twice');
+  for (const v of ['active', 'closed']) assert.equal((await mod.call('POST', url, { status: v })).status, 403);
+  await w.anna.ok('POST', url, { status: 'active' });
+  assert.equal(await status(), 'active');
 });
 
 test('an admin of one search cannot edit another', async (t) => {

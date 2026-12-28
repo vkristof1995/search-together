@@ -872,8 +872,11 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   };
   const archives = (cid) => db.all('SELECT id,t,size,sha256,stamp,checked_t FROM archives WHERE case_id=? ORDER BY rowid DESC', cid).map(({ stamp, checked_t, ...a }, i) => ({ ...a, checked: !!checked_t, current: i === 0 && stamp === stampOf(cid) }));
 
-  on('POST', '/api/cases/:cid/status', { caseAdmin: true }, async ({ c, user, body }) => {
-    const status = oneOf(body.status, ['active', 'found', 'closed'], 'status');
+  on('POST', '/api/cases/:cid/status', { staff: true }, async ({ c, user, role, body }) => {
+    const status = oneOf(body.status, ['active', 'found', 'closed'], 'status'), admin = role === 'admin';
+    // Moderators can end a search that is going on, nothing else.
+    if (!admin && status === c.status) return; // somebody else was faster, or the answer got lost
+    need(admin || c.status === 'active', 'Admin rights needed', 403);
     // Closing settles every report and stops everyone, so nobody would look for whoever is in trouble.
     need(status === 'active' || !db.get("SELECT 1 FROM pins WHERE case_id=? AND type='sos' AND status IN ('open','verified')", c.id), 'Somebody is still calling for help. Settle that first.', 409);
     const apply = () => {
@@ -889,7 +892,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       }
       log(c.id, user, { active: 'reopened the search', found: 'closed the search: found', closed: 'closed the search' }[status]);
     };
-    if (body.backup && status !== 'active') await archive(c, user, apply); else db.tx(apply);
+    // The tracks are deleted for good, so only an admin can do that without a backup.
+    if ((body.backup || !admin) && status !== 'active') await archive(c, user, apply); else db.tx(apply);
     dropCard(c);
     reloadAll(c.id);
     // Rights as they were a moment ago: closing hides the search from most of the people who helped.

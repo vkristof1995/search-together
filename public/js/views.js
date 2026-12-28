@@ -157,7 +157,7 @@ const tool = (act, label) => html`<div class="row"><button type="button" data-ac
 export const manage = (c) => html`<div class="group">
   ${tool('edit-case', t('Edit details'))}${tool('notice', t('Announcement'))}${isAdmin() ? tool('privacy', t('Who sees what')) : ''}${tool('team', t('Team'))}${tool('invite', t('Invite'))}${active() ? tool('add-track', t('Add a recorded track')) : ''}${tool('log', t('Log'))}
   <div class="row"><a href="api/cases/${c.id}/gpx" download><span class="t"><b>${t('GPX for rescue teams')}</b></span>${icon('download')}</a></div>
-  ${isAdmin() ? html`${active() ? '' : tool('backups', t('Backup and deletion'))}${tool('close-case', active() ? t('Close the search') : t('Reopen'))}` : ''}${S.me?.admin && c.listed ? tool('unlist', t('Remove from list')) : ''}</div>`;
+  ${isAdmin() && !active() ? tool('backups', t('Backup and deletion')) : ''}${active() ? tool('close-case', t('Close the search')) : isAdmin() ? tool('close-case', t('Reopen')) : ''}${S.me?.admin && c.listed ? tool('unlist', t('Remove from list')) : ''}</div>`;
 
 function pins() {
   const list = S.data.pins;
