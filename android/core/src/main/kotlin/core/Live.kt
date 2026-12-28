@@ -71,7 +71,7 @@ fun roughly(x: Double) = Math.round(x * 100) / 100.0
 @Serializable data class Talk(val case: String, val case_name: String? = null, val with: String, val name: String = "", val avatar: String? = null, val team: Boolean = false, val text: String, val t: Double, val unread: Int = 0)
 /** Something that was, or would have been, a notification. `status`: how it stands with a request, as in [Need.Mine], or `gone`. */
 @Serializable data class Notice(val id: String, val case: String? = null, val case_name: String? = null, val topic: String, val title: String = "", val text: String, val t: Double, val read: Boolean = false, val urgent: Boolean = false,
-    val order: String? = null, val status: String? = null, val pin: String? = null)
+    val order: String? = null, val status: String? = null, val pin: String? = null, /** So many are going already. */ val others: Int = 0)
 /** What GET /api/me/notices answers. */
 @Serializable data class Notices(val notices: List<Notice> = emptyList(), val unread: Unread = Unread(), val talks: List<Talk> = emptyList()) {
     @Serializable data class Unread(val notices: Int = 0, val messages: Int = 0) { val all get() = notices + messages }

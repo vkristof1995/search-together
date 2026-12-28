@@ -79,7 +79,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
     Box(Modifier.fillMaxSize()) {
         // A screen reader must not wander into what a page covers.
         Box(if (page == null && model.asking in listOf(null, Model.Ask.TERMS)) Modifier else Modifier.clearAndSetSemantics {}) { if (model.caseId == null) Home { page = it } else Search() }
-        when (page) { "profile" -> Profile(close); "center" -> Center(close); "new" -> CaseForm(null, close) }
+        when (page) { "profile" -> Profile(close); "center" -> Center(close); "improve" -> Improve(close); "new" -> CaseForm(null, close) }
         when (model.asking) {
             Model.Ask.JOIN -> Join(answered)
             Model.Ask.TERMS -> Terms(answered)
@@ -116,6 +116,7 @@ val shortcuts = listOf(KeyEvent.KEYCODE_D to "Draw an area on the map", KeyEvent
                 items((model.ready - model.way.keys).sorted(), { "duty$it" }, { GridItemSpan(maxLineSpan) }) { id -> Available(id, model.list.firstOrNull { it.id == id }?.let { t("You are available in the search for {name}", "name" to it.name) } ?: t("You are available")) }
                 model.found?.let { n -> item(span = whole) { Panel { Item({ Text(t("People found so far: {n}", "n" to n), style = MaterialTheme.typography.titleMedium) }, leadingContent = { Icon(Icons.Default.Favorite, null, tint = androidx.compose.ui.res.colorResource(R.color.green)) }) } } }
                 items(model.list.filter { it.status == "active" }, { it.id }) { c -> Panel { Entry(c) } }
+                if (Telemetry.offered && !Telemetry.asked) item(span = whole) { AskToImprove { open("improve") } }
                 val closed = model.list.filter { it.status != "active" && it.deleted_t == null }
                 if (closed.isNotEmpty()) item(span = whole) { Heading(t("Closed")) }
                 items(closed, { it.id }) { c -> Panel { Item({ Text(c.name) }, Modifier.clickable { model.open(c.id) }, leadingContent = { Face(c.photo, 40.dp) }, trailingContent = { Text(t(if (c.status == "found") "Found" else "Closed")) }) } }

@@ -75,7 +75,7 @@ struct Center: View {
                 }.buttonStyle(.plain).disabled(n.case == nil)
                 if n.status == "sent" {
                     HStack {
-                        Button(t("I’m going")) { Task { await model.reply(n, "accepted") } }.buttonStyle(.borderedProminent)
+                        Button(t(n.others ?? 0 > 0 ? "I’m going too" : "I’m going")) { Task { await model.reply(n, "accepted") } }.buttonStyle(.borderedProminent)
                         Button(t("I can’t")) { Task { await model.reply(n, "declined") } }.buttonStyle(.bordered)
                     }.buttonBorderShape(.capsule).padding(.leading, 40)
                 }
@@ -149,7 +149,7 @@ struct TalkView: View {
     @Environment(Model.self) private var model
     let with: String?
     var name = ""
-    @State private var text = ""
+    @State private var text = ""; @FocusState private var typing: Bool
     var body: some View {
         let live = model.live, staff = live?.staff == true, list = (live?.direct ?? []).filter { with == nil || $0.with == with }, helper = who(list.last?.name ?? name)
         ScrollView {
@@ -173,7 +173,7 @@ struct TalkView: View {
         .defaultScrollAnchor(.bottom)
         .safeAreaInset(edge: .bottom) {
             HStack {
-                TextField(t("Message"), text: $text, axis: .vertical).lineLimit(1...5).padding(12).background(.quaternary, in: .rect(cornerRadius: 22))
+                TextField(t("Message"), text: $text, axis: .vertical).lineLimit(1...5).padding(12).background(.quaternary, in: .rect(cornerRadius: 22)).contentShape(.rect).onTapGesture { typing = true }.focused($typing)
                 Button { let x = text; text = ""; Task { await model.write(x, to: with) } } label: { Image(systemName: "arrow.up.circle.fill").font(.largeTitle) }
                     .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityLabel(t("Send")).keyboardShortcut(.return)
             }.padding(10).background(.bar)

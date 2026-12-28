@@ -57,6 +57,7 @@ object Push {
         if (old?.options?.applicationId == g.appId) return
         old?.delete()
         FirebaseApp.initializeApp(app, FirebaseOptions.Builder().setProjectId(g.projectId).setApplicationId(g.appId).setApiKey(g.apiKey).setGcmSenderId(g.senderId).build())
+        Telemetry.started()
     }
     fun channels(context: Context) {
         val m = context.getSystemService(NotificationManager::class.java)

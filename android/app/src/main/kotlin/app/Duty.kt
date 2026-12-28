@@ -201,7 +201,7 @@ private fun away(live: Live, o: Help) = Geo.distance(live.info.seen_lat, live.in
                 else if (job != null && live.info.status == "active") Big(t("Send somewhere")) { close(); desk.look(LatLng(o.lat, o.lng)); desk.aiming = Aiming(o) }
             }
             Spacer(Modifier.height(8.dp))
-            o.with?.let { with -> Go(t("Message in the app"), Icons.Default.Forum) { model.wish = Model.Wish.Talk(with) } }
+            o.with?.takeIf { it != model.me?.id }?.let { with -> Go(t("Message in the app"), Icons.Default.Forum) { model.wish = Model.Wish.Talk(with) } }
             Go(t("Call"), Icons.Default.Call) { go(dial(o.phone)) }
             Go(t("Text message"), Icons.AutoMirrored.Filled.Message) { go(texting(o.phone)) }
             Go(t("On map"), Icons.Default.Map) { close(); desk.look(LatLng(o.lat, o.lng)) }

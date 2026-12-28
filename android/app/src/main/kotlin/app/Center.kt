@@ -105,7 +105,7 @@ private fun weight(new: Boolean) = if (new) FontWeight.Bold else null
             leadingContent = { Icon(icons[n.topic] ?: Icons.Default.Notifications, null, tint = if (n.urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) },
             trailingContent = if (new) ({ Dot() }) else null)
         if (n.status == "sent") Row(Modifier.padding(start = 56.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
-            Button({ answer("accepted") }, enabled = !busy) { Text(t("I’m going")) }
+            Button({ answer("accepted") }, enabled = !busy) { Text(t(if (n.others > 0) "I’m going too" else "I’m going")) }
             OutlinedButton({ answer("declined") }, enabled = !busy) { Text(t("I can’t")) }
         }
     }

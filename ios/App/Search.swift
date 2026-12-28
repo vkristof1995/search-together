@@ -648,7 +648,7 @@ struct DetailRows: View {
 
 struct ChatView: View {
     @Environment(Model.self) private var model
-    @State private var text = ""
+    @State private var text = ""; @FocusState private var typing: Bool
     @State private var team: Bool
     @State private var picking = false
     @State private var picked: PhotosPickerItem?
@@ -696,7 +696,7 @@ struct ChatView: View {
                         // the position is only known while the person is searching
                         if let p = model.place { Button(t("Send my location"), systemImage: "mappin.and.ellipse") { say(["lat": p.lat, "lng": p.lng]) } }
                     } label: { Image(systemName: "plus.circle").font(.title).frame(width: 40, height: 44) }.accessibilityLabel(t("Add"))
-                    TextField(t("Message"), text: $text, axis: .vertical).lineLimit(1...5).padding(12).background(.quaternary, in: .rect(cornerRadius: 22))
+                    TextField(t("Message"), text: $text, axis: .vertical).lineLimit(1...5).padding(12).background(.quaternary, in: .rect(cornerRadius: 22)).contentShape(.rect).onTapGesture { typing = true }.focused($typing)
                     Button {
                         say(["text": text])
                         text = ""

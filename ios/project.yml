@@ -4,12 +4,17 @@ options:
   deploymentTarget: { iOS: "17.0" }
   preGenCommand: node ../shared/build.mjs ios
 packages:
+  Firebase: { url: "https://github.com/firebase/firebase-ios-sdk", from: 13.3.0 }
   SearchCore: { path: Core }
 settings:
   base:
     SWIFT_VERSION: "6.0"
     # Address of the server. Real addresses do not belong in this repository: pass SERVER=… to xcodebuild.
     SERVER: "http:/$()/localhost:8480"
+    # A Firebase project for crash reports and usage data. Empty: the app has neither, and does not ask.
+    TELEMETRY_APP: ""
+    TELEMETRY_KEY: ""
+    TELEMETRY_PROJECT: ""
 targets:
   SearchTogether:
     type: application
@@ -31,11 +36,14 @@ targets:
           - $(SRCROOT)/App/Generated/hu.lproj/InfoPlist.strings
     dependencies:
       - package: SearchCore
+      - { package: Firebase, product: FirebaseAnalyticsCore } # the one without the advertising identifier
+      - { package: Firebase, product: FirebaseCrashlytics }
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.searchtogether.app
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
+        OTHER_LDFLAGS: ["$(inherited)", "-ObjC"] # Firebase needs it
         ENABLE_USER_SCRIPT_SANDBOXING: NO # the script reads ../shared
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -56,6 +64,16 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         ServerURL: $(SERVER)
+        TelemetryApp: $(TELEMETRY_APP)
+        TelemetryKey: $(TELEMETRY_KEY)
+        TelemetryProject: $(TELEMETRY_PROJECT)
+        # Nothing is collected before the person says yes, and never anything for advertising.
+        FIREBASE_ANALYTICS_COLLECTION_ENABLED: false
+        FirebaseCrashlyticsCollectionEnabled: false
+        GOOGLE_ANALYTICS_IDFV_COLLECTION_ENABLED: false
+        GOOGLE_ANALYTICS_DEFAULT_ALLOW_AD_PERSONALIZATION_SIGNALS: false
+        FirebaseAutomaticScreenReportingEnabled: false
+        FirebaseAppDelegateProxyEnabled: false
         UILaunchScreen: {}
         UIBackgroundModes: [location]
         NSLocationWhenInUseUsageDescription: Your position is recorded while you are searching, also with the screen off, and others see where you have looked. If you say that you are available, the team sees where you are until you turn it off.

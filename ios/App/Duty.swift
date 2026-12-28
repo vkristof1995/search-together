@@ -222,7 +222,7 @@ struct HelpCard: View {
                         }
                     }
                     Section {
-                        if o.with != nil { Button(t("Message in the app"), systemImage: "bubble.left.and.bubble.right") { writing = true } }
+                        if o.with != nil, o.with != model.me?.id { Button(t("Message in the app"), systemImage: "bubble.left.and.bubble.right") { writing = true } }
                         if let u = open(o.phone) { Link(destination: u) { Label(t("Call"), systemImage: "phone") } }
                         if let u = open(o.phone, "sms") { Link(destination: u) { Label(t("Text message"), systemImage: "message") } }
                         Button(t("On map"), systemImage: "map") { dismiss(); goTo(.init(latitude: o.lat, longitude: o.lng)) }

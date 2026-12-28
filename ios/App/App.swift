@@ -11,7 +11,7 @@ import SwiftUI
             Group { if model.caseId == nil { Home() } else { Search() } }
                 .environment(\.locale, Texts.locale)
                 .onOpenURL { model.opened($0) }
-                .onAppear { Push.opened = { [model] in model.opened($0) } }
+                .onAppear { Telemetry.start(); Push.opened = { [model] in model.opened($0) } }
                 .modifier(Asks(on: !model.panel))
                 .overlay(alignment: .top) { Toast() }
                 .environment(model)
@@ -129,6 +129,7 @@ struct Home: View {
                 if !closed.isEmpty { Section(t("Closed")) { ForEach(closed) { c in Button { model.open(c.id) } label: { HStack { Text(c.name); Spacer(); Text(c.status == "found" ? t("Found") : t("Closed")).foregroundStyle(.secondary) }.contentShape(.rect) }.buttonStyle(.plain) } } }
                 let gone = model.list.filter { $0.deleted_t != nil }
                 if !gone.isEmpty { Section(t("Deleted, can be restored")) { ForEach(gone) { c in HStack { Text(c.name); Spacer(); Button(t("Restore")) { Task { await model.attempt { try await model.server.post("/api/cases/\(c.id)/restore") }; await model.refresh() } }.buttonStyle(.bordered) } } } }
+                Section { AskToImprove() }
                 Section { Emergency().listRowBackground(Color.clear).listRowInsets(EdgeInsets()) }
                     footer: { Text(t("Don’t wait. This site supports the police search, it doesn’t replace it.")) }
             }
@@ -279,7 +280,8 @@ struct Profile: View {
                             footer: { Text(t("Without an account you can’t get this profile back.")) }
                     }
                     Section { NavigationLink { Notifications() } label: { Entry(t("Notifications"), "bell.fill", .red) } }
-                    Section { Button { guide = true } label: { Entry(t("How it works"), "questionmark.circle.fill", .blue) }.buttonStyle(.plain) }
+                    Section { Button { guide = true } label: { Entry(t("How it works"), "questionmark.circle.fill", .blue) }.buttonStyle(.plain)
+                        if Telemetry.offered { NavigationLink { Improve() } label: { Entry(t("Help improve the app"), "waveform.path.ecg", .green) } } }
                     if model.me?.admin == true { Section { NavigationLink { Operators() } label: { Entry(t("Operators"), "person.2.fill", .purple) } } }
                     if model.me?.admin != true { Section { NavigationLink { Secret(kind: .key) } label: { Entry(t("Operator key"), "key.fill", .orange) } } }
                     Section { FileButton(title: t("Download my data"), icon: "square.and.arrow.down", path: "/api/me/data", name: "my-data.json"); Button(t("Delete my profile"), role: .destructive) { deleting = true } }
