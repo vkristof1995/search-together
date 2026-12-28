@@ -9,7 +9,7 @@ import { duty, followDuty, myJob } from './duty.js';
 import { GRID, crosses, inPolygon } from '../geo.js';
 import { dismiss, flushOutbox, forget, outbox, recount, send, vital } from './outbox.js';
 import { inbox, loadInbox } from './inbox.js';
-import { choose, focus, forgetChoice, setLayers, showAll, sign } from './layers.js';
+import { choose, focus, forgetChoice, ownTask, setLayers, showAll, sign } from './layers.js';
 
 // ---- rendering ----
 const put = (sel, content) => {
@@ -21,6 +21,7 @@ const kept = (k, usual) => { const v = localStorage.getItem(k); return v === nul
 S.rail = kept('rail', true); S.side = kept('side', true); S.filters = kept('filters', false); S.legend = kept('legend', true);
 const keep = (k, on) => { S[k] = on; localStorage.setItem(k, on ? '1' : '0'); draw(); };
 const chatVisible = () => hasChat() && (ultra.matches ? S.rail : S.view === 'chat');
+let focused;
 function draw() {
   const has = !!S.data;
   document.body.classList.toggle('case', has);
@@ -51,6 +52,11 @@ function draw() {
   drawChat();
   layoutSheet();
   followDuty();
+  const key = focus()?.ids.values().next().value ?? null;
+  if (key !== focused) { // taken on, done, or everything is wanted again: the whole map changes
+    const first = key && focused === undefined; focused = key; drawMap();
+    if (key && !first) { S.open = false; const o = ownTask(); if (o?.x.polygon) M.fit(o.x.polygon, 17); else if (myJob()) toNeed(myJob(), 16); layoutSheet(); }
+  }
   document.title = has ? `${S.data.case.name} · ${t('Search Together')}` : t('Search Together');
 }
 function drawMain() {
