@@ -153,6 +153,10 @@ import SwiftUI
     }
 
     func refresh() async {
+        if await !refreshed(last: false) { try? await Task.sleep(for: .seconds(1.5)); _ = await refreshed(last: true) } // one request that got stuck is no outage
+        loaded = true
+    }
+    private func refreshed(last: Bool) async -> Bool {
         do {
             let c: Config = try await fetch("/api/config", as: "config")
             (terms, mail, found) = (c.terms, c.mail == true, c.found)
@@ -166,8 +170,8 @@ import SwiftUI
             canPush = c.push?.ios == true
             await readNotices()
             Task { await askPush(); await renewPush() }
-        } catch { (online, trouble) = (false, (error as? APIError).map { $0.params["why"] ?? t($0.message, $0.params) }) }
-        loaded = true
+            return true
+        } catch { if last { (online, trouble) = (false, (error as? APIError).map { $0.params["why"] ?? t($0.message, $0.params) }) }; return false }
     }
     private func fetch<T: Decodable>(_ path: String, as key: String) async throws -> T {
         let d = try await server.send("GET", path, nil), value: T = try server.decode(d)
@@ -424,9 +428,13 @@ import SwiftUI
             } catch let e as APIError where e.code == 404 {
                 if walk?.caseId == id { try? await walks.finish(); stopped() } // no search, nothing to record for
                 shelf.forget(id); say(e); leave(); return
-            } catch { online = false; savedAt = heard }
+            } catch {
+                // Some networks cut or block the stream while everything else works. Only if that fails too, the server can’t be reached.
+                if Task.isCancelled { return }
+                do { let l = try await load(id); if Task.isCancelled { return }; live = l; online = true; savedAt = nil; heard = nowMs() }
+                catch { if Task.isCancelled { return }; online = false; savedAt = heard }
+            }
             if Task.isCancelled { return }
-            if live == nil || savedAt != nil, let l = try? await load(id), !Task.isCancelled { live = l; savedAt = nil; heard = nowMs() } // the stream may be blocked where the rest works
             // After an outage thousands of phones come back at once, so each waits a little longer every time, and none at the same moment.
             try? await Task.sleep(for: .seconds(Double.random(in: 2...min(30, 6 * pow(2, tries)))))
             tries = min(tries + 1, 3)

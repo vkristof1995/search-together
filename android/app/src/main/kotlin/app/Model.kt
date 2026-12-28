@@ -225,21 +225,22 @@ class Model(private val app: Application) {
     fun <T> async(work: suspend () -> T) = scope.async { work() }
 
     suspend fun refresh() {
-        online = try {
-            val c = fetch<Config>("/api/config", "config"); terms = c.terms; mail = c.mail; found = c.found
-            val now = server.send("GET", "/api/me")
-            me = decode(now); remember(); withContext(Dispatchers.IO) { shelf.put("me", now) } // in this order: another profile empties the shelf
-            list = fetch("/api/overview", "overview"); fresh = true
-            val closed = list.filter { it.status != "active" && it.id != caseId }.map { it.id }
-            scope.launch(Dispatchers.IO) { for (id in closed) if (shelf.search(id)?.first?.info?.status == "active") shelf.forget(id) } // it holds what is deleted when a search closes
-            if (joined && me?.terms == false && asking == null && walk == null) asking = Ask.TERMS // nothing would be accepted from them until then
-            canPush = c.push?.android?.let { g -> runCatching { Push.prepare(app, g); saved.edit().putString("google", json.encodeToString(g)).apply() }.isSuccess } == true
-            if (pushOn && canPush && me?.id != null) launch { if (pushedFor != me?.id || !stillOn()) renewPush() } // every new sign-in, registering too, ends the subscription of the old one
-            readNotices()
-            true
-        } catch (_: ApiError) { false }
+        online = refreshed() || run { delay(1500); refreshed() } // one request that got stuck is no outage
         loaded = true
     }
+    private suspend fun refreshed() = try {
+        val c = fetch<Config>("/api/config", "config"); terms = c.terms; mail = c.mail; found = c.found
+        val now = server.send("GET", "/api/me")
+        me = decode(now); remember(); withContext(Dispatchers.IO) { shelf.put("me", now) } // in this order: another profile empties the shelf
+        list = fetch("/api/overview", "overview"); fresh = true
+        val closed = list.filter { it.status != "active" && it.id != caseId }.map { it.id }
+        scope.launch(Dispatchers.IO) { for (id in closed) if (shelf.search(id)?.first?.info?.status == "active") shelf.forget(id) } // it holds what is deleted when a search closes
+        if (joined && me?.terms == false && asking == null && walk == null) asking = Ask.TERMS // nothing would be accepted from them until then
+        canPush = c.push?.android?.let { g -> runCatching { Push.prepare(app, g); saved.edit().putString("google", json.encodeToString(g)).apply() }.isSuccess } == true
+        if (pushOn && canPush && me?.id != null) launch { if (pushedFor != me?.id || !stillOn()) renewPush() } // every new sign-in, registering too, ends the subscription of the old one
+        readNotices()
+        true
+    } catch (_: ApiError) { false }
     /** Whether this has not been shown on this phone yet. */
     fun firstTime(what: String) = !saved.getBoolean(what, false).also { if (!it) saved.edit().putBoolean(what, true).apply() }
     suspend fun readNotices() {
@@ -434,7 +435,7 @@ class Model(private val app: Application) {
     private suspend fun follow(id: String) {
         var tries = 0
         while (true) {
-            var ready = false
+            var ready = false; var cut = false
             try {
                 server.events(id).collect { (name, data) ->
                     if (!ready) { live = load(id); online = true; ready = true; tries = 0; savedAt = null; followDuty(); over(id) }
@@ -452,9 +453,10 @@ class Model(private val app: Application) {
                 }
             } catch (e: CancellationException) { throw e }
             // a search that is gone takes its walk with it
-            catch (e: ApiError) { if (e.code == 404) { if (walk?.caseId == id) { withContext(Dispatchers.IO) { walks.finish() }; stopped() }; withContext(Dispatchers.IO) { shelf.forget(id) }; say(e); leave(); return }; if (e.code == null) { online = false; savedAt = heard } }
-            catch (e: IOException) { if (e.message != "reload") { online = false; savedAt = heard } }
-            if (live == null || savedAt != null) try { live = load(id); savedAt = null; heard = System.currentTimeMillis() } catch (_: ApiError) {} // the stream may be blocked where the rest works
+            catch (e: ApiError) { if (e.code == 404) { if (walk?.caseId == id) { withContext(Dispatchers.IO) { walks.finish() }; stopped() }; withContext(Dispatchers.IO) { shelf.forget(id) }; say(e); leave(); return }; cut = true }
+            catch (e: IOException) { cut = e.message != "reload" }
+            // Some networks cut or block the stream while everything else works. Only if that fails too, the server can’t be reached.
+            if (cut) try { live = load(id); online = true; savedAt = null; heard = System.currentTimeMillis() } catch (_: ApiError) { online = false; savedAt = heard }
             // After an outage thousands of phones come back at once, so each waits a little longer every time, and none at the same moment.
             delay(Random.nextLong(2000, minOf(30_000L, 6000L shl minOf(tries++, 3))))
         }

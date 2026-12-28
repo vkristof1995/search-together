@@ -168,13 +168,16 @@ struct Home: View {
                             HStack(spacing: 14) {
                                 Face(photo: c.photo, size: 72)
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(c.name + (c.age.map { ", \($0)" } ?? "")).font(.headline)
+                                    HStack { // beside the name only, so that the rest keeps the whole width
+                                        Text(c.name + (c.age.map { ", \($0)" } ?? "")).font(.headline)
+                                        Spacer()
+                                        if c.live > 0 { Label("\(c.live)", systemImage: "figure.walk").labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold)).foregroundStyle(.green).padding(.horizontal, 10).padding(.vertical, 5).background(.green.opacity(0.14), in: .capsule).fixedSize().accessibilityLabel(t("Searching") + ": \(c.live)") }
+                                    }
                                     Text(t("Last seen {when}", ["when": when(c.seen_at)])).font(.subheadline).foregroundStyle(.secondary)
                                     if !c.seen_place.isEmpty { Text(c.seen_place).font(.subheadline).foregroundStyle(.secondary) }
                                     if c.listed == false { Text(t("Waiting for approval")).font(.footnote.weight(.medium)).foregroundStyle(.orange) }
                                 }
                                 Spacer()
-                                if c.live > 0 { Label("\(c.live)", systemImage: "figure.walk").labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold)).foregroundStyle(.green).padding(.horizontal, 10).padding(.vertical, 5).background(.green.opacity(0.14), in: .capsule).fixedSize().accessibilityLabel(t("Searching") + ": \(c.live)") }
                                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
                             }.padding(.vertical, 4).contentShape(.rect)
                         }.buttonStyle(.plain)
