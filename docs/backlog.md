@@ -10,7 +10,6 @@ What was asked for and is not finished. Whoever finishes something moves it to *
 
 ## Next
 
-- **Own details on a person**: any number of name and value pairs, each with an optional photo, for example a licence plate with a picture of the car. What they are about is not limited. Each can be kept to the team. Never on the public card or for somebody who has not signed in. *Server and web are asked for; the apps are being written.*
 - **Found alive, or not: the apps.** *Server and web are done; the same screens are missing in iOS and Android.* Whoever reports "I found them" can say alive, not alive, or not sure; only the team learns it, and no notification ever tells it.
   - *Alive*: everybody who helped gets a notification, and the app shows a thank-you with numbers: how far they walked, how far everybody walked together, hours, helpers, area, and who walked how much. Anonymous helpers stay anonymous.
   - *Not alive*: the team is asked first whether the family has been told in person. Everybody else only learns, in the same neutral words as for "closed without a reason", that the search has ended. No numbers, no celebration, not in the public counter. Only the team sees the outcome.
