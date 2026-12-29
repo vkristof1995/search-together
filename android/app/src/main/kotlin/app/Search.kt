@@ -576,13 +576,10 @@ private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, 
             val ground = live.can.ground || !model.joined; val pending = live.role == "pending"
             Big(t(if (pending) "Waiting for approval" else if (ground) "Start searching" else "Ask to join"), !pending) { if (ground) open("start") else model.launch { askToJoin() } }
         }
-        if (live.staff && active && asked == null && walk == null && !focus) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-            Quiet("New task", Icons.Default.PersonPinCircle, Modifier.weight(1f)) { desk.sheet(true); desk.aiming = Aiming(null) }
-            Quiet("Announcement", Icons.Default.Campaign, Modifier.weight(1f)) { open("notice") }
-        }
         // Somebody in trouble, or beside the missing person, must not have to answer a request first.
         if (active) Row(Modifier.fillMaxWidth()) {
             val c = MaterialTheme.colorScheme
+            if (live.staff && asked == null && walk == null && !focus) Action(Icons.Default.PersonPinCircle, t("New task"), c.secondaryContainer, c.onSecondaryContainer) { desk.sheet(true); desk.aiming = Aiming(null) }
             Action(Icons.Default.AddLocationAlt, t("Report"), c.secondaryContainer, c.onSecondaryContainer) { open("report") }
             if (live.chats && chat && asked != "sent") Action(Icons.AutoMirrored.Filled.Chat, t("Chat"), c.secondaryContainer, c.onSecondaryContainer) { open("chat") }
             Action(Icons.Default.CrisisAlert, t("SOS"), c.error, c.onError) { open("sos") }

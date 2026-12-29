@@ -625,15 +625,10 @@ struct Search: View {
                     Text(live.role == "pending" ? t("Waiting for approval") : live.can.ground ? t("Start searching") : t("Ask to join")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(live.role == "pending")
             }
-            if live.staff, live.info.status == "active", asked == nil, model.walk == nil, !focus {
-                ViewThatFits(in: .horizontal) { // side by side, unless the text is large
-                    HStack { staffButtons(live) }
-                    VStack { staffButtons(live) }
-                }
-            }
             // Somebody in trouble, or beside the missing person, must not have to answer a request first.
             if live.info.status == "active" {
                 HStack(alignment: .top) {
+                    if live.staff, asked == nil, model.walk == nil, !focus { action("person.wave.2", t("New task"), nil) { aiming = Aiming(who: nil) } }
                     action("plus", t("Report"), nil, .report)
                     if live.chats, !(chat && roomy && model.live?.chats == true), asked != "sent" { action("bubble.left", t("Chat"), nil, .chat) }
                     action("light.beacon.max", t("SOS"), .red, .sos)
@@ -651,10 +646,6 @@ struct Search: View {
             HStack(spacing: 10) { Image(systemName: "magnifyingglass").accessibilityHidden(true); Text(wide ? t("Find a person, request, report…") : t("Find")).lineLimit(1); if wide { Spacer(minLength: 0) } }
                 .foregroundStyle(.secondary).padding(.horizontal, 16).frame(minWidth: wide ? 260 : 0, maxWidth: wide ? 460 : nil, minHeight: 44).contentShape(.capsule)
         }.buttonStyle(.plain).glass(22).accessibilityLabel(t("Find a person, request, report…")).keyboardShortcut("f")
-    }
-    @ViewBuilder private func staffButtons(_ live: Live) -> some View {
-        quietly("New task", "plus") { aiming = Aiming(who: nil) }
-        quietly("Announcement", "megaphone") { text = live.info.notice ?? ""; noticing = true }
     }
     private func quietly(_ text: String, _ icon: String, _ go: @escaping () -> Void) -> some View {
         Button(action: go) { Label(t(text), systemImage: icon).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
@@ -747,12 +738,14 @@ struct Search: View {
         } else { Text(t("Looking for GPS signal…")).font(.footnote).foregroundStyle(.secondary) }
     }
     private func action(_ icon: String, _ label: String, _ tint: Color?, _ to: Sheet) -> some View {
+        action(icon, label, tint) {
+            guard model.joined || to == .sos || to == .found || to == .report else { joined(to); return }
+            early = model.live == nil
+            sheet = to
+        }
+    }
+    private func action(_ icon: String, _ label: String, _ tint: Color?, go: @escaping () -> Void) -> some View {
         VStack(spacing: 6) {
-            let go = {
-                guard model.joined || to == .sos || to == .found || to == .report else { joined(to); return }
-                early = model.live == nil
-                sheet = to
-            }
             let picture = Image(systemName: icon).font(.title3).frame(width: 32, height: 32)
             Group {
                 if let tint { Button(action: go) { picture }.buttonStyle(.borderedProminent).tint(tint) }

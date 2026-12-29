@@ -151,9 +151,8 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## 5. Simpler
 
-- P1 · **Go through every screen and take things out.** For each button: who presses it, how often, is there another way to the same thing. Keep one way. Write the list of what was removed here.
+- P1 · **Go through every screen and take things out.** For each button: who presses it, how often, is there another way to the same thing. Keep one way. Write the list of what was removed here. Removed so far: the counters of the team (a list of decisions instead), Announcement from the panel (it is in the menu of the team), the separate row for New task. Still to go through: details, tasks, settings, profile.
 - P2 · **One word for one thing,** in the texts of all platforms (`shared/texts/hu.json`): task, request, report, offer, announcement, SOS. "Help" was used for too many of them.
-- P1 · **The panel of the team on a phone covers more than half of the map** when it opens. *Idea:* the four counters become one row of chips.
 - P3 · **The code too:** `Search.swift`, `Search.kt` and `views.js` have grown large. Cut them along the screens while working on them, not in one big change.
 - P3 · **Guide:** a very short introduction for searchers and a hands-on one for the team is in both apps; the web has none yet. If a screen needs explaining, first make the screen simpler.
 - P2 · **One thing open at a time, one way back** (*idea*): every page closes with the same gesture and in the same place, and closing never loses what was typed.
@@ -207,6 +206,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- A smaller panel for the team (29 December 2026): New task, Report, Chat and SOS are one row, Announcement is only in the menu of the team. On all three.
 - Notifications by weight (29 December 2026): the team gets one line for everybody who has gone silent ("No signal from 6 people…"), at most once in ten minutes, and the bell says how it is now; a decided report, somebody let in, checked ground and a finished request leave the bell of the team; what waits for an answer, what somebody promised and what is urgent and new stands first. On the server, so all three have it.
 - Ready-made filters (29 December 2026): the map button offers "Waits for a decision", "New in the last hour" and "No signal" to the team, "Near me" (2 km), "Mine" and "Dangerous places" to everybody else, each with its number, and only if there is something to show. The map jumps there, the filter follows what happens, one tap takes it off. On all three.
 - SOS and reports quicker (29 December 2026): Send is always in sight, nobody has to scroll for it; a photo is enough for a report, words are not needed then; the camera comes before the text. On all three.

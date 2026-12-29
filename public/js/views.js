@@ -85,7 +85,7 @@ function mainAction() {
   if (!active()) return '';
   if (!S.data.can.ground) return html`<div class="duo">${S.data.role === 'pending' ? html`<button class="btn go" disabled>${t('Waiting for approval')}</button>` : btn('join', t('Ask to join'), { cls: 'go' })}${btn('report', t('Report'))}</div>`;
   // One thing stands out. Whoever is available already has offered their help.
-  if (isStaff()) return html`${btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo">${btn('need-new', t('New task'), { ic: 'plus' })}${btn('notice', t('Announcement'), { ic: 'megaphone' })}</div><div class="duo">${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
+  if (isStaff()) return html`${btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo three">${btn('need-new', t('New task'))}${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
   const second = myOffer()?.ready ? '' : btn('offer', t('Help in another way'));
   return html`${S.data.case.hold ? dangerNote(S.data.case) : btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' })}<div class="duo three">${second}${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>`;
 }
