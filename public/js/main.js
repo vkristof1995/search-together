@@ -586,6 +586,7 @@ const ACT = {
     toast(S.online ? t('Thank you! You searched {n} meters.', { n: Math.round(j.meters) }) : t('Thank you! Your track is on your phone and uploads once there is signal.'));
   },
   async pocket() { $('#pocket').hidden = false; put('#pocket', pocketView()); await document.documentElement.requestFullscreen?.().catch(() => {}); },
+  brief: () => { S.brief = !S.brief; drawMain(); layoutSheet(); },
   'notice-ok': () => { S.heard = true; drawMain(); layoutSheet(); },
   'gap-ok': () => { track.gap = 0; drawMain(); layoutSheet(); },
   sos: () => urgent('sos'), found: () => urgent('found', wanted), // found: from the form of a report, whose place is known

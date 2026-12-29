@@ -72,6 +72,7 @@ enum class Tab(val title: String) { DETAILS("Details"), REPORTS("Reports"), JOBS
 /** What is open on the search screen. The same for every layout, so nothing is lost when a phone is unfolded. */
 class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: MutableState<Boolean>, private val model: Model) {
     var page by page
+    val briefs get() = model.briefs
     var tab by mutableStateOf(Tab.DETAILS)
     /** The report shown in place of the lists. */
     var pin by mutableStateOf<String?>(null)
@@ -453,7 +454,7 @@ private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, 
         Item({ Text(t("The filter hides {n} here.", "n" to less)) }, leadingContent = { Icon(Icons.Default.FilterList, null) }, trailingContent = { TextButton({ model.showAll() }) { Text(t("Show everything")) } })
     }
     when (tab) {
-        Tab.DETAILS -> details(live, desk)
+        Tab.DETAILS -> details(live, desk, desk.briefs)
         Tab.REPORTS -> reports(live, desk)
         Tab.JOBS -> jobs(live, desk, shares)
         Tab.PEOPLE -> people(live, desk, less == 0)
@@ -561,6 +562,7 @@ private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, 
         DangerCard(live, true)
         DutyCard(live, desk)
         live.own?.let { (kind, j) -> Card { JobRow(live, kind, j, j.polygon?.let { p -> remember(j.id, live.cells) { Math.round(Geo.coverage(p) { it in live.cells } * 100).toInt() } }, desk) { open("start") } } }
+        if (model.briefs) Brief(live.info) else if (walk != null && !live.info.notice.isNullOrEmpty() && (live.info.notice_t ?: 0.0) > walk.started) Brief(live.info, only = true)
         val focus = model.focus != null
         if (live.staff && active && walk == null && !focus) Waiting(live, desk)
         // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
@@ -570,7 +572,6 @@ private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, 
         else if (active && asked == null && (live.can.ground || !model.joined) && live.role != "pending" && live.duty == null) {
             // One thing stands out. Whoever is available already needs only this.
             Button({ open("start") }, Modifier.fillMaxWidth().heightIn(min = 60.dp)) { Icon(Icons.AutoMirrored.Filled.DirectionsWalk, null); Spacer(Modifier.width(8.dp)); Text(t("Search"), style = MaterialTheme.typography.titleMedium) }
-            if (!live.staff) Quiet("Help in another way", Icons.Default.VolunteerActivism) { open("offer") }
         }
         else if (active && asked == null) {
             val ground = live.can.ground || !model.joined; val pending = live.role == "pending"
@@ -581,6 +582,7 @@ private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, 
             val c = MaterialTheme.colorScheme
             if (live.staff && asked == null && walk == null && !focus) Action(Icons.Default.PersonPinCircle, t("New task"), c.secondaryContainer, c.onSecondaryContainer) { desk.sheet(true); desk.aiming = Aiming(null) }
             Action(Icons.Default.AddLocationAlt, t("Report"), c.secondaryContainer, c.onSecondaryContainer) { open("report") }
+            if (walk == null && !live.staff && !live.held && !focus && asked == null && (live.can.ground || !model.joined) && live.role != "pending" && live.duty == null) Action(Icons.Default.VolunteerActivism, t("Help in another way"), c.secondaryContainer, c.onSecondaryContainer) { open("offer") }
             if (live.chats && chat && asked != "sent") Action(Icons.AutoMirrored.Filled.Chat, t("Chat"), c.secondaryContainer, c.onSecondaryContainer) { open("chat") }
             Action(Icons.Default.CrisisAlert, t("SOS"), c.error, c.onError) { open("sos") }
         }
@@ -591,6 +593,21 @@ private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, 
             else -> null
         }
         if (note != null) Hint(note)
+    }
+}
+/** Who is missing and what the team has announced, before anything to press. A tap shows all of it. On a walk (`only`) the announcement alone. */
+@Composable private fun Brief(c: Case, only: Boolean = false) {
+    var all by rememberSaveable { mutableStateOf(false) }
+    @Composable fun line(icon: ImageVector, text: String, most: Int, strong: Boolean = false) = Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(icon, null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text, style = if (strong) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium, maxLines = if (all) Int.MAX_VALUE else most, overflow = TextOverflow.Ellipsis)
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { all = !all }, Arrangement.spacedBy(8.dp)) {
+        c.notice?.takeIf { it.isNotEmpty() }?.let { line(Icons.Default.Campaign, it, 3, true) }
+        if (!only) {
+            line(Icons.Default.Schedule, t("Last seen") + ": " + listOf(time(c.seen_at), c.seen_place).filter { it.isNotEmpty() }.joinToString(", "), 2)
+            if (c.clothing.isNotEmpty()) line(Icons.Default.Checkroom, c.clothing, 2)
+        }
     }
 }
 /** All that somebody on their way has to know about the missing person: how to recognise them, and what to do. */

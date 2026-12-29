@@ -85,6 +85,7 @@ class Model(private val app: Application) {
     val layers get() = Layers(live?.info?.layers.orEmpty(), chosen[caseId].orEmpty(), only ?: focus.takeIf { area == null }, area, opened)
     /** Somebody at a big screen coordinates, so the team is only spared on a phone. */
     val focus get() = live?.takeIf { it.taken != whole && (!it.staff || !broad) }?.focus
+    val briefs get() = live?.briefs == true && walk == null && focus == null
     /** The task for which somebody wants to see everything all the same. */
     var whole by mutableStateOf<String?>(null)
     var broad by mutableStateOf(false)

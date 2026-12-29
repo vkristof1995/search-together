@@ -112,6 +112,7 @@ import SwiftUI
     var layers: Layers { Layers(team: live?.info.layers ?? [:], own: chosen[caseId ?? ""] ?? [:], only: only ?? (area == nil ? focus : nil), area: area, opened: opened) }
     /// Somebody at a big screen coordinates, so the team is only spared on a phone.
     var focus: Set<String>? { guard let live, live.taken != whole, !live.staff || panel else { return nil }; return live.focus }
+    var briefs: Bool { live?.briefs == true && walk == nil && focus == nil }
     /// The task for which somebody wants to see everything all the same.
     var whole: String?
     /// Only these are on the map, until this person wants the rest back.

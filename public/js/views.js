@@ -73,11 +73,17 @@ export function main() {
   if (!S.data) return track.on ? elsewhere() : '';
   // One question at a time: with a request on the screen, the usual two buttons would only compete with it.
   const own = ownTask();
-  if (!focus()) return html`${onDuty()}${own ? html`<div class="notice">${claimRow(own.kind, own.x)}</div>` : ''}${!wide.matches && !track.on ? waitingForTeam() : ''}${active() && myJob() && !track.on ? '' : mainAction()}`; // on a phone what waits for the team is in sight
+  if (!focus()) return html`${onDuty()}${own ? html`<div class="notice">${claimRow(own.kind, own.x)}</div>` : ''}${brief()}${!wide.matches && !track.on ? waitingForTeam() : ''}${active() && myJob() && !track.on ? '' : mainAction()}`; // on a phone what waits for the team is in sight
   // One task, and nothing beside it but what may be needed on the way.
   const go = own && S.data.can.ground && !track.on && !S.data.case.hold ? btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' }) : '';
   return html`${dangerNote(S.data.case)}${own ? html`<div class="notice">${claimRow(own.kind, own.x)}</div>${go}` : onDuty()}${track.on ? mainAction() : own ? html`<div class="duo">${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>` : ''}
     <div class="links">${!hasChat() || ultra.matches ? '' : S.view === 'chat' ? html`<button class="lnk" data-act="tab" data-id="info">${t('Go back')}</button>` : html`<button class="lnk" data-act="tab" data-id="chat">${t('Chat')}</button>`}<button class="lnk" data-act="show-all">${t('Show everything')}</button></div>`;
+}
+// Who is missing and what the team has announced, before anything to press. A tap shows all of it.
+const briefs = () => active() && !isStaff() && !track.on && !focus() && !myJob() && !myOffer()?.ready;
+function brief() {
+  const c = S.data.case, line = (ic, text, cls = '') => text && html`<span class="${cls}">${icon(ic)}<span>${text}</span></span>`;
+  return briefs() ? html`<button class="brief ${S.brief ? 'all' : ''}" data-act="brief" aria-expanded="${String(!!S.brief)}">${line('megaphone', c.notice, 'said')}${line('clock', `${t('Last seen')}: ${[ago(c.seen_at), c.seen_place].filter(Boolean).join(', ')}`)}${line('shirt', c.clothing)}</button>` : '';
 }
 function mainAction() {
   if (track.on?.caseId === S.caseId) return tracking();
@@ -159,16 +165,16 @@ function info() {
   return html`${c.status === 'found' ? html`<div class="notice good"><b>${t('Found')}</b><p>${t('Thank you to everyone who helped.')}</p>${c.thanks ? btn('thanks', t('What you did together'), { cls: 'go' }) : ''}</div>` : c.status === 'closed' ? html`<div class="notice"><b>${t('This search is closed.')}</b><p>${t('The organisers have ended this search. Nobody needs to go out any more. Thank you for your help.')}</p>${S.data.settings?.outcome === 'dead' ? html`<small>${icon('lock')} ${t('Found, not alive')} · ${t('Only visible to the team')}</small>` : ''}</div>` : ''}
     ${!c.listed ? html`<div class="notice"><b>${t('Only reachable by link')}</b><p>${t('It appears on the public list once the site operator approves it. You can share the link in the meantime.')}</p>${S.me?.admin ? btn('approve', t('Approve'), { cls: 'go' }) : ''}</div>` : ''}
     ${c.vague && active() ? html`<div class="notice"><b>${t('Some details are protected')}</b><p>${t('For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.', { name: c.name })}</p></div>` : ''}
-    ${c.notice ? html`<div class="notice"><p>${c.notice}</p><small>${when(c.notice_t)}</small></div>` : ''}
+    ${c.notice && !briefs() ? html`<div class="notice"><p>${c.notice}</p><small>${when(c.notice_t)}</small></div>` : ''}
     ${mustJoin() ? html`<div class="notice"><b>${t('Join to see the searchers and reports')}</b><p>${t('Until then the map shows only the place and the searched ground. A name is enough, or stay anonymous.')}</p>${btn('profile', t('Join'), { cls: 'go' })}</div>` : ''}
     ${wide.matches ? waitingForTeam() : ''}
     ${c.hold && !staff && S.data.can.ground && !track.on && !myJob() ? '' : dangerNote(c)}
     ${c.photo ? html`<button class="photo" data-act="photo" data-id="${c.photo}"><img src="photos/${c.photo}" alt="${t('Photo of {name}', { name: c.name })}"></button>` : ''}
     <div class="group">
       ${c.demo ? fact(t('Note'), t('Sample, fictional person')) : ''}
-      ${fact(t('Last seen'), html`${ago(c.seen_at)}${c.seen_place && html`<br>${c.seen_place}`}`)}
+      ${!briefs() && fact(t('Last seen'), html`${ago(c.seen_at)}${c.seen_place && html`<br>${c.seen_place}`}`)}
       ${fact(t('Age'), c.age !== null && String(c.age))}
-      ${fact(t('Clothing'), c.clothing)}
+      ${!briefs() && fact(t('Clothing'), c.clothing)}
       ${fact(t('Description'), c.description)}
       ${tellNote(c)}
       ${c.traits?.length ? html`<div class="fact"><small>${icon('lock')} ${t('What one has to know about them')}</small><div class="chips">${c.traits.map((x) => html`<span class="tag">${traitName(x)}</span>`)}</div></div>` : ''}

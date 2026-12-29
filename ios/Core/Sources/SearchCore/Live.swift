@@ -41,7 +41,7 @@ public struct Case: Decodable, Equatable, Sendable {
     public let age: Int?, photo: String?
     public let description, clothing, health, seen_place, police_ref: String
     public let seen_at, seen_lat, seen_lng: Double
-    public let notice: String?, vague: Bool?
+    public let notice: String?, notice_t: Double?, vague: Bool?
     public let status: String
     public let listed: Bool?, card: String?
     /// Found alive, and this person helped: there are numbers to show.
@@ -423,6 +423,8 @@ public func says(_ words: String, _ texts: String...) -> Bool {
 extension Live {
     /// Somebody who may be dangerous is being looked for, and this person is a volunteer: they stay at home.
     public var held: Bool { info.hold == true && !staff }
+    /// The first screen of whoever is not asked for anything yet says first who is missing, and what the team has announced.
+    public var briefs: Bool { info.status == "active" && !staff && job?.mine == nil && duty == nil }
 }
 extension Live {
     /// The area or task this person has taken, unless they were asked to go somewhere.

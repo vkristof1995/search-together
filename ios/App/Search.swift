@@ -610,6 +610,7 @@ struct Search: View {
                 JobRow(live: live, kind: own.kind, j: own.job, share: own.job.polygon.map { Int((Geo.coverage($0) { live.cells[$0] != nil } * 100).rounded()) } ?? 0, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, start: { sheet = .start })
                     .padding(.horizontal, 14).padding(.vertical, 8).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 22))
             }
+            if model.briefs { Brief(about: live.info) } else if let w = model.walk, let n = live.info.notice, !n.isEmpty, (live.info.notice_t ?? 0) > w.started { Brief(about: live.info, only: true) }
             let focus = model.focus != nil
             if live.staff, live.info.status == "active", model.walk == nil, !focus { waiting(live) }
             // One question at a time: a request waits for yes or no, and on the way searching is only a link on the card.
@@ -619,7 +620,6 @@ struct Search: View {
             else if live.info.status == "active", asked == nil, live.can.ground, live.duty == nil {
                 // One thing stands out. Whoever is available already needs only this.
                 big(t("Search"), "figure.walk", .accentColor) { joined(.start) }
-                if !live.staff { quietly("Help in another way", "hands.sparkles") { joined(.offer) } }
             }
             else if live.info.status == "active", asked == nil {
                 Button { if !model.joined { model.asking = .join } else if live.can.ground { sheet = .start } else { ask() } } label: {
@@ -631,6 +631,7 @@ struct Search: View {
                 HStack(alignment: .top) {
                     if live.staff, asked == nil, model.walk == nil, !focus { action("person.wave.2", t("New task"), nil) { aiming = Aiming(who: nil) } }
                     action("plus", t("Report"), nil, .report)
+                    if model.walk == nil, !live.staff, !live.held, !focus, asked == nil, live.can.ground, live.duty == nil { action("hands.sparkles", t("Help in another way"), nil) { joined(.offer) } }
                     if live.chats, !(chat && roomy && model.live?.chats == true), asked != "sent" { action("bubble.left", t("Chat"), nil, .chat) }
                     action("light.beacon.max", t("SOS"), .red, .sos)
                 }
@@ -951,6 +952,31 @@ struct WhoRows: View {
         }
     }
 }
+/// Who is missing and what the team has announced, before anything to press. A tap shows all of it.
+struct Brief: View {
+    let about: Case
+    /// Only the announcement: on a walk the rest is known.
+    var only = false
+    @State private var all = false
+    var body: some View {
+        Button { withAnimation { all.toggle() } } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                if let n = about.notice, !n.isEmpty { line("megaphone.fill", n, 3).font(.subheadline.bold()) }
+                if !only {
+                    line("clock", t("Last seen") + ": " + when(about.seen_at) + (about.seen_place.isEmpty ? "" : ", \(about.seen_place)"), 2)
+                    if !about.clothing.isEmpty { line("tshirt", about.clothing, 2) }
+                }
+            }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+        }.buttonStyle(.plain)
+    }
+    private func line(_ icon: String, _ text: String, _ most: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon).foregroundStyle(.secondary).frame(width: 22).accessibilityHidden(true)
+            Text(text).lineLimit(all ? nil : most).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct DetailRows: View {
     @Environment(Model.self) private var model
     let live: Live
@@ -961,7 +987,7 @@ struct DetailRows: View {
     var body: some View {
         let c = live.info
         if c.risk != nil { Section { DangerCard(live: live).listRowInsets(EdgeInsets()).listRowBackground(Color.clear) } }
-        if let n = c.notice, !n.isEmpty { Section { Label(n, systemImage: "megaphone.fill").font(.headline) } }
+        if !model.briefs, let n = c.notice, !n.isEmpty { Section { Label(n, systemImage: "megaphone.fill").font(.headline) } }
         if live.can.join == true, model.me == nil, c.status == "active" {
             Section {
                 VStack(alignment: .leading, spacing: 4) { Text(t("Join to see the searchers and reports")).font(.headline); Text(t("Until then the map shows only the place and the searched ground. A name is enough, or stay anonymous.")).font(.subheadline) }
@@ -976,8 +1002,10 @@ struct DetailRows: View {
         }
         Section { HStack { Spacer(); Face(photo: c.photo, size: 150); Spacer() }.listRowBackground(Color.clear) }
         Section {
-            row(t("Last seen"), when(c.seen_at) + (c.seen_place.isEmpty ? "" : "\n\(c.seen_place)"))
-            row(t("Clothing"), c.clothing)
+            if !model.briefs { // or it stands right above
+                row(t("Last seen"), when(c.seen_at) + (c.seen_place.isEmpty ? "" : "\n\(c.seen_place)"))
+                row(t("Clothing"), c.clothing)
+            }
             if c.status == "active", let tell = c.tell, !tell.isEmpty { TellList(tell: tell) }
             if let x = c.traits, !x.isEmpty { VStack(alignment: .leading, spacing: 6) { Label(t("What one has to know about them"), systemImage: "lock.fill").font(.footnote).foregroundStyle(.secondary); Chips { ForEach(x, id: \.self) { Bubble(text: model.traitName($0)) } } } }
             row(t("Health"), c.health)

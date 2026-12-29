@@ -36,7 +36,7 @@ How to check a screen: count the taps from opening the app; can it be used with 
 9. Take things out of every screen, and the small panel of the team on a phone (5)
 10. ~~The map without signal on iPhone~~ done, still to be tried on a real phone in flight mode
 11. ~~Photos and videos with a report~~ done, still to be tried on real phones
-12. The first screen of a searcher (4)
+12. ~~The first screen of a searcher~~ done
 
 Then the other P1 items from the top.
 
@@ -125,7 +125,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 ## 4. What matters now, to whom
 
 - P2 · **What one has to know about the missing person, what is left** (the chips themselves are done, see Done): the filter of the list of searches for the super admin, how urgent it is, suggested places and first tasks by the chips; the picture made for sharing does not say yet "Do not approach". The privacy notice should name them, and a lawyer should read it. An own chip stays with its search: offering it in another one would tell strangers something about somebody's health.
-- P1 · **The first screen of a searcher** answers four questions without scrolling: who are we looking for (photo, clothes, last seen), where should I go, what is new from the team, is there danger nearby (*idea*; today the details page lists everything one after the other).
+- P2 · **The first screen of a searcher, what is left:** the nearest free area as a suggestion next to Search.
 - P2 · **The first screen of the team, what is left:** searchers without signal in the same list. The rest is done, see Done.
 - P2 · **Where nobody has searched yet** is shown to the team by itself, with a suggestion for the next area (*idea*).
 - P2 · **Moderation against noise, what is left:** both apps have muting, deleting all somebody wrote, the rules of the chat and the reports, a pinned message, several reports at once and merging similar ones; to be checked on all of them against `docs/api.md`, "Against noise". Calls for help and "found" always get through to the team.
@@ -206,6 +206,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- The first screen of a searcher (29 December 2026): above the buttons what the team has announced, when and where the person was last seen, and their clothes; a tap opens all of it, and the details below do not repeat it. An announcement during a walk shows up beside the clock. "Help in another way" became one of the small buttons. On all three.
 - Photos and videos with a report (29 December 2026): up to 6, a video up to a minute, on iOS, Android and the web. The report goes first and the files follow by themselves. The apps make videos small; the server wipes the place and the device from all of them. The Join button stays above the keyboard.
 - The map without signal on iPhone (29 December 2026): an opened search saves the open map 5 km around (OpenFreeMap, about 70 pieces, 2 MB), and the app draws it under everything else while neither the server nor a map can be reached. Seen on the simulator with the switch forced; the loss of signal itself was not tried.
 - A smaller panel for the team (29 December 2026): New task, Report, Chat and SOS are one row, Announcement is only in the menu of the team. On all three.

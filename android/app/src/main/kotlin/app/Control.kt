@@ -37,10 +37,10 @@ private val roleNames = mapOf("admin" to "Admin", "moderator" to "Moderator", "f
 @Serializable private data class Weather(val temp: Double, val min: Double, val sunset: String)
 @Serializable private data class Forecast(val weather: Weather? = null)
 
-fun LazyListScope.details(live: Live, desk: Desk) {
+fun LazyListScope.details(live: Live, desk: Desk, brief: Boolean) { // brief: that part stands right above
     val c = live.info
     if (c.risk != null) item { DangerCard(live, modifier = Modifier.padding(16.dp)) }
-    if (!c.notice.isNullOrEmpty()) item { Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)) {
+    if (!brief && !c.notice.isNullOrEmpty()) item { Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)) {
         Row(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp)) { Icon(Icons.Default.Campaign, null); Text(c.notice!!, style = MaterialTheme.typography.titleMedium) }
     } }
     if (c.status != "active") item { Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.tertiaryContainer)) {
@@ -58,7 +58,7 @@ fun LazyListScope.details(live: Live, desk: Desk) {
     if (c.listed == false) item { Item({ Text(t("Only reachable by link")) }, supportingContent = { Text(t("It appears on the public list once the site operator approves it. You can share the link in the meantime.")) }, leadingContent = { Icon(Icons.Default.Link, null) }) }
     item { Box(Modifier.fillMaxWidth().padding(8.dp), Alignment.Center) { Face(c.photo, 144.dp) } }
     val facts = listOf("Last seen" to listOf(time(c.seen_at), c.seen_place).filter { it.isNotEmpty() }.joinToString("\n"), "Clothing" to c.clothing, "Health" to c.health, "Description" to c.description, "Police case number" to c.police_ref)
-    items(facts.filter { it.second.isNotEmpty() }) { (label, value) -> Item({ Text(value) }, overlineContent = { Text(t(label)) }) }
+    items(facts.drop(if (brief) 2 else 0).filter { it.second.isNotEmpty() }) { (label, value) -> Item({ Text(value) }, overlineContent = { Text(t(label)) }) }
     if (c.tell.isNotEmpty() && c.status == "active") item { Item({ TellList(c.tell) }, overlineContent = { Text(t("What to look out for")) }) }
     if (c.traits.isNotEmpty()) item { val model = LocalModel.current; Item({ Tags(c.traits.map { model.traitName(it) }) }, overlineContent = { Text(t("What one has to know about them")) }, trailingContent = { Icon(Icons.Default.Lock, null, Modifier.size(20.dp)) }) }
     items(c.facts) { f -> val go = starter(); val model = LocalModel.current

@@ -31,7 +31,7 @@ import kotlinx.serialization.json.JsonElement
 }
 @Serializable data class Case(
     val id: String, val name: String, val age: Int? = null, val photo: String? = null, val description: String = "", val clothing: String = "", val health: String = "",
-    val seen_place: String = "", val police_ref: String = "", val seen_at: Double, val seen_lat: Double, val seen_lng: Double, val notice: String? = null, val vague: Boolean = false, val status: String, val listed: Boolean? = null, val card: String? = null,
+    val seen_place: String = "", val police_ref: String = "", val seen_at: Double, val seen_lat: Double, val seen_lng: Double, val notice: String? = null, val notice_t: Double? = null, val vague: Boolean = false, val status: String, val listed: Boolean? = null, val card: String? = null,
     /** Found alive, and this person helped: there are numbers to show. */
     val thanks: Boolean = false,
     val facts: List<Fact> = emptyList(),
@@ -185,6 +185,8 @@ data class Live(
     fun place(p: Need.Person): Pair<Double, Double>? = offers.firstOrNull { it.id == p.offer }?.let { it.lat to it.lng } ?: p.lat?.let { lat -> p.lng?.let { lat to it } }
     /** My offer, when the team may send me somewhere. */
     val duty get() = if (info.status == "active") offers.firstOrNull { it.mine && it.ready } else null
+    /** The first screen of whoever is not asked for anything yet says first who is missing, and what the team has announced. */
+    val briefs get() = info.status == "active" && !staff && job?.mine == null && duty == null
     /** Runs this search: admin or moderator. */
     val staff get() = role == "admin" || role == "moderator"
     /** Who offered help: free to be sent first, then who may only be called, who is busy, and who was called already. */

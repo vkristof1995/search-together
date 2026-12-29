@@ -184,3 +184,10 @@ i.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--blue); fl
 .tell { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 4px; } .notice.bad { background: light-dark(#ffe1e4, #56141d); border: 2px solid #c4001d; } .notice.bad > b { display: flex; align-items: center; gap: 8px; }
 /* Always in sight: nobody in trouble should have to look for it. */
 .btn.stay { position: sticky; bottom: 0; z-index: 2; }
+.brief { display: grid; gap: 6px; font-size: 0.9375rem; width: 100%; padding: 2px 4px 10px; border: 0; background: none; color: inherit; font-family: inherit; line-height: 1.35; text-align: start; cursor: pointer }
+.brief > span { display: grid; grid-template-columns: 20px 1fr; gap: 10px }
+.brief > span > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.brief .said { font-weight: 600 }
+.brief .said > span { -webkit-line-clamp: 3 }
+.brief.all > span > span { display: block }
+@media (max-height: 700px) { .brief:not(.all) > span > span { -webkit-line-clamp: 1 } .brief:not(.all) .said > span { -webkit-line-clamp: 2 } }
