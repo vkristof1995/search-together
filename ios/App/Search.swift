@@ -812,7 +812,7 @@ struct Report: View {
     @State private var busy = false
     @State private var focus: MapView.Focus?
     private static let types = [("found", "I found them", "heart.fill", Color.green), ("sighting", "I saw them", "eye.fill", .blue), ("clue", "I found something", "magnifyingglass", .purple), ("danger", "Danger", "exclamationmark.triangle.fill", .orange)]
-    private var needsText: Bool { ["sighting", "clue"].contains(type) && text.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var needsText: Bool { ["sighting", "clue"].contains(type) && photo == nil && text.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         Page(title: type == "sos" ? t("Are you in trouble?") : type == "found" ? t("I found them") : t("What are you reporting?")) {
@@ -834,6 +834,12 @@ struct Report: View {
             if urgent, !model.known {
                 Section { Button { joining = true } label: { Text(t("Join")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }.buttonStyle(.bordered).buttonBorderShape(.capsule).listRowBackground(Color.clear) } header: { Text(t("Join with your name or anonymously to report.")).textCase(nil) }
             } else { fields(type) }
+        }
+        .bottomBar { // always in sight: nobody in trouble should have to look for it
+            if !urgent || model.known {
+                Button { send(type) } label: { Text(t("Send")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(type == "sos" ? .red : .blue).disabled(busy || needsText || (urgent && mine == nil && !moving)).padding(.horizontal, 20).padding(.vertical, 8)
+            }
         }
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $joining) { Join().environment(model) }
@@ -861,7 +867,6 @@ struct Report: View {
                 else if state != "alive" { Text(t("Only the organisers learn this. No notification tells it.")) }
             }
         }
-        Section { TextField(t(urgent ? "What happened?" : type == "danger" ? "What should others watch out for?" : type == "clue" ? "What did you find?" : "When, which way were they going, what were they wearing?"), text: $text, axis: .vertical).lineLimit(3...8) }
         if type != "sos" {
             Section {
                 let has = photo != nil
@@ -869,13 +874,9 @@ struct Report: View {
                 if UIImagePickerController.isSourceTypeAvailable(.camera) { Button { camera = true } label: { Label(t("Camera"), systemImage: "camera") } }
             }
         }
+        Section { TextField(t(urgent ? "What happened?" : type == "danger" ? "What should others watch out for?" : type == "clue" ? "What did you find?" : "When, which way were they going, what were they wearing?"), text: $text, axis: .vertical).lineLimit(3...8) } footer: { if ["sighting", "clue"].contains(type) { Text(t("A few words or a photo is enough.")) } }
         if type == "found", state == "alive" { Section { Toggle(t("Tell everyone"), isOn: $tell) } footer: { Text(tell ? t("Only if they are well. Searchers see that somebody was found, but not where.") : t("Only the organisers and the sender know about this.")) } }
         else if !urgent { Section { Toggle(t("Only visible to the team"), isOn: $staffOnly) } }
-        Section {
-            Button { send(type) } label: { Text(t("Send")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(type == "sos" ? .red : .blue).disabled(busy || needsText || (urgent && mine == nil && !moving))
-                .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-        }
     }
     /// The search may not have loaded: the app was started again without signal, in the middle of a walk.
     private var map: some View {

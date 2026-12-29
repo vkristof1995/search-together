@@ -355,11 +355,11 @@ const REPORTS = ['sighting', 'clue', 'danger']; // older ones stay readable, see
 export const report = () => dialog(t('What are you reporting?'), html`
   <button type="button" class="btn big green" data-act="found">${icon('heart')}<span>${t('I found them')}</span></button>
   <div class="pick three">${REPORTS.map((id, i) => html`<label class="t-${PINS[id].tone}"><input type="radio" name="type" value="${id}" ${i ? '' : html`checked`}><span>${icon(PINS[id].icon)}<b>${PINS[id].label}</b></span></label>`)}</div>
-  ${field('text', t('Description'), { max: 1500, rows: 3, req: true, ph: t('When, which way were they going, what were they wearing?') })}
   ${photoField(t('Add a photo'))}
+  ${field('text', t('Description'), { max: 1500, rows: 3, hint: t('A few words or a photo is enough.'), ph: t('When, which way were they going, what were they wearing?') })}
   ${check('staff', t('Only visible to the team'), t('For sensitive details, such as someone’s home.'))}
-  ${submitBtn(t('Submit'))}`, async (d) => {
-  if (['sighting', 'clue'].includes(d.type) && !d.text.trim()) throw new Error(t('Missing field: {field}', { field: t('description') }));
+  ${submitBtn(t('Submit'), 'solid stay')}`, async (d) => {
+  if (['sighting', 'clue'].includes(d.type) && !d.text.trim() && !fileOf(d)) throw new Error(t('Missing field: {field}', { field: t('description') }));
   return { body: { type: d.type, text: d.text, staff: !!d.staff }, file: fileOf(d) && await shrink(fileOf(d)) };
 });
 export const STATE = { alive: t('Alive'), dead: t('Not alive'), unsure: t('Not sure') };
@@ -372,7 +372,7 @@ export const urgent = (type) => dialog(type === 'sos' ? t('Are you in trouble?')
     <label><input type="radio" name="tell" value="" checked><span><b>${t('Only the organisers')}</b><small>${t('They tell the family first, then the others.')}</small></span></label>
     <label><input type="radio" name="tell" value="1"><span><b>${t('Everyone')}</b><small>${t('Only if they are well. Searchers see that somebody was found, but not where.')}</small></span></label></div></div>` : ''}
   ${field('text', t('What happened?'), { max: 1500, rows: 2 })}
-  ${submitBtn(type === 'sos' ? t('Ask searchers for help') : t('Report that I found them'), type === 'sos' ? 'solid' : 'green')}`, (d) => ({ body: { type, text: d.text, ...(type === 'found' ? { state: d.state, tell: d.state === 'alive' && !!d.tell } : {}) }, file: null }));
+  ${submitBtn(type === 'sos' ? t('Ask searchers for help') : t('Report that I found them'), type === 'sos' ? 'solid stay' : 'green stay')}`, (d) => ({ body: { type, text: d.text, ...(type === 'found' ? { state: d.state, tell: d.state === 'alive' && !!d.tell } : {}) }, file: null }));
 export const area = (a) => dialog(a.name || areaState(a), areaCard(a));
 export const pin = (p) => dialog(PINS[p.type].long, pinCard(p));
 export const photo = (f) => dialog(t('Photo'), html`<img class="full" src="photos/${f}" alt="${t('Large photo')}">`);

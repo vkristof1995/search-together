@@ -139,7 +139,19 @@ val states = mapOf("alive" to "Alive", "dead" to "Not alive", "unsure" to "Not s
         places(context).takeWhile { settling || mine == null || rough != null }.collect { if (!moved() && (mine == null || rough != null || apart(it, mine))) { at = null; mine = it; rough = null } }
     }
 
-    Page(t(when (type) { "sos" -> "Are you in trouble?"; "found" -> "I found them"; else -> "What are you reporting?" }), close) { padding ->
+    Page(t(when (type) { "sos" -> "Are you in trouble?"; "found" -> "I found them"; else -> "What are you reporting?" }), close, bottom = { // always in sight: nobody in trouble should have to look for it
+        val kind = type; val now = kind == "sos" || kind == "found"
+        if (kind != null && (!now || model.known)) Box(Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Big(t("Send"), !busy && at != null && (!now || mine != null || moved()) && (kind !in listOf("sighting", "clue", "other") || text.isNotBlank() || photo != null), kind == "sos") {
+                val place = at ?: return@Big
+                busy = true
+                model.launch {
+                    send("pins", photo) { put("type", kind); put("lat", place.latitude); put("lng", place.longitude); put("text", listOfNotNull(text.ifBlank { null }, rough.takeIf { now && !moved() }).joinToString("\n")); if (kind == "found") { put("tell", tell && state == "alive"); state?.let { put("state", it) } } else if (staff) put("staff", true) }
+                    close()
+                }
+            }
+        }
+    }) { padding ->
         val kind = type
         if (kind == null) Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(16.dp, 8.dp)) { Panel { for ((id, label, icon) in reports) Go(t(label), icon) { if (id == "found") found() else if (model.known) type = id else { close(); model.asking = Model.Ask.JOIN } } } }
         else Form(padding) {
@@ -161,21 +173,13 @@ val states = mapOf("alive" to "Alive", "dead" to "Not alive", "unsure" to "Not s
                 if (state == "dead") Text(t("Don’t touch anything and wait there for the police. Don’t write about it anywhere: the family must not learn it from a message."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium)
                 else if (state != "alive") Hint(t("Only the organisers learn this. No notification tells it."))
             }
-            Field(text, { text = it }, t(if (now) "What happened?" else when (kind) { "danger" -> "What should others watch out for?"; "clue" -> "What did you find?"; else -> "When, which way were they going, what were they wearing?" }), lines = 3)
             if (kind != "sos") FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(pick) { Icon(if (photo == null) Icons.Default.Image else Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t(if (photo == null) "Add a photo" else "Photo attached to the report")) }
                 if (camera != null) FilledTonalButton(camera) { Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(8.dp)); Text(t("Camera")) }
             }
+            Field(text, { text = it }, t(if (now) "What happened?" else when (kind) { "danger" -> "What should others watch out for?"; "clue" -> "What did you find?"; else -> "When, which way were they going, what were they wearing?" }), lines = 3, hint = if (kind == "sighting" || kind == "clue") t("A few words or a photo is enough.") else null)
             if (kind == "found" && state == "alive") Toggle(t("Tell everyone"), tell, t(if (tell) "Only if they are well. Searchers see that somebody was found, but not where." else "Only the organisers and the sender know about this.")) { tell = it }
             else if (!now) Toggle(t("Only visible to the team"), staff) { staff = it }
-            Big(t("Send"), !busy && at != null && (!now || mine != null || moved()) && (kind !in listOf("sighting", "clue", "other") || text.isNotBlank()), kind == "sos") {
-                val place = at ?: return@Big
-                busy = true
-                model.launch {
-                    send("pins", photo) { put("type", kind); put("lat", place.latitude); put("lng", place.longitude); put("text", listOfNotNull(text.ifBlank { null }, rough.takeIf { now && !moved() }).joinToString("\n")); if (kind == "found") { put("tell", tell && state == "alive"); state?.let { put("state", it) } } else if (staff) put("staff", true) }
-                    close()
-                }
-            }
         }
     }
 }

@@ -30,7 +30,7 @@ How to check a screen: count the taps from opening the app; can it be used with 
 3. ~~Better pages for whatever is tapped on the map~~ the main part is done, the rest is in part 2
 4. ~~What one has to know about the missing person, as chips~~ done
 5. ~~The first screen of the team: one list of what needs a decision, decided there~~ done
-6. The five main paths in fewer taps, SOS and the report first (2)
+6. ~~The five main paths in fewer taps, SOS and the report first~~ done as far as it is safe, see part 2
 7. The filter on a phone, and filters ready-made with one tap (3)
 8. Notifications by weight (4)
 9. Take things out of every screen, and the small panel of the team on a phone (5)
@@ -65,7 +65,7 @@ Then the other P1 items from the top.
 
 ## 2. The main things, quicker and easier
 
-- P1 · **Walk through the five main paths on every platform and shorten them** (targets, an *idea*: start to search in 1 tap from the open search, SOS in 2 taps with a chance to take it back, a report in 3 taps without typing, an answer to a request in 1 tap also from the notification, a found person in 2 taps). Write the number of taps before and after into the pull request.
+- P2 · **The five main paths, what is left** (*idea*). Taps today, from the open search: SOS 2, start 2, a report 3 with a word or a photo, "found" 3, an answer 1 from the notification and 2 in the app. The second tap at the start stays: it shows what to look out for and what is recorded. Still worth trying: SOS held for a second instead of a form (below), and "found" as a button of its own.
 - P1 · **A much better page for whatever is tapped on the map,** with more data: a request, a report, a task, a zone, an offer of help, a searcher. Built on all three on 29 December 2026: how far it is, the way there right after the decision, and for the team "New task here" from a report. Left, only as far as it does not make the page busier: 4 to 7. The same order for every kind and on every platform:
    1. what it is, its state, how old it is, who it is from
    2. how far it is from me, a small map, "Take me there"
@@ -209,6 +209,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- SOS and reports quicker (29 December 2026): Send is always in sight, nobody has to scroll for it; a photo is enough for a report, words are not needed then; the camera comes before the text. On all three.
 - The first screen of the team (29 December 2026): instead of four counters the things themselves, the most urgent first: calls for help, "found", requests nobody took, dangers and sightings, other reports, who asks to join. Reports and people are decided right there, three are shown, the rest with one tap. On all three.
 - Pages of reports (29 December 2026): how far it is, the way there right after the decision, "New task here" for the team; on a tablet the opened report comes first. A deleted picture is gone before the answer goes out.
 - Whoever has taken something on sees only that (29 December 2026): the task, the way there, done, report, chat, SOS, and on the map themselves, the goal, dangers and the meeting point; "Show everything" brings the rest back. At a big screen the team keeps everything. Pushes that can wait are held back: messages are in the chat, the rest behind the bell. Nobody is told any more that they themselves need help.
