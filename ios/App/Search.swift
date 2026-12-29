@@ -370,6 +370,10 @@ struct Search: View {
         .onGeometryChange(for: Double.self) { $0.size.height } action: { (raised, slim) = ($0 > low + 30, !busy && $0 < small + 30) }
     }
     /// Shows a place on the map, which must not be hidden by the panel.
+    private func look(at p: Pin) {
+        if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
+        pin = p
+    }
     private func show(_ at: [CLLocationCoordinate2D]) { focus = .init(at: at); if stop == .full || stop == .low && !half { stop = half ? .middle : .small } }
 
     private var outline: [[Double]] { draft?.polygon ?? [] }
@@ -533,11 +537,8 @@ struct Search: View {
             }
         }
         switch tabs.contains(section) ? section : .details {
-        case .details: DetailRows(live: live, reports: !live.staff, open: { sheet = $0 })
-        case .reports: ReportRows(live: live) { p in
-            if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
-            pin = p
-        }
+        case .details: DetailRows(live: live, open: { sheet = $0 }, show: { look(at: $0) })
+        case .reports: ReportRows(live: live) { look(at: $0) }
         case .jobs: JobRows(live: live, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, draw: { mark($0) }, clear: { mark(false, clear: true) }, report: { p in
             if let lat = p.lat, let lng = p.lng { show([.init(latitude: lat, longitude: lng)]) }
             pin = p
@@ -980,8 +981,7 @@ struct Brief: View {
 struct DetailRows: View {
     @Environment(Model.self) private var model
     let live: Live
-    var reports = true
-    let open: (Search.Sheet) -> Void
+    let open: (Search.Sheet) -> Void, show: (Pin) -> Void
     @State private var weather: Weather?
     struct Weather: Decodable { let temp, min: Double; let sunset: String }
     var body: some View {
@@ -1050,19 +1050,8 @@ struct DetailRows: View {
                 if let mine { Button(t("Withdraw my offer"), systemImage: "xmark", role: .destructive) { Task { await model.act("DELETE", "offers/\(mine.id)") } } }
             }
         }
-        if reports, live.can.reports || live.pins.contains(where: { $0.mine == true }) {
-            Section(t("Reports")) {
-                if live.pins.isEmpty { Text(t("No reports yet")).foregroundStyle(.secondary) }
-                ForEach(live.pins) { p in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack { Text(t(PinLook.names[p.type] ?? "Other")).font(.headline); Spacer(); Text(t(PinLook.states[p.status] ?? "")).font(.footnote).foregroundStyle(.secondary) }
-                        if let x = p.text, !x.isEmpty { Text(x) }
-                        Enclosures(names: p.media).frame(maxHeight: 220).clipShape(.rect(cornerRadius: 12)).buttonStyle(.plain)
-                        Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "")).font(.footnote).foregroundStyle(.secondary)
-                        if p.type == "sos", p.mine == true, ["open", "verified"].contains(p.status) { Button(t("Done")) { Task { await model.change("pins", p.id, "done") } }.buttonStyle(.bordered) }
-                    }
-                }
-            }
+        if !live.staff, !live.pins.isEmpty {
+            Section(t("Reports")) { Few(live.pins.sorted { $0.status == "open" && $1.status != "open" }, 5) { p in Button { show(p) } label: { PinLine(p: p) }.buttonStyle(.plain).hoverEffect() } }
         }
         Section {
             DisclosureGroup(t("How to search safely")) {

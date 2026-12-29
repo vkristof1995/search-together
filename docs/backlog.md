@@ -33,7 +33,7 @@ How to check a screen: count the taps from opening the app; can it be used with 
 6. ~~The five main paths in fewer taps, SOS and the report first~~ done as far as it is safe, see part 2
 7. ~~The filter on a phone, with ready-made filters~~ done, see part 3
 8. ~~Notifications by weight~~ done, see part 4
-9. Take things out of every screen, and the small panel of the team on a phone (5)
+9. ~~Take things out of every screen, and the small panel of the team on a phone~~ done once, see part 5
 10. ~~The map without signal on iPhone~~ done, still to be tried on a real phone in flight mode
 11. ~~Photos and videos with a report~~ done, still to be tried on real phones
 12. ~~The first screen of a searcher~~ done
@@ -150,7 +150,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## 5. Simpler
 
-- P1 · **Go through every screen and take things out.** For each button: who presses it, how often, is there another way to the same thing. Keep one way. Write the list of what was removed here. Removed so far: the counters of the team (a list of decisions instead), Announcement from the panel (it is in the menu of the team), the separate row for New task; from the profile everything about the account itself (e-mail, password, devices, signing out, one's data) to a page "Account". The settings of a search were looked at and are short enough. Still to go through: details, tasks.
+- P2 · **Go through every screen again and take things out,** once strangers have tried it. For each button: who presses it, how often, is there another way to the same thing. Keep one way. Write the list of what was removed here. Removed so far: the counters of the team (a list of decisions instead), Announcement from the panel (it is in the menu of the team), the separate row for New task; from the profile everything about the account itself (e-mail, password, devices, signing out, one's data) to a page "Account". The settings of a search were looked at and are short enough, so is the list of tasks; from the details of a searcher the large pictures of every report (five short lines, a tap opens one) and the empty list.
 - P2 · **One word for one thing,** in the texts of all platforms (`shared/texts/hu.json`): task, request, report, offer, announcement, SOS. "Help" was used for too many of them.
 - P3 · **The code too:** `Search.swift`, `Search.kt` and `views.js` have grown large. Cut them along the screens while working on them, not in one big change.
 - P3 · **Guide:** a very short introduction for searchers and a hands-on one for the team is in both apps; the web has none yet. If a screen needs explaining, first make the screen simpler.

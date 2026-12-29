@@ -91,7 +91,7 @@ fun LazyListScope.details(live: Live, desk: Desk, brief: Boolean) { // brief: th
         if (c.name.isNotEmpty()) Go(t("Share"), Icons.Default.Share) { go(shared(t("Help find {name}", "name" to c.name) + " " + model.server.url("/s/${c.id}"))) }
         if (c.name.isNotEmpty()) Go(t("Poster"), Icons.Default.Print) { go(web(model.server.url("/poster/${c.id}"))) }
     }
-    if (!live.staff && (live.can.reports || live.pins.any { it.mine })) reports(live, desk, true)
+    if (!live.staff && live.pins.isNotEmpty()) reports(live, desk, true)
     item {
         var open by remember { mutableStateOf(false) }
         Item({ Text(t("How to search safely")) }, Modifier.clickable { open = !open }, leadingContent = { Icon(Icons.Default.HealthAndSafety, null) }, trailingContent = { Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null) })
@@ -123,9 +123,9 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
     val (open, rest) = live.pins.partition { it.status == "open" }; val waiting = open.sortedByDescending { it.type == "sos" || it.type == "found" }
     if (live.staff && waiting.isNotEmpty()) item { Heading(t("To be checked") + " · " + waiting.size) }
     @Composable fun row(p: Pin) = PinLine(p, Modifier.clickable { desk.show(p); desk.sheet(false) })
-    few(desk, "waiting", waiting, 10, { it.id }) { row(it) }
+    few(desk, "waiting", waiting, if (title) 5 else 10, { it.id }) { row(it) }
     if (live.staff && waiting.isNotEmpty() && rest.isNotEmpty()) item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
-    few(desk, "checked", rest, 10, { it.id }) { row(it) }
+    few(desk, "checked", rest, if (title) 5 else 10, { it.id }) { row(it) }
 }
 
 @Composable fun PinLine(p: Pin, modifier: Modifier = Modifier) = Item({ Text(p.text?.ifEmpty { null } ?: t(pinNames[p.type] ?: "Other"), maxLines = 2, overflow = TextOverflow.Ellipsis) }, modifier,
