@@ -2050,7 +2050,28 @@ test('silence from somebody who went out is noticed once', async (t) => {
   await w.start(await w.person('Olga')); // no position ever arrives from this one
   w.clock.t += 32 * 60_000;
   w.app.silent();
-  assert.deepEqual(await w.news(), ['anna: No signal from Olga for half an hour. Are they all right?']);
+  assert.deepEqual(await w.news(), ['anna: No signal from 2 people for half an hour. Are they all right?'], 'one for all of them');
+  const bell = async () => (await w.anna.ok('GET', '/api/me/notices')).notices.filter((n) => /No signal/.test(n.text)).map((n) => [n.text, n.about]);
+  assert.deepEqual(await bell(), [['No signal from 2 people for half an hour. Are they all right?', { kind: 'walk' }]]);
+  await vol.ok('POST', `/api/sessions/${s.id}/stop`, {});
+  assert.match((await bell())[0][0], /from Olga/, 'the bell tells how it is now');
+  for (const name of ['Pali', 'Rita']) { await w.start(await w.person(name)); w.clock.t += 60_000; }
+  w.clock.t += 31 * 60_000; w.app.silent();
+  assert.deepEqual(await w.news(), ['anna: No signal from 3 people for half an hour. Are they all right?']);
+  await w.start(await w.person('Sara')); w.clock.t += 31 * 60_000; w.app.silent(); await w.news();
+  await w.start(await w.person('Tibi')); w.clock.t += 60_000; w.app.silent();
+  assert.deepEqual(await w.news(), []);
+});
+
+test('what the team has settled leaves the bell, and what is urgent comes first', async (t) => {
+  const w = await pushWorld(t), vol = await w.person('Vili'), bell = async () => (await w.anna.ok('GET', '/api/me/notices')).notices.map((n) => n.text);
+  const send = (type) => vol.ok('POST', `${w.url}/pins`, { type, ...HOME, text: type });
+  await send('sos'); await send('clue');
+  const [first, second] = await bell();
+  assert.match(first, /Call for help/); assert.match(second, /New report to check/);
+  const clue = (await w.anna.ok('GET', w.url)).pins.find((p) => p.type === 'clue');
+  await w.anna.ok('PATCH', `${w.url}/pins/${clue.id}`, { status: 'rejected' });
+  assert.ok(!(await bell()).some((x) => /New report to check/.test(x)));
 });
 
 test('a call for help is never refused for a formal reason, and nobody closes the search over it', async (t) => {

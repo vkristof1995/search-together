@@ -32,7 +32,7 @@ How to check a screen: count the taps from opening the app; can it be used with 
 5. ~~The first screen of the team: one list of what needs a decision, decided there~~ done
 6. ~~The five main paths in fewer taps, SOS and the report first~~ done as far as it is safe, see part 2
 7. ~~The filter on a phone, with ready-made filters~~ done, see part 3
-8. Notifications by weight (4)
+8. ~~Notifications by weight~~ done, see part 4
 9. Take things out of every screen, and the small panel of the team on a phone (5)
 10. The map without signal on iPhone (1)
 11. Photos and videos with a report (2)
@@ -127,7 +127,6 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 - P2 · **What one has to know about the missing person, what is left** (the chips themselves are done, see Done): the filter of the list of searches for the super admin, how urgent it is, suggested places and first tasks by the chips; the picture made for sharing does not say yet "Do not approach". The privacy notice should name them, and a lawyer should read it. An own chip stays with its search: offering it in another one would tell strangers something about somebody's health.
 - P1 · **The first screen of a searcher** answers four questions without scrolling: who are we looking for (photo, clothes, last seen), where should I go, what is new from the team, is there danger nearby (*idea*; today the details page lists everything one after the other).
 - P2 · **The first screen of the team, what is left:** searchers without signal in the same list. The rest is done, see Done.
-- P1 · **Notifications by weight.** With 150 searchers the list fills with "no signal for half an hour, are they all right?", one line for each person. Put the same kind together ("6 people have not sent a signal"), show what is urgent first, and let what is settled disappear.
 - P2 · **Where nobody has searched yet** is shown to the team by itself, with a suggestion for the next area (*idea*).
 - P2 · **Moderation against noise, what is left:** both apps have muting, deleting all somebody wrote, the rules of the chat and the reports, a pinned message, several reports at once and merging similar ones; to be checked on all of them against `docs/api.md`, "Against noise". Calls for help and "found" always get through to the team.
 - P2 · **The first hours, as a list** (*idea*). When a search is started, the team gets a short list to tick off: call 112, a photo and the clothes, ask the hospitals (again every 4 to 6 hours), cameras nearby, look through the house and the garden once more, keep a place clean for the search dog. Experts name these again and again, and a family under shock forgets them.
@@ -208,6 +207,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- Notifications by weight (29 December 2026): the team gets one line for everybody who has gone silent ("No signal from 6 people…"), at most once in ten minutes, and the bell says how it is now; a decided report, somebody let in, checked ground and a finished request leave the bell of the team; what waits for an answer, what somebody promised and what is urgent and new stands first. On the server, so all three have it.
 - Ready-made filters (29 December 2026): the map button offers "Waits for a decision", "New in the last hour" and "No signal" to the team, "Near me" (2 km), "Mine" and "Dangerous places" to everybody else, each with its number, and only if there is something to show. The map jumps there, the filter follows what happens, one tap takes it off. On all three.
 - SOS and reports quicker (29 December 2026): Send is always in sight, nobody has to scroll for it; a photo is enough for a report, words are not needed then; the camera comes before the text. On all three.
 - The first screen of the team (29 December 2026): instead of four counters the things themselves, the most urgent first: calls for help, "found", requests nobody took, dangers and sightings, other reports, who asks to join. Reports and people are decided right there, three are shown, the rest with one tap. On all three.

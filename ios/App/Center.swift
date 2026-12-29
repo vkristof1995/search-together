@@ -39,7 +39,7 @@ struct Center: View {
                     await model.readNotices()
                     if model.unread.notices == 0, model.unread.messages > 0 { messages = true }
                 }
-                .task(id: "\(messages) \(model.notices.first?.id ?? "")") {
+                .task(id: "\(messages) \(model.notices.map(\.t).max() ?? 0)") {
                     guard !messages else { return }
                     new.formUnion(model.notices.filter { $0.read != true }.map(\.id))
                     await model.sawNotices()

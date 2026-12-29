@@ -889,6 +889,7 @@
   "{name} offers help.": "{name} felajánlott valamit.",
   "Team chat – {name}: {text}": "Stábcsevegés – {name}: {text}",
   "Somebody is out searching.": "Valaki elindult keresni.",
+  "No signal from {n} people for half an hour. Are they all right?": "{n} ember fél órája nem ad jelet. Rendben vannak?",
   "No signal from {name} for half an hour. Are they all right?": "{name} fél órája nem ad jelet. Rendben van?",
   "We have not heard from you for half an hour. If you are done, finish the search in the app.": "Fél órája nem kapunk tőled jelet. Ha végeztél, zárd le a keresést az appban.",
   "Announcements": "Közlemények",

@@ -24,6 +24,7 @@ const NEAR = 3000; // meters: a danger or a new area further away does not conce
 const FAR = 50_000; // nobody is asked to go further than this unless they said they would
 const CLOSE = 10; // kilometers: who is near when they did not say how far they want to hear of things
 const OUT = 30 * 60_000; // whoever sent a position since then is out there
+export const SILENT = 30 * 60_000, LOST = 12 * 3600_000; // no word from a walk for so long; after half a day somebody just forgot to finish
 const groupOf = (role) => (role === 'admin' || role === 'moderator' ? 'staff' : role === 'family' ? 'family' : 'volunteer');
 
 export function createNotifier({ db, pusher, now, canSee, roleOf, arrived = () => {}, log = console.error }) {
@@ -49,7 +50,25 @@ export function createNotifier({ db, pusher, now, canSee, roleOf, arrived = () =
   const TAGS = { pin: 'pin', zone: 'zone', area: 'area', task: 'task', silent: 'walk', order: 'need', near: 'need' };
   const HOME = { need: 'needs', offer: 'offers', pin: 'pins', area: 'areas', task: 'tasks', zone: 'zones', ground: 'grounds', walk: 'sessions' };
   const aboutOf = ({ about, tag }) => { const [, kind, id] = /^([a-z]+)-(.+)$/.exec(tag ?? '') ?? []; return about ?? (Object.hasOwn(TAGS, kind ?? '') ? { kind: TAGS[kind], id } : null); };
-  const stillThere = ({ kind, id }, cid) => (kind === 'join' ? !!db.get("SELECT 1 FROM roles WHERE case_id=? AND user_id=? AND role<>'blocked'", cid, id) : !HOME[kind] || !!db.get(`SELECT 1 FROM ${HOME[kind]} WHERE id=? AND case_id=?`, id, cid));
+  const stillThere = ({ kind, id }, cid) => !id || (kind === 'join' ? !!db.get("SELECT 1 FROM roles WHERE case_id=? AND user_id=? AND role<>'blocked'", cid, id) : !HOME[kind] || !!db.get(`SELECT 1 FROM ${HOME[kind]} WHERE id=? AND case_id=?`, id, cid));
+
+  // Who is out and has gone silent, in one line. Null if nobody is.
+  const quiet = (cid) => {
+    const list = db.all('SELECT s.id, s.user_id, p.name FROM sessions s JOIN people p ON p.id=s.user_id WHERE s.case_id=? AND s.ended IS NULL AND COALESCE(s.last_t, s.started)<? AND COALESCE(s.last_t, s.started)>?', cid, now() - SILENT, now() - LOST);
+    if (!list.length) return null;
+    const one = list.length === 1 ? list[0] : null;
+    return { topic: 'team', tag: 'silent-team', but: one?.user_id, about: { kind: 'walk', ...(one ? { id: one.id } : {}) },
+      ...(one ? { text: 'No signal from {name} for half an hour. Are they all right?', params: { name: one.name } } : { text: 'No signal from {n} people for half an hour. Are they all right?', params: { n: list.length } }) };
+  };
+  // What the team has nothing to do with any more leaves the list: it was decided, let in, taken care of.
+  const settled = (cid, { topic, tag }) => {
+    if (topic !== 'team') return false;
+    const [, kind, id] = /^(pin|join|ground)-(.+)$/.exec(tag ?? '') ?? [];
+    if (kind === 'pin') { const p = db.get('SELECT type, status FROM pins WHERE id=?', id); return !!p && p.status !== 'open' && !(p.type === 'sos' && p.status === 'verified'); }
+    if (kind === 'join') return db.get('SELECT role FROM roles WHERE case_id=? AND user_id=?', cid, id)?.role !== 'pending';
+    if (kind === 'ground') { const g = db.get('SELECT status FROM grounds WHERE id=?', id); return !!g && g.status !== 'open'; }
+    return !!tag && db.get('SELECT status FROM needs WHERE id=?', tag)?.status === 'done';
+  };
 
   // The notification centre: whatever somebody is told is kept for a while, except messages, which have a place of their own.
   const KEEP = 30 * 86400_000, MOST = 100;
@@ -67,22 +86,31 @@ export function createNotifier({ db, pusher, now, canSee, roleOf, arrived = () =
   };
   // The rights are checked again when it is read: somebody may have lost them since, or what it was about is gone.
   const notices = (user, tr) => {
-    const cases = new Map(), out = [];
+    const cases = new Map(), silences = new Map(), out = [];
     const of = (cid) => {
       if (!cases.has(cid)) { const c = db.get('SELECT * FROM cases WHERE id=?', cid), role = roleOf(user, cid), can = canSee(c, user, role); cases.set(cid, { c, role, can, topics: offered(c, user, role), view: caseView(c, can, false) }); }
       return cases.get(cid);
     };
-    for (const n of db.all('SELECT * FROM notices WHERE user_id=? AND t>? ORDER BY id DESC', user.id, now() - KEEP)) {
+    for (let n of db.all('SELECT * FROM notices WHERE user_id=? AND t>? ORDER BY id DESC', user.id, now() - KEEP)) {
       const { c, role, can, topics, view } = of(n.case_id), pin = /^pin-(.+)$/.exec(n.tag ?? '')?.[1];
       if (c.deleted_t || role === 'blocked' || (pin && !db.get('SELECT 1 FROM pins WHERE id=?', pin))) continue;
       if (n.topic === 'site' ? !user.admin : n.topic === 'nearby' ? c.status !== 'active' || (/^near-/.test(n.tag ?? '') ? !seesNeeds(can) : !c.listed) : n.topic !== 'end' && (!can.details || !topics.includes(n.topic) || !tells(n, can))) continue;
+      if (settled(c.id, n)) continue;
+      if (n.tag === 'silent-team') { // as it is now, not as it was
+        if (!silences.has(c.id)) silences.set(c.id, quiet(c.id));
+        const q = silences.get(c.id);
+        if (!q) continue;
+        n = { ...n, text: q.text, params: JSON.stringify(q.params), about: JSON.stringify(q.about) };
+      }
       const about = n.about && JSON.parse(n.about);
       const o = n.order_id && db.get("SELECT o.status, n.status AS need, (SELECT COUNT(*) FROM orders x WHERE x.need_id=o.need_id AND x.id<>o.id AND x.status='accepted') AS others FROM orders o JOIN needs n ON n.id=o.need_id WHERE o.id=? AND o.user_id=?", n.order_id, user.id);
       out.push({ id: String(n.id), case: c.id, case_name: view.name, topic: n.topic, title: view.name, text: render(tr, n.text, JSON.parse(n.params)), t: n.t, read: !!n.read, urgent: !!n.urgent, ...(about && stillThere(about, c.id) ? { about } : {}), ...(pin ? { pin } : {}),
         ...(n.order_id ? { order: n.order_id, status: !o ? 'gone' : o.status === 'missed' && o.need === 'open' ? 'sent' : o.status, others: o?.others ?? 0 } : {}) });
       if (out.length === MOST) break;
     }
-    return out;
+    // First what waits for an answer, what they promised, and what is urgent and new. Then the newest.
+    const first = (x) => ['sent', 'accepted'].includes(x.status) || (x.urgent && !x.read && !x.order);
+    return [...out.filter(first), ...out.filter((x) => !first(x))];
   };
 
   // To somebody in particular, on all their devices.
@@ -99,7 +127,7 @@ export function createNotifier({ db, pusher, now, canSee, roleOf, arrived = () =
   };
   const message = (c, { topic, text, params = {}, urgent = false, tag, order, choices, about, with: talk }) => (tr) => {
     const body = render(tr, text, params), what = aboutOf({ about, tag });
-    return { title: c.name, body: body.length > 300 ? `${body.slice(0, 299)}…` : body, url: `/s/${c.id}${what ? `?about=${what.kind}.${what.id}` : ''}`, case: c.id, tag: `${c.id}-${tag ?? topic}`, topic, urgent,
+    return { title: c.name, body: body.length > 300 ? `${body.slice(0, 299)}…` : body, url: `/s/${c.id}${what ? `?about=${what.kind}${what.id ? `.${what.id}` : ''}` : ''}`, case: c.id, tag: `${c.id}-${tag ?? topic}`, topic, urgent,
       ...(talk ? { with: talk } : {}), ...(order ? { order, choices: Object.entries(choices).map(([status, label]) => ({ status, label: tr(label) })) } : {}) };
   };
 
@@ -153,7 +181,7 @@ export function createNotifier({ db, pusher, now, canSee, roleOf, arrived = () =
       keep(c, users, m);
       return deliver(CAN_WAIT.has(m.topic) && !m.urgent && !m.to ? users.filter((id) => !busy(c.id, id)) : users, message(c, m));
     },
-    notices,
+    notices, quiet,
     // Main admins hear of new searches; people who asked for it hear when somebody goes missing near them.
     waiting(c) {
       const users = db.all('SELECT id FROM users WHERE admin=1').map((u) => u.id), m = { topic: 'site', text: 'A new search is waiting for your approval.' };

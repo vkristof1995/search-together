@@ -51,7 +51,7 @@ private val said = mapOf("sent" to "waiting for an answer", "accepted" to "on th
     var room by rememberSaveable { mutableStateOf<String?>(null) } // "chat", "staff", "new", "topics" or a private conversation
     var new by remember { mutableStateOf(emptySet<String>()) } // what was unread when the list was opened
     LaunchedEffect(Unit) { model.readNotices(); if (model.unread.notices == 0 && model.unread.messages > 0) messages = true }
-    LaunchedEffect(messages, model.notices.firstOrNull()?.id) { if (!messages) { new = new + model.notices.filter { !it.read }.map { it.id }; model.sawNotices() } }
+    LaunchedEffect(messages, model.notices.maxOfOrNull { it.t }) { if (!messages) { new = new + model.notices.filter { !it.read }.map { it.id }; model.sawNotices() } }
     val back = { room = null }
     when (val r = room) {
         null -> {}

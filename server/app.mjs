@@ -13,7 +13,7 @@ import { helpers, keepHelpers, mayThank, thanks } from './thanks.mjs';
 import { LEVELS, FLAGS, LAYERS, LAYER_SETTING, PRESETS, RULES, SHOWN, access, caseView, layersOf, levelOf, rulesOf, settingsOf, seesNeeds } from './privacy.mjs';
 import { createLoad } from './load.mjs';
 import { createDispatch } from './dispatch.mjs';
-import { createNotifier } from './notify.mjs';
+import { SILENT, createNotifier } from './notify.mjs';
 import { isPushService } from './push.mjs';
 import { baseOf, sharePage, withBase } from './share.mjs';
 import { translator } from './text.mjs';
@@ -330,16 +330,26 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     if (room && !room.streams.size) { clearTimeout(room.timer); rooms.delete(s.caseId); }
   };
   // Somebody went out and has not been heard of for half an hour: an empty battery, or an accident. Told once for each silence.
-  const SILENT = 30 * 60_000, missed = new Map();
+  // The team gets one notification for all of them, which says how many there are, and at most one in ten minutes.
+  const missed = new Map(), owed = new Set(), toldTeam = new Map();
   const silent = () => {
     const rows = db.all('SELECT id, case_id, user_id, COALESCE(last_t, started) AS last_t FROM sessions WHERE ended IS NULL AND COALESCE(last_t, started)<? AND COALESCE(last_t, started)>?', now() - SILENT, now() - SILENT - 10 * 60_000);
+    const open = (cid) => db.get("SELECT * FROM cases WHERE id=? AND status='active' AND deleted_t IS NULL", cid);
     for (const s of rows) {
       if (missed.get(s.id) === s.last_t) continue;
       missed.set(s.id, s.last_t);
-      const c = db.get("SELECT * FROM cases WHERE id=? AND status='active' AND deleted_t IS NULL", s.case_id);
+      const c = open(s.case_id);
       if (!c) continue;
-      notify.tell(c, { topic: 'team', text: 'No signal from {name} for half an hour. Are they all right?', params: { name: shown({ id: s.user_id }) }, but: s.user_id, tag: `silent-${s.id}` });
+      owed.add(c.id);
       notify.tell(c, { topic: 'mine', to: s.user_id, text: 'We have not heard from you for half an hour. If you are done, finish the search in the app.', tag: `silent-${s.id}` });
+    }
+    for (const cid of owed) {
+      if (now() - (toldTeam.get(cid) ?? 0) < 10 * 60_000) continue;
+      owed.delete(cid);
+      const c = open(cid), m = c && notify.quiet(cid);
+      if (!m) continue;
+      toldTeam.set(cid, now());
+      notify.tell(c, m);
     }
     if (missed.size > 5000) missed.clear();
   };
