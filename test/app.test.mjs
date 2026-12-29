@@ -1461,8 +1461,10 @@ test('a report goes first, and its pictures and videos follow without the place 
   for (let n = 1; n < film().length; n += 7) assert.equal((await import('../server/video.mjs')).tidyVideo(film().subarray(0, n)), null);
   const part = await fetch(`${w.base}/photos/${video}`, { headers: { range: 'bytes=4-7' } });
   assert.equal(part.status, 206); assert.equal(await part.text(), 'ftyp'); assert.equal(part.headers.get('content-range'), `bytes 4-7/${saved.length}`);
+  const { photo: loose } = await vol.ok('POST', '/api/videos', film());
   await vol.ok('DELETE', `${w.url}/pins/${id}`);
-  for (const f of [photo, video]) assert.equal((await vol.call('GET', `/photos/${f}`)).status, 404);
+  await vol.ok('DELETE', '/api/me', { password: PASS });
+  for (const f of [photo, video, loose]) assert.equal((await vol.call('GET', `/photos/${f}`)).status, 404);
 });
 test('photos can be uploaded and viewed, other files cannot', async (t) => {
   const w = await world(t);

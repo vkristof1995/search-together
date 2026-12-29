@@ -653,6 +653,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       db.run("UPDATE users SET name='', anon=1, avatar=NULL, phone='', admin=0, email=NULL, pass=NULL, verified=0 WHERE id=?", user.id);
     });
     dropPhoto(user.avatar);
+    for (const { photo } of db.all('DELETE FROM uploads WHERE user_id=? RETURNING photo', user.id)) dropPhoto(photo); // sent, but not used in anything yet
     dropTokens(tokensOf(user.id));
     for (const { case_id } of touched) reloadAll(case_id);
     res.setHeader('Set-Cookie', 'st=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
@@ -1888,6 +1889,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       res.end(JSON.stringify(code === 500 ? { error: 'Server error' } : { error: e.message, params: e.params }));
     }
   });
+  server.requestTimeout = 16 * 60_000; // a video on a weak signal; the apps give up after 15 minutes
   const close = () => new Promise((ok) => {
     closed = true;
     clearInterval(beat); clearInterval(hourly); load.stop?.();
