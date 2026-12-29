@@ -149,12 +149,7 @@ struct ReportDetail: View {
             }
             if !live.staff, p.mine == true, p.type == "sos", p.status != "done" { Button(t("Resolved"), systemImage: "checkmark.circle") { set(p, "done") } }
             way(p)
-            if let f = p.photo {
-                Section {
-                    Link(destination: model.server.url("/photos/\(f)")) { Picture(name: f) { $0.resizable().scaledToFit() } placeholder: { ProgressView().frame(maxWidth: .infinity, minHeight: 160) } }
-                        .listRowInsets(EdgeInsets()).accessibilityLabel(t("Large photo"))
-                }
-            }
+            if !p.media.isEmpty { Section { Enclosures(names: p.media).listRowInsets(EdgeInsets()) } }
             if live.staff {
                 Section {
                     if live.info.status == "active", let lat = p.lat, let lng = p.lng { Button(t("New task here"), systemImage: "person.wave.2") { send(.init(latitude: lat, longitude: lng)) } }
@@ -170,7 +165,7 @@ struct ReportDetail: View {
                     ForEach(similar) { x in
                         VStack(alignment: .leading, spacing: 8) {
                             PinLine(p: x)
-                            if let f = x.photo { Picture(name: f) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 220).clipShape(.rect(cornerRadius: 12)) }
+                            Enclosures(names: x.media).frame(maxHeight: 220).clipShape(.rect(cornerRadius: 12)).buttonStyle(.plain)
                             HStack {
                                 if let a = x.author { Text(who(a)).font(.footnote).foregroundStyle(.secondary) }
                                 Spacer()

@@ -29,6 +29,7 @@ final class Walk: XCTestCase {
             let e = try find(text, s.wait ?? 10)
             if e.elementType == .switch { e.coordinate(withNormalizedOffset: .init(dx: 0.93, dy: 0.5)).tap() } // its text does nothing
             else if e.isHittable { e.tap() } else { e.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap() }
+        case "point": let p = text.split(separator: ",").compactMap { Double($0) }; app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p[0], dy: p[1])).tap() // for pages of the system, whose parts have no useful names
         case "hold": try find(text, s.wait ?? 10).press(forDuration: 1.5)
         case "see": _ = try find(text, s.wait ?? 10)
         case "gone":

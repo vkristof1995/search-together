@@ -94,7 +94,7 @@ async function ios() {
   return {
     start: () => step({ do: 'start' }), tap: (text, wait) => step({ do: 'tap', text, wait }), see: (text, wait) => step({ do: 'see', text, wait }), gone: (text, wait) => step({ do: 'gone', text, wait }),
     is: async (text) => await step({ do: 'is', text }) === 'yes', type: (into, text) => step({ do: 'type', into, text }), link: (text) => step({ do: 'link', text }),
-    down: () => step({ do: 'down' }), close: () => step({ do: 'close' }), home: () => step({ do: 'home' }), front: () => step({ do: 'front' }), shot: (text) => step({ do: 'shot', text }),
+    point: (x, y) => step({ do: 'point', text: `${x},${y}` }), down: () => step({ do: 'down' }), close: () => step({ do: 'close' }), home: () => step({ do: 'home' }), front: () => step({ do: 'front' }), shot: (text) => step({ do: 'shot', text }),
     place: (at) => run('xcrun', ['simctl', 'location', device, 'set', `${at.lat},${at.lng}`]),
     screen: async () => [...(await step({ do: 'screen' })).matchAll(/(\w+), 0x[^\n]*?(?:label|placeholderValue): '([^']*)'/g)].filter((m) => !['Key', 'Image', 'Other', 'Toolbar', 'Application', 'Keyboard'].includes(m[1])).map((m) => `${m[1]}:${m[2]}`).join(' | '),
     alive: () => {}, // every step looks at that

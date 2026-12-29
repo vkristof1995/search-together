@@ -51,6 +51,8 @@ class Model(private val app: Application) {
     val server = HttpServer(BuildConfig.SERVER, "SearchTogether (Android ${Build.VERSION.RELEASE}; ${Build.MODEL.filter { it.code in 32..126 }})", Cookies(app, BuildConfig.SERVER.toHttpUrl()))
     private val walks = WalkStore(File(app.filesDir, "walks"))
     private val outbox = Outbox(File(app.filesDir, "outbox"))
+    /** Pictures and videos of reports that have arrived, or are waiting in one of the others. Nothing waits for them. */
+    private val films = Outbox(File(app.filesDir, "files"))
     /** Calls for help and finds. They must not wait behind a long walk or a big photo on a weak signal. */
     private val urgent = Outbox(File(app.filesDir, "urgent"), calls = true)
 
@@ -352,7 +354,7 @@ class Model(private val app: Application) {
     suspend fun update(path: String, body: JsonObjectBuilder.() -> Unit) = attempt { me = decode(server.post(path, body = body)) }
     /** What waits on this phone belongs to the profile used until now. */
     private suspend fun busy(): Boolean {
-        if (walk == null && withContext(Dispatchers.IO) { walks.waiting(who) + outbox.count(who) + urgent.count(who) } == 0) return false
+        if (walk == null && withContext(Dispatchers.IO) { walks.waiting(who) + outbox.count(who) + urgent.count(who) + films.count(who) } == 0) return false
         toast = t("Finish your search and wait until it is uploaded.")
         return true
     }
@@ -460,7 +462,7 @@ class Model(private val app: Application) {
         val (a, b, c) = awaitAll(whole, cells, people)
         val l = withContext(Dispatchers.Default) { Live.load(a, b, c, grid) }
         withContext(Dispatchers.IO) { shelf.keep(id, a, b, c, grid) }
-        scope.launch { for (p in listOf(l.info.photo) + l.info.facts.map { it.photo } + l.pins.takeLast(60).map { it.photo } + l.messages.takeLast(60).map { it.photo }) if (p != null) photo(p) } // so that they can be opened out there too
+        scope.launch { for (p in listOf(l.info.photo) + l.info.facts.map { it.photo } + l.pins.takeLast(60).flatMap { it.media }.filter { !it.endsWith(".mp4") } + l.messages.takeLast(60).map { it.photo }) if (p != null) photo(p) } // so that they can be opened out there too
         Tiles.save(app, l.info.seen_lat, l.info.seen_lng)
         withContext(Dispatchers.Default) { recolor(l) }
     }
@@ -523,17 +525,20 @@ class Model(private val app: Application) {
         attempt { server.post("/api/cases/$case/$kind/$id", "PATCH") { put("status", status) } }
     }
     /** Reports, messages and offers. They are on disk when this returns, with or without signal. */
-    suspend fun send(kind: String, photo: ByteArray? = null, case: String? = null, body: JsonObjectBuilder.() -> Unit) {
-        val what = buildJsonObject(body); val now = kind == "pins" && what["type"]?.jsonPrimitive?.content in listOf("sos", "found")
+    suspend fun send(kind: String, photo: ByteArray? = null, case: String? = null, files: List<File> = emptyList(), body: JsonObjectBuilder.() -> Unit) {
+        val what = buildJsonObject { body(); if (files.isNotEmpty()) put("files", files.size) }; val now = kind == "pins" && what["type"]?.jsonPrimitive?.content in listOf("sos", "found")
         val id = case ?: (if (now) walk?.caseId else null) ?: caseId ?: return
-        if (!attempt { withContext(Dispatchers.IO) { (if (now) urgent else outbox).add("/api/cases/$id/$kind", what, photo, who) } }) return
+        if (!attempt { withContext(Dispatchers.IO) {
+            val key = (if (now) urgent else outbox).add("/api/cases/$id/$kind", what, photo, who)
+            for (f in files) films.add("/api/cases/$id/files", buildJsonObject { put("of", key) }, f.readBytes(), who)
+        } }) return
         if (now) {
-            launch { if (call()) toast = t("Sent, thank you") }
+            launch { if (call()) toast = t("Sent, thank you"); if (files.isNotEmpty()) sync() }
             launch { delay(1500); listen() } // says so while it is still trying
             return
         }
         launch { 
-            sync(); if (unsent == 0) return@launch
+            sync(); if (withContext(Dispatchers.IO) { outbox.count(who) } == 0) return@launch
             val now = runCatching { get<Me>("/api/me") }.getOrNull()
             if (now != null && now.id == null) { me = now; remember(); asking = Ask.JOIN }
             else if (now != null && !now.terms) { me = now; asking = Ask.TERMS } else toast = t("Saved. It will be sent when there is signal.")
@@ -707,7 +712,7 @@ class Model(private val app: Application) {
         asleep = if (withContext(Dispatchers.IO) { urgent.asleep(who) }) Ask.SIGN_IN else if (going > 0 && online && !known) Ask.JOIN else null
     }
     fun dismiss() = launch { withContext(Dispatchers.IO) { urgent.dismiss(who) }; listen() }
-    fun forget() = launch { withContext(Dispatchers.IO) { walks.forget(who); outbox.forget(who) }; left = false }
+    fun forget() = launch { withContext(Dispatchers.IO) { walks.forget(who); outbox.forget(who); films.forget(who) }; left = false }
     @Serializable private data class Needs(val needs: List<Need> = emptyList())
     private suspend fun askWay(id: String) {
         val order = try { get<Needs>("/api/cases/$id").needs.firstOrNull { it.mine?.status == "accepted" }?.mine?.id } catch (_: ApiError) { return }
@@ -731,8 +736,14 @@ class Model(private val app: Application) {
         // The search was loaded before this walk had a number, and nobody is somebody else on their own map.
         val own = walks.current?.sid; val l = live
         if (own != null && l != null && walk?.caseId == l.info.id && own !in l.mine) live = l.copy(mine = l.mine + own)
-        val (w, u) = withContext(Dispatchers.IO) { walks.waiting(who) to outbox.count(who) }
+        val (w, u) = withContext(Dispatchers.IO) { walks.waiting(who) to outbox.count(who) + films.count(who) }
         waiting = w; unsent = u
-        left = withContext(Dispatchers.IO) { walks.left(who) || outbox.left(who) }
+        left = withContext(Dispatchers.IO) { walks.left(who) || outbox.left(who) || films.left(who) }
+        if (u > 0 && following?.isActive != true) following = scope.launch {
+            if (withContext(Dispatchers.IO) { outbox.count(who) + urgent.count(who) } > 0) return@launch // the report first
+            for (e in withContext(Dispatchers.IO) { films.flush(server, who) }) toast = t("A saved report could not be sent: {error}", "error" to t(e))
+            unsent = withContext(Dispatchers.IO) { outbox.count(who) + films.count(who) }
+        }
     }
+    private var following: kotlinx.coroutines.Job? = null
 }

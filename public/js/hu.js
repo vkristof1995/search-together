@@ -834,7 +834,7 @@ export default {
   "Location is off on this phone. Turn it on in Settings.": "A telefonon ki van kapcsolva a helymeghatározás. Kapcsold be a Beállításokban.",
   "Fewer": "Kevesebb",
   "I accept the terms and the privacy notice": "Elfogadom a feltételeket és az adatkezelési tájékoztatót",
-  "To add a photo to your report.": "Hogy fényképet tehess a bejelentésedhez.",
+  "To add photos and videos to your report.": "Hogy képet és videót tehess a bejelentésedhez.",
   "Admin": "Admin",
   "Create a link": "Link létrehozása",
   "I have an invitation": "Meghívót kaptam",
@@ -1309,5 +1309,6 @@ export default {
   "This video is too big. Send a shorter one.": "Túl nagy ez a videó. Küldj egy rövidebbet.",
   "Preparing the video…": "Videó előkészítése…",
   "Only the first minute of the video is sent.": "A videónak csak az első percét küldjük el.",
-  "Video": "Videó"
+  "Video": "Videó",
+  "The sound of the videos you add to a report.": "A bejelentésedhez felvett videók hangja."
 };

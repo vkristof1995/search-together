@@ -37,17 +37,20 @@ import kotlinx.serialization.json.put
     var anonymous by rememberSaveable { mutableStateOf(false) }; var accepted by rememberSaveable { mutableStateOf(false) }
     var signIn by rememberSaveable { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }
     if (signIn) return Account(false, { signIn = false }, close)
-    Page(t("Join"), close, hero = true) { padding ->
+    val ready = accepted && (anonymous || name.isNotBlank())
+    Page(t("Join"), close, hero = true, bottom = { // above the keyboard too
+        Box(Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Big(t("Join"), ready, busy = busy) { scope.launch { busy = true; if (model.join(name, anonymous, phone)) close(); busy = false } }
+        }
+    }) { padding ->
         Form(padding) {
             Hero(t("Help with the search"), t("No account needed. Say who you are, and you can start."))
             Toggle(t("Anonymously"), anonymous) { anonymous = it }
             if (!anonymous) Field(name, { name = it }, t("Your name"), icon = Icons.Outlined.Person)
-            Field(phone, { phone = it }, t("Phone number"), KeyboardType.Phone, hint = t("Only the team of this search can see it, to reach you in an emergency."), icon = Icons.Outlined.Phone)
             Toggle(t("I accept the terms and the privacy notice"), accepted) { accepted = it }
             TermsLinks()
-            val ready = accepted && (anonymous || name.isNotBlank())
             if (!ready) Hint(t("Write your name or choose anonymous, and accept the terms."))
-            Big(t("Join"), ready, busy = busy) { scope.launch { busy = true; if (model.join(name, anonymous, phone)) close(); busy = false } }
+            Field(phone, { phone = it }, t("Phone number"), KeyboardType.Phone, hint = t("Only the team of this search can see it, to reach you in an emergency."), icon = Icons.Outlined.Phone)
             TextButton({ signIn = true }, Modifier.fillMaxWidth()) { Text(t("I already have an account")) }
         }
     }

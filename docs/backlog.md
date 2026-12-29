@@ -35,7 +35,7 @@ How to check a screen: count the taps from opening the app; can it be used with 
 8. ~~Notifications by weight~~ done, see part 4
 9. Take things out of every screen, and the small panel of the team on a phone (5)
 10. ~~The map without signal on iPhone~~ done, still to be tried on a real phone in flight mode
-11. Photos and videos with a report (2)
+11. ~~Photos and videos with a report~~ done, still to be tried on real phones
 12. The first screen of a searcher (4)
 
 Then the other P1 items from the top.
@@ -75,7 +75,7 @@ Then the other P1 items from the top.
    6. what has happened to it, by whom and when (the server has to keep this: today only the log has it, without the id of the report)
    7. what is nearby: searchers, reports, tasks, searched ground
    8. share, edit, delete
-- P1 · **Photos and videos with a report:** several of them in one report, from the camera or the gallery, on iOS, Android and the web. Today a report takes one photo (`/api/photos`: JPG, PNG or WebP up to 6 MB, one `photo` for each report). Uploads must survive weak signal: the report goes first, the files follow by themselves. Places and other hidden data are removed from the files, and the server limits size and length.
+- P2 · **Photos and videos, what is left:** a picture with "I found them" on the web; filming with the camera of a real phone; how far an upload has got.
 - P2 · **One request for several things.** At "What is needed there?" more than one chip can be chosen (dog and drone and transport), each with how many people. It is sent as one request.
    - One person may only be able to do one of them, another person another. The dispatcher puts the people together: for each thing the nearest who offer it, nobody asked twice at once, and it goes on asking for what is still missing. The card shows for each thing how many are found.
    - Whoever is asked sees what they are asked for, and what else is needed there.
@@ -206,6 +206,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- Photos and videos with a report (29 December 2026): up to 6, a video up to a minute, on iOS, Android and the web. The report goes first and the files follow by themselves. The apps make videos small; the server wipes the place and the device from all of them. The Join button stays above the keyboard.
 - The map without signal on iPhone (29 December 2026): an opened search saves the open map 5 km around (OpenFreeMap, about 70 pieces, 2 MB), and the app draws it under everything else while neither the server nor a map can be reached. Seen on the simulator with the switch forced; the loss of signal itself was not tried.
 - A smaller panel for the team (29 December 2026): New task, Report, Chat and SOS are one row, Announcement is only in the menu of the team. On all three.
 - Notifications by weight (29 December 2026): the team gets one line for everybody who has gone silent ("No signal from 6 people…"), at most once in ten minutes, and the bell says how it is now; a decided report, somebody let in, checked ground and a finished request leave the bell of the team; what waits for an answer, what somebody promised and what is urgent and new stands first. On the server, so all three have it.

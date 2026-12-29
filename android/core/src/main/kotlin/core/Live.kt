@@ -73,7 +73,7 @@ import kotlinx.serialization.json.JsonElement
     val same: Int = 0, val user_id: String? = null, val same_as: String? = null,
     /** Pictures and videos that came after it. */
     val files: List<String> = emptyList(),
-)
+) { val media get() = listOfNotNull(photo) + files }
 /** How the team keeps the noise down. `slow`: seconds between two messages of one person; `reports`: from one person in an hour, 0 without a limit. */
 @Serializable data class Rules(val team: Boolean = false, val slow: Int = 0, val reports: Int = 0, val pinned: Pinned? = null) {
     @Serializable data class Pinned(val id: String, val author: String? = null, val text: String? = null, val photo: String? = null, val lat: Double? = null, val lng: Double? = null, val t: Double)

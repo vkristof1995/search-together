@@ -2,6 +2,7 @@ import CoreLocation
 import PhotosUI
 import SearchCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct Search: View {
     @Environment(Model.self) private var model
@@ -809,13 +810,12 @@ struct Report: View {
     @State private var looking = false
     @State private var tries = 0
     @State private var joining = false
-    @State private var picked: PhotosPickerItem?
-    @State private var photo: Data?
-    @State private var camera = false
+    @State private var files: [Enclosed] = []
+    @State private var working = 0
     @State private var busy = false
     @State private var focus: MapView.Focus?
     private static let types = [("found", "I found them", "heart.fill", Color.green), ("sighting", "I saw them", "eye.fill", .blue), ("clue", "I found something", "magnifyingglass", .purple), ("danger", "Danger", "exclamationmark.triangle.fill", .orange)]
-    private var needsText: Bool { ["sighting", "clue"].contains(type) && photo == nil && text.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var needsText: Bool { ["sighting", "clue"].contains(type) && files.isEmpty && text.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         Page(title: type == "sos" ? t("Are you in trouble?") : type == "found" ? t("I found them") : t("What are you reporting?")) {
@@ -824,7 +824,7 @@ struct Report: View {
                     Button { if model.known || item.0 == "found" { type = item.0 } else { dismiss(); model.asking = .join } } label: { HStack { Entry(t(item.1), item.2, item.3); Spacer(); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true) }.padding(.vertical, 5).contentShape(.rect) }.foregroundStyle(.primary)
                 }
             }
-        }.sheet(isPresented: $camera) { Camera { photo = shrink($0) }.ignoresSafeArea() }
+        }
     }
     private var urgent: Bool { type == "sos" || type == "found" }
     static let states = [("alive", "Alive"), ("dead", "Not alive"), ("unsure", "Not sure")]
@@ -841,14 +841,13 @@ struct Report: View {
         .bottomBar { // always in sight: nobody in trouble should have to look for it
             if !urgent || model.known {
                 Button { send(type) } label: { Text(t("Send")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(type == "sos" ? .red : .blue).disabled(busy || needsText || (urgent && mine == nil && !moving)).padding(.horizontal, 20).padding(.vertical, 8)
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(type == "sos" ? .red : .blue).disabled(busy || working > 0 || needsText || (urgent && mine == nil && !moving)).padding(.horizontal, 20).padding(.vertical, 8)
             }
         }
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $joining) { Join().environment(model) }
         .task(id: tries) { await locate() }
         .onDisappear { model.stopLooking() }
-        .onChange(of: picked) { _, item in Task { if let d = await picture(item, model) { photo = d } } }
     }
     @ViewBuilder private func fields(_ type: String) -> some View {
         Section {
@@ -871,11 +870,7 @@ struct Report: View {
             }
         }
         if type != "sos" {
-            Section {
-                let has = photo != nil
-                PhotosPicker(selection: $picked, matching: .images) { Label(!has ? t("Add a photo") : t("Photo attached to the report"), systemImage: !has ? "photo" : "checkmark.circle") }
-                if UIImagePickerController.isSourceTypeAvailable(.camera) { Button { camera = true } label: { Label(t("Camera"), systemImage: "camera") } }
-            }
+            Section { Enclosing(files: $files, working: $working, videos: type != "found") }
         }
         Section { TextField(t(urgent ? "What happened?" : type == "danger" ? "What should others watch out for?" : type == "clue" ? "What did you find?" : "When, which way were they going, what were they wearing?"), text: $text, axis: .vertical).lineLimit(3...8) } footer: { if ["sighting", "clue"].contains(type) { Text(t("A few words or a photo is enough.")) } }
         if type == "found", state == "alive" { Section { Toggle(t("Tell everyone"), isOn: $tell) } footer: { Text(tell ? t("Only if they are well. Searchers see that somebody was found, but not where.") : t("Only the organisers and the sender know about this.")) } }
@@ -914,7 +909,7 @@ struct Report: View {
         let words = urgent && !moving ? [text, rough ?? ""].filter { !$0.isEmpty }.joined(separator: "\n") : text
         var body: [String: any Sendable] = ["type": type, "lat": at.latitude, "lng": at.longitude, "text": words]
         if type == "found" { body["tell"] = tell && state == "alive"; if !state.isEmpty { body["state"] = state } } else if staffOnly { body["staff"] = true }
-        Task { await model.send("pins", body, photo: photo); dismiss() }
+        Task { await model.send("pins", body, files: files.map(\.data)); dismiss() }
     }
 }
 
@@ -927,16 +922,17 @@ func shrink(_ image: UIImage) -> Data? {
 }
 
 struct Camera: UIViewControllerRepresentable {
+    var film: ((URL) -> Void)? // videos too, up to a minute
     let done: (UIImage) -> Void
     @Environment(\.dismiss) private var dismiss
     func makeCoordinator() -> Delegate { Delegate(self) }
-    func makeUIViewController(context: Context) -> UIImagePickerController { let c = UIImagePickerController(); c.sourceType = .camera; c.delegate = context.coordinator; return c }
+    func makeUIViewController(context: Context) -> UIImagePickerController { let c = UIImagePickerController(); c.sourceType = .camera; if film != nil { c.mediaTypes = [UTType.image.identifier, UTType.movie.identifier]; c.videoMaximumDuration = 60 }; c.delegate = context.coordinator; return c }
     func updateUIViewController(_ c: UIImagePickerController, context: Context) {}
     @MainActor final class Delegate: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
         let camera: Camera
         init(_ c: Camera) { camera = c }
         func imagePickerController(_ p: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            if let i = info[.originalImage] as? UIImage { camera.done(i) }
+            if let i = info[.originalImage] as? UIImage { camera.done(i) } else if let u = info[.mediaURL] as? URL { camera.film?(u) }
             camera.dismiss()
         }
         func imagePickerControllerDidCancel(_ p: UIImagePickerController) { camera.dismiss() }
@@ -1033,7 +1029,7 @@ struct DetailRows: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack { Text(t(PinLook.names[p.type] ?? "Other")).font(.headline); Spacer(); Text(t(PinLook.states[p.status] ?? "")).font(.footnote).foregroundStyle(.secondary) }
                         if let x = p.text, !x.isEmpty { Text(x) }
-                        if let f = p.photo { Picture(name: f) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }.frame(maxHeight: 220).clipShape(.rect(cornerRadius: 12)) }
+                        Enclosures(names: p.media).frame(maxHeight: 220).clipShape(.rect(cornerRadius: 12)).buttonStyle(.plain)
                         Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "")).font(.footnote).foregroundStyle(.secondary)
                         if p.type == "sos", p.mine == true, ["open", "verified"].contains(p.status) { Button(t("Done")) { Task { await model.change("pins", p.id, "done") } }.buttonStyle(.bordered) }
                     }

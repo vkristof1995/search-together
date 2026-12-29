@@ -172,14 +172,14 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
                 FilledTonalButton({ go(web("geo:$lat,$lng?q=$lat,$lng")) }, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 12.dp)) { Icon(Icons.Default.Directions, null); Spacer(Modifier.width(6.dp)); Text(t("Directions"), maxLines = 1) }
                 FilledTonalButton({ desk.look(LatLng(lat, lng)) }, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 12.dp)) { Icon(Icons.Default.Map, null); Spacer(Modifier.width(6.dp)); Text(t("On map"), maxLines = 1) }
             }
-            Photo(p.photo, 420.dp)
+            Enclosures(p.media, 420.dp)
         }
         if (live.staff && live.info.status == "active" && lat != null && lng != null) Go(t("New task here"), Icons.Default.PersonPinCircle) { desk.order = Sending(null, LatLng(lat, lng)) }
         if (live.staff && p.status != "done" && p.status != "rejected") Go(t(if (p.type == "sos") "Resolved" else "Settled"), Icons.Default.CheckCircle) { set("done") }
         val similar = live.merged[p.id].orEmpty()
         if (similar.isNotEmpty()) Heading(t("{n} similar", "n" to similar.size))
         for (x in similar) Column {
-            PinLine(x); Box(Modifier.padding(horizontal = 16.dp)) { Photo(x.photo) }
+            PinLine(x); Box(Modifier.padding(horizontal = 16.dp)) { Enclosures(x.media) }
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Hint(x.author?.let(::who).orEmpty(), Modifier.weight(1f))
                 OutlinedButton({ model.launch { act("POST", "pins/merge") { put("ids", ids(listOf(x.id))); put("into", JsonNull) } } }) { Text(t("Separate")) }

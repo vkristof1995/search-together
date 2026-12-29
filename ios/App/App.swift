@@ -228,6 +228,7 @@ struct Join: View {
     @State private var anonymous = false
     @State private var accepted = false
     @State private var signIn = false
+    private var ready: Bool { accepted && (anonymous || !name.trimmingCharacters(in: .whitespaces).isEmpty) }
 
     var body: some View {
         NavigationStack {
@@ -237,17 +238,16 @@ struct Join: View {
                     if !anonymous { Row(icon: "person") { TextField(t("Your name"), text: $name).textContentType(.name) } }
                     Row(icon: "eye.slash") { Toggle(t("Anonymously"), isOn: $anonymous.animation()) }
                 }
+                Section { Agree(accepted: $accepted) } footer: { if !ready { Text(t("Write your name or choose anonymous, and accept the terms.")) } }
                 Section { Row(icon: "phone") { TextField(t("Phone number"), text: $phone).textContentType(.telephoneNumber).keyboardType(.phonePad) } }
                     footer: { Text(t("Only the team of this search can see it, to reach you in an emergency.")) }
-                Section { Agree(accepted: $accepted) }
-                let ready = accepted && (anonymous || !name.trimmingCharacters(in: .whitespaces).isEmpty)
-                Section {
-                    Big(label: t("Join")) {
-                        if model.terms.isEmpty { await model.refresh() }
-                        if await model.join(name: name, anonymous: anonymous, phone: phone) { if let id = model.caseId { model.open(id) }; dismiss() }
-                    }.disabled(!ready)
-                    Button(t("I already have an account")) { signIn = true }.quiet()
-                } header: { if !ready { Text(t("Write your name or choose anonymous, and accept the terms.")).textCase(nil) } }
+                Section { Button(t("I already have an account")) { signIn = true }.quiet() }
+            }
+            .bottomBar { // above the keyboard too
+                Big(label: t("Join")) {
+                    if model.terms.isEmpty { await model.refresh() }
+                    if await model.join(name: name, anonymous: anonymous, phone: phone) { if let id = model.caseId { model.open(id) }; dismiss() }
+                }.disabled(!ready).padding(.horizontal, 20).padding(.vertical, 8)
             }
             .scrollDismissesKeyboard(.interactively).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Cancel")) { dismiss() } } }

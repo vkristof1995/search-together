@@ -64,7 +64,7 @@ function ios() {
   const to = path.join(root, 'ios/App/Generated'), set = path.join(to, 'Assets.xcassets'), info = { author: 'xcode', version: 1 };
   const string = (s) => JSON.stringify(s);
   const table = (words) => `/* ${NOTE} */\n` + Object.entries(words).map(([k, v]) => `${string(k)} = ${string(v)};\n`).join('');
-  const system = { CFBundleDisplayName: NAME, NSLocationWhenInUseUsageDescription: 'Your position is recorded while you are searching, also with the screen off, and others see where you have looked. If you say that you are available, the team sees where you are until you turn it off.', NSCameraUsageDescription: 'To add a photo to your report.' };
+  const system = { CFBundleDisplayName: NAME, NSLocationWhenInUseUsageDescription: 'Your position is recorded while you are searching, also with the screen off, and others see where you have looked. If you say that you are available, the team sees where you are until you turn it off.', NSCameraUsageDescription: 'To add photos and videos to your report.', NSMicrophoneUsageDescription: 'The sound of the videos you add to a report.' };
   for (const [lang, words] of Object.entries({ en: {}, ...texts })) {
     save(path.join(to, `${lang}.lproj/Localizable.strings`), table(words));
     save(path.join(to, `${lang}.lproj/InfoPlist.strings`), table(Object.fromEntries(Object.entries(system).map(([k, v]) => [k, words[v] ?? v]))));

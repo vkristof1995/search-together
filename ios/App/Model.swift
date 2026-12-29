@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor @Observable final class Model {
     let server: HTTPServer
     private let walks: WalkStore, outbox: Outbox
+    /// Pictures and videos of reports that have arrived, or are waiting in one of the others. Nothing waits for them.
+    private let films: Outbox
     /// Calls for help and finds. They must not wait behind a long walk or a big photo on a weak signal.
     private let urgent: Outbox
     private let gps = GPS()
@@ -165,6 +167,7 @@ import SwiftUI
         do {
             walks = try WalkStore(dir: dir.appending(path: "walks"))
             outbox = try Outbox(dir: dir.appending(path: "outbox"))
+            films = try Outbox(dir: dir.appending(path: "files"))
             urgent = try Outbox(dir: dir.appending(path: "urgent"), calls: true)
             shelf = try Shelf(dir: dir.appending(path: "shelf"))
         } catch { fatalError("No writable storage: \(error)") }
@@ -328,7 +331,7 @@ import SwiftUI
     }
     /// What waits on this phone belongs to the profile used until now.
     private func busy() async -> Bool {
-        if walk == nil { let n = await (walks.waiting(who), outbox.count(who), urgent.count(who)); if n.0 + n.1 + n.2 == 0 { return false } }
+        if walk == nil { let n = await (walks.waiting(who), outbox.count(who), urgent.count(who), films.count(who)); if n.0 + n.1 + n.2 + n.3 == 0 { return false } }
         toast = t("Finish your search and wait until it is uploaded.")
         return true
     }
@@ -443,7 +446,7 @@ import SwiftUI
         let (a, b, c) = try await (whole, cells, people)
         let l = try Live(whole: a, cells: b, searchers: c, grid: grid)
         shelf.keep(id, whole: a, cells: b, searchers: c, grid: grid)
-        let photos = [l.info.photo] + (l.info.facts ?? []).map(\.photo) + l.pins.suffix(60).map(\.photo) + l.messages.suffix(60).map(\.photo)
+        let photos = [l.info.photo] + (l.info.facts ?? []).map(\.photo) + l.pins.suffix(60).flatMap(\.media).filter { !$0.hasSuffix(".mp4") } + l.messages.suffix(60).map(\.photo)
         Task { for p in photos { if let p { _ = await photo(p) } } } // so that they can be opened out there too
         SavedMap.save(l.info.seen_lat, l.info.seen_lng)
         return l
@@ -521,17 +524,22 @@ import SwiftUI
         await attempt { try await server.post("/api/cases/\(caseId)/\(kind)/\(id)", ["status": status], method: "PATCH") }
     }
     /// Reports, messages and offers. They are on disk when this returns, with or without signal.
-    func send(_ kind: String, _ body: [String: any Sendable], photo: Data? = nil, in other: String? = nil) async {
+    func send(_ kind: String, _ body: [String: any Sendable], photo: Data? = nil, files: [Data] = [], in other: String? = nil) async {
         let now = kind == "pins" && ["sos", "found"].contains(body["type"] as? String)
         guard let id = other ?? (now ? walk?.caseId : nil) ?? caseId else { return }
-        do { try await (now ? urgent : outbox).add("/api/cases/\(id)/\(kind)", body, photo: photo, user: who) } catch { say(error); return }
+        do {
+            var body = body
+            if !files.isEmpty { body["files"] = files.count }
+            let key = try await (now ? urgent : outbox).add("/api/cases/\(id)/\(kind)", body, photo: photo, user: who)
+            for f in files { try await films.add("/api/cases/\(id)/files", ["of": key], photo: f, user: who) }
+        } catch { say(error); return }
         if now {
-            Task { if await call() { toast = t("Sent, thank you") } }
+            Task { if await call() { toast = t("Sent, thank you") }; if !files.isEmpty { await sync() } }
             Task { try? await Task.sleep(for: .seconds(1.5)); await listen() } // says so while it is still trying
             return
         }
         await sync()
-        guard unsent > 0 else { return }
+        guard await outbox.count(who) > 0 else { return }
         let me: Me? = try? await server.get("/api/me")
         if let me, me.id == nil { self.me = me; asking = .join }
         else if let me, me.terms == false { self.me = me; asking = .terms }
@@ -710,7 +718,7 @@ import SwiftUI
         asleep = sleeps ? .signIn : going > 0 && online && !known ? .join : nil
     }
     func dismiss() async { await urgent.dismiss(who); await listen() }
-    func forget() async { await walks.forget(who); await outbox.forget(who); left = false }
+    func forget() async { await walks.forget(who); await outbox.forget(who); await films.forget(who); left = false }
     private func sync() async {
         // A finished walk goes at once and whole, before the phone puts the app to sleep. Only a server that refused is left in peace.
         if await nowMs() - lastUpload >= max(walks.pause, walk == nil ? 0 : max(walks.every - 2000, saving ? 58_000 : 0)) {
@@ -728,9 +736,21 @@ import SwiftUI
         await noticed()
         if let w = await walks.current, let sid = w.sid, w.caseId == live?.info.id, live?.mine.contains(sid) == false { live?.own(sid) }
         waiting = await walks.waiting(who)
-        unsent = await outbox.count(who)
-        let (a, b) = await (walks.left(who), outbox.left(who))
-        left = a || b
+        let (a, b, c) = await (walks.left(who), outbox.left(who), films.left(who))
+        left = a || b || c
+        unsent = await outbox.count(who) + films.count(who)
+        follow()
+    }
+    private var following = false
+    private func follow() {
+        guard !following, unsent > 0 else { return }
+        following = true
+        Task {
+            defer { following = false }
+            guard await outbox.count(who) + urgent.count(who) == 0 else { return } // the report first
+            for e in await films.flush(to: server, user: who) { toast = t("A saved report could not be sent: {error}", ["error": t(e)]) }
+            unsent = await outbox.count(who) + films.count(who)
+        }
     }
 }
 
