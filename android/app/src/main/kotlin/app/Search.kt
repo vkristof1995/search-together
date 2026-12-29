@@ -424,9 +424,11 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
     val layers = LocalModel.current.layers; val focused = LocalModel.current.focus != null; val walking = LocalModel.current.walk != null
     LazyColumn(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)), contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical).add(WindowInsets(0, 8, 0, 16)).asPaddingValues()) {
         val report = live.pins.any { it.id == desk.pin }
-        if (leave != null && (walking || !report)) item("back") { IconButton(leave, Modifier.padding(start = 4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } }
         // An opened report comes first. Whoever is out there keeps SOS and Finish in sight.
-        if (walking || !report) item("panel") { Panel(live, chat, desk, Modifier) }
+        if (walking || !report) item("panel") { Column { // one item: the way back comes after a walk, and would appear above the edge
+            if (leave != null) IconButton(leave, Modifier.padding(start = 4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) }
+            Panel(live, chat, desk, Modifier)
+        } }
         rows(live, desk, shares, layers, focused)
     }
 }
@@ -691,7 +693,7 @@ private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, 
 @Composable private fun RowScope.Action(icon: ImageVector, label: String, back: Color, front: Color, onClick: () -> Unit) =
     Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onClick).padding(vertical = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
         Surface(Modifier.size(56.dp), RoundedCornerShape(16.dp), back, front) { Box(contentAlignment = Alignment.Center) { Icon(icon, null) } }
-        Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = MaterialTheme.typography.labelMedium.fontSize))
+        Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = if (' ' in label) 2 else 1, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = MaterialTheme.typography.labelMedium.fontSize))
     }
 
 @Composable private fun Recording(walk: Walk) {

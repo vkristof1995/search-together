@@ -93,15 +93,31 @@ import kotlinx.serialization.json.put
         "register" -> return Account(true, back, close)
         "signin" -> return Account(false, back, close)
         "me" -> return EditMe(back)
-        "password", "email" -> return Secret(page!!, back)
-        "devices" -> return Devices(back)
-        "link" -> return DeviceLink(back)
+        "password", "email" -> return Secret(page!!) { page = "account" }
+        "devices" -> return Devices { page = "account" }
+        "link" -> return DeviceLink { page = "account" }
         "operators" -> return Operators(back)
         "notifications" -> return Notifications(back)
         "guide" -> return Guide(false, back)
         "improve" -> return Improve(back)
     }
-    Page(t("Profile"), close) { padding ->
+    // What one needs about the account itself a few times a year: signing in and out, and one's data.
+    if (page == "account" || page == "delete") Page(t("Account"), back) { padding ->
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(16.dp, 8.dp, 16.dp, 24.dp), Arrangement.spacedBy(14.dp)) {
+            model.me?.email?.let { mail -> Panel {
+                Go(mail, Icons.Default.Email, t("Change e-mail address")) { page = "email" }
+                Go(t("Change password"), Icons.Default.Password) { page = "password" }
+                Go(t("Signed-in devices"), Icons.Default.Devices) { page = "devices" }
+                Go(t("Use on another device"), Icons.Default.QrCode) { page = "link" }
+                Go(t("Sign out"), Icons.AutoMirrored.Filled.Logout) { model.launch { signOut() }; close() }
+            } }
+            Panel {
+                Go(t("Download my data"), Icons.Default.Download) { save("/api/me/data", "my-data.json") }
+                Go(t("Delete my profile"), Icons.Default.Delete, danger = true) { password = ""; page = "delete" }
+            }
+        }
+    }
+    else Page(t("Profile"), close) { padding ->
         Column(Modifier.verticalScroll(rememberScrollState()).padding(padding).padding(16.dp, 8.dp, 16.dp, 24.dp), Arrangement.spacedBy(14.dp)) {
             val me = model.me; val account = me?.email != null
             if (model.joined) Panel { Item({ Text(if (me?.anon == true) t("Anonymous") else me?.name.orEmpty(), style = MaterialTheme.typography.titleLarge) }, Modifier.clickable { page = "me" }, supportingContent = { Text(t("Edit profile")) }, leadingContent = { Face(me?.avatar?.takeIf { !me.anon }, 64.dp) }) }
@@ -109,38 +125,33 @@ import kotlinx.serialization.json.put
                 Hero(t("Help with the search"), t("No account needed. Say who you are, and you can start."))
                 Big(t("Join")) { close(); model.asking = Model.Ask.JOIN }
             }
-            Panel { if (account) {
-                Go(me.email!!, Icons.Default.Email, t("Change e-mail address")) { page = "email" }
-                if (!me.verified && model.mail) Go(t("Send the link again"), Icons.Default.MarkEmailUnread) { model.launch { if (attempt { server.post("/api/me/verify") }) toast = t("Sent. Check your e-mail.") } }
-                Go(t("Change password"), Icons.Default.Password) { page = "password" }
-                Go(t("Signed-in devices"), Icons.Default.Devices) { page = "devices" }
-                Go(t("Use on another device"), Icons.Default.QrCode) { page = "link" }
-                Go(t("Sign out"), Icons.AutoMirrored.Filled.Logout) { model.launch { signOut() }; close() }
-            } else {
+            // Until it is confirmed, a forgotten password can't be replaced.
+            if (account && !me.verified && model.mail) Panel { Go(t("Send the link again"), Icons.Default.MarkEmailUnread, t("Your e-mail address is not confirmed yet.")) { model.launch { if (attempt { server.post("/api/me/verify") }) toast = t("Sent. Check your e-mail.") } } }
+            if (!account) Panel {
                 if (model.joined) Go(t("Register"), Icons.Default.PersonAdd, t("Without an account you can’t get this profile back.")) { page = "register" }
                 Go(t(if (model.joined) "Sign in" else "I already have an account"), Icons.AutoMirrored.Filled.Login) { page = "signin" }
-            } }
+            }
+            Panel {
+                if (model.joined) Go(t("Notifications"), Icons.Default.Notifications) { page = "notifications" }
+                if (model.joined) Go(t("Account"), Icons.Default.AccountCircle) { page = "account" }
+                Go(t("How it works"), Icons.AutoMirrored.Filled.Help) { page = "guide" }
+                if (Telemetry.offered) Go(t("Help improve the app"), Icons.Default.MonitorHeart) { page = "improve" }
+                if (me?.admin == true) Go(t("Operators"), Icons.Default.AdminPanelSettings) { page = "operators" }
+            }
             Panel {
                 Go(t("I have an invitation"), Icons.Default.ContentPaste, t("Copy the link you received, then paste it here.")) {
                     val text = context.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                     if (model.use(text)) close() else model.toast = t("This is not an invitation link.")
                 }
-                if (model.joined) Go(t("Notifications"), Icons.Default.Notifications) { page = "notifications" }
-                Go(t("How it works"), Icons.AutoMirrored.Filled.Help) { page = "guide" }
-                if (Telemetry.offered) Go(t("Help improve the app"), Icons.Default.MonitorHeart) { page = "improve" }
-                if (me?.admin == true) Go(t("Operators"), Icons.Default.AdminPanelSettings) { page = "operators" }
-            }
-            if (model.joined) Panel {
-                Go(t("Download my data"), Icons.Default.Download) { save("/api/me/data", "my-data.json") }
-                Go(t("Delete my profile"), Icons.Default.Delete, danger = true) { password = ""; page = "delete" }
             }
             TermsLinks()
         }
     }
-    if (page == "delete") AlertDialog(back, title = { Text(t("Delete my profile")) },
+    val keep = { page = "account" }
+    if (page == "delete") AlertDialog(keep, title = { Text(t("Delete my profile")) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { Text(t("This can’t be undone.")); if (model.me?.email != null) Field(password, { password = it }, t("Password"), KeyboardType.Password) } },
         confirmButton = { TextButton({ back(); model.launch { if (deleteProfile(password)) close() } }) { Text(t("Delete"), color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(back) { Text(t("Cancel")) } })
+        dismissButton = { TextButton(keep) { Text(t("Cancel")) } })
 }
 
 @Composable private fun EditMe(close: () -> Unit) {

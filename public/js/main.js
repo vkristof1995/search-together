@@ -436,6 +436,7 @@ const ACT = {
   async 'change-password'() { if (await D.newPassword((d) => api('POST', '/api/me/password', d), true)) toast(t('Password changed')); },
   async 'change-email'() { if (await D.changeEmail()) toast(S.config.mail ? t('We sent a link to the new address.') : t('Saved')); },
   async verify() { await api('POST', '/api/me/verify'); toast(t('Sent. Check your e-mail.')); },
+  account: D.mine,
   devices: D.devices,
   async 'drop-device'(id) { await api('DELETE', `/api/me/devices/${id}`); await D.devices(); },
   async 'admin-key'() { if (await D.adminKey()) { toast(t('You are signed in as operator')); afterMe(); } },

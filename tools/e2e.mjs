@@ -624,10 +624,12 @@ try {
     await act(p, 'manage').waitFor();
     await act(p, 'profile').click();
     await shot(p, 'phone-15-profile');
+    await act(p, 'account').click();
     await act(p, 'devices').click();
     await p.locator('dialog .row').first().waitFor();
     await act(p, 'close').click();
     await act(p, 'profile').click();
+    await act(p, 'account').click();
     await act(p, 'logout').click();
     await act(p, 'manage').waitFor({ state: 'detached' });
     await p.locator('#view .photo').waitFor();

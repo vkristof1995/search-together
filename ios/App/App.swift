@@ -319,12 +319,38 @@ struct Account: View {
     }
 }
 
+/// What one needs about the account itself a few times a year: signing in and out, and one's data.
+struct Mine: View {
+    @Environment(Model.self) private var model
+    @State private var deleting = false
+    @State private var password = ""
+    let close: () -> Void
+    var body: some View {
+        Form {
+            if let e = model.me?.email {
+                Section {
+                    NavigationLink { Secret(kind: .email) } label: { LabeledContent { Text(e).lineLimit(1).truncationMode(.middle) } label: { Entry(t("E-mail"), "envelope.fill", .blue) } }
+                    NavigationLink { Secret(kind: .password) } label: { Entry(t("Change password"), "lock.fill", .gray) }
+                    NavigationLink { Devices() } label: { Entry(t("Signed-in devices"), "laptopcomputer.and.iphone", .indigo) }
+                    NavigationLink { DeviceLink() } label: { Entry(t("Use on another device"), "qrcode", .teal) }
+                }
+                Section { Button(t("Sign out")) { Task { await model.signOut(); close() } } }
+            }
+            Section { FileButton(title: t("Download my data"), icon: "square.and.arrow.down", path: "/api/me/data", name: "my-data.json"); Button(t("Delete my profile"), role: .destructive) { deleting = true } }
+        }
+        .navigationTitle(t("Account")).navigationBarTitleDisplayMode(.inline)
+        .alert(t("Delete my profile"), isPresented: $deleting) {
+            if model.me?.email != nil { SecureField(t("Password"), text: $password) }
+            Button(t("Delete"), role: .destructive) { Task { if await model.deleteProfile(password: password) { close() } } }
+            Button(t("Cancel"), role: .cancel) {}
+        } message: { Text(t("This can’t be undone.")) }
+    }
+}
+
 struct Profile: View {
     @Environment(Model.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var guide = false
-    @State private var deleting = false
-    @State private var password = ""
     var body: some View {
         NavigationStack {
             Form {
@@ -334,24 +360,18 @@ struct Profile: View {
                             Face(photo: model.me?.anon == true ? nil : model.me?.avatar, size: 60)
                             VStack(alignment: .leading, spacing: 2) { Text(model.me?.anon == true ? t("Anonymous") : model.me?.name ?? "").font(.title3.weight(.semibold)); Text(t("Edit profile")).font(.subheadline).foregroundStyle(.secondary) }
                         }.padding(.vertical, 4) } }
-                    Section {
-                        if let e = model.me?.email {
-                            NavigationLink { Secret(kind: .email) } label: { LabeledContent { Text(e).lineLimit(1).truncationMode(.middle) } label: { Entry(t("E-mail"), "envelope.fill", .blue) } }
-                            if model.me?.verified != true, model.mail { Button(t("Send the link again")) { Task { if await model.attempt({ try await model.server.post("/api/me/verify") }) { model.toast = t("Sent. Check your e-mail.") } } } }
-                            NavigationLink { Secret(kind: .password) } label: { Entry(t("Change password"), "lock.fill", .gray) }
-                            NavigationLink { Devices() } label: { Entry(t("Signed-in devices"), "laptopcomputer.and.iphone", .indigo) }
-                            NavigationLink { DeviceLink() } label: { Entry(t("Use on another device"), "qrcode", .teal) }
-                            Button(t("Sign out")) { Task { await model.signOut(); dismiss() } }
-                        } }
+                    if model.me?.email != nil, model.me?.verified != true, model.mail { // until it is confirmed, a forgotten password can't be replaced
+                        Section { Button(t("Send the link again")) { Task { if await model.attempt({ try await model.server.post("/api/me/verify") }) { model.toast = t("Sent. Check your e-mail.") } } } } header: { Text(t("Your e-mail address is not confirmed yet.")).textCase(nil) }
+                    }
                     if model.me?.email == nil {
                         Section { NavigationLink { Account(register: true) { dismiss() } } label: { Entry(t("Create an account"), "person.badge.plus", .blue) }; NavigationLink { Account(register: false) { dismiss() } } label: { Entry(t("I already have an account"), "person.crop.circle", .gray) } }
                             footer: { Text(t("Without an account you can’t get this profile back.")) }
                     }
-                    Section { NavigationLink { Notifications() } label: { Entry(t("Notifications"), "bell.fill", .red) } }
-                    Section { Button { guide = true } label: { Entry(t("How it works"), "questionmark.circle.fill", .blue) }.buttonStyle(.plain)
+                    Section { NavigationLink { Notifications() } label: { Entry(t("Notifications"), "bell.fill", .red) }
+                        NavigationLink { Mine { dismiss() } } label: { Entry(t("Account"), "person.crop.circle", .gray) }
+                        Button { guide = true } label: { Entry(t("How it works"), "questionmark.circle.fill", .blue) }.buttonStyle(.plain)
                         if Telemetry.offered { NavigationLink { Improve() } label: { Entry(t("Help improve the app"), "waveform.path.ecg", .green) } } }
                     if model.me?.admin == true { Section { NavigationLink { Operators() } label: { Entry(t("Operators"), "person.2.fill", .purple) } } }
-                    Section { FileButton(title: t("Download my data"), icon: "square.and.arrow.down", path: "/api/me/data", name: "my-data.json"); Button(t("Delete my profile"), role: .destructive) { deleting = true } }
                 } else {
                     Section { Hero(title: t("Help with the search"), text: t("No account needed. Say who you are, and you can start.")) }
                     Section { Big(label: t("Join")) { dismiss(); model.asking = .join } }
@@ -369,11 +389,6 @@ struct Profile: View {
             .sheet(isPresented: $guide) { Guide(team: false) }
             .navigationTitle(t("Profile")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("Close")) { dismiss() } } }
-            .alert(t("Delete my profile"), isPresented: $deleting) {
-                if model.me?.email != nil { SecureField(t("Password"), text: $password) }
-                Button(t("Delete"), role: .destructive) { Task { if await model.deleteProfile(password: password) { dismiss() } } }
-                Button(t("Cancel"), role: .cancel) {}
-            } message: { Text(t("This can’t be undone.")) }
             .overlay(alignment: .top) { Toast() }
         }
     }

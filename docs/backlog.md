@@ -150,7 +150,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## 5. Simpler
 
-- P1 · **Go through every screen and take things out.** For each button: who presses it, how often, is there another way to the same thing. Keep one way. Write the list of what was removed here. Removed so far: the counters of the team (a list of decisions instead), Announcement from the panel (it is in the menu of the team), the separate row for New task. Still to go through: details, tasks, settings, profile.
+- P1 · **Go through every screen and take things out.** For each button: who presses it, how often, is there another way to the same thing. Keep one way. Write the list of what was removed here. Removed so far: the counters of the team (a list of decisions instead), Announcement from the panel (it is in the menu of the team), the separate row for New task; from the profile everything about the account itself (e-mail, password, devices, signing out, one's data) to a page "Account". The settings of a search were looked at and are short enough. Still to go through: details, tasks.
 - P2 · **One word for one thing,** in the texts of all platforms (`shared/texts/hu.json`): task, request, report, offer, announcement, SOS. "Help" was used for too many of them.
 - P3 · **The code too:** `Search.swift`, `Search.kt` and `views.js` have grown large. Cut them along the screens while working on them, not in one big change.
 - P3 · **Guide:** a very short introduction for searchers and a hands-on one for the team is in both apps; the web has none yet. If a screen needs explaining, first make the screen simpler.
@@ -205,6 +205,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- Android with the list beside the map (29 December 2026): the way back no longer slips above the edge after a walk, and long names under the buttons are not cut off.
 - In the chat on Android a call for help stands above the messages and no longer covers the newest one (29 December 2026).
 - The first screen of a searcher (29 December 2026): above the buttons what the team has announced, when and where the person was last seen, and their clothes; a tap opens all of it, and the details below do not repeat it. An announcement during a walk shows up beside the clock. "Help in another way" became one of the small buttons. On all three.
 - Photos and videos with a report (29 December 2026): up to 6, a video up to a minute, on iOS, Android and the web. The report goes first and the files follow by themselves. The apps make videos small; the server wipes the place and the device from all of them. The Join button stays above the keyboard.

@@ -146,12 +146,14 @@ export async function profile() {
   const me = S.me;
   if (!me) return account('login');
   return !!await dialog(t('Profile'), html`${anonPick(me)}${nameFields(me)}${anonHint()}${phoneField(me)}${submitBtn(t('Save'))}
-    ${me.email ? html`<h2>${t('Account')}</h2>${me.verified || !S.config.mail ? '' : html`<p class="warn">${t('Your e-mail address is not confirmed yet.')} ${link('verify', t('Send the link again'))}</p>`}
-      <div class="group">${row('change-email', me.email)}${row('change-password', t('Change password'))}${row('devices', t('Signed-in devices'))}${row('device-link', t('Use on another device'))}${row('logout', t('Sign out'), 'log-out')}</div>`
-    : html`<div class="notice"><b>${t('You are helping without an account')}</b><p>${t('Register to keep your profile when you change phones, and to start or coordinate searches.')}</p><button type="button" class="btn go" data-act="register">${t('Register')}</button></div>`}
-    <div class="group">${row('notifications', t('Notifications'))}${me.admin ? row('operators', t('Operators')) : ''}</div>
-    <div class="links">${link('lang', t('Language: English'))}${me.admin ? '' : link('admin-key', t('Operator key'))}${me.email ? '' : link('logout', t('Leave'))}<a class="lnk" href="api/me/data" download>${t('Download my data')}</a>${link('delete-me', t('Delete my profile'))}<a class="lnk" href="terms" target="_blank">${t('Terms of use')}</a><a class="lnk" href="privacy" target="_blank">${t('Privacy notice')}</a></div>`, saveMe);
+    ${!me.email ? html`<div class="notice"><b>${t('You are helping without an account')}</b><p>${t('Register to keep your profile when you change phones, and to start or coordinate searches.')}</p><button type="button" class="btn go" data-act="register">${t('Register')}</button></div>`
+    : me.verified || !S.config.mail ? '' : html`<p class="warn">${t('Your e-mail address is not confirmed yet.')} ${link('verify', t('Send the link again'))}</p>`}
+    <div class="group">${row('notifications', t('Notifications'))}${row('account', t('Account'))}${me.admin ? row('operators', t('Operators')) : ''}</div>
+    <div class="links">${link('lang', t('Language: English'))}<a class="lnk" href="terms" target="_blank">${t('Terms of use')}</a><a class="lnk" href="privacy" target="_blank">${t('Privacy notice')}</a></div>`, saveMe);
 }
+// What one needs about the account itself a few times a year: signing in and out, and one's data.
+export const mine = () => dialog(t('Account'), html`<div class="group">${S.me.email ? html`${row('change-email', S.me.email)}${row('change-password', t('Change password'))}${row('devices', t('Signed-in devices'))}${row('device-link', t('Use on another device'))}` : ''}${row('logout', S.me.email ? t('Sign out') : t('Leave'), 'log-out')}</div>
+  <div class="links"><a class="lnk" href="api/me/data" download>${t('Download my data')}</a>${link('delete-me', t('Delete my profile'))}${S.me.admin ? '' : link('admin-key', t('Operator key'))}</div>`);
 // ---- notifications ----
 const TOPICS = {
   notice: [t('Announcements'), () => ''],
