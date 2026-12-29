@@ -113,8 +113,18 @@ private fun icon(x: Found) = x.tags.firstOrNull().orEmpty().substringAfter('.', 
     val only = model.only ?: return
     val one = if (only.size == 1) model.live?.searchers?.firstOrNull { it.found.key in only }?.name else null
     Surface({ model.only = null }, modifier.heightIn(min = 48.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp) {
-        Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Icon(Icons.Default.FilterList, null); Text(if (one != null) t("Only {name} on the map", "name" to who(one)) else t("Only {n} on the map", "n" to only.size), Modifier.weight(1f, false), style = MaterialTheme.typography.titleSmall); Icon(Icons.Default.Close, t("Show everything")) }
+        Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Icon(Icons.Default.FilterList, null); Text(model.quick?.let { "${t(it.label)} · ${only.size}" } ?: if (one != null) t("Only {name} on the map", "name" to who(one)) else t("Only {n} on the map", "n" to only.size), Modifier.weight(1f, false), style = MaterialTheme.typography.titleSmall); Icon(Icons.Default.Close, t("Show everything")) }
     }
+}
+
+/** The ready-made filters, those that would leave something on the map. */
+@Composable private fun QuickFilters(live: Live, desk: Desk, modifier: Modifier = Modifier, done: () -> Unit = {}) {
+    val model = LocalModel.current; val all = remember(live, model.position) { Quick.of(live.staff).map { it to model.found(it).size } }.filter { (q, n) -> n > 0 || q == model.quick }
+    if (all.isNotEmpty()) Column(modifier) { Text(t("Show only"), style = MaterialTheme.typography.titleSmall); FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((q, n) in all) FilterChip(q == model.quick, {
+            if (q == model.quick) model.only = null else { val x = model.narrow(q); desk.pin = null; done(); desk.look(*x.flatMap { it.at }.filter { it.size == 2 }.map { LatLng(it[0], it[1]) }.toTypedArray()) }
+        }, { Text("${t(q.label)} · $n") })
+    } }
 }
 
 /** As the markers look on the map. */
@@ -124,6 +134,7 @@ val layerIcons = mapOf("heat" to Icons.Default.Timeline, "people" to Icons.AutoM
     val count = remember(live, model.area) { counts(live, model.area) }
     Page(t("Map layers"), close) { padding ->
         Form(padding) {
+            QuickFilters(live, desk, done = close)
             Toggle(t("Satellite"), desk.satellite) { desk.satellite = it }
             HorizontalDivider()
             Column { AreaFilter(live, desk) }
@@ -208,6 +219,7 @@ val FILTERS = 300.dp
             IconButton({ model.filters = false }) { Icon(Icons.Default.Close, t("Hide")) }
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+            QuickFilters(live, desk, Modifier.padding(horizontal = 16.dp))
             if (model.layers.less) TextButton({ model.showAll() }, Modifier.padding(start = 8.dp)) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text(t("Show everything")) }
             AreaFilter(live, desk)
             HorizontalDivider(Modifier.padding(vertical = 6.dp))

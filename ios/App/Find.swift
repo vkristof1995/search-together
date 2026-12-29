@@ -87,7 +87,7 @@ struct Find: View {
         if x.sort == "team" { model.wish = .talk(x.id); return }
         // Among a hundred alike nobody would know which one it is.
         model.opened = x.key
-        if x.lat != nil, x.sort == "people" { model.only = [x.key] }
+        if x.lat != nil, x.sort == "people" { (model.quick, model.only) = (nil, [x.key]) }
         let area = model.live?.areas.contains { $0.id == x.id } == true
         model.wish = .about(About(kind: ["people": "walk", "pins": "pin", "needs": "need", "offers": "offer", "zones": "zone"][x.sort] ?? (area ? "area" : "task"), id: x.id))
     }
@@ -99,7 +99,7 @@ struct OnlyThese: View {
     var body: some View {
         if let only = model.only {
             let one = only.count == 1 ? model.live?.searchers.first { only.contains($0.found.key) }?.name : nil
-            Button { model.only = nil } label: { HStack(spacing: 8) { Image(systemName: "line.3.horizontal.decrease"); Text(one.map { t("Only {name} on the map", ["name": who($0)]) } ?? t("Only {n} on the map", ["n": only.count])).lineLimit(2); Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44) }
+            Button { model.only = nil } label: { HStack(spacing: 8) { Image(systemName: "line.3.horizontal.decrease"); Text(model.quick.map { "\(t($0.name)) · \(only.count)" } ?? one.map { t("Only {name} on the map", ["name": who($0)]) } ?? t("Only {n} on the map", ["n": only.count])).lineLimit(2); Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44) }
                 .buttonStyle(.plain).glass(22).accessibilityHint(t("Show everything"))
         }
         if model.only == nil, model.me == nil, let live = model.live, live.can.join == true, live.info.status == "active" {

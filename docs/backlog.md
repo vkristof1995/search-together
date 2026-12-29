@@ -31,7 +31,7 @@ How to check a screen: count the taps from opening the app; can it be used with 
 4. ~~What one has to know about the missing person, as chips~~ done
 5. ~~The first screen of the team: one list of what needs a decision, decided there~~ done
 6. ~~The five main paths in fewer taps, SOS and the report first~~ done as far as it is safe, see part 2
-7. The filter on a phone, and filters ready-made with one tap (3)
+7. ~~The filter on a phone, with ready-made filters~~ done, see part 3
 8. Notifications by weight (4)
 9. Take things out of every screen, and the small panel of the team on a phone (5)
 10. The map without signal on iPhone (1)
@@ -106,8 +106,7 @@ Then the other P1 items from the top.
 
 There already, on all three: filter by kind and state, by a drawn area (rectangle, circle, outline), the lists follow the filter and say how much it hides, a search over everything, the legend that is a filter too on big screens, an opened marker shows even if the filter hides it.
 
-- P1 · **The filter on a phone** has no quick way yet: the legend is only on big screens. *Idea:* a row of the same signs that slides sideways under the search field, and folds away.
-- P1 · **Ready-made filters, one tap** (*idea*). For the team: "Waits for a decision", "Nobody took it yet", "No signal for 30 minutes", "New in the last hour". For searchers: "Near me", "Mine", "Only what is dangerous".
+- P2 · **More ready-made filters** (*idea*), if somebody misses one: "Nobody took it yet", "Only what is dangerous" for the team too. There are three now for each, and no more than that should be in sight at once.
 - P2 · **Filter by time:** the last hour, today, since I last looked (*idea*).
 - P2 · **Search and filter are one thing.** What is typed in the search field narrows the map and the lists too, together with the kinds and the area; one button clears all of it (*idea*).
 - P3 · **Own filters can be saved** with a name by the team, and shared with the other members of the team (*idea*).
@@ -209,6 +208,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- Ready-made filters (29 December 2026): the map button offers "Waits for a decision", "New in the last hour" and "No signal" to the team, "Near me" (2 km), "Mine" and "Dangerous places" to everybody else, each with its number, and only if there is something to show. The map jumps there, the filter follows what happens, one tap takes it off. On all three.
 - SOS and reports quicker (29 December 2026): Send is always in sight, nobody has to scroll for it; a photo is enough for a report, words are not needed then; the camera comes before the text. On all three.
 - The first screen of the team (29 December 2026): instead of four counters the things themselves, the most urgent first: calls for help, "found", requests nobody took, dangers and sightings, other reports, who asks to join. Reports and people are decided right there, three are shown, the rest with one tap. On all three.
 - Pages of reports (29 December 2026): how far it is, the way there right after the decision, "New task here" for the team; on a tablet the opened report comes first. A deleted picture is gone before the answer goes out.

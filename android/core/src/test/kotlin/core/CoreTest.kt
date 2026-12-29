@@ -316,6 +316,9 @@ class CoreTest {
         val say = { x: String -> mapOf("Drone" to "Drón", "Camera" to "Kamera")[x] ?: x }
         assertTrue(l.find("dzseki", say = say).map { it.key } == listOf("pins a") && l.find("dron", say = say).map { it.key } == listOf("needs n") && l.find("kamera", say = say).map { it.title } == listOf("Kamera"))
         assertTrue(l.find("", "pins", "pins:open", say).map { it.id } == listOf("a", "s") && l.find("", "needs", say = say).size == 1)
+        fun left(q: Quick, now: Double, lat: Double) = l.quick(q, lat to 19.001, now).map { it.id }.toSet()
+        assertTrue(left(Quick.WAITING, 1e10, 47.0) == setOf("a", "s", "n") && left(Quick.FRESH, 1000.0, 47.0) == setOf("a", "b", "s", "n") && left(Quick.FRESH, 1e10, 47.0).isEmpty())
+        assertTrue(left(Quick.NEAR, 1.0, 47.0) == setOf("a", "b", "s", "n") && left(Quick.NEAR, 1.0, 48.0).isEmpty() && l.quick(Quick.NEAR, null, 1.0).isEmpty() && left(Quick.DANGER, 1.0, 47.0).isEmpty())
         val (a, b, sos) = l.pins.map { it.found }
         assertTrue(Layers().shows(a) && !Layers().less)
         val less = Layers(own = mapOf("pins.sighting" to false))

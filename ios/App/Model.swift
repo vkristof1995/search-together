@@ -37,7 +37,7 @@ import SwiftUI
     private(set) var pushOn = UserDefaults.standard.bool(forKey: "push") { didSet { UserDefaults.standard.set(pushOn, forKey: "push") } }
     private var pushedFor: String?
     private var visible = false
-    var live: Live?
+    var live: Live? { didSet { if let quick { only = Set(found(quick).map(\.key)) } } }
     var caseId: String?
     var online = true
     /// Why the server can’t be reached, in the words of the phone.
@@ -105,7 +105,10 @@ import SwiftUI
     /// The task for which somebody wants to see everything all the same.
     var whole: String?
     /// Only these are on the map, until this person wants the rest back.
-    var only: Set<String>?
+    var only: Set<String>? { didSet { if only == nil { quick = nil } } }
+    /// The ready-made filter behind `only`: it follows what happens.
+    var quick: Quick?
+    func found(_ q: Quick) -> [Found] { live?.quick(q, me: (place ?? lastPlace).map { ($0.lat, $0.lng) }, now: nowMs()) ?? [] }
     /// Only what is in this outline is on the map and in the lists.
     var area: [[Double]]?
     /// What was opened last stays on the map, whatever the filter says.

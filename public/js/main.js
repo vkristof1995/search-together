@@ -9,7 +9,7 @@ import { duty, followDuty, myJob } from './duty.js';
 import { GRID, crosses, inPolygon } from '../geo.js';
 import { dismiss, flushOutbox, forget, outbox, recount, send, vital } from './outbox.js';
 import { inbox, loadInbox } from './inbox.js';
-import { choose, focus, forgetChoice, ownTask, setLayers, showAll, sign } from './layers.js';
+import { choose, focus, follow, forgetChoice, narrow, ownTask, setLayers, showAll, sign } from './layers.js';
 
 // ---- rendering ----
 const put = (sel, content) => {
@@ -91,10 +91,10 @@ function drawChat() {
     if (S.me && seen > (S.data.read[what] ?? 0)) { S.data.read[what] = seen; put('#tabs', V.tabs()); api('POST', `/api/cases/${S.caseId}/read`, { with: what, t: seen }).catch(() => {}); }
   }
 }
-const drawOnly = () => { const o = S.only, a = S.data && S.area; const join = !o && mustJoin(), find = S.data && S.me && V.finder(); $('#only').hidden = !o && !a && !join && !find; put('#only', html`${find || ''}${join ? html`<button data-act="profile">${icon('user-plus')}<span>${t('Join to see the searchers and reports')}</span></button>` : ''}${a ? html`<button data-act="area-off" title="${t('The whole map again')}">${icon('move')}<span>${t('Only this area')}</span>${icon('x')}</button>` : ''}${o ? html`<button data-act="only-off" title="${t('Show everything')}">${icon('list-filter')}<span>${o.name ? t('Only {name} on the map', { name: o.name }) : t('Only {n} on the map', { n: o.ids.size })}</span>${icon('x')}</button>` : ''}`); };
+const drawOnly = () => { const o = S.only, a = S.data && S.area; const join = !o && mustJoin(), find = S.data && S.me && V.finder(); $('#only').hidden = !o && !a && !join && !find; put('#only', html`${find || ''}${join ? html`<button data-act="profile">${icon('user-plus')}<span>${t('Join to see the searchers and reports')}</span></button>` : ''}${a ? html`<button data-act="area-off" title="${t('The whole map again')}">${icon('move')}<span>${t('Only this area')}</span>${icon('x')}</button>` : ''}${o ? html`<button data-act="only-off" title="${t('Show everything')}">${icon('list-filter')}<span>${o.label ?? o.name ? o.label ?? t('Only {name} on the map', { name: o.name }) : t('Only {n} on the map', { n: o.ids.size })}</span>${icon('x')}</button>` : ''}`); };
 // What stands at the top of the map moves below an alarm.
 new ResizeObserver(([e]) => document.body.style.setProperty('--a', e.target.hidden ? '0px' : `${e.target.offsetHeight + 8}px`)).observe($('#alert'));
-const drawMap = () => { drawOnly(); put('#controls', V.controls()); M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawZones(showZone); M.drawFilter(); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
+const drawMap = () => { follow(); drawOnly(); put('#controls', V.controls()); M.drawOverview(openCase); M.drawCase(); M.drawPins(showPin); M.drawAreas(showArea); M.drawZones(showZone); M.drawFilter(); M.drawGrounds(); M.drawPeople(showPerson); drawHelpers(); M.heat.soon(); };
 
 // The map goes to something: it must be there, also when the filter leaves it out.
 const see = (sort, id) => { S.opened = `${sort} ${id}`; };
@@ -456,6 +456,7 @@ const ACT = {
   },
   'area-off'() { D.closeDialog(); S.area = null; draw(); drawMap(); },
   'show-all'() { D.closeDialog(); showAll(); draw(); drawMap(); },
+  quick(id) { D.closeDialog(); if (S.only?.quick === id) S.only = null; else { const at = narrow(id); S.open = false; if (at.length) M.fit(at, 16); } draw(); drawMap(); },
   'only-off'() { S.only = null; draw(); drawMap(); },
   find: () => D.find((x) => {
     if (x.kind === 'team') { ACT.member(x.id); return; }

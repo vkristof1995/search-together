@@ -170,6 +170,9 @@ private final class Refusing: Server, @unchecked Sendable {
     let say = { (x: String) in ["Drone": "Drón", "Camera": "Kamera"][x] ?? x }
     #expect(l.find("dzseki", say: say).map(\.key) == ["pins a"] && l.find("dron", say: say).map(\.key) == ["needs n"] && l.find("kamera", say: say).map(\.title) == ["Kamera"])
     #expect(l.find("", sort: "pins", tag: "pins:open", say: say).map(\.id) == ["a", "s"] && l.find("", sort: "needs", say: say).count == 1)
+    let left = { (q: Quick, now: Double, lat: Double) in Set(l.quick(q, me: (lat, 19.001), now: now).map(\.id)) }
+    #expect(left(.waiting, 1e10, 47) == ["a", "s", "n"] && left(.fresh, 1000, 47) == ["a", "b", "s", "n"] && left(.fresh, 1e10, 47).isEmpty)
+    #expect(left(.near, 1, 47) == ["a", "b", "s", "n"] && left(.near, 1, 48).isEmpty && l.quick(.near, me: nil, now: 1).isEmpty && left(.danger, 1, 47).isEmpty)
     let a = l.pins[0].found, b = l.pins[1].found, sos = l.pins[2].found
     #expect(Layers().shows(a) && !Layers().less)
     let less = Layers(own: ["pins.sighting": false])

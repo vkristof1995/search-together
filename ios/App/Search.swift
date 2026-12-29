@@ -314,7 +314,7 @@ struct Search: View {
         case .close: CloseForm()
         case .layers: LayerForm { sheet = nil; mark(false, filter: true) }
         case .find: Find { x in
-            model.only = Set(x.map(\.key)); pin = nil
+            (model.quick, model.only) = (nil, Set(x.map(\.key))); pin = nil
             show(x.compactMap { p in p.lat.flatMap { lat in p.lng.map { .init(latitude: lat, longitude: $0) } } })
         }
         case .ground: GroundForm(polygon: outline) { draft = nil }
@@ -424,6 +424,9 @@ struct Search: View {
         if let live = model.live, findable(live) { ToolbarItem(placement: .principal) { finder } }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu(t("Map layers"), systemImage: model.layers.less ? "line.3.horizontal.decrease.circle.fill" : "square.3.layers.3d") {
+                if let live = model.live {
+                    Section(t("Show only")) { ForEach(Quick.of(staff: live.staff), id: \.self) { q in let n = model.found(q).count; if n > 0 || model.quick == q { Toggle(isOn: Binding { model.quick == q } set: { narrow($0 ? q : nil) }) { Text("\(t(q.name)) · \(n)") } } } }
+                }
                 Button(satellite ? t("Map") : t("Satellite"), systemImage: satellite ? "map" : "globe.europe.africa") { satellite.toggle() }.keyboardShortcut("k")
                 Button(t("Map layers"), systemImage: "square.3.layers.3d") { if airy { withAnimation { filters.toggle() } } else { sheet = .layers } }
             }
@@ -444,6 +447,13 @@ struct Search: View {
         }
     }
 
+    /// One of the ready-made filters: only that is on the map, and all of it is in sight.
+    private func narrow(_ q: Quick?) {
+        guard let q else { model.only = nil; return }
+        let x = model.found(q)
+        (model.quick, model.only) = (q, Set(x.map(\.key))); pin = nil
+        show(x.flatMap(\.at).map { .init(latitude: $0[0], longitude: $0[1]) })
+    }
     /// The alarm on a page that covers the map. `close`: the page has to go before the report can come.
     @ViewBuilder private func over(_ close: @escaping () -> Void) -> some View { if let live = model.live { alarm(live, close).padding(.horizontal, 12).padding(.bottom, 8) } }
     /// Somebody needs help, or somebody was found: nobody may miss it, whatever else is open.

@@ -87,7 +87,12 @@ class Model(private val app: Application) {
     var whole by mutableStateOf<String?>(null)
     var broad by mutableStateOf(false)
     /** Only these are on the map, until this person wants the rest back. */
-    var only by mutableStateOf<Set<String>?>(null)
+    var only: Set<String>? get() = narrowed; set(value) { narrowed = value; quick = null }
+    private var narrowed by mutableStateOf<Set<String>?>(null)
+    /** The ready-made filter behind `only`: it follows what happens. */
+    var quick by mutableStateOf<Quick?>(null); private set
+    fun found(q: Quick) = live?.quick(q, position?.let { it.lat to it.lng }, System.currentTimeMillis().toDouble()).orEmpty()
+    fun narrow(q: Quick): List<Found> { val x = found(q); narrowed = x.map { it.key }.toSet(); quick = q; return x }
     /** Only what is in this outline is on the map and in the lists. */
     var area by mutableStateOf<List<List<Double>>?>(null)
     /** What was opened last stays on the map, whatever the filter says. */
@@ -127,7 +132,8 @@ class Model(private val app: Application) {
     var grouped get() = together; set(on) { together = on; saved.edit().putBoolean("together", on).apply() }
     var pushOn by mutableStateOf(saved.getBoolean("push", false)); private set
     private var pushedFor: String? = null
-    var live by mutableStateOf<Live?>(null); private set
+    private var liveNow by mutableStateOf<Live?>(null)
+    var live: Live? get() = liveNow; private set(value) { liveNow = value; quick?.let { q -> narrowed = found(q).map { it.key }.toSet() } }
     var caseId by mutableStateOf<String?>(null); private set
     var online by mutableStateOf(true); private set
     var toast by mutableStateOf<String?>(null)

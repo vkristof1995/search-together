@@ -79,3 +79,22 @@ fun Live.find(words: String, sort: String? = null, tag: String? = null, say: (St
     for (m in team) add(Found("team", m.user_id, emptyList()), m.name, null, m.phone)
     return all
 }
+
+/** Ready-made filters: what the team and the searchers look for most, one tap away. */
+enum class Quick(val label: String) {
+    WAITING("Waits for a decision"), FRESH("New in the last hour"), SILENT("No signal"), NEAR("Near me"), MINE("Mine"), DANGER("Dangerous places");
+    companion object { fun of(staff: Boolean) = if (staff) listOf(WAITING, FRESH, SILENT) else listOf(NEAR, MINE, DANGER) }
+}
+/** What one of them leaves on the map. What is settled does not count. `me`: where this phone is. */
+fun Live.quick(q: Quick, me: Pair<Double, Double>?, now: Double): List<Found> {
+    val open = pins.filter { !it.hidden && it.status in listOf("open", "verified") }; val wanted = needs.filter { it.status != "done" }; val jobs = (areas + tasks).filter { it.status != "done" }
+    return when (q) {
+        Quick.WAITING -> open.filter { it.status == "open" }.map { it.found } + wanted.filter { it.status == "open" }.map { it.found }
+        Quick.FRESH -> open.filter { now - it.t < 3_600_000 }.map { it.found } + wanted.filter { now - it.changed_t < 3_600_000 }.map { it.found }
+        Quick.SILENT -> searchers.filter { !it.live }.map { it.found }
+        Quick.MINE -> open.filter { it.mine }.map { it.found } + jobs.filter { it.mine }.map { it.found } + wanted.filter { it.mine?.status == "accepted" }.map { it.found } + searchers.filter { it.id in mine }.map { it.found }
+        Quick.DANGER -> open.filter { it.type == "danger" }.map { it.found } + zones.filter { it.warns }.map { it.found }
+        Quick.NEAR -> if (me == null) emptyList() else (open.map { it.found } + wanted.map { it.found } + jobs.filter { it.status == "open" }.map { it.found } + zones.map { it.found })
+            .filter { x -> x.at.any { it.size == 2 && Geo.distance(it[0], it[1], me.first, me.second) < 2000 } }
+    }.filter { it.at.isNotEmpty() }
+}

@@ -60,6 +60,9 @@ export default async function ({ ui, step, until, state, admin, cid, home, sleep
     await ui.see('broken ankle');
     const next = (await state()).pins.filter((p) => p.status === 'open' && ['danger', 'sighting'].includes(p.type)).sort((a, b) => b.t - a.t)[0];
     await ui.tap(`Confirm: ${next.text}`); await until('the decision on the first screen', async () => (await pin(next.text)).status === 'verified');
+    // One tap leaves only what waits for the team on the map, another brings the rest back.
+    const waiting = async () => { const d = await state(); return `Waits for a decision · ${d.pins.filter((p) => p.status === 'open' && !p.hidden && !p.same_as && p.lat != null).length + d.needs.filter((n) => n.status === 'open').length}`; };
+    await ui.tap('Map layers'); await ui.tap(await waiting()); await ui.gone('Searched ground'); await ui.see(await waiting()); await ui.tap(await waiting()); await ui.gone(await waiting());
     await ui.tap('Find a person, request, report…', 20); await ui.type('Name, word, phone number', 'glove'); await ui.tap('red glove');
     await ui.see('Directions'); await ui.tap('New task here'); await ui.type('What should they do there?', 'look around the glove'); await ui.tap('Find somebody');
     await until('the task', async () => (await state()).needs.some((n) => n.text === 'look around the glove'));

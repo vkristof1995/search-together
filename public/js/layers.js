@@ -1,7 +1,8 @@
 // What the map shows: what the team set, then what somebody chose for themselves in this search. The choice stays on this phone.
-import { inPolygon } from '../geo.js';
+import { distance, inPolygon } from '../geo.js';
 import { S, isStaff, wide } from './core.js';
-import { myJob } from './duty.js';
+import { t } from './i18n.js';
+import { myJob, myPlace } from './duty.js';
 import { PARTS, calls, tagsOf } from './find.js';
 
 // `areas` are the jobs of the server. As in the apps, everything is shown until the team or the person says otherwise.
@@ -64,6 +65,31 @@ export function sign(k, part) {
   choose(part, !on);
 }
 export const less = () => !!S.only || !!S.area || LAYERS.some((k) => !S.layers[k] && given(k) !== 'team' && (k !== 'offers' || isStaff())) || Object.keys(read(key())).some((part) => /[.:]/.test(part) && !partOn(part));
+// Ready-made filters: what the team and the searchers look for most, one tap away. What is settled does not count.
+const QUICK = { waiting: t('Waits for a decision'), fresh: t('New in the last hour'), silent: t('No signal'), near: t('Near me'), mine: t('Mine'), danger: t('Dangerous places') };
+const corners = (x) => x.polygon ?? (x.lat != null ? [[x.lat, x.lng]] : []);
+function found(q) {
+  const { searchers, areas, zones = [] } = S.data, me = myPlace(), hour = Date.now() - 3600_000;
+  const open = S.data.pins.filter((p) => !p.hidden && ['open', 'verified'].includes(p.status)), needs = S.data.needs.filter((n) => n.status !== 'done'), jobs = areas.filter((a) => a.status !== 'done');
+  const [pins, wanted, own, people, zone] = {
+    waiting: () => [open.filter((p) => p.status === 'open'), needs.filter((n) => n.status === 'open')],
+    fresh: () => [open.filter((p) => p.t > hour), needs.filter((n) => n.changed_t > hour)],
+    silent: () => [[], [], [], searchers.filter((s) => !s.live)],
+    mine: () => [open.filter((p) => p.mine), needs.filter((n) => n.mine?.status === 'accepted'), jobs.filter((a) => a.mine), searchers.filter((s) => S.data.mine.includes(s.id))],
+    danger: () => [open.filter((p) => p.type === 'danger'), [], [], [], zones.filter((z) => ['danger', 'closed'].includes(z.kind))],
+    near: () => (me ? [open, needs, jobs.filter((a) => a.status === 'open'), [], zones].map((l) => l.filter((x) => corners(x).some(([lat, lng]) => distance({ lat, lng }, me) < 2000))) : []),
+  }[q]();
+  return Object.entries({ pins, needs: wanted, areas: own, people, zones: zone }).flatMap(([k, l]) => (l ?? []).filter((x) => corners(x).length).map((x) => ({ key: `${k} ${x.id}`, at: corners(x) })));
+}
+export const quicks = () => (isStaff() ? ['waiting', 'fresh', 'silent'] : ['near', 'mine', 'danger']).map((q) => ({ q, name: QUICK[q], n: found(q).length, on: S.only?.quick === q })).filter((x) => x.n || x.on);
+// Leaves only that on the map, and tells where it is.
+export function narrow(q) {
+  const x = found(q);
+  S.only = { ids: new Set(x.map((f) => f.key)), quick: q, label: `${QUICK[q]} · ${x.length}` };
+  return x.flatMap((f) => f.at);
+}
+// It follows what happens.
+export const follow = () => { if (S.data && S.only?.quick) narrow(S.only.quick); };
 export function showAll() {
   if (focus()) { S.whole = taken(); S.only = S.area = null; return; }
   S.only = S.area = null;

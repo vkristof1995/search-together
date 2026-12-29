@@ -49,7 +49,7 @@ public struct Layers: Equatable, Sendable {
 public struct Found: Identifiable, Equatable, Sendable {
     public let sort, id: String, tags: [String]
     /// Where it is: one place, or the corners of an outline.
-    let at: [[Double]]
+    public let at: [[Double]]
     public var title = "", text = "", more = "", lat: Double?, lng: Double?
     public var key: String { "\(sort) \(id)" }
     /// Somebody calls for help. No filter hides it.
@@ -91,5 +91,33 @@ extension Live {
         for o in helpers { add(o.found, o.name, o.text, more: o.phone, o.lat, o.lng) }
         for m in team { add(Found("team", m.user_id, []), m.name, nil, more: m.phone) }
         return all
+    }
+}
+
+/// Ready-made filters: what the team and the searchers look for most, one tap away.
+public enum Quick: String, CaseIterable, Sendable {
+    case waiting, fresh, silent, near, mine, danger
+    public var name: String {
+        switch self { case .waiting: "Waits for a decision"; case .fresh: "New in the last hour"; case .silent: "No signal"; case .near: "Near me"; case .mine: "Mine"; case .danger: "Dangerous places" }
+    }
+    public static func of(staff: Bool) -> [Quick] { staff ? [.waiting, .fresh, .silent] : [.near, .mine, .danger] }
+}
+extension Live {
+    /// What one of them leaves on the map. What is settled does not count. `me`: where this phone is.
+    public func quick(_ q: Quick, me: (lat: Double, lng: Double)?, now: Double) -> [Found] {
+        let open = pins.filter { $0.hidden != true && ["open", "verified"].contains($0.status) }, wanted = needs.filter { $0.status != "done" }, jobs = (areas + tasks).filter { $0.status != "done" }
+        let all: [Found]
+        switch q {
+        case .waiting: all = open.filter { $0.status == "open" }.map(\.found) + wanted.filter { $0.status == "open" }.map(\.found)
+        case .fresh: all = open.filter { now - $0.t < 3_600_000 }.map(\.found) + wanted.filter { now - $0.changed_t < 3_600_000 }.map(\.found)
+        case .silent: all = searchers.filter { !$0.live }.map(\.found)
+        case .mine: all = open.filter { $0.mine == true }.map(\.found) + jobs.filter(\.mine).map(\.found) + wanted.filter { $0.mine?.status == "accepted" }.map(\.found) + searchers.filter { mine.contains($0.id) }.map(\.found)
+        case .danger: all = open.filter { $0.type == "danger" }.map(\.found) + zones.filter(\.warns).map(\.found)
+        case .near:
+            guard let me else { return [] }
+            let rest = open.map(\.found) + wanted.map(\.found) + jobs.filter { $0.status == "open" }.map(\.found) + zones.map(\.found)
+            all = rest.filter { x in x.at.contains { Geo.distance($0[0], $0[1], me.lat, me.lng) < 2000 } }
+        }
+        return all.filter { !$0.at.isEmpty }
     }
 }

@@ -8,7 +8,7 @@ import { areaCard, awayText, middle, bubbles, contactCard, caseTitle, freeHelper
 import { grouped, satellite } from './map.js';
 import { PARTS, SORTS, everything, said } from './find.js';
 import { drawCard } from './card.js';
-import { chosen, given, inArea, nameOf, less, partOn } from './layers.js';
+import { chosen, given, inArea, nameOf, less, partOn, quicks } from './layers.js';
 
 const el = $('#dialog');
 let current = null;
@@ -397,7 +397,8 @@ export const filters = (flat) => {
   };
   const near = S.data ? S.data.searchers.filter(inArea).length : 0;
   const place = !S.data ? '' : S.area ? html`<div class="where"><p><b>${t('Only this area')}</b><span>${t('{n} searchers', { n: near })}</span></p><button type="button" class="lnk" data-act="area-filter">${t('Another area')}</button><button type="button" class="lnk" data-act="area-off">${t('The whole map again')}</button></div>` : html`<button type="button" class="btn" data-act="area-filter">${icon('move')}<span>${t('Only in an area')}</span></button>`;
-  return html`<div class="pick two maps"><label><input type="radio" name="base" value="" ${satellite ? '' : html`checked`}><span class="m1"><b>${t('Map')}</b></span></label><label><input type="radio" name="base" value="1" ${satellite ? html`checked` : ''}><span class="m2"><b>${t('Satellite')}</b></span></label></div>
+  const ready = S.data ? quicks() : [];
+  return html`${ready.length ? html`<small>${t('Show only')}</small><div class="chips">${ready.map((x) => html`<button type="button" data-act="quick" data-id="${x.q}" aria-pressed="${String(x.on)}">${x.name} <i>${x.n}</i></button>`)}</div>` : ''}<div class="pick two maps"><label><input type="radio" name="base" value="" ${satellite ? '' : html`checked`}><span class="m1"><b>${t('Map')}</b></span></label><label><input type="radio" name="base" value="1" ${satellite ? html`checked` : ''}><span class="m2"><b>${t('Satellite')}</b></span></label></div>
     ${place}${S.data && less() ? html`<button type="button" class="btn" data-act="show-all">${t('Show everything')}</button>` : ''}
     <div class="group switches">${Object.keys(LAYER).map((k) => row(k))}</div>
     <div class="group switches">${check('grouped', t('Group markers that are close together'), t('One circle shows how many there are, instead of small dots.'), grouped)}</div>${flat ? html`<p class="hint">${LAYER.heat[1]}</p>` : ''}
