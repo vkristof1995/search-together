@@ -1,5 +1,5 @@
 /** The main paths, the same on every platform. Names are the English texts of the apps. */
-export default async function ({ ui, step, until, state, admin, cid, home, sleep, kind }) {
+export default async function ({ ui, step, until, state, admin, cid, home, sleep, kind, account }) {
   const pin = async (text) => (await state()).pins.find((p) => p.text === text);
   const me = async () => (await admin.call('GET', `/api/cases/${cid}/searchers`)).find((s) => s.name === 'Walker' || s.user?.name === 'Walker');
   await ui.place(home);
@@ -52,5 +52,14 @@ export default async function ({ ui, step, until, state, admin, cid, home, sleep
   await step('comes back from the home screen', async () => { await ui.home(); await sleep(1500); await ui.front(); await ui.see('Finish'); });
   await step('finishes the walk', async () => {
     await ui.tap('Finish'); await sleep(800); await ui.tap('Finish'); await ui.see('Search', 15); await until('the end of the walk', async () => !await me());
+  });
+  await step('decides a report as one of the team, and sends somebody there', async () => {
+    const { user_id } = await pin('red glove'); account(user_id); await admin.call('POST', `/api/cases/${cid}/roles`, { user_id, role: 'moderator' });
+    for (let i = 0; i < 8; i++) { if (await ui.is('Got it')) { await ui.tap('Got it'); break; } await sleep(1000); } // whoever is new in the team is told what to do
+    await ui.tap('Find a person, request, report…', 20); await ui.type('Name, word, phone number', 'glove'); await ui.tap('red glove');
+    await ui.see('Directions'); await ui.tap('New task here'); await ui.type('What should they do there?', 'look around the glove'); await ui.tap('Find somebody');
+    await until('the task', async () => (await state()).needs.some((n) => n.text === 'look around the glove'));
+    if (!await ui.is('Confirm')) { await ui.close(); await ui.tap('Find a person, request, report…', 20); await ui.type('Name, word, phone number', 'glove'); await ui.tap('red glove'); }
+    await ui.tap('Confirm'); await until('the decision', async () => (await pin('red glove')).status === 'verified');
   });
 }

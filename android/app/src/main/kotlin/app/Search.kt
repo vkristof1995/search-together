@@ -418,10 +418,12 @@ private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean
 
 /** The same content standing beside the map. It scrolls as one, so it also fits a phone on its side. */
 @Composable private fun Pane(live: Live, desk: Desk, shares: Map<String, Int>, leave: (() -> Unit)?, chat: Boolean, modifier: Modifier) = Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-    val layers = LocalModel.current.layers; val focused = LocalModel.current.focus != null
+    val layers = LocalModel.current.layers; val focused = LocalModel.current.focus != null; val walking = LocalModel.current.walk != null
     LazyColumn(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)), contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical).add(WindowInsets(0, 8, 0, 16)).asPaddingValues()) {
-        if (leave != null) item("back") { IconButton(leave, Modifier.padding(start = 4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } }
-        item("panel") { Panel(live, chat, desk, Modifier) }
+        val report = live.pins.any { it.id == desk.pin }
+        if (leave != null && (walking || !report)) item("back") { IconButton(leave, Modifier.padding(start = 4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) } }
+        // An opened report comes first. Whoever is out there keeps SOS and Finish in sight.
+        if (walking || !report) item("panel") { Panel(live, chat, desk, Modifier) }
         rows(live, desk, shares, layers, focused)
     }
 }
@@ -604,7 +606,7 @@ private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, 
     }
 }
 @Composable private fun Quiet(text: String, icon: ImageVector, modifier: Modifier = Modifier.fillMaxWidth(), go: () -> Unit) =
-    FilledTonalButton(go, modifier.heightIn(min = 52.dp), contentPadding = PaddingValues(horizontal = 12.dp)) { Icon(icon, null); Spacer(Modifier.width(8.dp)); Text(t(text), style = MaterialTheme.typography.titleMedium) }
+    FilledTonalButton(go, modifier.heightIn(min = 52.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(icon, null); Spacer(Modifier.width(6.dp)); Text(t(text), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 /** The first screen of the team: only what somebody has to decide. */
 @Composable private fun Waiting(live: Live, desk: Desk) {
     val pins = live.pins.count { it.status == "open" }; val asking = live.team.count { it.role == "pending" }; val needs = live.needs.count { it.status == "open" }

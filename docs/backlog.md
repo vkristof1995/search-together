@@ -43,7 +43,7 @@ Then the other P1 items from the top.
 ## 1. Reliability
 
 - P1 · **Know about crashes without being told.** Look at the TestFlight reports after every test build. Crash reports in the apps are built in but switched off, see "Crash reports" below.
-- P1 · **The automatic walk, what is left** (`tools/walk.mjs`, see Done): iPad and Android phone, a photo with the report, the team's side (decide a report, send somebody), and the web's `tools/e2e.mjs`, whose filter step has to follow the new layout. To be run before every test build.
+- P1 · **The automatic walk, what is left** (`tools/walk.mjs`, see Done): iPad and Android phone, a photo with the report, and the web's `tools/e2e.mjs`, whose filter step has to follow the new layout. To be run before every test build.
 - P1 · **Seen in code or tests only, not yet by eye:** the line "Join to see the searchers and reports" on all three; an opened marker that the filter hides, by tapping in the apps; "delete all they wrote"; the mute form and the rules page on iPhone; the list scroll fix on Android.
 - P1 · **The red bar of a call for help covers the newest message** in the chat on Android.
 - P2 · **Web in Safari:** the page used much processor and graphics power. The endless animation on every live searcher is gone; to be measured in Safari with the crowd test. Whether the service worker registers in Safari is not checked either.
@@ -66,7 +66,7 @@ Then the other P1 items from the top.
 ## 2. The main things, quicker and easier
 
 - P1 · **Walk through the five main paths on every platform and shorten them** (targets, an *idea*: start to search in 1 tap from the open search, SOS in 2 taps with a chance to take it back, a report in 3 taps without typing, an answer to a request in 1 tap also from the notification, a found person in 2 taps). Write the number of taps before and after into the pull request.
-- P1 · **A much better page for whatever is tapped on the map,** with more data: a request, a report, a task, a zone, an offer of help, a searcher. The same order for every kind and on every platform:
+- P1 · **A much better page for whatever is tapped on the map,** with more data: a request, a report, a task, a zone, an offer of help, a searcher. Built on all three on 29 December 2026: how far it is, the way there right after the decision, and for the team "New task here" from a report. Left, only as far as it does not make the page busier: 4 to 7. The same order for every kind and on every platform:
    1. what it is, its state, how old it is, who it is from
    2. how far it is from me, a small map, "Take me there"
    3. the one or two things that can be done now, as big buttons (confirm, take it, send somebody, write, call)

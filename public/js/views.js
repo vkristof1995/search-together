@@ -221,18 +221,21 @@ function pins() {
     : row(html`${p.photo ? html`<img class="thumb" src="photos/${p.photo}" alt="" loading="lazy">` : html`<span class="ic t-${PINS[p.type].tone}">${icon(PINS[p.type].icon)}</span>`}
       <span class="t two"><b>${p.text || PINS[p.type].long}</b><small class="st ${p.status}">${p.staff ? icon('lock') : ''}${ago(p.t)}${p.waiting ? ` · ${t('the team is checking')}` : p.status === 'open' ? isStaff() ? ` · ${PIN_STATUS.open}` : '' : ` · ${PIN_STATUS[p.status]}`}${p.same ? ` · ${t('{n} similar', { n: p.same })}` : ''}</small></span>`, 'pin-open', p.id)))}</div>${pick?.size ? html`<div class="picked">${pick.size > 1 ? html`<button class="btn go" data-act="pick-merge">${t('Merge')}</button>` : ''}<button class="btn" data-act="pick-set" data-v="verified">${t('Confirm')}</button><button class="btn" data-act="pick-set" data-v="rejected">${t('Rule out')}</button></div>` : ''}`;
 }
+export const awayText = (at) => { const me = myPlace(); return me ? ` · ${t('{km} away', { km: km(distance(at, me)) })}` : ''; };
+export const middle = (polygon) => polygon.reduce((s, [lat, lng]) => ({ lat: s.lat + lat / polygon.length, lng: s.lng + lng / polygon.length }), { lat: 0, lng: 0 });
 // The full report, shown in a dialog.
 export function pinCard(p) {
   const staff = isStaff();
   const set = (status, label) => html`<button type="button" class="btn" data-act="pin-status" data-id="${p.id}" data-v="${status}">${label}</button>`;
   return html`${p.photo ? html`<button type="button" class="photo" data-act="photo" data-id="${p.photo}"><img src="photos/${p.photo}" alt="${t('Photo attached to the report')}"></button>` : ''}
     ${p.state ? html`<p class="big"><b>${{ alive: t('Alive'), dead: t('Not alive'), unsure: t('Not sure') }[p.state]}</b></p>` : ''}${p.text ? html`<p class="big">${p.text}</p>` : ''}
-    <p class="hint">${when(p.t)}${p.author && html` · ${staff && p.user_id && !p.mine ? html`<button type="button" class="lnk" data-act="author" data-id="${p.user_id}" data-name="${p.author}">${who(p.author)}</button>` : who(p.author)}`} · ${PIN_STATUS[p.status]}</p>
+    <p class="hint">${when(p.t)}${p.author && html` · ${staff && p.user_id && !p.mine ? html`<button type="button" class="lnk" data-act="author" data-id="${p.user_id}" data-name="${p.author}">${who(p.author)}</button>` : who(p.author)}`} · ${PIN_STATUS[p.status]}${p.lat != null ? awayText(p) : ''}</p>
     ${staff && p.same ? html`<h2>${t('{n} similar', { n: p.same })}</h2><div class="group">${S.data.pins.filter((x) => x.same_as === p.id).map((x) => html`<div class="row"><button type="button" data-act="pin-open" data-id="${x.id}"><span class="t two"><b>${x.text || PINS[x.type].long}</b><small>${[who(x.author), when(x.t)].filter(Boolean).join(' · ')}</small></span></button><button type="button" class="btn sm" data-act="pin-apart" data-id="${x.id}">${t('Separate')}</button></div>`)}</div>` : ''}
     <div class="duo"><button type="button" class="btn" data-act="pin-goto" data-id="${p.id}">${t('On map')}</button><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}">${t('Directions')}</a></div>
     ${p.phone ? html`<a class="btn big ${p.type === 'sos' ? 'red' : ''}" href="tel:${tel(p.phone)}">${icon('phone')}<span>${t('Call')} · ${p.phone}</span></a>` : ''}
     ${p.quiet ? html`<p class="hint">${icon('lock')} ${t('Only the organisers and the sender know about this.')}</p>${staff && (!p.state || p.state === 'alive') ? html`<button type="button" class="btn" data-act="pin-tell" data-id="${p.id}">${t('Tell everyone')}</button>` : ''}` : ''}
     ${staff ? html`<div class="duo">${p.status !== 'verified' && p.type !== 'sos' ? set('verified', t('Confirm')) : ''}${p.status !== 'rejected' ? set('rejected', t('Rule out')) : ''}</div>` : ''}
+    ${staff && active() && p.lat != null ? html`<button type="button" class="btn" data-act="pin-task" data-id="${p.id}">${t('New task here')}</button>` : ''}
     ${staff && active() && p.status !== 'rejected' && !['sos', 'found'].includes(p.type) ? html`<button type="button" class="btn" data-act="pin-zone" data-id="${p.id}">${t('Mark an area')}</button>` : ''}
     ${(staff || (p.mine && p.type === 'sos')) && !['done', 'rejected'].includes(p.status) ? set('done', p.type === 'sos' ? t('Resolved') : t('Settled')) : ''}
     ${staff || p.mine ? html`<button type="button" class="btn bad" data-act="pin-del" data-id="${p.id}">${t('Delete')}</button>` : ''}`;
@@ -255,7 +258,7 @@ function claimRow(kind, x) {
 export function areaCard(a) {
   const at = myPlace(), mine = a.status === 'taken' && a.mine, may = active() && a.status !== 'open' && (a.mine || isStaff());
   const claim = (v, label, cls = '') => html`<button type="button" class="btn ${cls}" data-act="claim" data-kind="areas" data-id="${a.id}" data-v="${v}">${label}</button>`;
-  const mid = a.polygon.reduce((s, [lat, lng]) => ({ lat: s.lat + lat / a.polygon.length, lng: s.lng + lng / a.polygon.length }), { lat: 0, lng: 0 });
+  const mid = middle(a.polygon);
   return html`<p class="hint">${[t('{n}% covered', { n: covered(a) }), a.status === 'taken' && !a.mine ? who(a.who) ?? t('Taken') : areaState(a), at && t('{km} away', { km: km(distance(at, mid)) })].filter(Boolean).join(' · ')}</p>
     ${a.status === 'open' && active() ? claim('taken', t('I’ll take it'), 'big go') : ''}
     ${mine && active() && !track.on ? html`<button type="button" class="btn big go" data-act="start">${icon('footprints')}<span>${t('Search')}</span></button>` : ''}

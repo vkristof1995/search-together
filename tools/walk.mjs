@@ -1,7 +1,7 @@
 // Plays through the main paths in the real app and looks on the server whether everything arrived.
 //   node tools/walk.mjs android [--serial emulator-5554]     the check build must be installed (./gradlew :app:assembleCheck)
 //   node tools/walk.mjs ios --device <udid> --app <SearchTogether.app>     a simulator; the app in it is replaced
-// It starts a throwaway server with sample data on port 8480, and clears the app's own data on Android. Never use a phone somebody needs.
+// It starts a throwaway server with sample data on port 8480 (8481 for Android, so that both can run at once), and clears the app's own data on Android. Never use a phone somebody needs.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -14,7 +14,7 @@ import { liveWalkers, seed } from './demo.mjs';
 
 const run = promisify(execFile), sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const opt = (name, or) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : or);
-const kind = process.argv[2], root = path.join(import.meta.dirname, '..');
+const kind = process.argv[2], port = kind === 'android' ? 8481 : 8480, root = path.join(import.meta.dirname, '..');
 if (!['android', 'ios'].includes(kind)) { console.error('Usage: node tools/walk.mjs android|ios'); process.exit(2); }
 const shots = path.join(root, 'shots', `walk-${opt('name', kind)}`);
 mkdirSync(shots, { recursive: true });
@@ -44,7 +44,7 @@ async function android() {
     }
   };
   const tap = (n) => adb('shell', 'input', 'tap', `${Math.round(n.x)}`, `${Math.round(n.y)}`);
-  await adb('reverse', 'tcp:8480', 'tcp:8480');
+  await adb('reverse', 'tcp:8480', `tcp:${port}`);
   await adb('shell', 'pm', 'clear', app);
   for (const p of ['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS']) await adb('shell', 'pm', 'grant', app, `android.permission.${p}`).catch(() => {});
   await adb('shell', 'cmd', 'locale', 'set-app-locales', app, '--locales', 'en');
@@ -104,8 +104,8 @@ async function ios() {
 
 const dataDir = mkdtempSync(path.join(os.tmpdir(), 'search-walk-'));
 const app = await createApp({ dataDir, adminKey: 'walk', lang: 'en' });
-await new Promise((ok, no) => { app.server.once('error', no); app.server.listen(8480, '127.0.0.1', ok); });
-const base = 'http://127.0.0.1:8480', { admin, people, ids, home } = await seed(base, 'walk', 'en');
+await new Promise((ok, no) => { app.server.once('error', no); app.server.listen(port, '127.0.0.1', ok); });
+const base = `http://127.0.0.1:${port}`, { admin, people, ids, home } = await seed(base, 'walk', 'en');
 await liveWalkers(people, ids[0], home);
 const cid = ids[0], state = () => admin.call('GET', `/api/cases/${cid}`);
 const until = async (what, fn, wait = 20) => { for (const end = Date.now() + wait * 1000; ;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`the server did not get it: ${what}`); await sleep(400); } };
@@ -121,7 +121,8 @@ async function step(name, fn) {
   await ui.shot(path.join(shots, `${String(++n).padStart(2, '0')}-${name.replace(/\W+/g, '-')}.png`)).catch(() => {});
 }
 try {
-  await import(opt('steps') ? path.resolve(opt('steps')) : './walk-steps.mjs').then((m) => m.default({ ui, step, until, state, admin, people, ids, cid, home, sleep, assert, kind }));
+  const account = (id) => app.db.run('UPDATE users SET email=?, verified=1 WHERE id=?', `${id}@example.org`, id); // as if they had signed up
+  await import(opt('steps') ? path.resolve(opt('steps')) : './walk-steps.mjs').then((m) => m.default({ ui, step, until, state, admin, people, ids, cid, home, sleep, assert, kind, account }));
 } finally {
   await ui.end(); app.server.closeAllConnections?.(); app.server.close(); rmSync(dataDir, { recursive: true, force: true });
 }

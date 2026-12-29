@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { createReadStream, existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { mkdir, open, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { gunzip as gunzipCb, gzip as gzipCb } from 'node:zlib';
@@ -405,7 +405,8 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(typeof v === 'string' && db.run('DELETE FROM uploads WHERE photo=? AND user_id=?', v, user.id).changes, 'No such photo');
     return v;
   };
-  const dropPhoto = (f) => { if (f) unlink(path.join(photoDir, f)).catch((e) => console.error('Could not delete photo:', e.message)); };
+  // It is gone before the answer goes out: nobody can get a picture any more that was said to be deleted.
+  const dropPhoto = (f) => { if (f) try { unlinkSync(path.join(photoDir, f)); } catch (e) { console.error('Could not delete photo:', e.message); } };
   // Anything else about the person, in the order the team wants: { label, value, photo, staff }. The whole list is sent at once.
   const MAX_FACTS = 50;
   const factsOf = (list, user, old = '[]') => {
@@ -1771,9 +1772,13 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       res.end(req.method === 'HEAD' ? undefined : body);
       return;
     }
+    if (req.method === 'HEAD') { res.setHeader('Content-Length', info.size); res.end(); return; }
+    const file = await open(full).catch(() => null); // it may have been deleted since
+    need(file, 'Page not found', 404);
     res.setHeader('Content-Length', info.size);
-    if (req.method === 'HEAD') { res.end(); return; }
-    createReadStream(full).on('error', () => res.destroy()).pipe(res);
+    const stream = file.createReadStream().on('error', () => res.destroy());
+    res.on('close', () => stream.destroy()); // whoever leaves in the middle must not keep the file open
+    stream.pipe(res);
   }
 
   // Every address in a page is relative to its <base>, so only that has to be right.

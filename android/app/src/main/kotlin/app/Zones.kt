@@ -65,6 +65,9 @@ fun lookOf(kind: String) = zoneLooks.firstOrNull { it.kind == kind } ?: ZoneLook
         Column(Modifier.padding(bottom = 16.dp)) {
             Item({ Text(z.name, style = MaterialTheme.typography.titleLarge) }, supportingContent = { Text(t(look.label)) }, leadingContent = { Icon(look.icon, null, tint = colorResource(look.color)) })
             if (!z.note.isNullOrEmpty()) Text(z.note!!, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) else if (look.hint.isNotEmpty()) Hint(t(look.hint), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            val lat = z.polygon.sumOf { it[0] } / z.polygon.size.coerceAtLeast(1); val lng = z.polygon.sumOf { it[1] } / z.polygon.size.coerceAtLeast(1); val go = starter()
+            model.away(lat, lng).takeIf { it.isNotEmpty() }?.let { Hint(it.drop(3), Modifier.padding(horizontal = 16.dp)) }
+            if (z.kind == "base") Go(t("Directions"), Icons.Default.Directions) { go(web("geo:$lat,$lng?q=$lat,$lng")) }
             if (live.staff) {
                 Go(t("Edit"), Icons.Default.Edit) { editing = true }
                 Go(t("Delete"), Icons.Default.Delete, danger = true) { deleting = true }

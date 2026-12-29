@@ -270,7 +270,7 @@ struct NeedForm: View {
             model.toast = t("We are looking for somebody. You can follow it here.")
             return true
         }) {
-            Section { TextField(to.search ? "" : t("Look around the old mill"), text: $to.text, axis: .vertical).lineLimit(to.search ? 1...2 : 2...5) } header: { Text(to.search ? t("Area name") : t("What should they do there?")) }
+            Section { TextField(to.search ? "" : t("Look around the old mill"), text: $to.text, axis: .vertical).lineLimit(to.search ? 1...2 : 2...5).accessibilityLabel(to.search ? t("Area name") : t("What should they do there?")) } header: { Text(to.search ? t("Area name") : t("What should they do there?")) }
                 footer: { Text(to.who == nil ? "" : t("If they cannot go or do not answer in 10 minutes, somebody else is asked.")) }
             Section {
                 if to.polygon != nil {
@@ -359,9 +359,11 @@ struct ZoneCard: View {
         let z = model.live?.zones.first { $0.id == id }
         Page(title: z?.name ?? t("Zones")) {
             if let z {
-                let look = ZoneLook.of(z.kind)
+                let look = ZoneLook.of(z.kind), n = Double(max(z.polygon.count, 1)), lat = z.polygon.reduce(0) { $0 + $1[0] } / n, lng = z.polygon.reduce(0) { $0 + $1[1] } / n
                 List {
-                    Section { Entry(t(look.label), look.icon, Color(look.color), hint: t(look.hint)); if let n = z.note, !n.isEmpty { Text(n) } }
+                    Section { Entry(t(look.label), look.icon, Color(look.color), hint: t(look.hint)); if let n = z.note, !n.isEmpty { Text(n) }
+                        if let far = model.away(lat, lng) { Text(far.dropFirst(3)).foregroundStyle(.secondary) }
+                        if z.kind == "base" { Link(destination: directions(lat, lng)) { Label(t("Directions"), systemImage: "arrow.triangle.turn.up.right.diamond") } } }
                     if model.live?.staff == true {
                         Section {
                             NavigationLink { ZoneForm(kind: z.kind, old: z) { dismiss() } } label: { Label(t("Edit"), systemImage: "pencil") }

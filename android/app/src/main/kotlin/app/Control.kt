@@ -148,14 +148,14 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
 
 /** One report with everything that can be decided about it. The decision comes before the picture. */
 @Composable fun PinDetail(live: Live, p: Pin, desk: Desk) {
-    val model = LocalModel.current; val go = starter(); var asking by remember { mutableStateOf<String?>(null) }
+    val model = LocalModel.current; val go = starter(); var asking by remember { mutableStateOf<String?>(null) }; val lat = p.lat; val lng = p.lng
     fun set(status: String) = model.launch { change("pins", p.id, status) }
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) { IconButton({ desk.pin = null }, Modifier.padding(horizontal = 4.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, t("Back")) }; Text(t(pinNames[p.type] ?: "Other"), style = MaterialTheme.typography.titleLarge) }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
             if (!p.text.isNullOrEmpty()) Text(p.text!!, style = MaterialTheme.typography.bodyLarge)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Hint(time(p.t) + (p.author?.let { " · " + who(it) } ?: "") + (pinStates[p.status]?.let { " · " + t(it) } ?: ""), Modifier.weight(1f))
+                Hint(time(p.t) + (p.author?.let { " · " + who(it) } ?: "") + (pinStates[p.status]?.let { " · " + t(it) } ?: "") + p.lat?.let { a -> p.lng?.let { b -> model.away(a, b) } }.orEmpty(), Modifier.weight(1f))
                 val user = p.user_id // whoever sends too much can be dealt with from here
                 if (live.staff && !p.mine && user != null) { val m = live.team.firstOrNull { it.user_id == user }; RoleMenu(live, user, m?.role, m?.account == 1, desk, p.author) }
             }
@@ -167,10 +167,15 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
                     if (p.status != "verified" && p.type != "sos") Button({ set("verified") }, Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.Check, null); Spacer(Modifier.width(8.dp)); Text(t("Confirm")) }
                     if (p.status != "rejected") OutlinedButton({ set("rejected") }, Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Default.Close, null); Spacer(Modifier.width(8.dp)); Text(t("Rule out")) }
                 }
-                if (p.status != "done" && p.status != "rejected") FilledTonalButton({ set("done") }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(t(if (p.type == "sos") "Resolved" else "Settled")) }
             } else if (p.mine && p.type == "sos" && p.status != "done") Big(t("Resolved")) { set("done") }
+            if (lat != null && lng != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton({ go(web("geo:$lat,$lng?q=$lat,$lng")) }, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 12.dp)) { Icon(Icons.Default.Directions, null); Spacer(Modifier.width(6.dp)); Text(t("Directions"), maxLines = 1) }
+                FilledTonalButton({ desk.look(LatLng(lat, lng)) }, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 12.dp)) { Icon(Icons.Default.Map, null); Spacer(Modifier.width(6.dp)); Text(t("On map"), maxLines = 1) }
+            }
             Photo(p.photo, 420.dp)
         }
+        if (live.staff && live.info.status == "active" && lat != null && lng != null) Go(t("New task here"), Icons.Default.PersonPinCircle) { desk.order = Sending(null, LatLng(lat, lng)) }
+        if (live.staff && p.status != "done" && p.status != "rejected") Go(t(if (p.type == "sos") "Resolved" else "Settled"), Icons.Default.CheckCircle) { set("done") }
         val similar = live.merged[p.id].orEmpty()
         if (similar.isNotEmpty()) Heading(t("{n} similar", "n" to similar.size))
         for (x in similar) Column {
@@ -181,11 +186,6 @@ fun LazyListScope.reports(live: Live, desk: Desk, title: Boolean = false) {
             }
         }
         if (live.staff && p.quiet && p.state in listOf(null, "alive")) Go(t("Tell everyone"), Icons.Default.Campaign) { asking = "tell" }
-        val lat = p.lat; val lng = p.lng
-        if (lat != null && lng != null) {
-            Go(t("On map"), Icons.Default.Map) { desk.look(LatLng(lat, lng)) }
-            Go(t("Directions"), Icons.Default.Directions) { go(web("geo:$lat,$lng?q=$lat,$lng")) }
-        }
         if (live.staff && lat != null && lng != null && p.type != "sos" && p.type != "found" && live.zones.none { it.has(lat, lng) }) { val other = t(pinNames[p.type] ?: "Other"); Go(t("Make it a zone on the map"), Icons.Default.Draw) { model.launch { zoneFrom(p, lat, lng, other) } } }
         if (live.staff || p.mine) Go(t("Delete"), Icons.Default.Delete, danger = true) { asking = "delete" }
     }
@@ -425,3 +425,6 @@ private val hints = mapOf("volunteer" to "Anyone can use it, as often as needed.
         }
     }
 }
+
+/** " · 1.2 km away", when the phone knows where it is. */
+fun Model.away(lat: Double, lng: Double) = position?.let { " · " + t("{km} away", "km" to km(Geo.distance(it.lat, it.lng, lat, lng))) }.orEmpty()

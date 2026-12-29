@@ -267,7 +267,7 @@ struct Search: View {
         view.sheet(item: Binding { on ? shown(top) : nil } set: { if $0 == nil, let old = out { if top?.id == old.id { top = nil }; turn() } }, onDismiss: { leaving = false; turn() }) { x in
             switch x {
             case .sheet(let s): form(s).environment(model).above { if s != .sos, s != .found { over { sheet = nil } } }
-            case .pin(let p): ReportCard(id: p.id) { show([$0]) }.environment(model).halfSheet()
+            case .pin(let p): ReportCard(id: p.id, goTo: { show([$0]) }, send: { if let live = model.live { send(nil, $0, live) } }).environment(model).halfSheet()
             case .help(let o): HelpCard(id: o.id, goTo: { show([$0]) }, send: { o in show([.init(latitude: o.lat, longitude: o.lng)]); aiming = Aiming(who: o) }, show: { open(.need($0)) }).environment(model).halfSheet()
             case .area(let id): AreaCard(id: id, goTo: { p in show(p.filter { $0.count == 2 }.map { .init(latitude: $0[0], longitude: $0[1]) }) }, start: { sheet = .start }).environment(model).halfSheet()
             case .zone(let id): ZoneCard(id: id).environment(model).halfSheet()
@@ -553,7 +553,7 @@ struct Search: View {
             } else if tall, model.focus == nil { picker.padding(.horizontal, 14) }
             List {
                 if !tall, pin == nil { Section { panel(live).buttonStyle(.borderless); if model.focus == nil { picker } }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4)).listRowSeparator(.hidden) }
-                if let pin { ReportDetail(id: pin.id, goTo: { focus = .init(at: [$0]) }, close: { self.pin = nil }) } else { rows(live) }
+                if let pin { ReportDetail(id: pin.id, goTo: { focus = .init(at: [$0]) }, send: { send(nil, $0, live) }, close: { self.pin = nil }) } else { rows(live) }
             }
                 .listStyle(.insetGrouped).scrollContentBackground(.hidden).contentMargins(.horizontal, 14, for: .scrollContent).contentMargins(.top, 12, for: .scrollContent)
         }

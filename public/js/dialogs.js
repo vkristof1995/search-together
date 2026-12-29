@@ -4,7 +4,7 @@ import { lang, setLang, t } from './i18n.js';
 import { $, MODE_ICON, PINS, ROOT, S, ZONES, ago, api, commonChat, areaState, face, HELP, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
 import { distance } from '../geo.js';
 import { inbox as box, inboxView } from './inbox.js';
-import { areaCard, bubbles, contactCard, caseTitle, freeHelpers, goLabel, manage as tools, settings as more, needCard, takeCard, offerCard, pinCard } from './views.js';
+import { areaCard, awayText, middle, bubbles, contactCard, caseTitle, freeHelpers, goLabel, manage as tools, settings as more, needCard, takeCard, offerCard, pinCard } from './views.js';
 import { grouped, satellite } from './map.js';
 import { PARTS, SORTS, everything, said } from './find.js';
 import { drawCard } from './card.js';
@@ -581,7 +581,8 @@ export const noticeForm = () => dialog(t('Announcement'), html`<p>${S.data.setti
 export const MAX_AREA = 10, MAX_ZONE = 100; // km², as on the server
 const kindPick = (now, search) => html`<div class="pick one kinds">${[...(search ? [['search', { label: t('Area to search'), hint: t('Volunteers can take it.'), icon: 'footprints', tone: 'blue' }]] : []), ...Object.entries(ZONES)].map(([id, z], i) => html`<label class="t-${z.tone}"><input type="radio" name="kind" value="${id}" ${(now ? id === now : !i) ? html`checked` : ''}><span>${icon(z.icon)}<b>${z.label}</b><small>${z.hint}</small></span></label>`)}</div>`;
 const noteField = (value = '') => html`<div class="zone-note">${field('note', t('Description'), { value, max: 200, rows: 2 })}</div>`;
-export const zone = (z) => dialog(z.name, html`<p class="hint">${ZONES[z.kind].label}${z.note ? '' : ` · ${ZONES[z.kind].hint}`}</p>${z.note ? html`<p>${z.note}</p>` : ''}
+export const zone = (z) => dialog(z.name, html`<p class="hint">${ZONES[z.kind].label}${z.note ? '' : ` · ${ZONES[z.kind].hint}`}${awayText(middle(z.polygon))}</p>${z.note ? html`<p>${z.note}</p>` : ''}
+  ${z.kind === 'base' ? html`<a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${middle(z.polygon).lat},${middle(z.polygon).lng}">${t('Directions')}</a>` : ''}
   ${isStaff() ? html`<div class="duo"><button type="button" class="btn" data-act="zone-edit" data-id="${z.id}">${t('Edit')}</button><button type="button" class="btn" data-act="zone-del" data-id="${z.id}">${t('Delete')}</button></div>` : ''}`);
 export const zoneForm = (z) => dialog(t('Edit'), html`${kindPick(z.kind, false)}${field('name', t('Name'), { value: z.name, max: 60, req: true })}${noteField(z.note)}${submitBtn(t('Save'))}`, (d) => api('PATCH', `/api/cases/${S.caseId}/zones/${z.id}`, d));
 export const areaForm = (polygon, at, kind = '') => dialog(t('What is this?'), html`${kindPick(kind, polygonKm2(polygon) <= MAX_AREA)}${field('name', t('Name'), { max: 60, req: true, ph: t('Creek, north side') })}${noteField()}${submitBtn(t('Save'))}`, ({ kind, note, name }) => (kind === 'search'

@@ -104,9 +104,9 @@ struct ReportRows: View {
 struct ReportCard: View {
     @Environment(Model.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let id: String, goTo: (CLLocationCoordinate2D) -> Void
+    let id: String, goTo: (CLLocationCoordinate2D) -> Void, send: (CLLocationCoordinate2D) -> Void
     var body: some View {
-        Page(title: model.live?.report(id).map { t(PinLook.names[$0.type] ?? "Other") } ?? "") { List { ReportDetail(id: id, goTo: { goTo($0); dismiss() }, close: { dismiss() }) } }
+        Page(title: model.live?.report(id).map { t(PinLook.names[$0.type] ?? "Other") } ?? "") { List { ReportDetail(id: id, goTo: { goTo($0); dismiss() }, send: send, close: { dismiss() }) } }
     }
 }
 
@@ -121,7 +121,7 @@ struct Call: View {
 /// One report with everything that can be decided about it. The decision comes before the picture.
 struct ReportDetail: View {
     @Environment(Model.self) private var model
-    let id: String, goTo: (CLLocationCoordinate2D) -> Void, close: () -> Void
+    let id: String, goTo: (CLLocationCoordinate2D) -> Void, send: (CLLocationCoordinate2D) -> Void, close: () -> Void
     @State private var asking: Ask?
     private enum Ask { case delete, tell }
     var body: some View {
@@ -129,7 +129,7 @@ struct ReportDetail: View {
             Section {
                 if let x = p.text, !x.isEmpty { Text(x).font(.title3).textSelection(.enabled) }
                 HStack {
-                    Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "") + " · \(t(PinLook.states[p.status] ?? ""))").foregroundStyle(.secondary)
+                    Text(when(p.t) + (p.author.map { " · \(who($0))" } ?? "") + " · \(t(PinLook.states[p.status] ?? ""))" + (p.lat.flatMap { lat in p.lng.flatMap { model.away(lat, $0) } } ?? "")).foregroundStyle(.secondary)
                     if live.staff, p.mine != true, let user = p.user_id { // whoever sends too much can be dealt with from here
                         let m = live.team.first { $0.id == user }
                         Spacer(); RoleMenu(live: live, id: user, current: m?.role, account: m?.account == 1, name: p.author) { u, r in Task { await model.act("POST", "roles", ["user_id": u, "role": r as (any Sendable)? ?? NSNull()]) } }
@@ -146,14 +146,25 @@ struct ReportDetail: View {
                         if p.status != "rejected" { decide(t("Rule out"), "xmark", p, "rejected").buttonStyle(.bordered) }
                     }.buttonBorderShape(.capsule).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 }
+            }
+            if !live.staff, p.mine == true, p.type == "sos", p.status != "done" { Button(t("Resolved"), systemImage: "checkmark.circle") { set(p, "done") } }
+            way(p)
+            if let f = p.photo {
                 Section {
+                    Link(destination: model.server.url("/photos/\(f)")) { Picture(name: f) { $0.resizable().scaledToFit() } placeholder: { ProgressView().frame(maxWidth: .infinity, minHeight: 160) } }
+                        .listRowInsets(EdgeInsets()).accessibilityLabel(t("Large photo"))
+                }
+            }
+            if live.staff {
+                Section {
+                    if live.info.status == "active", let lat = p.lat, let lng = p.lng { Button(t("New task here"), systemImage: "person.wave.2") { send(.init(latitude: lat, longitude: lng)) } }
                     if p.status != "done", p.status != "rejected" { Button(p.type == "sos" ? t("Resolved") : t("Settled"), systemImage: "checkmark.circle") { set(p, "done") } }
                     if p.type != "sos", p.type != "found", let lat = p.lat, let lng = p.lng, !live.zones.contains(where: { $0.has(lat, lng) }) {
                         Button(t("Make it a zone on the map"), systemImage: "skew") { mark(p, lat, lng) }
                     }
                     if p.quiet == true, p.state == nil || p.state == "alive" { Button(t("Tell everyone"), systemImage: "megaphone") { asking = .tell } }
                 }
-            } else if p.mine == true, p.type == "sos", p.status != "done" { Button(t("Resolved"), systemImage: "checkmark.circle") { set(p, "done") } }
+            }
             if let similar = live.merged[p.id], !similar.isEmpty {
                 Section(t("{n} similar", ["n": similar.count])) {
                     ForEach(similar) { x in
@@ -169,17 +180,7 @@ struct ReportDetail: View {
                     }
                 }
             }
-            if let f = p.photo {
-                Section {
-                    Link(destination: model.server.url("/photos/\(f)")) { Picture(name: f) { $0.resizable().scaledToFit() } placeholder: { ProgressView().frame(maxWidth: .infinity, minHeight: 160) } }
-                        .listRowInsets(EdgeInsets()).accessibilityLabel(t("Large photo"))
-                }
-            }
             Section {
-                if let lat = p.lat, let lng = p.lng {
-                    Button(t("On map"), systemImage: "map") { goTo(.init(latitude: lat, longitude: lng)) }
-                    Link(destination: URL(string: "https://maps.apple.com/?daddr=\(lat),\(lng)")!) { Label(t("Directions"), systemImage: "arrow.triangle.turn.up.right.diamond") }
-                }
                 if live.staff || p.mine == true { Button(t("Delete"), systemImage: "trash", role: .destructive) { asking = .delete } }
             }
             .confirmationDialog(asking == .tell ? t("Tell everyone") : t("Delete"), isPresented: Binding { asking != nil } set: { if !$0 { asking = nil } }, titleVisibility: .visible, presenting: asking) { a in
@@ -188,6 +189,16 @@ struct ReportDetail: View {
                 }
             } message: { Text($0 == .tell ? t("Every searcher sees that somebody was found, but not where. This can’t be undone.") : t("This can’t be undone.")) }
         } else { ContentUnavailableView(t("It is already gone"), systemImage: "flag") }
+    }
+    @ViewBuilder private func way(_ p: Pin) -> some View {
+        if let lat = p.lat, let lng = p.lng {
+            Section {
+                HStack {
+                    Link(destination: directions(lat, lng)) { Label(t("Directions"), systemImage: "arrow.triangle.turn.up.right.diamond").frame(maxWidth: .infinity).padding(.vertical, 6) }
+                    Button { goTo(.init(latitude: lat, longitude: lng)) } label: { Label(t("On map"), systemImage: "map").frame(maxWidth: .infinity).padding(.vertical, 6) }
+                }.buttonStyle(.bordered).buttonBorderShape(.capsule).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            }
+        }
     }
     private func decide(_ title: String, _ icon: String, _ p: Pin, _ status: String) -> some View {
         Button { set(p, status) } label: { Label { Text(title) } icon: { Image(systemName: icon).foregroundStyle(status == "verified" ? Color.white : .accentColor) }.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
@@ -649,4 +660,10 @@ struct QR: View {
     var body: some View {
         if let picture { Image(uiImage: picture).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 220).padding(12).background(.white, in: .rect(cornerRadius: 16)).frame(maxWidth: .infinity).accessibilityLabel(t("QR code")) }
     }
+}
+
+func directions(_ lat: Double, _ lng: Double) -> URL { URL(string: "https://maps.apple.com/?daddr=\(lat),\(lng)")! }
+extension Model {
+    /// " · 1.2 km away", when the phone knows where it is.
+    func away(_ lat: Double, _ lng: Double) -> String? { position.map { " · " + t("{km} away", ["km": km(Geo.distance($0.lat, $0.lng, lat, lng))]) } }
 }

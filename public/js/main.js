@@ -600,6 +600,7 @@ const ACT = {
     if (r) await sendPin({ ...r.body, ...pos }, r.file);
   },
   photo: (id) => D.photo(id),
+  async 'pin-task'(id) { const p = S.data.pins.find((x) => x.id === id); D.closeDialog(); await sendTo(null, { lat: p.lat, lng: p.lng }); },
   'pin-goto'(id) { see('pins', id); const p = S.data.pins.find((x) => x.id === id); D.closeDialog(); S.view = 'pins'; S.open = false; draw(); drawMap(); M.goTo(p.lat, p.lng, 17); },
   'pin-status': async (id, d) => { await api('PATCH', `${url()}/pins/${id}`, { status: d.v }); D.closeDialog(); },
   async 'pin-tell'(id) { if (await D.confirmBox(t('Tell everyone?'), t('Every searcher sees that somebody was found, but not where. This can’t be undone.'), t('Tell everyone'))) await api('POST', `${url()}/pins/${id}/tell`); },
