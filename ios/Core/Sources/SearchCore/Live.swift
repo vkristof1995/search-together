@@ -89,6 +89,9 @@ public struct Pin: Decodable, Identifiable, Equatable, Sendable {
     public let state: String?
     /// How many similar ones were merged into it. For the team also who sent it, and the one it was merged into.
     public let same: Int?, user_id, same_as: String?
+    /// Pictures and videos that came after it.
+    public let files: [String]?
+    public var media: [String] { [photo].compactMap(\.self) + (files ?? []) }
 }
 /// How the team keeps the noise down. `slow`: seconds between two messages of one person; `reports`: from one person in an hour, 0 without a limit.
 public struct Rules: Decodable, Equatable, Sendable {

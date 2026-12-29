@@ -1,7 +1,7 @@
 // Pop-up forms. Each returns a promise that resolves to null when dismissed.
 import { MODES, SEARCHING, polygonKm2 } from '../geo.js';
 import { lang, setLang, t } from './i18n.js';
-import { $, MODE_ICON, PINS, ROOT, S, ZONES, ago, api, commonChat, areaState, face, HELP, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, onceKey, rich, route, shrink, toast, uploadPhoto, when, who } from './core.js';
+import { S, $, ago, api, areaState, attach, commonChat, face, HELP, html, icon, isAdmin, isStaff, isVideo, km, matches, maxKmh, MODE_ICON, modeLabel, onceKey, PINS, rich, ROOT, route, toast, uploadPhoto, when, who, ZONES } from './core.js';
 import { distance } from '../geo.js';
 import { inbox as box, inboxView } from './inbox.js';
 import { areaCard, awayText, middle, bubbles, contactCard, caseTitle, freeHelpers, goLabel, manage as tools, settings as more, needCard, takeCard, offerCard, pinCard } from './views.js';
@@ -51,7 +51,26 @@ const submitBtn = (label, cls = 'solid') => html`<button class="btn big ${cls}">
 const check = (name, label, hint, on) => html`<label class="check"><input type="checkbox" name="${name}" ${on ? html`checked` : ''}><span><b>${label}</b>${hint ? html`<small>${hint}</small>` : ''}</span></label>`;
 const fileOf = (d) => (d.photo?.size ? d.photo : null);
 
+// Pictures and videos of the report being written, made ready as soon as they are enclosed.
+const MAX_FILES = 6;
+let enclosed = [];
+const tiles = () => { $('.tiles', el).innerHTML = html`${enclosed.map((x, i) => html`<span class="tile">${isVideo(x.file) ? html`<video src="${x.url}" muted preload="metadata"></video>` : html`<img src="${x.url}" alt="">`}<button type="button" class="mini" data-tile="${i}" aria-label="${t('Remove')}">${icon('x')}</button></span>`)}`; };
+async function choose(input) {
+  const files = [...input.files], err = $('.err', el), list = enclosed;
+  input.value = ''; err.textContent = '';
+  for (const f of files) {
+    try {
+      if (list.length >= MAX_FILES) throw new Error(t('A report can have {n} pictures and videos', { n: MAX_FILES }));
+      const file = await attach(f);
+      if (list !== enclosed || !$('.tiles', el)) return; // the form was closed meanwhile
+      list.push({ file, url: URL.createObjectURL(file) });
+    } catch (e) { err.textContent = e.message; }
+  }
+  tiles();
+}
+el.addEventListener('click', (e) => { const x = e.target.closest('[data-tile]'); if (x) { enclosed.splice(Number(x.dataset.tile), 1); tiles(); } });
 el.addEventListener('change', (e) => {
+  if (e.target.matches('[data-files]')) { choose(e.target); return; }
   const box = e.target.closest('.photo-f');
   if (!box || !e.target.files[0]) return;
   box.querySelector('img, svg').outerHTML = `<img src="${URL.createObjectURL(e.target.files[0])}" alt="">`;
@@ -352,16 +371,16 @@ export const startSearch = () => dialog(t('Ready to search?'), html`${S.data.cas
   ${submitBtn(t('Go'), 'go')}`, (d) => ({ mode: d.mode, people: Math.min(500, Math.max(1, Math.round(Number(d.people)) || 1)) }));
 
 const REPORTS = ['sighting', 'clue', 'danger']; // older ones stay readable, see PINS
-export const report = () => dialog(t('What are you reporting?'), html`
+export const report = () => (enclosed = [], dialog(t('What are you reporting?'), html`
   <button type="button" class="btn big green" data-act="found">${icon('heart')}<span>${t('I found them')}</span></button>
   <div class="pick three">${REPORTS.map((id, i) => html`<label class="t-${PINS[id].tone}"><input type="radio" name="type" value="${id}" ${i ? '' : html`checked`}><span>${icon(PINS[id].icon)}<b>${PINS[id].label}</b></span></label>`)}</div>
-  ${photoField(t('Add a photo'))}
+  <label class="photo-f">${icon('camera')}<span>${t('Add photos or videos')}</span><input type="file" data-files accept="image/*,video/mp4,video/quicktime" multiple hidden></label><div class="tiles"></div>
   ${field('text', t('Description'), { max: 1500, rows: 3, hint: t('A few words or a photo is enough.'), ph: t('When, which way were they going, what were they wearing?') })}
   ${check('staff', t('Only visible to the team'), t('For sensitive details, such as someone’s home.'))}
   ${submitBtn(t('Submit'), 'solid stay')}`, async (d) => {
-  if (['sighting', 'clue'].includes(d.type) && !d.text.trim() && !fileOf(d)) throw new Error(t('Missing field: {field}', { field: t('description') }));
-  return { body: { type: d.type, text: d.text, staff: !!d.staff }, file: fileOf(d) && await shrink(fileOf(d)) };
-});
+  if (['sighting', 'clue'].includes(d.type) && !d.text.trim() && !enclosed.length) throw new Error(t('Missing field: {field}', { field: t('description') }));
+  return { body: { type: d.type, text: d.text, staff: !!d.staff }, files: enclosed.map((x) => x.file) };
+}));
 export const STATE = { alive: t('Alive'), dead: t('Not alive'), unsure: t('Not sure') };
 export const urgent = (type) => dialog(type === 'sos' ? t('Are you in trouble?') : t('Did you find them?'), html`
   <a class="btn big red" href="tel:112">${icon('phone')}<span>${t('Call 112')}</span></a>

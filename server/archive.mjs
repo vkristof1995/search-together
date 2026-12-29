@@ -53,22 +53,24 @@ export function collect(db, cid) {
   return d;
 }
 export const factPhotos = (c) => (typeof c.facts === 'string' ? JSON.parse(c.facts) : c.facts).map((x) => x.photo).filter(Boolean);
-export const photosOf = (db, c) => [...new Set([c.photo, ...factPhotos(c), ...db.all('SELECT photo FROM pins WHERE case_id=? UNION SELECT photo FROM messages WHERE case_id=?', c.id, c.id).map((r) => r.photo)].filter(Boolean))];
+/** What came after a report: `[{ file, once }]` */
+export const filesOf = (pin) => JSON.parse(pin.files ?? '[]').map((x) => x.file);
+export const photosOf = (db, c) => [...new Set([c.photo, ...factPhotos(c), ...db.all('SELECT photo FROM pins WHERE case_id=? UNION SELECT photo FROM messages WHERE case_id=?', c.id, c.id).map((r) => r.photo), ...db.all('SELECT files FROM pins WHERE case_id=? AND files IS NOT NULL', c.id).flatMap(filesOf)].filter(Boolean))];
 
 export function report(d, { t, lang, by, at }) {
   const names = new Map(d.people.map((p) => [p.id, p.name.replace(/^Anonymous /, `${t('Anonymous')} `)])), who = (id) => names.get(id) ?? '';
   const time = (v) => (v ? new Date(v).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'medium' }) : '');
   const place = (r) => (r.lat === null || r.lat === undefined ? '' : `${r.lat.toFixed(6)}, ${r.lng.toFixed(6)}`);
-  const pic = (f) => (f ? { html: `<a href="photos/${esc(f)}"><img src="photos/${esc(f)}" alt=""></a>` } : '');
+  const pic = (f) => (f?.endsWith('.mp4') ? { html: `<video controls preload="metadata" src="photos/${esc(f)}"></video>` } : f ? { html: `<a href="photos/${esc(f)}"><img src="photos/${esc(f)}" alt=""></a>` } : '');
   const table = (title, list, cols) => (list.length ? `<h2>${esc(title)} (${list.length})</h2><table>${list.map((r) => `<tr>${cols.map((c) => { const v = c(r); return `<td>${v?.html ?? esc(v)}</td>`; }).join('')}</tr>`).join('')}</table>` : '');
   const c = d.case, fact = (k, v) => (v || v === 0 ? `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>` : '');
   const claim = (r) => [r.status === 'open' ? '' : r.status === 'done' ? t('Done') : t('Taken'), who(r.user_id)].filter(Boolean).join(': ');
-  return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><title>${esc(c.name)}</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:1000px;margin:40px auto;padding:0 20px;color:#1d1d1f}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:7px 10px 7px 0;text-align:left;vertical-align:top;white-space:pre-line}h2{margin-top:36px}img{max-width:220px;max-height:220px;border-radius:8px}</style>
+  return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><title>${esc(c.name)}</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:1000px;margin:40px auto;padding:0 20px;color:#1d1d1f}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:7px 10px 7px 0;text-align:left;vertical-align:top;white-space:pre-line}h2{margin-top:36px}img,video{max-width:220px;max-height:220px;border-radius:8px}</style>
 <h1>${esc(c.name)}</h1><p>${esc(t('Backup made by {name}, {when} ({zone})', { name: by, when: time(at), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }))}</p>${pic(c.photo).html ?? ''}
 <h2>${esc(t('Details'))}</h2><table>${fact(t('Last seen'), `${time(c.seen_at)}\n${c.seen_place}\n${c.seen_lat}, ${c.seen_lng}`)}${fact(t('Age'), c.age)}${fact(t('Clothing'), c.clothing)}${fact(t('Description'), c.description)}${fact(t('What one has to know about them'), JSON.parse(c.traits).map((x) => t(labelOf(x))).join(', '))}${fact(t('Danger to others'), dangerOf(c).is.length ? `${dangerOf(c).is.map((x) => t(labelOf(x))).join(', ')} (${t(SOURCES[dangerOf(c).by])})` : '')}${fact(t('Health'), c.health)}${fact(t('Police case number'), c.police_ref)}${fact(t('Announcement'), c.notice)}${fact(t('Outcome'), { alive: t('Found alive'), dead: t('Found, not alive') }[c.outcome])}</table>
 ${table(t('Other details'), c.facts, [(r) => r.label, (r) => r.value, (r) => pic(r.photo), (r) => (r.staff ? t('Only the team sees it') : '')])}
 ${table(t('Team'), d.roles, [(r) => who(r.user_id), (r) => r.role, (r) => d.people.find((p) => p.id === r.user_id)?.phone])}
-${table(t('Reports'), d.reports, [(r) => time(r.t), (r) => who(r.user_id), (r) => [r.type, r.state, r.status].filter(Boolean).join(' · '), (r) => r.text, place, (r) => pic(r.photo)])}
+${table(t('Reports'), d.reports, [(r) => time(r.t), (r) => who(r.user_id), (r) => [r.type, r.state, r.status].filter(Boolean).join(' · '), (r) => r.text, place, (r) => ({ html: [r.photo, ...filesOf(r)].map((f) => pic(f).html ?? '').join(' ') })])}
 ${table(t('Tracks'), d.tracks, [(r) => `${time(r.started)} – ${time(r.ended)}`, (r) => who(r.user_id), (r) => r.mode, (r) => t('{n} people', { n: r.people }), (r) => `${Math.round(r.meters)} m`])}
 ${table(t('Searched without the app'), d.grounds, [(r) => time(r.t), (r) => who(r.user_id), (r) => r.note, (r) => t('{n} people', { n: r.people }), (r) => r.status])}
 ${table(t('Search an area'), d.areas, [(r) => time(r.t), (r) => r.name, claim])}

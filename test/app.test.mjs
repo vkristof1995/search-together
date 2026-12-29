@@ -1433,6 +1433,37 @@ test('one phone can stand for a whole group', async (t) => {
   assert.deepEqual([stats.live, stats.helpers], [8, 8]);
 });
 
+const atom = (type, ...parts) => { const b = Buffer.concat([Buffer.alloc(8), ...parts]); b.writeUInt32BE(b.length, 0); b.write(type, 4, 'latin1'); return b; };
+const u32 = (...n) => { const b = Buffer.alloc(n.length * 4); n.forEach((x, i) => b.writeUInt32BE(x, i * 4)); return b; };
+// Pictures, and a second track that says where it was filmed.
+const film = (seconds = 5) => {
+  const start = atom('ftyp', Buffer.from('isom0000')), data = atom('mdat', Buffer.from('PICTURE!PLACE-A.PICTURE!PLACE-B.')), at = start.length + 8;
+  const trak = (kind, ...table) => atom('trak', atom('mdia', atom('hdlr', u32(0, 0), Buffer.from(kind), u32(0)), atom('minf', atom('stbl', ...table))));
+  const places = trak('meta', atom('stsz', u32(0, 0, 2, 8, 8)), atom('stsc', u32(0, 1, 1, 1, 1)), atom('stco', u32(0, 2, at + 8, at + 24)));
+  return Buffer.concat([start, data, atom('moov', atom('mvhd', u32(0, 0, 0, 1000, seconds * 1000)), trak('vide'), places, atom('udta', atom('\u00a9xyz', Buffer.from('+47.7+018.9/'))))]);
+};
+test('a report goes first, and its pictures and videos follow without the place they were taken', async (t) => {
+  const w = await world(t), vol = await w.person('Vera');
+  const once = 'report-once-1234', { id } = await vol.ok('POST', `${w.url}/pins`, { type: 'clue', text: '', files: 2, once, ...HOME });
+  assert.equal((await vol.call('POST', `${w.url}/pins`, { type: 'clue', text: '', ...HOME })).status, 400);
+  const { photo } = await vol.ok('POST', '/api/photos', JPG), { photo: video } = await vol.ok('POST', '/api/videos', film());
+  await vol.ok('POST', `${w.url}/files`, { of: once, once: 'a-first-file-1', photo });
+  await vol.ok('POST', `${w.url}/files`, { of: once, once: 'a-first-file-1', photo }); // the answer got lost
+  await vol.ok('POST', `${w.url}/files`, { of: once, once: 'a-second-file', photo: video });
+  assert.equal((await w.anna.call('POST', `${w.url}/files`, { of: once, photo: (await w.anna.ok('POST', '/api/photos', JPG)).photo })).status, 404); // not theirs
+  const seen = (await w.anna.ok('GET', w.url)).pins.find((x) => x.id === id);
+  assert.deepEqual([seen.photo, seen.files], [photo, [video]]);
+  const saved = await readFile(path.join(w.dataDir, 'photos', video)), s = saved.toString('latin1');
+  assert.equal(saved.length, film().length);
+  assert.ok(s.includes('PICTURE!') && !s.includes('PLACE') && !s.includes('+47.7') && !s.includes('udta'));
+  assert.equal((await vol.call('POST', '/api/videos', film(90))).status, 400);
+  assert.equal((await vol.call('POST', '/api/videos', JPG)).status, 400);
+  for (let n = 1; n < film().length; n += 7) assert.equal((await import('../server/video.mjs')).tidyVideo(film().subarray(0, n)), null);
+  const part = await fetch(`${w.base}/photos/${video}`, { headers: { range: 'bytes=4-7' } });
+  assert.equal(part.status, 206); assert.equal(await part.text(), 'ftyp'); assert.equal(part.headers.get('content-range'), `bytes 4-7/${saved.length}`);
+  await vol.ok('DELETE', `${w.url}/pins/${id}`);
+  for (const f of [photo, video]) assert.equal((await vol.call('GET', `/photos/${f}`)).status, 404);
+});
 test('photos can be uploaded and viewed, other files cannot', async (t) => {
   const w = await world(t);
   assert.equal((await w.anna.call('POST', '/api/photos', Buffer.from('<svg onload=alert(1)></svg>'))).status, 400);

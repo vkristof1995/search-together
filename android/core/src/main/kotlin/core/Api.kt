@@ -42,6 +42,7 @@ class HttpServer(val base: String, private val userAgent: String, cookies: Cooki
         .dispatcher(Dispatcher().apply { maxRequestsPerHost = maxRequests }) // everything goes to one host, and nothing urgent may wait for the rest
         .addInterceptor { it.proceed(it.request().newBuilder().header("User-Agent", userAgent).build()) }.build()
     private val photos = client.newBuilder().callTimeout(120, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
+    private val videos = photos.newBuilder().callTimeout(15, TimeUnit.MINUTES).build()
     private val live = client.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build() // a ping comes every 15 seconds
 
     fun url(path: String) = base.trimEnd('/') + path
@@ -58,7 +59,7 @@ class HttpServer(val base: String, private val userAgent: String, cookies: Cooki
 
     override suspend fun send(method: String, path: String, body: ByteArray?): String = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(url(path)).method(method, if (method == "GET") null else (body ?: ByteArray(0)).toRequestBody()).build()
-        val (code, text, wait) = try { (if (path == "/api/photos") photos else client).answer(request) }
+        val (code, text, wait) = try { (when (path) { "/api/photos" -> photos; "/api/videos" -> videos; else -> client }).answer(request) }
             catch (_: IOException) { throw ApiError(null, "Can’t reach the server") }
         if (code in 200..299) return@withContext text
         val o = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()

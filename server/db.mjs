@@ -147,7 +147,7 @@ const ADDED = [
   // Found alive or not. Only the team ever learns it, and of a report also whoever sent it.
   ['cases', 'layers', "TEXT NOT NULL DEFAULT '{}'"], // what the map shows, see layersOf() in privacy.mjs
   ['cases', 'rules', "TEXT NOT NULL DEFAULT '{}'"], // of the common chat and the reports, see RULES in privacy.mjs
-  ['cases', 'outcome', 'TEXT'], ['pins', 'state', 'TEXT'], ['pins', 'same_as', 'TEXT'], // the report it was merged into
+  ['cases', 'outcome', 'TEXT'], ['pins', 'state', 'TEXT'], ['pins', 'files', 'TEXT'], ['pins', 'same_as', 'TEXT'], // the report it was merged into
   ['sessions', 'anchor', 'TEXT'], // the point distance is counted from, see walked() in public/geo.js
   ['sessions', 'track', 'INTEGER NOT NULL DEFAULT 0'], // from another device, added by the team
   ['sessions', 'off', 'INTEGER NOT NULL DEFAULT 0'], // the team said that it does not count as searched

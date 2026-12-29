@@ -44,7 +44,7 @@ const translated = (params) => params && Object.fromEntries(Object.entries(param
 // The service worker answers with what it saved earlier when the signal is bad. Such an answer is in `old`; now: rather nothing than that.
 export const old = new WeakSet();
 export async function api(method, url, body, now) {
-  const wait = method === 'GET' || !/photos|archives|status|tracks/.test(url) ? 20_000 : 120_000, ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), wait);
+  const wait = method === 'GET' || !/photos|videos|archives|status|tracks/.test(url) ? 20_000 : /videos/.test(url) ? 900_000 : 120_000, ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), wait);
   let r, data;
   try {
     r = await fetch(ROOT + url.slice(1), { method, signal: ctl.signal, ...(now && { cache: 'no-store' }), body: body instanceof Blob ? body : body && JSON.stringify(body) });
@@ -64,6 +64,18 @@ export async function shrink(file, max = 1600) {
   const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
+}
+export const isVideo = (file) => file.type.startsWith('video/');
+// A picture or video as it will be sent. A browser can't make a video smaller, so a long one is refused here, and not after a long upload.
+export async function attach(file) {
+  if (!isVideo(file)) return shrink(file);
+  const v = document.createElement('video'), url = URL.createObjectURL(file);
+  const length = await new Promise((ok) => { v.preload = 'metadata'; v.onloadedmetadata = () => ok(v.duration); v.onerror = () => ok(0); setTimeout(ok, 5000, 0); v.src = url; });
+  URL.revokeObjectURL(url);
+  if (length > 65) throw new Error(t('A video can be one minute long'));
+  if (file.size > 40_000_000) throw new Error(t('This video is too big. Send a shorter one.'));
+  if (!/mp4|quicktime/.test(file.type)) throw new Error(t('This video can’t be used'));
+  return file;
 }
 export const uploadPhoto = async (file, max) => (await api('POST', '/api/photos', await shrink(file, max))).photo;
 // The server stores things with the same key only once, so sending again after a lost answer is safe.

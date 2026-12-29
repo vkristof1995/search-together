@@ -5,7 +5,8 @@ import { mkdir, open, readFile, readdir, stat, unlink, writeFile } from 'node:fs
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { gunzip as gunzipCb, gzip as gzipCb } from 'node:zlib';
-import { Zip, collect, factPhotos, photosOf, report } from './archive.mjs';
+import { Zip, collect, factPhotos, filesOf, photosOf, report } from './archive.mjs';
+import { tidyVideo } from './video.mjs';
 import { checkPassword, deviceName, hashPassword } from './auth.mjs';
 import { openDb } from './db.mjs';
 import { clear, count, mark, regrid } from './ground.mjs';
@@ -25,11 +26,11 @@ import { GRID, MODES, crosses, distance, roughly, polygonKm2, searchedCells, wal
 const PUBLIC = path.join(import.meta.dirname, '..', 'public');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.woff2': 'font/woff2',
   '.webmanifest': 'application/manifest+json',
 };
 const TILES = 'https://tiles.openfreemap.org https://server.arcgisonline.com';
-const CSP = `default-src 'self'; img-src 'self' data: blob: ${TILES}; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob: ${TILES}; worker-src 'self' blob:; `
+const CSP = `default-src 'self'; img-src 'self' data: blob: ${TILES}; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob: ${TILES}; worker-src 'self' blob:; `
   + "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 export const PIN_TYPES = ['sighting', 'clue', 'danger', 'camera', 'building', 'meeting', 'other', 'sos', 'found'];
@@ -122,12 +123,16 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
   const MSG = 'SELECT m.*, u.name AS author, u.avatar FROM messages m JOIN people u ON u.id=m.user_id';
   // Place, text and photo of "found" and team-only reports go to the team and the author only.
   // staff: 0 = public, 1 = team only (others learn that somebody was found), QUIET = nobody else learns anything.
-  const pinView = ({ user_id, case_id, author, avatar, phone, checked, state, same_as, ...p }, user, staff, can) => {
+  const pinView = ({ user_id, case_id, author, avatar, phone, checked, state, same_as, files, ...p }, user, staff, can) => {
     const mine = user?.id === user_id;
     if (same_as && !staff && !mine) return null; // the report it was merged into says it
     if (!staff && !mine && (!can.reports || (can.review && (p.status === 'done' ? !checked : p.status !== 'verified') && p.type !== 'found' && !SAFETY.includes(p.type)))) return null;
     if (p.staff && !staff && !mine) {
       return p.type === 'found' && p.staff !== QUIET ? { id: p.id, type: p.type, status: p.status, t: p.t, hidden: true } : null;
+    }
+    if (files) { // the first picture stands for the report in the lists
+      const all = [p.photo, ...filesOf({ files })].filter(Boolean), first = all.find((f) => !f.endsWith('.mp4')) ?? null;
+      p = { ...p, photo: first, files: all.filter((f) => f !== first) };
     }
     return { ...p, staff: !!p.staff, quiet: p.staff === QUIET, mine, waiting: mine && !staff && can.review && p.status === 'open' && !SAFETY.includes(p.type) && p.type !== 'found', author: can.names ? author : null, avatar: can.names ? avatar : null, ...(state && (staff || mine) ? { state } : {}), ...(staff ? { phone, user_id, same_as } : {}) };
   };
@@ -744,6 +749,16 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     db.insert('uploads', { photo, user_id: user.id, t: now() });
     return { photo };
   });
+  on('POST', '/api/videos', { user: true, raw: 40_000_000 }, async ({ user, body }) => {
+    limit(`video:${user.id}`, 12, 3600_000);
+    const long = tidyVideo(body);
+    need(long !== null, 'This video can’t be used');
+    need(long <= 65, 'A video can be one minute long');
+    const photo = `${id(16)}.mp4`;
+    await writeFile(path.join(photoDir, photo), body);
+    db.insert('uploads', { photo, user_id: user.id, t: now() });
+    return { photo };
+  });
 
   // searches
   on('POST', '/api/cases', { user: true }, ({ user, body }) => {
@@ -925,7 +940,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Search Together" xmlns="http://www.topografix.com/GPX/1/1">${pins.join('')}${tracks.join('')}</gpx>`;
   };
   // Changes whenever something is added to the search or removed from it, so an outdated backup is noticed.
-  const stampOf = (cid) => JSON.stringify(['log', 'messages', 'pins', 'grounds', 'resources'].map((k) => Object.values(db.get(`SELECT COUNT(*) n, MAX(t) t FROM ${k} WHERE case_id=?`, cid))));
+  const stampOf = (cid) => JSON.stringify(['log', 'messages', 'pins', 'grounds', 'resources'].map((k) => Object.values(db.get(`SELECT COUNT(*) n, MAX(t) t FROM ${k} WHERE case_id=?`, cid))).concat(db.get('SELECT TOTAL(LENGTH(files)) n FROM pins WHERE case_id=?', cid).n));
   const archiveFile = (a) => path.join(archiveDir, `${a.id}.zip`);
   const saving = new Set();
   // Saves everything, then runs after() in the same step: nothing can arrive or change in between.
@@ -1270,7 +1285,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     // Whether they are alive goes to the team only. Unless they surely are, nobody else is told anything.
     const state = type === 'found' && ['alive', 'dead', 'unsure'].includes(body.state) ? body.state : null, tell = body.tell === true && (!state || state === 'alive');
     const pin = {
-      state, id: key, case_id: c.id, user_id: user.id, type, text: text(body.text, 1500, 'description', ['sighting', 'clue', 'other'].includes(type)),
+      state, id: key, case_id: c.id, user_id: user.id, type, text: text(body.text, 1500, 'description', ['sighting', 'clue', 'other'].includes(type) && !body.photo && !(body.files > 0)), // a picture says enough
       photo: urgent && !db.get('SELECT 1 FROM uploads WHERE photo=? AND user_id=?', String(body.photo), user.id) ? null : photoOf(body.photo, user), ...pos, staff: type === 'found' ? (tell ? 1 : QUIET) : body.staff && type !== 'sos' ? 1 : 0, t: now() - lateness(body.late),
     };
     if (staff && !pin.staff && !SAFETY.includes(type)) pin.status = 'verified'; // the team’s own reports need no check
@@ -1280,6 +1295,16 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     if (urgent) alertAbout(c.id, pin, (st) => st || pin.staff !== QUIET);
     aboutPin(c, pin, user);
     return { id: pin.id };
+  });
+  // Pictures and videos follow the report one by one, so that it never waits for them. `of` is the `once` of the report.
+  on('POST', '/api/cases/:cid/files', { user: true }, ({ c, user, body }) => {
+    const pin = getPin(c, idOf(user, text(body.of, 80, 'report', true))), once = text(body.once, 80, 'once'), all = JSON.parse(pin.files ?? '[]');
+    if (once && all.some((x) => x.once === once)) return;
+    need(all.length + (pin.photo ? 1 : 0) < 6, 'A report can have {n} pictures and videos', 409, { n: 6 });
+    const file = photoOf(body.photo, user);
+    need(file, 'No such photo');
+    db.run('UPDATE pins SET files=? WHERE id=?', JSON.stringify([...all, { file, once }]), pin.id);
+    changed(c.id, 'pins');
   });
   const quiet = (c, user, what, say) => need(!((db.get('SELECT * FROM mutes WHERE case_id=? AND user_id=?', c.id, user.id)?.[what] ?? 0) > now()), say, 403);
   const shown = (user) => db.get('SELECT name FROM people WHERE id=?', user.id).name;
@@ -1366,7 +1391,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
     need(staff || pin.user_id === user.id, 'You are not allowed to do this', 403);
     db.run('UPDATE pins SET same_as=NULL WHERE same_as=?', pin.id);
     db.run('DELETE FROM pins WHERE id=?', pin.id);
-    dropPhoto(pin.photo);
+    for (const f of [pin.photo, ...filesOf(pin)]) dropPhoto(f);
     if (staff) log(c.id, user, 'deleted a report');
     changed(c.id, 'pins');
   });
@@ -1653,7 +1678,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       for (const x of pins) { db.run('UPDATE pins SET same_as=NULL WHERE same_as=?', x.id); db.run('DELETE FROM pins WHERE id=?', x.id); }
       grounds = db.run("DELETE FROM grounds WHERE case_id=? AND user_id=? AND status='open'", c.id, target.id).changes;
     });
-    for (const x of pins) dropPhoto(x.photo);
+    for (const x of pins) for (const f of [x.photo, ...filesOf(x)]) dropPhoto(f);
     unsay(c, said);
     log(c.id, user, 'deleted the messages and reports of somebody: {detail}', String(said.length + pins.length + Number(grounds)), target.id);
     changed(c.id, 'pins', 'grounds');
@@ -1782,11 +1807,20 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
       res.end(req.method === 'HEAD' ? undefined : body);
       return;
     }
-    if (req.method === 'HEAD') { res.setHeader('Content-Length', info.size); res.end(); return; }
+    // Phones only play a video that can be asked for in parts.
+    const part = full.endsWith('.mp4') && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+    let start = 0, end = info.size - 1;
+    if (full.endsWith('.mp4')) res.setHeader('Accept-Ranges', 'bytes');
+    if (part && (part[1] || part[2])) {
+      if (part[1]) { start = Number(part[1]); if (part[2]) end = Math.min(end, Number(part[2])); } else start = Math.max(0, info.size - Number(part[2]));
+      if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${info.size}` }).end(); return; }
+      res.statusCode = 206; res.setHeader('Content-Range', `bytes ${start}-${end}/${info.size}`);
+    }
+    if (req.method === 'HEAD') { res.setHeader('Content-Length', end - start + 1); res.end(); return; }
     const file = await open(full).catch(() => null); // it may have been deleted since
     need(file, 'Page not found', 404);
-    res.setHeader('Content-Length', info.size);
-    const stream = file.createReadStream().on('error', () => res.destroy());
+    res.setHeader('Content-Length', end - start + 1);
+    const stream = file.createReadStream({ start, end: Math.max(start, end) }).on('error', () => res.destroy());
     res.on('close', () => stream.destroy()); // whoever leaves in the middle must not keep the file open
     stream.pipe(res);
   }
@@ -1823,7 +1857,7 @@ export async function createApp({ dataDir, adminKey, httpsUrl = '', lang = 'en',
         res.end(await readFile(path.join(lan.dir, url.pathname === '/phone.crt' ? 'ca.crt' : 'phone.mobileconfig')));
         return;
       }
-      const photo = /^\/photos\/([\w-]+\.(?:jpg|png|webp))$/.exec(url.pathname);
+      const photo = /^\/photos\/([\w-]+\.(?:jpg|png|webp|mp4))$/.exec(url.pathname);
       // Chat programs like to add a bracket or a full stop to the end of a link.
       const link = /^\/(s|join)\/([\w-]+)[^\w-]/.exec(url.pathname);
       if (link) { res.writeHead(302, { Location: `${siteOf(req, res)}/${link[1]}/${link[2]}` }).end(); return; }

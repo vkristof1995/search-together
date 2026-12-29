@@ -183,6 +183,10 @@ The whole team is on one side, one helper on the other. Nobody else ever sees it
 - `GET /api/me/notices?lang=hu` → `{ notices: [{ id, case, case_name, topic, title, text, t, read, urgent, order?, status?, others?, about?: { kind, id }, pin? }], talks: [{ case, case_name, with, name, avatar, team, text, t, unread }], unread: { notices, messages } }`. What waits for an answer, was accepted or is urgent and unread comes first, then the newest; what the team has settled is left out, and everybody who has gone silent is one line (`about` is `{ kind: 'walk' }` without `id` then). The last 100 of the last 30 days, also without a device for notifications, following the same topics and rights. `status` of a request: `sent` (can be answered), `accepted`, `declined`, `missed`, `done` or `gone`; `about` is missing when the thing is gone. `others`: so many are going already, then accept with `also`. `unread.messages` counts private messages only.
 - `POST /api/me/notices/read` `{ until }`. Event `notice` `{}`: something changed, fetch the list again after a random 0 to 3 seconds, because many phones get it in the same moment.
 
+Videos: `POST /api/videos` with an MP4 or MOV, up to one minute and 40 MB → `{ photo }`, shown at the same address in parts (`Range`). The server wipes the place and everything about the device.
+
+Pictures and videos of a report follow it: send the report with `files`: how many will come, then for each one `POST /api/cases/:cid/files` with `{ of, photo, once }`, where `of` is the `once` of the report. At most 6. In a report `photo` is its first picture and `files` are the others.
+
 Photos: `POST /api/photos` with the raw JPEG as body → `{ photo }`, shown at `/photos/:photo`. **Before uploading, shrink to 1600 px, re-encode, and remove the metadata**, which can contain the place.
 
 ## Live updates

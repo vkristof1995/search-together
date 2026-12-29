@@ -406,8 +406,8 @@ const afterMe = () => { flush(); flushOutbox(); put('#composer', ''); if (S.case
 // Whether the browser tells the position without asking first.
 const mayLocate = async () => !gpsProblem() && !!await navigator.permissions?.query({ name: 'geolocation' }).then((p) => p.state === 'granted', () => false);
 const here = async (quick) => { if (track.pos) return track.pos; if (gpsProblem() === 'insecure') { D.insecure(); return null; } return locate(quick); };
-const sendPin = async (body, file, cid = S.caseId) => {
-  if (await send(`/api/cases/${cid}/pins`, body, file)) toast(t('Sent, thank you'));
+const sendPin = async (body, files, cid = S.caseId) => {
+  if (await send(`/api/cases/${cid}/pins`, body, null, files ?? [])) toast(t('Sent, thank you'));
   else if (!vital(body)) toast(t('No signal. Saved, and it will be sent automatically.')); // otherwise the bar at the top says it, and stays
 };
 const url = () => `/api/cases/${S.caseId}`;
@@ -504,7 +504,7 @@ const ACT = {
     else if (what === 'send') { wanted = pos; await D.pickHelper(pos); }
     else if (what === 'area') await outline(D.areaForm, D.MAX_ZONE, { at: pos });
     else if (what === 'sos') await urgent('sos', pos);
-    else if (await needMe(t('Join with your name or anonymously to report.'))) { wanted = pos; const r = await D.report(); if (r) await sendPin({ ...r.body, ...pos }, r.file); }
+    else if (await needMe(t('Join with your name or anonymously to report.'))) { wanted = pos; const r = await D.report(); if (r) await sendPin({ ...r.body, ...pos }, r.files); }
   },
   async 'here-who'(id) { const pos = wanted; D.closeDialog(); await sendTo(id, pos); },
   async inbox() {
@@ -598,7 +598,7 @@ const ACT = {
     M.map.once('movestart', () => { moved = true; });
     if (!moved && await mayLocate()) locate(true).then((p) => { if (!moved && placing === mine && p.acc <= 100) M.jumpTo(p.lat, p.lng, 16, cross()); }, () => {});
     const pos = wanted = await asked, r = pos && await D.report();
-    if (r) await sendPin({ ...r.body, ...pos }, r.file);
+    if (r) await sendPin({ ...r.body, ...pos }, r.files);
   },
   photo: (id) => D.photo(id),
   async 'pin-task'(id) { const p = S.data.pins.find((x) => x.id === id); D.closeDialog(); await sendTo(null, { lat: p.lat, lng: p.lng }); },

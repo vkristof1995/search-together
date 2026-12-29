@@ -1,5 +1,5 @@
 // Reports, photos and messages written without signal wait here and are sent as soon as there is a connection.
-import { S, api, onceKey, shrink } from './core.js';
+import { S, api, isVideo, onceKey, shrink } from './core.js';
 
 const open = () => new Promise((ok, no) => {
   const r = indexedDB.open('outbox', 1);
@@ -48,45 +48,62 @@ export async function forget() {
 }
 
 async function deliver({ url, body, file, at }) {
-  const photo = file ? (await api('POST', '/api/photos', file)).photo : undefined;
+  const photo = file ? (await api('POST', isVideo(file) ? '/api/videos' : '/api/photos', file)).photo : undefined;
   return api('POST', url, { ...body, ...(photo && { photo }), late: Math.max(0, Date.now() - at) });
 }
 
 const later = (e) => e.offline || e.code === 401 || e.code === 428 || e.code === 429 || e.code >= 500;
 const why = (e) => { if (e.code === 428) outbox.terms(); if (e.code === 401) outbox.signedOut(); };
-// Returns true if it was sent right away, false if it was queued.
-export async function send(url, body, file) {
+// Pictures and videos of a report go after it, on a lane of their own, so that nothing waits for them.
+async function follow({ url, body, at }, files) {
+  for (const file of files) {
+    const item = { user: S.me?.id, url: url.replace(/pins$/, 'files'), body: { of: body.once, once: onceKey() }, file, at, follows: true };
+    await run('readwrite', (s) => s.add(item)).catch(() => held.push(item));
+  }
+  await recount();
+  lane('files');
+}
+// Returns true if it was sent right away, false if it was queued. files: ready to be sent, see attach().
+export async function send(url, body, file, files = []) {
+  if (files.length) body = { ...body, files: files.length };
   const item = { user: S.me?.id, url, body: { ...body, once: onceKey() }, file: file ? await shrink(file) : null, at: Date.now() };
   if (vital(item.body)) {
     await run('readwrite', (s) => s.add(item)).catch(() => held.push(item));
+    if (files.length) await follow(item, files);
     const slow = setTimeout(recount, 1500); // says so while it is still trying
     const refused = await lane(true);
     clearTimeout(slow); await recount();
     if (refused?.length) throw refused[0];
     return !(await waiting()).some((x) => x.item.body.once === item.body.once);
   }
-  try { await deliver(item); return true; } catch (e) { if (!later(e)) throw e; why(e); }
-  await run('readwrite', (s) => s.add(item));
+  let sent = true;
+  try { await deliver(item); } catch (e) { if (!later(e)) throw e; why(e); sent = false; }
+  if (!sent) await run('readwrite', (s) => s.add(item));
+  if (files.length) await follow(item, files);
+  if (sent) return true;
   await recount();
   return false;
 }
 
 // What is urgent goes on its own, so that it does not wait behind a big photo on a weak signal.
 const busy = new Set();
-export const flushOutbox = () => Promise.all([lane(true), lane(false)]);
+export const flushOutbox = () => Promise.all([lane(true), lane(false)]).then(() => lane('files'));
+const laneOf = (x) => (x.follows ? 'files' : vital(x.body));
+// first: true for what is urgent, false for the rest, 'files' for what belongs to reports that have arrived.
 async function lane(first) {
   if (busy.has(first)) return;
+  if (first === 'files' && (await waiting()).some(({ item: x }) => mine(x) && !x.refused && !x.follows)) return;
   busy.add(first);
   const refused = [];
   try {
     for (const x of await waiting()) {
       const { key, item } = x;
-      if (!mine(item) || item.refused || vital(item.body) !== first) continue;
+      if (!mine(item) || item.refused || laneOf(item) !== first) continue;
       try { await deliver(item); } catch (e) {
         if (later(e)) { why(e); break; }
         refused.push(e); outbox.failed(e.message);
         // Nobody may believe that a call for help has arrived because the warning went away.
-        if (first) { item.refused = true; if (key !== undefined) await run('readwrite', (s) => s.put(item, key)); continue; }
+        if (first === true) { item.refused = true; if (key !== undefined) await run('readwrite', (s) => s.put(item, key)); continue; }
       }
       await drop(x);
     }

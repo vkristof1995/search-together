@@ -95,7 +95,7 @@ private final class Refusing: Server, @unchecked Sendable {
     var code: Int? = nil, bodies: [[String: Any]] = []
     func send(_ method: String, _ path: String, _ body: Data?) async throws -> Data {
         if let code { throw APIError(code: code, message: "no") }
-        if path == "/api/photos" { return Data(#"{"photo":"x.jpg"}"#.utf8) }
+        if path == "/api/photos" || path == "/api/videos" { return Data(#"{"photo":"x.jpg"}"#.utf8) }
         bodies.append(try JSONSerialization.jsonObject(with: body!) as! [String: Any])
         return Data("{}".utf8)
     }
@@ -116,6 +116,18 @@ private final class Refusing: Server, @unchecked Sendable {
     server.code = 403
     #expect(await box.flush(to: server) == ["no"])
     #expect(await box.count() == 0)
+}
+
+@Test func aVideoWaitsBesideItsItemAndKeepsItsOrder() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), box = try Outbox(dir: dir), server = Refusing()
+    let film = Data([0, 0, 0, 24] + Array("ftypisom".utf8) + [0, 0, 0, 0])
+    #expect(isVideo(film) && !isVideo(Data([0xff, 0xd8, 0xff])))
+    var keys: [String] = []
+    for i in 0..<5 { keys.append(try await box.add("/x", ["n": i], photo: film)) }
+    #expect(await box.count() == 5)
+    #expect(await box.flush(to: server) == [])
+    #expect(server.bodies.compactMap { $0["once"] as? String } == keys)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
 }
 
 @Test func aServerMayLiveUnderAPath() {

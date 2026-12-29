@@ -43,6 +43,7 @@ public final class HTTPServer: Server {
         r.httpMethod = method
         r.httpBody = body
         if path == "/api/photos" { r.timeoutInterval = 120 }
+        if path == "/api/videos" { r.timeoutInterval = 900 }
         let data: Data, response: URLResponse
         do { (data, response) = try await session.data(for: r) } catch { throw APIError(code: nil, message: APIError.offline.message, params: ["why": error.localizedDescription]) }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0

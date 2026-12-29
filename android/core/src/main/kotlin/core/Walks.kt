@@ -171,10 +171,13 @@ class WalkStore(private val dir: File, private val now: () -> Long = System::cur
     }
 }
 
+/** MP4 and MOV files say so in their first bytes. */
+fun isVideo(d: ByteArray) = d.size > 12 && String(d, 4, 4, Charsets.ISO_8859_1) == "ftyp"
+
 /** Reports and messages. Everything is written to disk first and removed when the server has it. `calls`: for calls for help and finds. */
 class Outbox(private val dir: File, private val calls: Boolean = false, private val patience: Long = 20_000, private val now: () -> Long = System::currentTimeMillis) {
     @Serializable private data class Item(val path: String, val body: JsonObject, val at: Long, val photo: Boolean, val user: String? = null, val refused: Boolean = false)
-    private val lock = Mutex(); private val help = Mutex()
+    private val lock = Mutex(); private val help = Mutex(); private var count = 0
     /** The server did not know who is sending: signed out from another device. */
     @Volatile var signedOut = false
     init { dir.mkdirs() }
@@ -194,17 +197,21 @@ class Outbox(private val dir: File, private val calls: Boolean = false, private 
     private fun picture(f: File) = File(dir, f.nameWithoutExtension + ".jpg")
     private fun delete(f: File) { f.delete(); picture(f).delete() }
 
-    /** `photo`: JPEG, already shrunk and without metadata. `user`: whoever uses this phone next must not send it in their own name. */
-    fun add(path: String, body: JsonObject, photo: ByteArray? = null, user: String? = null) {
-        val at = now(); val name = "$at-${onceKey().take(6)}"
+    /**
+     * `photo`: JPEG or MP4, already small and without metadata. `user`: whoever uses this phone next must not send it in their own name.
+     * Returns the key by which what belongs to it can follow.
+     */
+    @Synchronized fun add(path: String, body: JsonObject, photo: ByteArray? = null, user: String? = null): String {
+        val at = now(); val key = onceKey(); val name = "$at-%04d-${key.take(6)}".format(java.util.Locale.ROOT, count++ % 10_000) // in the order they were added, within a millisecond too
         photo?.let { File(dir, "$name.jpg").replace(it) } // first, so an item never exists without its picture
-        File(dir, "$name.json").replace(json.encodeToString(Item(path, JsonObject(body + ("once" to JsonPrimitive(onceKey()))), at, photo != null, user)).toByteArray())
+        File(dir, "$name.json").replace(json.encodeToString(Item(path, JsonObject(body + ("once" to JsonPrimitive(key))), at, photo != null, user)).toByteArray())
+        return key
     }
 
     @Serializable private data class Uploaded(val photo: String)
     /** A call must not wait for its picture on a weak signal, so it goes without. */
     private suspend fun upload(server: Server, picture: File): String? {
-        suspend fun send() = decode<Uploaded>(server.send("POST", "/api/photos", picture.readBytes())).photo
+        suspend fun send() = picture.readBytes().let { decode<Uploaded>(server.send("POST", if (isVideo(it)) "/api/videos" else "/api/photos", it)).photo }
         return if (calls) withTimeoutOrNull(patience) { try { send() } catch (_: ApiError) { null } } else send()
     }
 

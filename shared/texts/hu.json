@@ -1300,5 +1300,13 @@
   "Call 112 first: this is a matter for the police. Everybody sees that they may be dangerous, but only the team sees why.": "Előbb hívd a 112-t, mert ez a rendőrség dolga. Mindenki látja, hogy veszélyes lehet, de azt csak a stáb, hogy miért.",
   "Who says so": "Ki mondja",
   "Volunteers may still go out": "Az önkéntesek így is elindulhatnak",
-  "Only if the police agreed. Otherwise nobody can start searching, and those who are out are called back.": "Csak ha a rendőrség beleegyezett. Enélkül senki sem indíthat keresést, és aki kint van, azt visszahívjuk."
+  "Only if the police agreed. Otherwise nobody can start searching, and those who are out are called back.": "Csak ha a rendőrség beleegyezett. Enélkül senki sem indíthat keresést, és aki kint van, azt visszahívjuk.",
+  "Add photos or videos": "Fotó vagy videó hozzáadása",
+  "This video can’t be used": "Ezt a videót nem lehet használni",
+  "A video can be one minute long": "Egy videó legfeljebb egyperces lehet",
+  "A report can have {n} pictures and videos": "Egy bejelentéshez {n} kép vagy videó mehet",
+  "This video is too big. Send a shorter one.": "Túl nagy ez a videó. Küldj egy rövidebbet.",
+  "Preparing the video…": "Videó előkészítése…",
+  "Only the first minute of the video is sent.": "A videónak csak az első percét küldjük el.",
+  "Video": "Videó"
 }
