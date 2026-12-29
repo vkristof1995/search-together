@@ -39,7 +39,15 @@ import SwiftUI
     private var visible = false
     var live: Live? { didSet { if let quick { only = Set(found(quick).map(\.key)) } } }
     var caseId: String?
-    var online = true
+    var online = true { didSet { if online != oldValue { look() } } }
+    /// No map can be loaded here either, so the saved one is shown.
+    private(set) var blind = false
+    private var looker: Task<Void, Never>?
+    private func look() {
+        looker?.cancel()
+        if online { blind = false; return }
+        looker = Task { while !Task.isCancelled { let there = await SavedMap.reachable(); if Task.isCancelled { return }; blind = !there; try? await Task.sleep(for: .seconds(20)) } }
+    }
     /// Why the server can’t be reached, in the words of the phone.
     private(set) var trouble: String?
     var toast: String?
@@ -437,6 +445,7 @@ import SwiftUI
         shelf.keep(id, whole: a, cells: b, searchers: c, grid: grid)
         let photos = [l.info.photo] + (l.info.facts ?? []).map(\.photo) + l.pins.suffix(60).map(\.photo) + l.messages.suffix(60).map(\.photo)
         Task { for p in photos { if let p { _ = await photo(p) } } } // so that they can be opened out there too
+        SavedMap.save(l.info.seen_lat, l.info.seen_lng)
         return l
     }
 

@@ -45,6 +45,7 @@ struct MapView: UIViewRepresentable {
     var held: CLLocationCoordinate2D? // where that was, while the menu for it is open
     var onDrop: ((String, CLLocationCoordinate2D) -> Void)? // somebody available was dragged there
     @Environment(\.colorScheme) private var scheme
+    @Environment(Model.self) private var model: Model?
 
     /// Tells where the crosshair is when somebody asks.
     @MainActor final class Aim {
@@ -130,6 +131,7 @@ struct MapView: UIViewRepresentable {
             c.look(for: Self.pause, m)
         }
         c.focus = focus
+        c.base(m, model?.blind == true, dark: satellite || scheme == .dark)
         c.draw(m, dark: satellite || scheme == .dark)
         c.sketch(m)
         c.track(m)
@@ -288,6 +290,7 @@ struct MapView: UIViewRepresentable {
         }
         func mapView(_ m: MKMapView, rendererFor o: any MKOverlay) -> MKOverlayRenderer {
             if let h = o as? Heat { return HeatRenderer(h) }
+            if let s = o as? SavedTiles { return MKTileOverlayRenderer(tileOverlay: s) }
             if let w = o as? Way {
                 let r = MKPolylineRenderer(polyline: w)
                 r.strokeColor = UIColor(resource: w.dashed ? .asked : .blue)
@@ -419,6 +422,18 @@ struct MapView: UIViewRepresentable {
                 heat = Heat(on.heat ? l.cells : [:])
                 if let heat { add(heat, 0, m) }
             }
+        }
+        private var saved: SavedTiles?
+        private let source = UILabel()
+        /// Under everything else: the saved map, while no other can be loaded.
+        func base(_ m: MKMapView, _ on: Bool, dark: Bool) {
+            if on, saved?.dark == dark { source.frame.origin = CGPoint(x: m.layoutMargins.left + 10, y: m.bounds.height - m.layoutMargins.bottom - 40); return }
+            if let saved { m.removeOverlay(saved); self.saved = nil; source.removeFromSuperview() }
+            guard on else { return }
+            let s = SavedTiles(dark: dark)
+            saved = s; m.insertOverlay(s, at: 0, level: .aboveRoads)
+            (source.text, source.font, source.textColor) = ("© OpenStreetMap", .systemFont(ofSize: 10), .secondaryLabel)
+            source.sizeToFit(); m.addSubview(source)
         }
         private let ink = CAShapeLayer()
         private var grips: [String: Spot] = [:]

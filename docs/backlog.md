@@ -34,7 +34,7 @@ How to check a screen: count the taps from opening the app; can it be used with 
 7. ~~The filter on a phone, with ready-made filters~~ done, see part 3
 8. ~~Notifications by weight~~ done, see part 4
 9. Take things out of every screen, and the small panel of the team on a phone (5)
-10. The map without signal on iPhone (1)
+10. ~~The map without signal on iPhone~~ done, still to be tried on a real phone in flight mode
 11. Photos and videos with a report (2)
 12. The first screen of a searcher (4)
 
@@ -56,7 +56,7 @@ Then the other P1 items from the top.
 - P2 · **Daily backup to another place, and an alert when the server is down.** From the roadmap.
 - P2 · **Field test:** 5 to 10 people, an hour in a wood, old phones too. From the roadmap. Nothing shows more.
 - P3 · **Fixed limits that a build must keep** (*idea*): start of the app, opening the crowd test, frames while the map moves, size of the app. Measured before each release.
-- P1 · **The map without signal on iPhone** (*idea*, found in the code). The web and Android save 5 km of map around the search, iOS nothing: Apple Maps has no way for an app to do this, so in a wood without signal the background can be empty. At least pictures of the map around the search, taken while there is signal, or the paths and names drawn by us. Say on the start page "map saved" or "not yet". First try all three in flight mode.
+- P1 · **Try the map in flight mode** on a real iPhone and Android phone and in the browser, in a search that was opened before. Then say on the start page "map saved" or "not yet" (*idea*).
 - P2 · **Not everybody hears the push** (*idea*). In studies of volunteer alerts 17 to 47% answered, and in one of them 32% never got the message. So: count who really got it, ask the next ones by themselves after a short time (to be checked how long it is today), and show the team "asked 8, got it 5, coming 2".
 - P2 · **Ask few people first, then more** (*idea*): calling everybody each time wears them out. Rings by distance, no more than a few calls a day for one person except SOS, and "not today" with one tap.
 - P2 · **Old apps keep working** (*idea*): a test that runs the previous version of both apps against the new server, and a kind message when an app is too old.
@@ -206,6 +206,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- The map without signal on iPhone (29 December 2026): an opened search saves the open map 5 km around (OpenFreeMap, about 70 pieces, 2 MB), and the app draws it under everything else while neither the server nor a map can be reached. Seen on the simulator with the switch forced; the loss of signal itself was not tried.
 - A smaller panel for the team (29 December 2026): New task, Report, Chat and SOS are one row, Announcement is only in the menu of the team. On all three.
 - Notifications by weight (29 December 2026): the team gets one line for everybody who has gone silent ("No signal from 6 people…"), at most once in ten minutes, and the bell says how it is now; a decided report, somebody let in, checked ground and a finished request leave the bell of the team; what waits for an answer, what somebody promised and what is urgent and new stands first. On the server, so all three have it.
 - Ready-made filters (29 December 2026): the map button offers "Waits for a decision", "New in the last hour" and "No signal" to the team, "Near me" (2 km), "Mine" and "Dangerous places" to everybody else, each with its number, and only if there is something to show. The map jumps there, the filter follows what happens, one tap takes it off. On all three.
