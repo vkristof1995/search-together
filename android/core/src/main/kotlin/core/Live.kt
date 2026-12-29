@@ -280,3 +280,16 @@ val Live.focus: Set<String>? get() = taken?.let { taken ->
     setOf(taken) + mine.map { "people $it" } + pins.filter { (it.type == "danger" || it.type == "meeting") && it.status != "rejected" && it.status != "done" && !it.hidden }.map { it.found.key } +
         zones.filter { it.kind != "likely" }.map { it.found.key }
 }
+
+/** One thing the team has to decide. */
+sealed class Decision(val key: String) {
+    class Report(val pin: Pin) : Decision("pin ${pin.id}")
+    class Request(val need: Need) : Decision("need ${need.id}")
+    class Join(val member: Member) : Decision("join ${member.user_id}")
+}
+/** Everything that waits for the team, the most urgent first: a life, then a place nobody goes to, then what may lead to the missing person. */
+val Live.decisions: List<Decision> get() {
+    val open = pins.filter { it.status == "open" }.sortedByDescending { it.t }; val first = listOf("sos", "found"); val near = listOf("danger", "sighting")
+    return first.flatMap { k -> open.filter { it.type == k } }.map(Decision::Report) + needs.filter { it.status == "open" }.sortedBy { it.changed_t }.map(Decision::Request) +
+        (open.filter { it.type in near } + open.filter { it.type !in near && it.type !in first }).map(Decision::Report) + team.filter { it.role == "pending" }.map(Decision::Join)
+}

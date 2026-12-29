@@ -27,9 +27,9 @@ How to check a screen: count the taps from opening the app; can it be used with 
 
 1. ~~The crash on iPhone~~ done
 2. ~~The automatic walk through the main paths, so that no build goes out with a dead button~~ done, the rest is in part 1
-3. Better pages for whatever is tapped on the map (2)
+3. ~~Better pages for whatever is tapped on the map~~ the main part is done, the rest is in part 2
 4. ~~What one has to know about the missing person, as chips~~ done
-5. The first screen of the team: one list of what needs a decision, decided there (4)
+5. ~~The first screen of the team: one list of what needs a decision, decided there~~ done
 6. The five main paths in fewer taps, SOS and the report first (2)
 7. The filter on a phone, and filters ready-made with one tap (3)
 8. Notifications by weight (4)
@@ -127,7 +127,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 - P2 · **What one has to know about the missing person, what is left** (the chips themselves are done, see Done): the filter of the list of searches for the super admin, how urgent it is, suggested places and first tasks by the chips; the picture made for sharing does not say yet "Do not approach". The privacy notice should name them, and a lawyer should read it. An own chip stays with its search: offering it in another one would tell strangers something about somebody's health.
 - P1 · **The first screen of a searcher** answers four questions without scrolling: who are we looking for (photo, clothes, last seen), where should I go, what is new from the team, is there danger nearby (*idea*; today the details page lists everything one after the other).
-- P1 · **The first screen of the team** is one list of what needs a decision, the most urgent first, and each line can be decided there: calls for help, "found", reports to check, requests nobody took, searchers without signal. Today these are four counters that open lists.
+- P2 · **The first screen of the team, what is left:** searchers without signal in the same list. The rest is done, see Done.
 - P1 · **Notifications by weight.** With 150 searchers the list fills with "no signal for half an hour, are they all right?", one line for each person. Put the same kind together ("6 people have not sent a signal"), show what is urgent first, and let what is settled disappear.
 - P2 · **Where nobody has searched yet** is shown to the team by itself, with a suggestion for the next area (*idea*).
 - P2 · **Moderation against noise, what is left:** both apps have muting, deleting all somebody wrote, the rules of the chat and the reports, a pinned message, several reports at once and merging similar ones; to be checked on all of them against `docs/api.md`, "Against noise". Calls for help and "found" always get through to the team.
@@ -209,6 +209,8 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- The first screen of the team (29 December 2026): instead of four counters the things themselves, the most urgent first: calls for help, "found", requests nobody took, dangers and sightings, other reports, who asks to join. Reports and people are decided right there, three are shown, the rest with one tap. On all three.
+- Pages of reports (29 December 2026): how far it is, the way there right after the decision, "New task here" for the team; on a tablet the opened report comes first. A deleted picture is gone before the answer goes out.
 - Whoever has taken something on sees only that (29 December 2026): the task, the way there, done, report, chat, SOS, and on the map themselves, the goal, dangers and the meeting point; "Show everything" brings the rest back. At a big screen the team keeps everything. Pushes that can wait are held back: messages are in the chat, the rest behind the bell. Nobody is told any more that they themselves need help.
 - The crash on iPhone when a page opens (28 December 2026): reproduced by typing in Find and tapping what was found. The new page opened while the old one was closing with its keyboard. Now a page is always gone before the next one comes.
 - `tools/walk.mjs`: plays through ten main paths in the real app on iPhone and Android, and looks on the server whether everything arrived (28 December 2026).

@@ -609,21 +609,42 @@ private fun LazyListScope.rows(all: Live, desk: Desk, shares: Map<String, Int>, 
     FilledTonalButton(go, modifier.heightIn(min = 52.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Icon(icon, null); Spacer(Modifier.width(6.dp)); Text(t(text), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 /** The first screen of the team: only what somebody has to decide. */
 @Composable private fun Waiting(live: Live, desk: Desk) {
-    val pins = live.pins.count { it.status == "open" }; val asking = live.team.count { it.role == "pending" }; val needs = live.needs.count { it.status == "open" }
-    val helpers = live.offers.count { it.status != "contacted" }
-    if (pins + asking + needs + helpers == 0) return Hint(t("Nothing is waiting for you right now."))
-    @Composable fun line(icon: ImageVector, tint: Color, text: String, n: Int, to: Tab) {
-        if (n > 0) Surface({ desk.pin = null; desk.tab = to; desk.sheet(false) }, Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                Icon(icon, null, tint = tint); Text(t(text), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall); Text("$n", style = MaterialTheme.typography.titleMedium); Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+    val model = LocalModel.current; val all = live.decisions; var most by remember { mutableIntStateOf(3) }; val helpers = live.offers.count { it.status != "contacted" }
+    @Composable fun small(icon: ImageVector, name: String, go: () -> Unit) = IconButton(go) { Icon(icon, name) }
+    @Composable fun line(icon: ImageVector, tint: Color, title: String, sub: String, go: () -> Unit, buttons: @Composable () -> Unit = {}) = Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = go).heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = tint)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        buttons()
+    }
+    val box = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainerHighest)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (all.isEmpty()) Hint(t("Nothing is waiting for you right now."))
+        else Card(shape = RoundedCornerShape(16.dp), colors = box) {
+            for (d in all.take(most)) when (d) {
+                is Decision.Report -> { val p = d.pin; val kind = t(pinNames[p.type] ?: "Other"); val name = p.text?.ifEmpty { null } ?: kind; val urgent = p.type == "sos" || p.type == "found"
+                    line(pinIcons[p.type] ?: Icons.Default.Flag, if (urgent) MaterialTheme.colorScheme.error else colorResource(R.color.violet), name, kind + " · " + time(p.t), { desk.show(p); desk.sheet(false) }) {
+                        if (!urgent) {
+                            small(Icons.Default.Check, t("Confirm") + ": " + name) { model.launch { change("pins", p.id, "verified") } }
+                            small(Icons.Default.Close, t("Rule out") + ": " + name) { model.launch { change("pins", p.id, "rejected") } }
+                        }
+                    } }
+                is Decision.Request -> line(Icons.Default.PersonPinCircle, colorResource(R.color.asked), d.need.text, t("Nobody has taken it yet"), { desk.need = d.need.id })
+                is Decision.Join -> { val m = d.member
+                    line(Icons.Default.PersonAdd, MaterialTheme.colorScheme.primary, who(m.name), t("Asking to join"), { desk.pin = null; desk.tab = Tab.PEOPLE; desk.sheet(false) }) {
+                        small(Icons.Default.Check, t("Let in") + ": " + who(m.name)) { model.role(m.user_id, "trusted") }
+                        small(Icons.Default.Close, t("Refuse") + ": " + who(m.name)) { model.role(m.user_id, null) }
+                    } }
+            }
+            if (all.size > most) TextButton({ most += 10 }, Modifier.fillMaxWidth()) { Text(t("Show all {n}", "n" to all.size)) }
+        }
+        if (helpers > 0) Card({ desk.pin = null; desk.tab = Tab.PEOPLE; desk.sheet(false) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = box) {
+            Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Icon(Icons.Default.Person, null, tint = colorResource(R.color.green)); Text(t("Who offered help"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall); Text("$helpers", style = MaterialTheme.typography.titleMedium); Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
             }
         }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        line(Icons.Default.Flag, colorResource(R.color.violet), "Reports to check", pins, Tab.REPORTS)
-        line(Icons.Default.PersonAdd, MaterialTheme.colorScheme.primary, "Asking to join", asking, Tab.PEOPLE)
-        line(Icons.Default.PersonPinCircle, colorResource(R.color.asked), "Nobody has taken it yet", needs, Tab.JOBS)
-        line(Icons.Default.Person, colorResource(R.color.green), "Who offered help", helpers, Tab.PEOPLE)
     }
 }
 /** Stays until it is sent: nobody may believe that help is on the way when it is not. */

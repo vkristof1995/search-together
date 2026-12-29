@@ -1,7 +1,7 @@
 // What we show: the side sheet (header, main action, tabs, views) and the chat.
 import { cellMeters, polygonCoverage, GRID } from '../geo.js';
 import { lang, t } from './i18n.js';
-import { ZONES, PINS, PIN_STATUS, S, HELP, ago, areaState, face, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, channel, commonChat, hasChat, muted, mustJoin, ultra, when, who, JOB_ICON, jobOf, needIcon } from './core.js';
+import { wide, ZONES, PINS, PIN_STATUS, S, HELP, ago, areaState, face, kindOf, html, icon, isAdmin, isStaff, km, matches, maxKmh, modeLabel, channel, commonChat, hasChat, muted, mustJoin, ultra, when, who, JOB_ICON, jobOf, needIcon } from './core.js';
 import { isMine, track, waiting } from './track.js';
 import { myJob, myOffer, myPlace } from './duty.js';
 import { outbox } from './outbox.js';
@@ -73,7 +73,7 @@ export function main() {
   if (!S.data) return track.on ? elsewhere() : '';
   // One question at a time: with a request on the screen, the usual two buttons would only compete with it.
   const own = ownTask();
-  if (!focus()) return html`${onDuty()}${own ? html`<div class="notice">${claimRow(own.kind, own.x)}</div>` : ''}${active() && myJob() && !track.on ? '' : mainAction()}`;
+  if (!focus()) return html`${onDuty()}${own ? html`<div class="notice">${claimRow(own.kind, own.x)}</div>` : ''}${!wide.matches && !track.on ? waitingForTeam() : ''}${active() && myJob() && !track.on ? '' : mainAction()}`; // on a phone what waits for the team is in sight
   // One task, and nothing beside it but what may be needed on the way.
   const go = own && S.data.can.ground && !track.on && !S.data.case.hold ? btn('start', t('Search'), { ic: 'footprints', cls: 'go big main' }) : '';
   return html`${dangerNote(S.data.case)}${own ? html`<div class="notice">${claimRow(own.kind, own.x)}</div>${go}` : onDuty()}${track.on ? mainAction() : own ? html`<div class="duo">${btn('report', t('Report'))}<button class="btn sos" data-act="sos">${t('SOS')}</button></div>` : ''}
@@ -161,7 +161,7 @@ function info() {
     ${c.vague && active() ? html`<div class="notice"><b>${t('Some details are protected')}</b><p>${t('For the safety of {name}, only approved volunteers see the exact place and the live map. You can still send a report.', { name: c.name })}</p></div>` : ''}
     ${c.notice ? html`<div class="notice"><p>${c.notice}</p><small>${when(c.notice_t)}</small></div>` : ''}
     ${mustJoin() ? html`<div class="notice"><b>${t('Join to see the searchers and reports')}</b><p>${t('Until then the map shows only the place and the searched ground. A name is enough, or stay anonymous.')}</p>${btn('profile', t('Join'), { cls: 'go' })}</div>` : ''}
-    ${waitingForTeam()}
+    ${wide.matches ? waitingForTeam() : ''}
     ${c.hold && !staff && S.data.can.ground && !track.on && !myJob() ? '' : dangerNote(c)}
     ${c.photo ? html`<button class="photo" data-act="photo" data-id="${c.photo}"><img src="photos/${c.photo}" alt="${t('Photo of {name}', { name: c.name })}"></button>` : ''}
     <div class="group">
@@ -309,7 +309,16 @@ function waitingForTeam() {
   if (!isStaff() || !active()) return '';
   const pins = S.data.pins.filter((p) => p.status === 'open' && !p.hidden && !p.same_as), needs = S.data.needs.filter((n) => n.status === 'open'), grounds = S.data.grounds.filter((g) => g.status === 'open');
   const decide = (n, ic, label, act, id, tone = '') => (n ? html`<div class="row"><button data-act="${act}" data-id="${id}"><span class="ic ${tone}">${icon(ic)}</span><span class="t"><b>${label}</b></span><b class="count">${n}</b>${icon('chevron-right')}</button></div>` : '');
-  const rows = [decide(pins.length, 'flag', t('Reports to check'), 'tab', 'pins', 't-violet'), decide(requests().length, 'user-plus', t('Asking to join'), 'tab', 'people', 't-blue'), decide(needs.length, 'users-round', t('Nobody has taken it yet'), 'all-helpers', '', 'job asked'), decide(grounds.length, 'footprints', t('Searched without the app'), 'tab', 'areas'), decide(S.data.offers.length, 'heart-handshake', t('Who offered help'), 'all-helpers', '', 'job free')].filter(Boolean);
+  // The most urgent first: a life, then a place nobody goes to, then what may lead to the missing person. Decided on the spot, a tap tells more.
+  const small = (act, id, v, ic, label) => html`<button class="mini" data-act="${act}" data-id="${id}" data-v="${v}" aria-label="${label}" title="${label}">${icon(ic)}</button>`;
+  const line = (act, id, ic, tone, title, sub, more = '') => html`<div class="row"><button data-act="${act}" data-id="${id}"><span class="ic ${tone}">${icon(ic)}</span><span class="t two"><b>${title}</b><small>${sub}</small></span></button>${more}</div>`;
+  const rank = (p) => { const n = ['sos', 'found'].indexOf(p.type); return n >= 0 ? n : ['danger', 'sighting'].includes(p.type) ? 2 : 3; };
+  const report = (p) => { const name = p.text || PINS[p.type].long; return line('pin-open', p.id, PINS[p.type].icon, `t-${PINS[p.type].tone}`, name, `${PINS[p.type].long} · ${ago(p.t)}`, rank(p) < 2 ? '' : html`${small('pin-status', p.id, 'verified', 'check', `${t('Confirm')}: ${name}`)}${small('pin-status', p.id, 'rejected', 'x', `${t('Rule out')}: ${name}`)}`); };
+  const sorted = [...pins].sort((a, b) => rank(a) - rank(b) || b.t - a.t);
+  const all = [...sorted.filter((p) => rank(p) < 2).map((p) => () => report(p)), ...[...needs].sort((a, b) => a.changed_t - b.changed_t).map((n) => () => line('need-see', n.id, 'users-round', 'job asked', n.text, t('Nobody has taken it yet'))),
+    ...sorted.filter((p) => rank(p) > 1).map((p) => () => report(p)), ...requests().map((m) => () => html`<div class="row"><div class="cell"><span class="ic t-blue">${icon('user-plus')}</span><span class="t two"><b>${who(m.name)}</b><small>${t('Asking to join')}</small></span></div>${small('let-in', m.user_id, '', 'check', `${t('Let in')}: ${who(m.name)}`)}${small('refuse', m.user_id, '', 'x', `${t('Refuse')}: ${who(m.name)}`)}</div>`)];
+  const first = wide.matches ? 3 : 2; // on a phone SOS has to stay in sight
+  const rows = [all.length && html`${(S.more.has('decide') ? all : all.slice(0, first)).map((f) => f())}${!S.more.has('decide') && all.length > first ? html`<div class="row"><button class="add" data-act="more" data-id="decide">${t('Show all {n}', { n: all.length })}</button></div>` : ''}`, wide.matches && decide(grounds.length, 'footprints', t('Searched without the app'), 'tab', 'areas'), wide.matches && decide(S.data.offers.length, 'heart-handshake', t('Who offered help'), 'all-helpers', '', 'job free')].filter(Boolean);
   if (!rows.length) return html`<p class="hint pad" id="decide">${t('Nothing is waiting for you right now.')}</p>`;
   return html`<div class="group" id="decide">${rows}</div>`;
 }

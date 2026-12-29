@@ -436,3 +436,23 @@ extension Live {
         return Set([taken] + mine.map { "people \($0)" } + pins + zones.filter { $0.kind != "likely" }.map(\.found.key))
     }
 }
+
+/// One thing the team has to decide.
+public enum Decision: Identifiable, Sendable {
+    case report(Pin), request(Need), join(Member)
+    public var id: String { switch self { case .report(let p): "pin \(p.id)"; case .request(let n): "need \(n.id)"; case .join(let m): "join \(m.id)" } }
+}
+extension Live {
+    /// Everything that waits for the team, the most urgent first: a life, then a place nobody goes to, then what may lead to the missing person.
+    public var decisions: [Decision] {
+        let rank = ["sos": 0, "found": 1, "danger": 2, "sighting": 2]
+        func of(_ p: Pin) -> Int { rank[p.type] ?? 3 }
+        let open: [Pin] = pins.filter { $0.status == "open" }.sorted { of($0) == of($1) ? $0.t > $1.t : of($0) < of($1) }
+        let wanted: [Need] = needs.filter { $0.status == "open" }.sorted { $0.changed_t < $1.changed_t }
+        var all: [Decision] = open.filter { of($0) < 2 }.map { .report($0) }
+        all += wanted.map { .request($0) }
+        all += open.filter { of($0) > 1 }.map { .report($0) }
+        all += team.filter { $0.role == "pending" }.map { .join($0) }
+        return all
+    }
+}

@@ -56,6 +56,10 @@ export default async function ({ ui, step, until, state, admin, cid, home, sleep
   await step('decides a report as one of the team, and sends somebody there', async () => {
     const { user_id } = await pin('red glove'); account(user_id); await admin.call('POST', `/api/cases/${cid}/roles`, { user_id, role: 'moderator' });
     for (let i = 0; i < 8; i++) { if (await ui.is('Got it')) { await ui.tap('Got it'); break; } await sleep(1000); } // whoever is new in the team is told what to do
+    // On the first screen the most urgent waits first, and can be decided there.
+    await ui.see('broken ankle');
+    const next = (await state()).pins.filter((p) => p.status === 'open' && ['danger', 'sighting'].includes(p.type)).sort((a, b) => b.t - a.t)[0];
+    await ui.tap(`Confirm: ${next.text}`); await until('the decision on the first screen', async () => (await pin(next.text)).status === 'verified');
     await ui.tap('Find a person, request, report…', 20); await ui.type('Name, word, phone number', 'glove'); await ui.tap('red glove');
     await ui.see('Directions'); await ui.tap('New task here'); await ui.type('What should they do there?', 'look around the glove'); await ui.tap('Find somebody');
     await until('the task', async () => (await state()).needs.some((n) => n.text === 'look around the glove'));

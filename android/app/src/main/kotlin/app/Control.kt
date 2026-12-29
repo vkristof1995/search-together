@@ -301,7 +301,7 @@ fun LazyListScope.jobs(live: Live, desk: Desk, shares: Map<String, Int>) {
     if (asking) Confirm(t("Delete"), j.name ?: j.text, t("Delete"), true, { asking = false }) { model.launch { act("DELETE", "$kind/${j.id}") } }
 }
 
-private fun Model.role(id: String, role: String?) = launch { act("POST", "roles") { put("user_id", id); put("role", role) } }
+fun Model.role(id: String, role: String?) = launch { act("POST", "roles") { put("user_id", id); put("role", role) } }
 
 /** Everybody around the search: who asks to join, who is out there, who offered something, and who runs it. */
 /** `whole`: no filter is on. */

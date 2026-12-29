@@ -651,16 +651,10 @@ struct Search: View {
     }
     /// The first screen of the team: only what somebody has to decide.
     @ViewBuilder private func waiting(_ live: Live) -> some View {
-        let pins = live.pins.filter { $0.status == "open" }, asking = live.team.filter { $0.role == "pending" }, needs = live.needs.filter { $0.status == "open" }
         let helpers = live.offers.count { $0.status != "contacted" }
-        if pins.isEmpty, asking.isEmpty, needs.isEmpty, helpers == 0 { Label(t("Nothing is waiting for you right now."), systemImage: "checkmark.circle").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
-        else {
-            VStack(spacing: 8) {
-                if !pins.isEmpty { decide("flag.fill", Color(.violet), t("Reports to check"), pins.count, .reports) }
-                if !asking.isEmpty { decide("person.fill.questionmark", .accentColor, t("Asking to join"), asking.count, .people) }
-                if !needs.isEmpty { decide("person.wave.2.fill", Color(.asked), t("Nobody has taken it yet"), needs.count, .jobs) }
-                if helpers > 0 { decide("person.fill", Color(.green), t("Who offered help"), helpers, .people) }
-            }
+        VStack(spacing: 8) {
+            Decisions(all: live.decisions) { p in open(.pin(p)) } need: { open(.need($0)) }
+            if helpers > 0 { decide("person.fill", Color(.green), t("Who offered help"), helpers, .people) }
         }
     }
     private func decide(_ icon: String, _ tint: Color, _ text: String, _ n: Int, _ to: Section_) -> some View {
@@ -1196,4 +1190,54 @@ struct Offer: View {
 private extension View {
     /// An inset around a page does not reach the button at the bottom of that page, so this takes room of its own.
     func above(@ViewBuilder _ bar: () -> some View) -> some View { VStack(spacing: 0) { self; bar() }.background(Color(.systemGroupedBackground), ignoresSafeAreaEdges: .bottom) }
+}
+
+/// What waits for the team, decided on the spot. A tap on a line tells more.
+struct Decisions: View {
+    @Environment(Model.self) private var model
+    let all: [Decision], report: (Pin) -> Void, need: (String) -> Void
+    @State private var most = 3
+    var body: some View {
+        if all.isEmpty { Label(t("Nothing is waiting for you right now."), systemImage: "checkmark.circle").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+        else {
+            VStack(spacing: 0) {
+                ForEach(all.prefix(most)) { d in
+                    if d.id != all.first?.id { Divider().padding(.leading, 52) }
+                    switch d {
+                    case .report(let p):
+                        let name = p.text.flatMap { $0.isEmpty ? nil : $0 } ?? t(PinLook.names[p.type] ?? "Other"), urgent = p.type == "sos" || p.type == "found"
+                        line(PinLook.icons[p.type] ?? "mappin", urgent ? .red : Color(.violet), name, t(PinLook.names[p.type] ?? "Other") + " · " + when(p.t)) { report(p) } buttons: {
+                            if !urgent {
+                                small("checkmark", t("Confirm") + ": " + name) { await model.change("pins", p.id, "verified") }
+                                small("xmark", t("Rule out") + ": " + name) { await model.change("pins", p.id, "rejected") }
+                            }
+                        }
+                    case .request(let n): line("person.wave.2.fill", Color(.asked), n.text, t("Nobody has taken it yet")) { need(n.id) } buttons: {}
+                    case .join(let m):
+                        line("person.fill.questionmark", .accentColor, who(m.name), t("Asking to join")) {} buttons: {
+                            small("checkmark", t("Let in") + ": " + who(m.name)) { await role(m, "trusted") }
+                            small("xmark", t("Refuse") + ": " + who(m.name)) { await role(m, nil) }
+                        }
+                    }
+                }
+                if all.count > most { Button(t("Show all {n}", ["n": all.count])) { most += 10 }.font(.subheadline).frame(maxWidth: .infinity, minHeight: 40) }
+            }.background(.quaternary, in: .rect(cornerRadius: 16))
+        }
+    }
+    private func role(_ m: Member, _ role: String?) async { await model.act("POST", "roles", ["user_id": m.id, "role": role as (any Sendable)? ?? NSNull()]) }
+    private func small(_ icon: String, _ name: String, _ go: @escaping () async -> Void) -> some View {
+        Button { Task { await go() } } label: { Image(systemName: icon).font(.body.weight(.semibold)).frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(.borderless).accessibilityLabel(name)
+    }
+    private func line<B: View>(_ icon: String, _ tint: Color, _ title: String, _ sub: String, _ go: @escaping () -> Void, @ViewBuilder buttons: () -> B) -> some View {
+        HStack(spacing: 0) {
+            Button(action: go) {
+                HStack(spacing: 12) {
+                    Image(systemName: icon).foregroundStyle(tint).frame(width: 28).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) { Text(title).font(.subheadline.weight(.semibold)).lineLimit(1); Text(sub).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+                    Spacer(minLength: 0)
+                }.frame(minHeight: 52).contentShape(.rect)
+            }.buttonStyle(.plain)
+            buttons()
+        }.padding(.leading, 12).padding(.trailing, 4)
+    }
 }
