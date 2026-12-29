@@ -296,7 +296,9 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
         "start" -> Start(close)
         "report" -> Report(live, null, desk.place, { desk.page = "found" }, close)
         "sos", "found" -> urgent(live, desk.page)
-        "chat" -> Page(t("Chat"), close) { ChatView(live, Modifier.padding(it)) { at -> desk.page = null; desk.look(at) } }
+        "chat" -> Page(t("Chat"), close) { Column(Modifier.padding(it)) { // the call for help stands above the messages, it would cover the newest one
+            Alarm(live, desk, Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp).align(Alignment.CenterHorizontally)); ChatView(live, Modifier.weight(1f)) { at -> desk.page = null; desk.look(at) }
+        } }
         "offer" -> Offer(live, close)
         "thanks" -> Together(live.info.name, close)
         "layers" -> LayerForm(live, desk, close)
@@ -325,7 +327,7 @@ class Desk(page: MutableState<String?>, draft: MutableState<Outline?>, walked: M
         "what" -> What(desk)
         "notice" -> Prompt(t("Announcement"), t("Announcement"), live.info.notice.orEmpty(), t("Save"), 3, true, t(if ((live.settings?.place ?: 0) > 0) "Only those who may see the exact place see it, and get it as a notification too." else "Everyone sees it highlighted at the top of the details."), close) { x -> model.launch { act("PATCH", "") { put("notice", x) } } }
     }
-    if (desk.page != null && desk.page != "sos" && desk.page != "found") Box(Modifier.fillMaxSize()) { Alarm(live, desk, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp).padding(bottom = 104.dp)) }
+    if (desk.page != null && desk.page !in setOf("sos", "found", "chat")) Box(Modifier.fillMaxSize()) { Alarm(live, desk, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp).padding(bottom = 104.dp)) }
 }
 
 private fun shortcut(code: Int, desk: Desk, live: Live, roomy: Boolean): Boolean {

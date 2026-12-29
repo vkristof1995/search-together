@@ -45,7 +45,6 @@ Then the other P1 items from the top.
 - P1 · **Know about crashes without being told.** Look at the TestFlight reports after every test build. Crash reports in the apps are built in but switched off, see "Crash reports" below.
 - P1 · **The automatic walk, what is left** (`tools/walk.mjs`, see Done): iPad and Android phone, a photo with the report, and the web's `tools/e2e.mjs`, whose filter step has to follow the new layout. To be run before every test build.
 - P1 · **Seen in code or tests only, not yet by eye:** the line "Join to see the searchers and reports" on all three; an opened marker that the filter hides, by tapping in the apps; "delete all they wrote"; the mute form and the rules page on iPhone; the list scroll fix on Android.
-- P1 · **The red bar of a call for help covers the newest message** in the chat on Android.
 - P2 · **Web in Safari:** the page used much processor and graphics power. The endless animation on every live searcher is gone; to be measured in Safari with the crowd test. Whether the service worker registers in Safari is not checked either.
 - P2 · **A call for help is expensive in a very big search.** Telling everybody takes the server 0.3 to 0.5 ms for each person, all at once, so with 3000 people everything else waits for a second or more. Check the rights of the whole group together, or do it in small parts.
 - P1 · **On real phones:** a long recording with the screen off, also by car; Xiaomi, Huawei, Samsung and other makers that stop apps in the background; answering a request from a notification; drawing an area with hundreds of markers (it stuttered, both apps have a fix that nobody has confirmed yet); a foldable.
@@ -206,6 +205,7 @@ There already, on all three: filter by kind and state, by a drawn area (rectangl
 
 ## Done
 
+- In the chat on Android a call for help stands above the messages and no longer covers the newest one (29 December 2026).
 - The first screen of a searcher (29 December 2026): above the buttons what the team has announced, when and where the person was last seen, and their clothes; a tap opens all of it, and the details below do not repeat it. An announcement during a walk shows up beside the clock. "Help in another way" became one of the small buttons. On all three.
 - Photos and videos with a report (29 December 2026): up to 6, a video up to a minute, on iOS, Android and the web. The report goes first and the files follow by themselves. The apps make videos small; the server wipes the place and the device from all of them. The Join button stays above the keyboard.
 - The map without signal on iPhone (29 December 2026): an opened search saves the open map 5 km around (OpenFreeMap, about 70 pieces, 2 MB), and the app draws it under everything else while neither the server nor a map can be reached. Seen on the simulator with the switch forced; the loss of signal itself was not tried.
